@@ -20,19 +20,29 @@ function Row({ todo, onToggle }) {
   );
 }
 
-// Not lowerable: `useReducer` has no reactive lowering, so this component keeps
-// React's execution model and is mounted as an island. It re-renders on every
-// prop change, which is exactly what React components do — and the counter below
-// shows the contrast with its fine-grained neighbours.
-function LegacyBanner({ remaining }) {
-  renderCount("legacy (React)");
-  const [dismissals, dismiss] = React.useReducer((n) => n + 1, 0);
-  return (
-    <aside class="legacy">
-      React island — {remaining} left, dismissed {dismissals}x
-      <button onClick={dismiss}>dismiss</button>
-    </aside>
-  );
+const ThemeContext = createContext("plain");
+
+// A genuine legacy unit: a class component. Classes are React's execution model
+// by nature, so this stays on React and mounts as an island — re-rendering on
+// every prop change while its compiled neighbours never re-run.
+class LegacyBanner extends React.Component {
+  state = { dismissals: 0 };
+  render() {
+    renderCount("legacy (React)");
+    return (
+      <aside className="legacy">
+        React island — {this.props.remaining} left, dismissed {this.state.dismissals}x
+        <button onClick={() => this.setState({ dismissals: this.state.dismissals + 1 })}>dismiss</button>
+      </aside>
+    );
+  }
+}
+
+// Context, compiled natively: the value crosses the owner tree as an accessor,
+// so a theme change updates exactly the bindings that read it.
+function ThemeBadge() {
+  const theme = useContext(ThemeContext);
+  return <span class="badge">{theme}</span>;
 }
 
 function Stats({ remaining, total }) {
@@ -47,6 +57,7 @@ function Stats({ remaining, total }) {
 
 function App() {
   renderCount("app");
+  const [theme, cycleTheme] = useReducer((current) => (current === "plain" ? "fancy" : "plain"), "plain");
   const [todos, setTodos] = useState([
     { id: 1, title: "Recover the reactive graph", done: true },
     { id: 2, title: "Fuse cheap derivations", done: false },
@@ -91,6 +102,9 @@ function App() {
       </div>
 
       <Stats remaining={remaining} total={todos.length} />
+      <ThemeContext.Provider value={theme}>
+        <p class="themed">theme: <ThemeBadge /> <button class="cycle" onClick={() => cycleTheme()}>cycle</button></p>
+      </ThemeContext.Provider>
       <LegacyBanner remaining={remaining} />
 
       {visible.length > 0 ? (

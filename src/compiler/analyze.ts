@@ -36,14 +36,29 @@ const REACT_HOOKS = new Set([
   "useSyncExternalStore",
 ]);
 
-const UNSUPPORTED_HOOKS = new Set([
-  "useReducer",
-  "useContext",
-  "useImperativeHandle",
-  "useDeferredValue",
-  "useTransition",
-  "useSyncExternalStore",
-]);
+/**
+ * React built-ins with a native lowering. Each maps to a runtime helper that
+ * implements the hook's contract on the reactive graph; `fields` describes the
+ * reactivity of what it returns, `args` how each argument crosses the boundary.
+ */
+interface BuiltinHook {
+  helper: string;
+  shape: "object" | "array" | "value";
+  fields: Record<string, "accessor" | "setter" | "value">;
+  args: Array<"raw" | "accessor">;
+}
+
+const BUILTIN_HOOKS: Record<string, BuiltinHook> = {
+  useReducer: { helper: "useReducer", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["raw", "raw", "raw"] },
+  useTransition: { helper: "useTransition", shape: "array", fields: { "0": "accessor", "1": "value" }, args: [] },
+  useDeferredValue: { helper: "useDeferredValue", shape: "value", fields: { value: "accessor" }, args: ["accessor"] },
+  useSyncExternalStore: { helper: "useSyncExternalStore", shape: "value", fields: { value: "accessor" }, args: ["raw", "raw", "raw"] },
+  useContext: { helper: "useContext", shape: "value", fields: { value: "accessor" }, args: ["raw"] },
+  useId: { helper: "useId", shape: "value", fields: { value: "value" }, args: [] },
+};
+
+/** Components the runtime provides natively when referenced by bare name or imported from React. */
+const RUNTIME_COMPONENTS = new Set(["Suspense", "ErrorBoundary", "Portal"]);
 
 /**
  * The hook a call targets, whether written bare (`useState`) or through a
@@ -100,17 +115,34 @@ class Env {
   isSetter = (name: string) => this.setters.has(name);
 }
 
+/** Module-level resolution info: what a capitalized JSX tag can legally be. */
+export interface ModuleScope {
+  /** Function components compiled in this module. */
+  locals: Set<string>;
+  /** Local class components and forwardRef units — React code, mounted as islands. */
+  reactUnits: Set<string>;
+  /** Imported name -> module specifier. */
+  imports: Map<string, string>;
+}
+
 interface Ctx {
   env: Env;
   diagnostics: Diagnostic[];
   hooks: Map<string, HookSignature>;
+  module: ModuleScope;
   unit: string;
   bail: (code: string, message: string, node?: t.Node) => void;
   warn: (code: string, message: string, node?: t.Node) => void;
   note: (code: string, message: string, node?: t.Node) => void;
 }
 
-function makeCtx(unit: string, env: Env, hooks: Map<string, HookSignature>, diagnostics: Diagnostic[]): Ctx {
+function makeCtx(
+  unit: string,
+  env: Env,
+  hooks: Map<string, HookSignature>,
+  module: ModuleScope,
+  diagnostics: Diagnostic[],
+): Ctx {
   const emit = (severity: Diagnostic["severity"]) => (code: string, message: string, node?: t.Node) => {
     diagnostics.push({
       severity,
@@ -125,6 +157,7 @@ function makeCtx(unit: string, env: Env, hooks: Map<string, HookSignature>, diag
     env,
     diagnostics,
     hooks,
+    module,
     unit,
     bail: emit("error"),
     warn: emit("warning"),
@@ -264,6 +297,20 @@ function analyzeProps(
       continue;
     }
 
+    if (value.type === "JSXElement" || value.type === "JSXFragment") {
+      props.push({
+        name,
+        value: t.nullLiteral(),
+        jsxView: analyzeJSX(value, ctx, env),
+        dynamic: false,
+        handler: false,
+        deps: [],
+        snapshots: [],
+        propSnapshots: [],
+      });
+      continue;
+    }
+
     const handler = /^on[A-Z]/.test(name);
     const deps = reactiveDeps(value, env);
     const isFunctionValue =
@@ -273,6 +320,11 @@ function analyzeProps(
     // accessor when the value actually varies.
     const dynamic = !handler && (isComponent ? !isFunctionValue : deps.length > 0);
     const imperative = handler || isFunctionValue;
+    if (imperative && containsJSX(value)) {
+      ctx.bail("jsx-in-function", "A callback prop that returns markup is a render prop; not supported yet.", attribute);
+      continue;
+    }
+    if (dynamic) warnRefReads(value, ctx);
     const snap = imperative ? snapshotTargets(value, env) : { snapshots: [], propSnapshots: [] };
 
     props.push({
@@ -344,8 +396,50 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     return analyzeJSX(expression, ctx, env);
   }
 
+  if (containsJSX(expression)) {
+    ctx.bail(
+      "jsx-expression",
+      "JSX inside an arbitrary expression cannot be lowered; use a conditional, a keyed `.map()`, or a component.",
+      expression,
+    );
+  }
+  warnRefReads(expression, ctx);
   const deps = reactiveDeps(expression, env);
   return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0 };
+}
+
+/** A `ref.current` read in a reactive position never updates: there is no next render to refresh it. */
+function warnRefReads(node: t.Node, ctx: Ctx) {
+  const refs = ctx.env.refs;
+  if (!refs.size) return;
+  let found: string | null = null;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (
+      current.type === "MemberExpression" &&
+      !current.computed &&
+      current.object.type === "Identifier" &&
+      refs.has(current.object.name) &&
+      current.property.type === "Identifier" &&
+      current.property.name === "current"
+    ) {
+      found = current.object.name;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  if (found) {
+    ctx.warn(
+      "ref-in-view",
+      `\`${found}.current\` is read in the view, but a ref is not reactive: this text will keep its setup-time value. React would show the fresh value on its next render. Use state if the view should update.`,
+      node,
+    );
+  }
 }
 
 function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
@@ -434,7 +528,23 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
   const children = analyzeChildren(node.children, ctx, env);
 
   if (component) {
-    return { kind: "component", target: jsxNameToExpression(node.openingElement.name), props, children };
+    const nameNode = node.openingElement.name;
+
+    // <Ctx.Provider value={...}> — dynamic scoping, not a component call.
+    if (nameNode.type === "JSXMemberExpression" && nameNode.property.name === "Provider") {
+      const valueProp = props.find((prop) => prop.name === "value");
+      return {
+        kind: "provider",
+        context: jsxNameToExpression(nameNode.object),
+        value: valueProp?.value ?? t.identifier("undefined"),
+        valueDeps: valueProp?.deps ?? [],
+        children,
+      };
+    }
+
+    const view: View = { kind: "component", target: jsxNameToExpression(nameNode), props, children };
+    resolveComponentTarget(tag, view, ctx, node);
+    return view;
   }
   return {
     kind: "element",
@@ -443,6 +553,52 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
     props,
     children,
   };
+}
+
+/**
+ * Decides what a capitalized tag is. The compiler refuses to guess: a name it
+ * cannot resolve to compiled code, a runtime component, or a declared React
+ * unit is an error, not a silent native call that breaks at runtime.
+ */
+function resolveComponentTarget(tag: string, view: View & { kind: "component" }, ctx: Ctx, node: t.Node) {
+  const root = tag.split(".")[0];
+  const module = ctx.module;
+
+  if (module.locals.has(root)) return;
+
+  if (module.reactUnits.has(root)) {
+    view.island = true;
+    return;
+  }
+
+  const source = module.imports.get(root);
+  if (source) {
+    if ((source === "react" || source === "react-dom") && RUNTIME_COMPONENTS.has(root)) {
+      view.runtime = true;
+      return;
+    }
+    // Relative imports come from this application and are compiled by the same
+    // pipeline. Bare package specifiers are foreign React code: island them.
+    if (source.startsWith(".") || source.startsWith("/")) return;
+    view.island = true;
+    ctx.warn(
+      "foreign-component",
+      `\`${tag}\` comes from "${source}", which is not compiled; it will run as a React island.`,
+      node,
+    );
+    return;
+  }
+
+  if (RUNTIME_COMPONENTS.has(root)) {
+    view.runtime = true;
+    return;
+  }
+
+  ctx.bail(
+    "unknown-component",
+    `\`${tag}\` is not defined in this module or its imports; its execution model is unknown.`,
+    node,
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -479,6 +635,14 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
 
       case "FunctionDeclaration": {
         if (!statement.id) break;
+        if (containsJSX(statement)) {
+          ctx.bail(
+            "jsx-in-function",
+            "A local function that returns markup is a component; declare it at module level so it compiles.",
+            statement,
+          );
+          break;
+        }
         const snap = snapshotTargets(statement, env);
         bindings.push({ kind: "function", name: statement.id.name, fn: statement, ...snap });
         env.accessors.delete(statement.id.name);
@@ -490,6 +654,11 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
         const effect = analyzeEffect(statement.expression, ctx);
         if (effect) {
           effects.push(effect);
+          break;
+        }
+        const handle = analyzeImperativeHandle(statement.expression, ctx);
+        if (handle) {
+          effects.push(handle);
           break;
         }
         if (isReactive(statement.expression, env)) {
@@ -641,8 +810,9 @@ function analyzeDeclarator(
       return;
     }
 
-    if (UNSUPPORTED_HOOKS.has(hook)) {
-      ctx.bail("unsupported-hook", `\`${hook}\` has no reactive lowering yet.`, declarator);
+    const builtin = BUILTIN_HOOKS[hook];
+    if (builtin) {
+      declareBuiltinHook(declarator, init, hook, builtin, bindings, ctx);
       return;
     }
 
@@ -655,10 +825,27 @@ function analyzeDeclarator(
       ctx.bail("function-pattern", "A function binding must be assigned to a plain identifier.", declarator);
       return;
     }
+    if (containsJSX(init)) {
+      ctx.bail(
+        "jsx-in-function",
+        "A local function that returns markup is a component; declare it at module level so it compiles.",
+        declarator,
+      );
+      return;
+    }
     const snap = snapshotTargets(init, env);
     bindings.push({ kind: "function", name: declarator.id.name, fn: init, ...snap });
     env.accessors.delete(declarator.id.name);
     if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.add(declarator.id.name);
+    return;
+  }
+
+  if (containsJSX(init)) {
+    ctx.bail(
+      "jsx-expression",
+      "JSX outside a component's returned view cannot be lowered; return it, or move it into its own component.",
+      declarator,
+    );
     return;
   }
 
@@ -821,6 +1008,48 @@ function declareMemo(
   }
 }
 
+/** Binds a built-in hook's result, with the reactivity its signature declares. */
+function declareBuiltinHook(
+  declarator: t.VariableDeclarator,
+  init: t.CallExpression,
+  hook: string,
+  builtin: BuiltinHook,
+  bindings: Binding[],
+  ctx: Ctx,
+) {
+  const env = ctx.env;
+  const accessors: string[] = [];
+  const pattern = declarator.id;
+
+  const bind = (field: string, name: string) => {
+    if (builtin.fields[field] === "accessor") {
+      accessors.push(name);
+      env.accessors.add(name);
+    }
+  };
+
+  if (pattern.type === "ArrayPattern" && builtin.shape === "array") {
+    let ok = true;
+    pattern.elements.forEach((element, index) => {
+      if (!element) return;
+      if (element.type !== "Identifier") {
+        ctx.bail("hook-pattern", `\`${hook}\` must destructure to plain identifiers.`, declarator);
+        ok = false;
+        return;
+      }
+      bind(String(index), element.name);
+    });
+    if (!ok) return;
+  } else if (pattern.type === "Identifier" && builtin.shape === "value") {
+    bind("value", pattern.name);
+  } else {
+    ctx.bail("hook-pattern", `The binding shape does not match what \`${hook}\` returns.`, declarator);
+    return;
+  }
+
+  bindings.push({ kind: "hook", pattern, call: init, hook, accessors, setters: {}, builtin: { helper: builtin.helper, args: builtin.args } });
+}
+
 function declareHookCall(
   declarator: t.VariableDeclarator,
   init: t.CallExpression,
@@ -954,6 +1183,30 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   };
 }
 
+/** `useImperativeHandle(ref, factory, deps?)` lowers to an effect calling the runtime helper. */
+function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR | null {
+  if (expression.type !== "CallExpression") return null;
+  if (hookNameOf(expression.callee) !== "useImperativeHandle") return null;
+  const env = ctx.env;
+  const [ref, factory, deps] = expression.arguments;
+  if (!ref || !factory) {
+    ctx.bail("imperative-handle", "`useImperativeHandle` needs a ref and a factory.", expression);
+    return null;
+  }
+  const body = t.callExpression(t.identifier("useImperativeHandle"), [ref as t.Expression, factory as t.Expression]);
+  const timing = deps && deps.type === "ArrayExpression" && deps.elements.length === 0 ? "mount" : "tracked";
+  return {
+    timing,
+    body,
+    params: [],
+    async: false,
+    snapshots: [],
+    propSnapshots: [],
+    inferred: reactiveDeps(factory, env),
+    declared: null,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Units                                                               */
 /* ------------------------------------------------------------------ */
@@ -1030,10 +1283,15 @@ function bodyOf(fn: t.Function, ctx: Ctx): t.BlockStatement | null {
   return null;
 }
 
-function analyzeComponent(name: string, fn: t.Function, hooks: Map<string, HookSignature>): ComponentIR {
+function analyzeComponent(
+  name: string,
+  fn: t.Function,
+  hooks: Map<string, HookSignature>,
+  module: ModuleScope,
+): ComponentIR {
   const diagnostics: Diagnostic[] = [];
   const env = new Env();
-  const ctx = makeCtx(name, env, hooks, diagnostics);
+  const ctx = makeCtx(name, env, hooks, module, diagnostics);
   const { destructured, defaults } = readParams(fn, ctx, env);
 
   const body = bodyOf(fn, ctx);
@@ -1066,10 +1324,15 @@ function analyzeComponent(name: string, fn: t.Function, hooks: Map<string, HookS
   };
 }
 
-function analyzeHook(name: string, fn: t.Function, hooks: Map<string, HookSignature>): HookIR {
+function analyzeHook(
+  name: string,
+  fn: t.Function,
+  hooks: Map<string, HookSignature>,
+  module: ModuleScope,
+): HookIR {
   const diagnostics: Diagnostic[] = [];
   const env = new Env();
-  const ctx = makeCtx(name, env, hooks, diagnostics);
+  const ctx = makeCtx(name, env, hooks, module, diagnostics);
 
   // Hook parameters are accessors, matching how components receive props.
   const paramNames: string[] = [];
@@ -1155,15 +1418,45 @@ interface Candidate {
   kind: "component" | "hook";
 }
 
-function collectCandidates(program: t.Program, diagnostics: Diagnostic[]): Candidate[] {
+interface ModuleSurvey {
+  candidates: Candidate[];
+  /** Class components and forwardRef units: React code, kept as islands. */
+  reactUnits: string[];
+  /** `const X = lazy(...)`: compiled-convention components from the runtime. */
+  lazyComponents: string[];
+  imports: Map<string, string>;
+}
+
+function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurvey {
   const candidates: Candidate[] = [];
+  const reactUnits: string[] = [];
+  const lazyComponents: string[] = [];
+  const imports = new Map<string, string>();
 
   const consider = (name: string, fn: t.Function) => {
     if (/^use[A-Z]/.test(name)) candidates.push({ name, fn, kind: "hook" });
     else if (/^[A-Z]/.test(name) && containsJSX(fn)) candidates.push({ name, fn, kind: "component" });
   };
 
+  const isWrapped = (init: t.Expression, wrapper: string): t.Function | null => {
+    if (init.type !== "CallExpression") return null;
+    const callee = init.callee;
+    const name =
+      callee.type === "Identifier"
+        ? callee.name
+        : callee.type === "MemberExpression" && callee.property.type === "Identifier"
+          ? callee.property.name
+          : null;
+    if (name !== wrapper) return null;
+    const inner = init.arguments[0];
+    return inner && (inner.type === "ArrowFunctionExpression" || inner.type === "FunctionExpression") ? inner : null;
+  };
+
   for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration") {
+      for (const specifier of statement.specifiers) imports.set(specifier.local.name, statement.source.value);
+      continue;
+    }
     const node =
       statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
         ? (statement.declaration as t.Statement | null)
@@ -1172,18 +1465,59 @@ function collectCandidates(program: t.Program, diagnostics: Diagnostic[]): Candi
 
     if (node.type === "FunctionDeclaration" && node.id) {
       consider(node.id.name, node);
+    } else if (node.type === "ClassDeclaration" && node.id && /^[A-Z]/.test(node.id.name)) {
+      // A class component is React code by nature; it runs as an island.
+      if (containsJSX(node) || node.superClass) {
+        reactUnits.push(node.id.name);
+        diagnostics.push({
+          severity: "info",
+          code: "class-island",
+          message: `\`${node.id.name}\` is a class component; it stays on React and mounts as an island.`,
+          component: node.id.name,
+          line: node.loc?.start.line,
+        });
+      }
     } else if (node.type === "VariableDeclaration") {
       for (const declarator of node.declarations) {
         if (declarator.id.type !== "Identifier" || !declarator.init) continue;
-        if (declarator.init.type === "ArrowFunctionExpression" || declarator.init.type === "FunctionExpression") {
-          consider(declarator.id.name, declarator.init);
+        const init = declarator.init;
+        if (init.type === "ArrowFunctionExpression" || init.type === "FunctionExpression") {
+          consider(declarator.id.name, init);
+          continue;
+        }
+        // memo(fn) is the identity here: no re-renders exist to skip.
+        const memoized = isWrapped(init, "memo");
+        if (memoized) {
+          consider(declarator.id.name, memoized);
+          continue;
+        }
+        // lazy(loader) yields a compiled-convention component from the runtime.
+        if (
+          init.type === "CallExpression" &&
+          ((init.callee.type === "Identifier" && init.callee.name === "lazy") ||
+            (init.callee.type === "MemberExpression" &&
+              init.callee.property.type === "Identifier" &&
+              init.callee.property.name === "lazy")) &&
+          /^[A-Z]/.test(declarator.id.name)
+        ) {
+          lazyComponents.push(declarator.id.name);
+          continue;
+        }
+        if (isWrapped(init, "forwardRef")) {
+          reactUnits.push(declarator.id.name);
+          diagnostics.push({
+            severity: "info",
+            code: "forwardref-island",
+            message: `\`${declarator.id.name}\` uses forwardRef; it stays on React and mounts as an island. React 19 ref-as-prop compiles natively.`,
+            component: declarator.id.name,
+            line: declarator.loc?.start.line,
+          });
         }
       }
     }
   }
 
-  void diagnostics;
-  return candidates;
+  return { candidates, reactUnits, lazyComponents, imports };
 }
 
 function containsJSX(node: t.Node): boolean {
@@ -1206,23 +1540,32 @@ function containsJSX(node: t.Node): boolean {
 
 export function analyzeModule(program: t.Program): ModuleIR {
   const diagnostics: Diagnostic[] = [];
-  const candidates = collectCandidates(program, diagnostics);
+  const survey = surveyModule(program, diagnostics);
   const signatures = new Map<string, HookSignature>();
+
+  const module: ModuleScope = {
+    locals: new Set([
+      ...survey.candidates.filter((c) => c.kind === "component").map((c) => c.name),
+      ...survey.lazyComponents,
+    ]),
+    reactUnits: new Set(survey.reactUnits),
+    imports: survey.imports,
+  };
 
   // Hooks first, twice: the second pass lets a hook consume another hook
   // declared later in the file.
-  const hookCandidates = candidates.filter((candidate) => candidate.kind === "hook");
+  const hookCandidates = survey.candidates.filter((candidate) => candidate.kind === "hook");
   let hookResults: HookIR[] = [];
   for (let pass = 0; pass < 2; pass++) {
-    hookResults = hookCandidates.map((candidate) => analyzeHook(candidate.name, candidate.fn, signatures));
+    hookResults = hookCandidates.map((candidate) => analyzeHook(candidate.name, candidate.fn, signatures, module));
     for (const hook of hookResults) signatures.set(hook.name, hook.signature);
   }
 
-  const components = candidates
+  const components = survey.candidates
     .filter((candidate) => candidate.kind === "component")
-    .map((candidate) => analyzeComponent(candidate.name, candidate.fn, signatures));
+    .map((candidate) => analyzeComponent(candidate.name, candidate.fn, signatures, module));
 
-  return { components, hooks: hookResults, diagnostics };
+  return { components, hooks: hookResults, classComponents: survey.reactUnits, diagnostics };
 }
 
 export { REACT_HOOKS };

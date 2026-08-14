@@ -15,9 +15,8 @@ import { build, compileModule, mount, tick } from "./harness.js";
 
 describe("fine-grained parent, React island child", () => {
   const source = `
-    function Legacy({ label, count }) {
-      const [state, dispatch] = React.useReducer((n) => n + 1, 0);
-      return <p id="legacy">{label}:{count}:{state}</p>;
+    function Legacy({ label, count, ...rest }) {
+      return <p id="legacy" {...rest}>{label}:{count}</p>;
     }
     function App() {
       const [count, setCount] = useState(0);
@@ -49,19 +48,18 @@ describe("fine-grained parent, React island child", () => {
     const { exports } = build(source);
     const view = mount(exports.App);
     await tick();
-    expect(view.find("#legacy").textContent).toBe("hits:0:0");
+    expect(view.find("#legacy").textContent).toBe("hits:0");
 
     view.click("#bump");
     await tick();
-    expect(view.find("#legacy").textContent).toBe("hits:1:0");
+    expect(view.find("#legacy").textContent).toBe("hits:1");
     view.dispose();
   });
 
   it("tears the React root down when the branch unmounts", async () => {
     const { exports } = build(`
-      function Legacy() {
-        const [n] = React.useReducer((x) => x, 1);
-        return <p id="legacy">{n}</p>;
+      function Legacy(props) {
+        return <p id="legacy" {...(props.extra || {})}>on</p>;
       }
       function App() {
         const [show, setShow] = useState(true);
@@ -90,12 +88,12 @@ describe("React parent, fine-grained child", () => {
         </button>
       );
     }
-    function Legacy({ seed }) {
-      const [reported, dispatch] = React.useReducer((_, n) => n, 0);
+    function Legacy(props) {
+      const [reported, setReported] = React.useState(0);
       return (
-        <section>
+        <section {...(props.extra || {})}>
           <span id="reported">{reported}</span>
-          <Counter start={seed} onReport={dispatch} />
+          <Counter start={props.seed} onReport={setReported} />
         </section>
       );
     }
@@ -140,12 +138,11 @@ describe("the full sandwich", () => {
       function Leaf({ value }) {
         return <em id="leaf">{value}</em>;
       }
-      function Island({ value }) {
-        const [tag] = React.useReducer((x) => x, "island");
+      function Island(props) {
         return (
-          <div id="island">
-            <span>{tag}</span>
-            <Leaf value={value} />
+          <div id="island" {...(props.extra || {})}>
+            <span>island</span>
+            <Leaf value={props.value} />
           </div>
         );
       }
@@ -177,9 +174,8 @@ describe("the full sandwich", () => {
 
   it("passes children through an island", async () => {
     const { exports } = build(`
-      function Frame({ children }) {
-        const [border] = React.useReducer((x) => x, "solid");
-        return <div id="frame" data-border={border}>{children}</div>;
+      function Frame(props) {
+        return <div id="frame" data-border="solid" {...(props.extra || {})}>{props.children}</div>;
       }
       function App() {
         const [n, setN] = useState(0);
@@ -213,9 +209,8 @@ describe("boundary hygiene", () => {
 
   it("imports the compatibility entry only where a boundary exists", () => {
     const { code } = build(`
-      function Legacy() {
-        const [n] = React.useReducer((x) => x, 1);
-        return <p>{n}</p>;
+      function Legacy(props) {
+        return <p {...(props.extra || {})}>old</p>;
       }
       function App() {
         return <div><Legacy /></div>;
@@ -227,9 +222,8 @@ describe("boundary hygiene", () => {
   it("keeps the module's own React import when a component bails out", () => {
     const { code } = compileModule(`
       import React from "react";
-      function Legacy() {
-        const [n] = React.useReducer((x) => x, 1);
-        return <p>{n}</p>;
+      function Legacy(props) {
+        return <p {...(props.extra || {})}>old</p>;
       }
       function App() {
         return <div><Legacy /></div>;

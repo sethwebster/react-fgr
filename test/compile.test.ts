@@ -654,22 +654,21 @@ describe("useMemo, useCallback and useRef", () => {
 });
 
 describe("bailout", () => {
-  it("reports unsupported hooks per component and leaves the rest native", () => {
+  it("bails per component and leaves the rest native", () => {
     const { report, diagnostics } = build(`
       function Fine() {
         const [n, setN] = useState(0);
         return <button onClick={() => setN(n + 1)}>{n}</button>;
       }
-      function Legacy() {
-        const [state, dispatch] = useReducer(reducer, {});
-        return <p>{state.value}</p>;
+      function Legacy(props) {
+        return <p {...(props.extra || {})}>old</p>;
       }
     `);
     expect(report).toEqual([
       { name: "Fine", kind: "component", mode: "native" },
       { name: "Legacy", kind: "component", mode: "bailout" },
     ]);
-    expect(diagnostics.find((d) => d.code === "unsupported-hook")?.component).toBe("Legacy");
+    expect(diagnostics.find((d) => d.code === "spread-props")?.component).toBe("Legacy");
   });
 
   it("rejects spread props rather than guessing their reactivity", () => {

@@ -20,13 +20,14 @@ describe("the example app", () => {
     expect(report.map((unit) => `${unit.name}:${unit.mode}`)).toEqual([
       "useFilteredTodos:native",
       "Row:native",
-      "LegacyBanner:bailout",
+      "ThemeBadge:native",
       "Stats:native",
       "App:native",
     ]);
-    // The only error is the one that put LegacyBanner on the React side.
-    expect(diagnostics.filter((d) => d.severity === "error").map((d) => d.code)).toEqual(["unsupported-hook"]);
+    // The class component is the only React-side unit, and that is by nature, not failure.
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     expect(diagnostics.filter((d) => d.severity === "warning")).toEqual([]);
+    expect(diagnostics.map((d) => d.code)).toContain("class-island");
   });
 
   it("mounts the React island and feeds it from the graph", async () => {

@@ -1,0 +1,322 @@
+/**
+ * React semantics, implemented natively on the reactive graph.
+ *
+ * Nothing in this file touches React. Each construct here is the *contract* of
+ * a React feature, re-expressed on primitives the runtime already has:
+ *
+ *   useReducer            a signal folded by a transition function
+ *   context               dynamic scoping over the owner tree
+ *   useSyncExternalStore  a subscription writing a signal
+ *   useTransition         deferred low-priority writes + a pending signal
+ *   useDeferredValue      a signal trailing its source by a microtask
+ *   Suspense / use / lazy a boundary that owns evaluation and catches thenables
+ *   ErrorBoundary         try/catch routed up the owner chain
+ *   Portal                insertion into a foreign parent, same ownership
+ *   memo                  identity — there are no re-renders to skip
+ */
+
+import {
+  type Accessor,
+  batch,
+  effect,
+  getContext,
+  onCleanup,
+  scope,
+  setCatcher,
+  setContext,
+  signal,
+  untrack,
+} from "./signal.js";
+import { type Child, insert } from "./dom.js";
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return !!value && typeof (value as any).then === "function";
+}
+
+/* ------------------------------------------------------------------ */
+/* State semantics                                                     */
+/* ------------------------------------------------------------------ */
+
+export function useReducer<S, A>(
+  reducer: (state: S, action: A) => S,
+  initialArg: S,
+  init?: (arg: S) => S,
+): [Accessor<S>, (action: A) => void] {
+  const state = signal(init ? init(initialArg) : initialArg);
+  const dispatch = (action: A) => state.set((previous) => reducer(previous, action));
+  return [state, dispatch];
+}
+
+export function useSyncExternalStore<T>(
+  subscribe: (onChange: () => void) => () => void,
+  getSnapshot: () => T,
+): Accessor<T> {
+  const value = signal(getSnapshot());
+  effect(() =>
+    untrack(() => {
+      const unsubscribe = subscribe(() => value.set(() => getSnapshot()));
+      onCleanup(unsubscribe);
+    }),
+  );
+  return value;
+}
+
+export function useTransition(): [Accessor<boolean>, (fn: () => void) => void] {
+  const pending = signal(false);
+  const startTransition = (fn: () => void) => {
+    pending.set(true);
+    queueMicrotask(() => {
+      try {
+        batch(fn);
+      } finally {
+        pending.set(false);
+      }
+    });
+  };
+  return [pending, startTransition];
+}
+
+export function useDeferredValue<T>(source: Accessor<T>): Accessor<T> {
+  const deferred = signal(untrack(source));
+  effect(() => {
+    const next = source();
+    queueMicrotask(() => deferred.set(() => next));
+  });
+  return deferred;
+}
+
+let idCounter = 0;
+
+/** Components run once, so a stable id is just a counter at setup. */
+export function useId(): string {
+  return `:fgr${(idCounter++).toString(36)}:`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Context: dynamic scoping over the owner tree                        */
+/* ------------------------------------------------------------------ */
+
+export interface Context<T> {
+  id: symbol;
+  defaultValue: T;
+  Provider: unknown;
+}
+
+export function createContext<T>(defaultValue?: T): Context<T> {
+  // Provider carries the context so `<Ctx.Provider>` resolves; the compiler
+  // lowers that JSX to provideContext(Ctx, ...) directly.
+  const context = { id: Symbol("context"), defaultValue: defaultValue as T, Provider: null as unknown };
+  context.Provider = context;
+  return context;
+}
+
+/**
+ * The value is stored as an accessor, so a consumer depends on the value —
+ * not on the provider's subtree. A context update reaches exactly the
+ * computations that read it.
+ */
+export function provideContext<T>(context: Context<T>, value: Accessor<T> | T, children: () => Child): Child {
+  return scope(() => {
+    setContext(context.id, typeof value === "function" ? value : () => value);
+    return children();
+  });
+}
+
+export function useContext<T>(context: Context<T>): Accessor<T> {
+  const found = getContext(context.id) as Accessor<T> | undefined;
+  return found ?? (() => context.defaultValue);
+}
+
+/* ------------------------------------------------------------------ */
+/* Refs across the boundary                                            */
+/* ------------------------------------------------------------------ */
+
+export function useImperativeHandle<T>(
+  ref: { current: T | null } | null | undefined,
+  create: () => T,
+): void {
+  if (!ref) return;
+  ref.current = create();
+  onCleanup(() => {
+    ref.current = null;
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Suspense: the boundary owns evaluation                              */
+/* ------------------------------------------------------------------ */
+
+interface TrackedThenable extends PromiseLike<unknown> {
+  __fgr_status?: "pending" | "fulfilled" | "rejected";
+  __fgr_value?: unknown;
+  __fgr_reason?: unknown;
+}
+
+/**
+ * React 19's `use()`. Synchronous when settled; otherwise throws the thenable
+ * for the nearest Suspense boundary, which re-evaluates once it resolves.
+ */
+export function use<T>(thenable: PromiseLike<T>): T {
+  const tracked = thenable as TrackedThenable;
+  if (tracked.__fgr_status === "fulfilled") return tracked.__fgr_value as T;
+  if (tracked.__fgr_status === "rejected") throw tracked.__fgr_reason;
+  if (tracked.__fgr_status === undefined) {
+    tracked.__fgr_status = "pending";
+    tracked.then(
+      (value) => {
+        tracked.__fgr_status = "fulfilled";
+        tracked.__fgr_value = value;
+      },
+      (reason) => {
+        tracked.__fgr_status = "rejected";
+        tracked.__fgr_reason = reason;
+      },
+    );
+  }
+  throw tracked;
+}
+
+interface SuspenseProps {
+  fallback?: Child | (() => Child);
+  children: () => Child;
+}
+
+/**
+ * Shows `fallback` while anything in the subtree is waiting on a thenable.
+ *
+ * The boundary works because this runtime owns evaluation: a component
+ * suspending during setup throws through the boundary's own call; one
+ * suspending later inside a nested effect is routed here by the owner chain.
+ * Content is re-created when the pending set drains — resolution replaces the
+ * subtree rather than resuming it, which is the one divergence from React's
+ * sibling-state preservation.
+ */
+export function Suspense(props: SuspenseProps): Child {
+  const pendingCount = signal(0);
+  const attempt = signal(0);
+  const seen = new WeakSet<object>();
+
+  const register = (thenable: PromiseLike<unknown>) => {
+    if (seen.has(thenable as object)) return;
+    seen.add(thenable as object);
+    pendingCount.set((count) => count + 1);
+    const settle = () =>
+      pendingCount.set((count) => {
+        if (count === 1) attempt.set((generation) => generation + 1);
+        return count - 1;
+      });
+    thenable.then(settle, settle);
+  };
+
+  const fallback = () => {
+    const value = props.fallback;
+    return typeof value === "function" ? untrack(value as () => Child) : (value ?? null);
+  };
+
+  return () => {
+    attempt();
+    if (pendingCount() > 0) return fallback();
+    return untrack(() => {
+      try {
+        return scope(() => {
+          setCatcher((thrown) => {
+            if (!isThenable(thrown)) return false;
+            register(thrown);
+            return true;
+          });
+          return props.children();
+        });
+      } catch (thrown) {
+        if (isThenable(thrown)) {
+          register(thrown);
+          return fallback();
+        }
+        throw thrown;
+      }
+    });
+  };
+}
+
+type ComponentFn = (props: Record<string, unknown>) => Child;
+
+/** A lazily-loaded compiled component; suspends until the module arrives. */
+export function lazy(loader: () => PromiseLike<{ default: ComponentFn } | ComponentFn>): ComponentFn {
+  let promise: PromiseLike<{ default: ComponentFn } | ComponentFn> | null = null;
+  return (props) => {
+    promise ||= loader();
+    const loaded = use(promise);
+    const component = (loaded as { default?: ComponentFn }).default ?? (loaded as ComponentFn);
+    return component(props);
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Error boundaries                                                    */
+/* ------------------------------------------------------------------ */
+
+interface ErrorBoundaryProps {
+  fallback?: Child | (() => Child);
+  onError?: (error: unknown) => void;
+  children: () => Child;
+}
+
+/**
+ * Catches errors thrown during subtree setup (synchronously, through this
+ * call) and errors thrown later by effects in the subtree (routed up the
+ * owner chain). Thenables pass through to Suspense.
+ */
+export function ErrorBoundary(props: ErrorBoundaryProps): Child {
+  const failure = signal<{ error: unknown } | null>(null);
+
+  const caught = (error: unknown) => {
+    untrack(() => props.onError?.(error));
+    failure.set({ error });
+  };
+
+  const fallback = () => {
+    const value = props.fallback;
+    return typeof value === "function" ? untrack(value as () => Child) : (value ?? null);
+  };
+
+  return () => {
+    if (failure()) return fallback();
+    return untrack(() => {
+      try {
+        return scope(() => {
+          setCatcher((thrown) => {
+            if (isThenable(thrown)) return false;
+            caught(thrown);
+            return true;
+          });
+          return props.children();
+        });
+      } catch (thrown) {
+        if (isThenable(thrown)) throw thrown;
+        caught(thrown);
+        return fallback();
+      }
+    });
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Portals and identity wrappers                                       */
+/* ------------------------------------------------------------------ */
+
+interface PortalProps {
+  target?: Element | Accessor<Element>;
+  children: () => Child;
+}
+
+/** Renders children into a foreign parent; ownership (and cleanup) stay here. */
+export function Portal(props: PortalProps): Child {
+  const target = typeof props.target === "function" ? untrack(props.target) : (props.target ?? document.body);
+  insert(target, props.children);
+  return null;
+}
+
+/** No re-renders exist to skip; memo is the identity. */
+export function memo<T>(component: T): T {
+  return component;
+}
+

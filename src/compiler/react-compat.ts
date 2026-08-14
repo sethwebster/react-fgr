@@ -8,16 +8,55 @@
  */
 
 import * as t from "@babel/types";
-import { walk } from "./ast.js";
+import { isReferencePosition, walk } from "./ast.js";
 
 export interface CompatContext {
   /** Components that were lowered, and so need a bridge when React renders them. */
   compiled: Set<string>;
   /** Records each bridge the transform needed, so it can be hoisted once. */
   requireBridge(name: string): string;
+  /** Top-level module names; a local declaration shadows the React API. */
+  moduleLocals?: Set<string>;
 }
 
 const REACT = "React";
+
+/**
+ * React's named API surface. Inside a React-side unit, bare references become
+ * `React.*` so the module's named react imports can be pruned — the runtime
+ * provides those names natively for compiled code, and the two must not collide.
+ */
+const REACT_API = new Set([
+  "useState",
+  "useEffect",
+  "useLayoutEffect",
+  "useInsertionEffect",
+  "useMemo",
+  "useCallback",
+  "useRef",
+  "useReducer",
+  "useContext",
+  "useImperativeHandle",
+  "useDeferredValue",
+  "useTransition",
+  "useId",
+  "useSyncExternalStore",
+  "use",
+  "memo",
+  "forwardRef",
+  "lazy",
+  "createContext",
+  "createElement",
+  "cloneElement",
+  "createRef",
+  "isValidElement",
+  "Children",
+  "Component",
+  "PureComponent",
+  "Fragment",
+  "StrictMode",
+  "Suspense",
+]);
 
 /** JSX text semantics: interior whitespace collapses, whitespace-only lines vanish. */
 function normalizeText(raw: string): string {
@@ -129,16 +168,34 @@ function createElement(node: t.JSXElement | t.JSXFragment, ctx: CompatContext): 
   ]);
 }
 
-/** Replaces every JSX node in a subtree with a `React.createElement` call. */
+/**
+ * Rewrites a React-side subtree: JSX becomes `React.createElement`, and bare
+ * references to React's API become `React.*` member reads.
+ */
 export function transformNode<T extends t.Node>(node: T, ctx: CompatContext): T {
   if (node.type === "JSXElement" || node.type === "JSXFragment") {
     return createElement(node as t.JSXElement | t.JSXFragment, ctx) as unknown as T;
   }
   walk(node, {
-    enter(current, _parent, _key, replace) {
-      if (current.type !== "JSXElement" && current.type !== "JSXFragment") return;
-      replace(createElement(current as t.JSXElement | t.JSXFragment, ctx));
-      return false;
+    enter(current, parent, key, replace, scope) {
+      if (current.type === "JSXElement" || current.type === "JSXFragment") {
+        replace(createElement(current as t.JSXElement | t.JSXFragment, ctx));
+        return false;
+      }
+      if (
+        current.type === "Identifier" &&
+        REACT_API.has(current.name) &&
+        current.name !== REACT &&
+        isReferencePosition(current, parent, key) &&
+        !scope.has(current.name) &&
+        !ctx.moduleLocals?.has(current.name) &&
+        !(parent && parent.type === "MemberExpression" && key === "object" && parent.object === current && false)
+      ) {
+        // Skip when already namespaced (React.useState): the object is React.
+        if (parent && parent.type === "MemberExpression" && key === "property") return;
+        replace(t.memberExpression(t.identifier(REACT), t.identifier(current.name)));
+        return false;
+      }
     },
   });
   return node;

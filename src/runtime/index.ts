@@ -8,12 +8,35 @@ export {
   createRoot,
   getOwner,
   runWithOwner,
+  scope,
+  setContext,
+  getContext,
+  setCatcher,
   stats,
   type Accessor,
   type Signal,
 } from "./signal.js";
 
 export { h, svg, insert, when, match, each, render, type Child } from "./dom.js";
+
+export {
+  useReducer,
+  useSyncExternalStore,
+  useTransition,
+  useDeferredValue,
+  useId,
+  createContext,
+  provideContext,
+  useContext,
+  useImperativeHandle,
+  use,
+  lazy,
+  Suspense,
+  ErrorBoundary,
+  Portal,
+  memo,
+  type Context,
+} from "./semantics.js";
 
 import { effect, untrack, type Accessor } from "./signal.js";
 

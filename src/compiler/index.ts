@@ -146,7 +146,7 @@ function describeView(view: View, indent: string): string[] {
       ];
     case "component":
       return [
-        `${indent}<${describeTarget(view.target)}/>${describeProps(view.props)}`,
+        `${indent}<${describeTarget(view.target)}${view.island ? " (island)" : view.runtime ? " (runtime)" : ""}/>${describeProps(view.props)}`,
         ...view.children.flatMap((child) => describeView(child, indent + "  ")),
       ];
     case "when":
@@ -159,6 +159,11 @@ function describeView(view: View, indent: string): string[] {
       return [
         `${indent}each <- ${view.deps.join(", ") || "static"}${view.key ? " (keyed)" : " (by index)"}`,
         ...describeView(view.body, indent + "  "),
+      ];
+    case "provider":
+      return [
+        `${indent}provide ${describeTarget(view.context)} <- ${view.valueDeps.join(", ") || "static"}`,
+        ...view.children.flatMap((child) => describeView(child, indent + "  ")),
       ];
   }
 }

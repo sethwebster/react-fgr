@@ -19,7 +19,9 @@
     "typecheck": "tsc --noEmit",
     "demo": "vite examples --config examples/vite.config.ts",
     "build": "tsc -p tsconfig.build.json",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "bench": "node bench/driver/run.mjs",
+    "bench:demo": "node bench/driver/demo.mjs"
   },
   "dependencies": {
     "@babel/generator": "^7.26.0",
@@ -31,7 +33,11 @@
     "@types/node": "^22.10.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^4.7.0",
+    "babel-plugin-react-compiler": "^1.0.0",
     "happy-dom": "^15.11.0",
+    "marked": "^18.0.9",
+    "puppeteer": "^25.7.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "typescript": "^5.7.0",

@@ -1,0 +1,446 @@
+{
+  "buildMeta": {
+    "targets": {
+      "fgr": {
+        "buildMs": 457,
+        "jsBytes": 7700,
+        "jsBrotliBytes": 2860
+      },
+      "react": {
+        "buildMs": 813,
+        "jsBytes": 195911,
+        "jsBrotliBytes": 52891
+      },
+      "react-memo": {
+        "buildMs": 847,
+        "jsBytes": 198371,
+        "jsBrotliBytes": 53538
+      }
+    },
+    "compileModes": [
+      {
+        "name": "Row",
+        "kind": "component",
+        "mode": "native"
+      },
+      {
+        "name": "App",
+        "kind": "component",
+        "mode": "native"
+      }
+    ]
+  },
+  "gate": {
+    "ok": true,
+    "mutations": {
+      "fgr": {
+        "create": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "update": {
+          "childList": 0,
+          "attributes": 100,
+          "characterData": 200
+        },
+        "select": {
+          "childList": 0,
+          "attributes": 1000,
+          "characterData": 0
+        },
+        "swap": {
+          "childList": 1994,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "remove": {
+          "childList": 3,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "append": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "clear": {
+          "childList": 5997,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "recreate": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        }
+      },
+      "react": {
+        "create": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "update": {
+          "childList": 0,
+          "attributes": 0,
+          "characterData": 100
+        },
+        "select": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        },
+        "swap": {
+          "childList": 1994,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "remove": {
+          "childList": 1,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "append": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "clear": {
+          "childList": 1999,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "recreate": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        }
+      },
+      "react-memo": {
+        "create": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "update": {
+          "childList": 0,
+          "attributes": 0,
+          "characterData": 100
+        },
+        "select": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        },
+        "swap": {
+          "childList": 1994,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "remove": {
+          "childList": 1,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "append": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "clear": {
+          "childList": 1999,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "recreate": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        }
+      }
+    },
+    "mismatches": []
+  },
+  "timed": {
+    "create-1k": {
+      "fgr": [
+        {
+          "ms": 19.091,
+          "method": "paint"
+        },
+        {
+          "ms": 18.227,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 19.324,
+          "method": "paint"
+        },
+        {
+          "ms": 19.688,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 27.901,
+          "method": "paint"
+        },
+        {
+          "ms": 19.271,
+          "method": "paint"
+        }
+      ]
+    },
+    "replace-1k": {
+      "fgr": [
+        {
+          "ms": 23.371,
+          "method": "paint"
+        },
+        {
+          "ms": 23.662,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 20.388,
+          "method": "paint"
+        },
+        {
+          "ms": 25.882,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 20.045,
+          "method": "paint"
+        },
+        {
+          "ms": 19.696,
+          "method": "paint"
+        }
+      ]
+    },
+    "partial-update": {
+      "fgr": [
+        {
+          "ms": 14.105,
+          "method": "paint"
+        },
+        {
+          "ms": 17.72,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 16.749,
+          "method": "paint"
+        },
+        {
+          "ms": 15.774,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 15.946,
+          "method": "paint"
+        },
+        {
+          "ms": 16.747,
+          "method": "paint"
+        }
+      ]
+    },
+    "select-row": {
+      "fgr": [
+        {
+          "ms": 16.493,
+          "method": "paint"
+        },
+        {
+          "ms": 1.262,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 4.08,
+          "method": "paint"
+        },
+        {
+          "ms": 15.556,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 1.479,
+          "method": "paint"
+        },
+        {
+          "ms": 16.194,
+          "method": "paint"
+        }
+      ]
+    },
+    "swap-rows": {
+      "fgr": [
+        {
+          "ms": 19.352,
+          "method": "paint"
+        },
+        {
+          "ms": 18.318,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 17.535,
+          "method": "paint"
+        },
+        {
+          "ms": 16.722,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 22.376,
+          "method": "paint"
+        },
+        {
+          "ms": 20.046,
+          "method": "paint"
+        }
+      ]
+    },
+    "remove-row": {
+      "fgr": [
+        {
+          "ms": 16.183,
+          "method": "paint"
+        },
+        {
+          "ms": 4.392,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 7.307,
+          "method": "paint"
+        },
+        {
+          "ms": 7.012,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 14.368,
+          "method": "paint"
+        },
+        {
+          "ms": 7.404,
+          "method": "paint"
+        }
+      ]
+    },
+    "append-1k": {
+      "fgr": [
+        {
+          "ms": 22.978,
+          "method": "paint"
+        },
+        {
+          "ms": 20.283,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 23.024,
+          "method": "paint"
+        },
+        {
+          "ms": 25.011,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 20.931,
+          "method": "paint"
+        },
+        {
+          "ms": 21.338,
+          "method": "paint"
+        }
+      ]
+    },
+    "clear-1k": {
+      "fgr": [
+        {
+          "ms": 15.763,
+          "method": "paint"
+        },
+        {
+          "ms": 15.394,
+          "method": "paint"
+        }
+      ],
+      "react": [
+        {
+          "ms": 16.645,
+          "method": "paint"
+        },
+        {
+          "ms": 14.703,
+          "method": "paint"
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 4.13,
+          "method": "paint"
+        },
+        {
+          "ms": 3.397,
+          "method": "paint"
+        }
+      ]
+    }
+  },
+  "memory": {
+    "fgr": [
+      3290476,
+      3290124,
+      3290044,
+      3290092,
+      3280336
+    ],
+    "react": [
+      3346464,
+      3346808,
+      3346504,
+      3347264,
+      3347328
+    ],
+    "react-memo": [
+      3631520,
+      3631296,
+      3631732,
+      3631708,
+      3631656
+    ]
+  }
+}

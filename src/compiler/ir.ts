@@ -80,7 +80,7 @@ export interface RefBinding {
   init: t.Expression | null;
 }
 
-/** A call to a compiled custom hook. */
+/** A call to a compiled custom hook, or a built-in lowered to a runtime helper. */
 export interface HookBinding {
   kind: "hook";
   pattern: t.LVal;
@@ -90,6 +90,8 @@ export interface HookBinding {
   accessors: string[];
   /** Setter name -> signal name, for hooks that return `[value, setValue]`. */
   setters: Record<string, string>;
+  /** Set for built-ins: the runtime helper and how each argument crosses. */
+  builtin?: { helper: string; args: Array<"raw" | "accessor"> };
 }
 
 /** A statement carried through untouched (no reactive involvement). */
@@ -119,11 +121,21 @@ export interface EffectIR {
 /* View                                                                */
 /* ------------------------------------------------------------------ */
 
-export type View = ElementView | ComponentView | TextView | DynamicView | WhenView | EachView | FragmentView;
+export type View =
+  | ElementView
+  | ComponentView
+  | TextView
+  | DynamicView
+  | WhenView
+  | EachView
+  | FragmentView
+  | ProviderView;
 
 export interface PropIR {
   name: string;
   value: t.Expression;
+  /** Set when the prop value is itself JSX; emitted as a thunked view. */
+  jsxView?: View;
   /** Reactive: emitted as an accessor and bound independently of its siblings. */
   dynamic: boolean;
   /** Event handler: imperative, snapshots its reactive reads at invocation. */
@@ -145,6 +157,19 @@ export interface ComponentView {
   kind: "component";
   target: t.Expression;
   props: PropIR[];
+  children: View[];
+  /** The target is a runtime-provided component (Suspense, ErrorBoundary, Portal). */
+  runtime?: boolean;
+  /** The target is a React component (foreign import or class); mount as an island. */
+  island?: boolean;
+}
+
+/** `<Ctx.Provider value={...}>` — dynamic scoping over the owner tree. */
+export interface ProviderView {
+  kind: "provider";
+  context: t.Expression;
+  value: t.Expression;
+  valueDeps: string[];
   children: View[];
 }
 
@@ -221,5 +246,7 @@ export interface HookIR extends Omit<ComponentIR, "view"> {
 export interface ModuleIR {
   components: ComponentIR[];
   hooks: HookIR[];
+  /** Local class components (kept on React, mounted as islands). */
+  classComponents: string[];
   diagnostics: Diagnostic[];
 }

@@ -42,7 +42,7 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 67 tests: reactive core, compiler, example app, React boundary
+npm test            # 91 tests: core, compiler, semantics, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
 npx rfx examples/app.tsx --graph
 ```
@@ -160,16 +160,42 @@ the rest of the file.
 | `compat` | lowered, with a warning about something that differs |
 | `bailout` | not lowered; kept on React and mounted behind a compatibility boundary |
 
-The compiler refuses rather than guesses. JSX spread props, unknown third-party
-hooks, `useReducer`/`useContext`, rest props, and reassignable bindings holding
-reactive values all bail out with a diagnostic naming the reason, because in each
-case the reactive shape cannot be known statically.
+The compiler refuses rather than guesses — in both directions. A capitalized tag
+must resolve to something whose execution model is known: a compiled component,
+a runtime-provided one, a relative import (compiled by the same pipeline), a
+declared React unit (class component, `forwardRef`), or a bare package import
+(islanded, with a warning). Anything else is a compile error, not a runtime
+crash. JSX in arbitrary expression positions, render props, spread props,
+unknown hooks and reassignable reactive bindings all produce diagnostics naming
+the reason.
 
-```
-error: [unknown-hook] app.tsx:4:17 (App)
-  `useThirdParty` is not defined in this module, so its reactive shape is
-  unknown. Compile it alongside, or move the call behind a compatibility boundary.
-```
+## React semantics without React
+
+React's semantics do not require React's runtime — they are contracts, and each
+one is implemented natively on the graph:
+
+| React construct | native implementation |
+| --- | --- |
+| `useReducer` | a signal folded by the transition function |
+| `createContext` / `Provider` / `useContext` | dynamic scoping over the owner tree; the value crosses as an accessor, so consumers update fine-grained |
+| `useSyncExternalStore` | a subscription writing a signal |
+| `useTransition` / `useDeferredValue` | deferred batched writes and a trailing signal |
+| `useId` | a counter — components run once |
+| `useImperativeHandle` | an effect assigning the handle, cleared on dispose |
+| `Suspense` / `use()` / `lazy` | the boundary owns evaluation: a thrown thenable is caught at the boundary's own call or routed up the owner chain from a nested effect |
+| `ErrorBoundary` | try/catch at the boundary plus error routing up the owner chain |
+| `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained |
+| `memo` | the identity — there are no re-renders to skip |
+
+Handlers are batched: effects observe only the final state of an event, exactly
+as React batches. Class components and `forwardRef` units are React's execution
+model by nature; the compiler transforms their JSX, rewrites their React API
+references, and mounts them as islands automatically — legacy code keeps working
+without edits.
+
+One knowing divergence: when a Suspense boundary resolves, its content is
+re-created rather than resumed, so sibling state inside the boundary resets
+where React would preserve it.
 
 ## The compatibility boundary
 
@@ -195,8 +221,8 @@ compiled subtree keeps updating fine-grained even though its React parent
 re-renders wholesale. Children cross in both directions, via a portal on the way
 down.
 
-The demo carries one deliberately incompatible component. Its counter climbs on
-every prop change while its fine-grained neighbours stay at one call:
+The demo carries one class component. Its counter climbs on every prop change
+while its fine-grained neighbours stay at one call:
 
 ```
 component function calls since load: app 1 · stats 1 · row 4 · legacy (React) 3
@@ -227,16 +253,15 @@ runtime included.
 
 ## Supported today
 
-`useState`, `useEffect`/`useLayoutEffect`, `useMemo`, `useCallback`, `useRef`,
-custom hooks, destructured and object props, prop defaults, `children`, early
-returns of markup, ternary and `&&` conditionals, keyed `.map()` lists, event
-handlers, dynamic attributes, fragments, and SVG.
+Every first-party React hook and construct compiles natively: `useState`,
+`useEffect`/`useLayoutEffect`, `useMemo`, `useCallback`, `useRef`, `useReducer`,
+`useContext`/`createContext`/`Provider`, `useSyncExternalStore`,
+`useTransition`, `useDeferredValue`, `useId`, `useImperativeHandle`, `use()`,
+`Suspense`, `lazy`, error boundaries, portals, `memo`, custom hooks, destructured
+and object props, prop defaults, `children`, early returns, conditionals, keyed
+lists, event handlers, dynamic attributes, fragments, and SVG — bare or through
+the `React.` namespace.
 
-Bailed-out components run on React behind the compatibility boundary described
-above, in either direction and nested arbitrarily.
-
-Not yet lowered to the graph: `useReducer`, `useContext`, `Suspense`, error
-boundaries, portals, and spread props. These are not blockers — each one bails
-out cleanly and keeps working on React — but each is a component that has not
-been moved onto the graph yet. `useReducer` is the most tractable next step: it
-is a signal plus a pure transition function, which the IR can already express.
+React itself is needed for exactly two things, both auto-islanded: local class
+components / `forwardRef` units, and components imported from uncompiled npm
+packages. An application with neither never ships React.

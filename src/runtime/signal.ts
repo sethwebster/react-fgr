@@ -30,6 +30,10 @@ interface Node<T = unknown> {
   owner: Node | null;
   children: Node[] | null;
   equals: (a: any, b: any) => boolean;
+  /** Dynamic scope entries (context) visible to this node's subtree. */
+  contexts: Map<symbol, unknown> | null;
+  /** Boundary handler for values thrown by effects in this subtree. */
+  catcher: ((value: unknown) => boolean) | null;
   name?: string;
 }
 
@@ -53,6 +57,8 @@ function makeNode<T>(value: T, fn: (() => T) | null, isEffect: boolean): Node<T>
     owner,
     children: null,
     equals: Object.is,
+    contexts: null,
+    catcher: null,
   };
 }
 
@@ -137,6 +143,53 @@ export function createRoot<T>(fn: (dispose: () => void) => T): T {
 
 export function getOwner(): unknown {
   return owner;
+}
+
+/**
+ * Runs `fn` under a fresh owner node parented to the current owner. The node is
+ * disposed with its parent, and carries the dynamic scope (context entries,
+ * boundary catchers) for everything created inside.
+ */
+export function scope<T>(fn: () => T): T {
+  const node = makeNode(undefined as unknown, null, false);
+  adopt(node);
+  const prevOwner = owner;
+  owner = node;
+  try {
+    return fn();
+  } finally {
+    owner = prevOwner;
+  }
+}
+
+/** Sets a context entry on the current owner; visible to the subtree. */
+export function setContext(key: symbol, value: unknown): void {
+  if (!owner) return;
+  (owner.contexts ||= new Map()).set(key, value);
+}
+
+/** Reads the nearest context entry up the owner chain. */
+export function getContext(key: symbol): unknown {
+  for (let node = owner; node; node = node.owner) {
+    if (node.contexts?.has(key)) return node.contexts.get(key);
+  }
+  return undefined;
+}
+
+/**
+ * Registers a boundary on the current owner. When an effect in this subtree
+ * throws, the value is offered up the owner chain; a catcher returning true
+ * absorbs it (Suspense takes thenables, error boundaries take errors).
+ */
+export function setCatcher(fn: (value: unknown) => boolean): void {
+  if (owner) owner.catcher = fn;
+}
+
+function routeCaught(node: Node, value: unknown): boolean {
+  for (let current: Node | null = node; current; current = current.owner) {
+    if (current.catcher && current.catcher(value)) return true;
+  }
+  return false;
 }
 
 export function runWithOwner<T>(o: unknown, fn: () => T): T {
@@ -228,6 +281,10 @@ function updateNode(node: Node) {
       node.value = next;
       if (node.observers) for (const observer of node.observers) markStale(observer, DIRTY);
     }
+  } catch (thrown) {
+    // Effects are execution roots: nothing above them on the stack will catch.
+    // Offer the value to the nearest boundary; computeds rethrow to their reader.
+    if (!node.isEffect || !routeCaught(node, thrown)) throw thrown;
   } finally {
     listener = prevListener;
     owner = prevOwner;
