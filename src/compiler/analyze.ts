@@ -319,6 +319,7 @@ function analyzeProps(
     // depend on it without the parent re-running. Host elements only need an
     // accessor when the value actually varies.
     const dynamic = !handler && (isComponent ? !isFunctionValue : deps.length > 0);
+    const cutoff = isComponent && dynamic && deps.length > 0 && isCutoffShaped(value);
     const imperative = handler || isFunctionValue;
     if (imperative && containsJSX(value)) {
       ctx.bail("jsx-in-function", "A callback prop that returns markup is a render prop; not supported yet.", attribute);
@@ -331,6 +332,7 @@ function analyzeProps(
       name,
       value,
       dynamic,
+      cutoff,
       handler: imperative,
       deps,
       snapshots: snap.snapshots,
@@ -339,6 +341,27 @@ function analyzeProps(
   }
 
   return { props, key };
+}
+
+const COMPARISON_OPS = new Set(["===", "!==", "==", "!=", "<", ">", "<=", ">=", "instanceof", "in"]);
+
+/**
+ * Expressions whose result benefits from an equality cutoff: cheap to
+ * recompute, likely unchanged when a shared input changes (`id === selected`).
+ */
+function isCutoffShaped(node: t.Expression): boolean {
+  switch (node.type) {
+    case "BinaryExpression":
+      return COMPARISON_OPS.has(node.operator);
+    case "UnaryExpression":
+      return node.operator === "!" && isCutoffShaped(node.argument as t.Expression);
+    case "LogicalExpression":
+      return isCutoffShaped(node.left as t.Expression) && isCutoffShaped(node.right);
+    case "BooleanLiteral":
+      return true;
+    default:
+      return false;
+  }
 }
 
 function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env): View[] {

@@ -210,14 +210,17 @@ describe("attributes and events", () => {
     view.dispose();
   });
 
-  it("emits static attributes as literals, not bindings", () => {
+  it("bakes static attributes into the template and binds only the dynamic one", () => {
     const { code } = build(`
       function Box() {
         const [on, setOn] = useState(false);
         return <div class={on ? "on" : "off"} title="static" />;
       }
     `);
-    expect(code).toContain('title: "static"');
+    // Static structure is cloned, not rebuilt: the title ships in the HTML.
+    expect(code).toContain('template("<div title=\\"static\\">');
+    expect(code).toContain('bindProp(');
+    expect(code).not.toContain('bindProp(_$r, "title"');
   });
 
   it("reads event handler arguments", () => {
@@ -688,5 +691,130 @@ describe("bailout", () => {
       }
     `);
     expect(diagnostics.map((d) => d.code)).toContain("unknown-hook");
+  });
+});
+
+describe("performance machinery", () => {
+  it("compiles shared-signal comparisons in lists into a selector", () => {
+    const { code } = build(`
+      function List() {
+        const [selected, setSelected] = useState(0);
+        const [items] = useState([{ id: 1 }, { id: 2 }, { id: 3 }]);
+        return <ul>{items.map((item) => (
+          <Row key={item.id} item={item} active={item.id === selected} onPick={() => setSelected(item.id)} />
+        ))}</ul>;
+      }
+      function Row({ item, active, onPick }) {
+        return <li class={active ? "on" : ""} onClick={onPick}>{item.id}</li>;
+      }
+    `);
+    expect(code).toContain("selector(selected)");
+    expect(code).toContain("_$sel_selected(item().id)");
+  });
+
+  it("wakes only the rows whose selection flipped", () => {
+    const { exports } = build(`
+      function Row({ item, active, onPick }) {
+        return <li class={active ? "on" : ""} onClick={onPick}>{item.id}</li>;
+      }
+      function List() {
+        const [selected, setSelected] = useState(0);
+        const [items] = useState([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }]);
+        return <ul>{items.map((item) => (
+          <Row key={item.id} item={item} active={item.id === selected} onPick={() => setSelected(item.id)} />
+        ))}</ul>;
+      }
+    `);
+    const view = mount(exports.List);
+    const items = () => [...view.container.querySelectorAll("li")];
+    items()[1].dispatchEvent(new Event("click", { bubbles: true }));
+    expect(items().map((li) => li.getAttribute("class"))).toEqual(["", "on", "", "", ""]);
+
+    const { effects } = measure(() => items()[3].dispatchEvent(new Event("click", { bubbles: true })));
+    expect(items().map((li) => li.getAttribute("class"))).toEqual(["", "", "", "on", ""]);
+    // The selector effect plus the two rows whose flag flipped — not all five.
+    expect(effects).toBeLessThanOrEqual(3);
+    view.dispose();
+  });
+
+  it("performs a keyed swap as two moves with row identity preserved", () => {
+    const { exports } = build(`
+      function List() {
+        const [items, setItems] = useState([1, 2, 3, 4, 5].map((n) => ({ id: n })));
+        const swap = () => {
+          const copy = items.slice();
+          const tmp = copy[1];
+          copy[1] = copy[3];
+          copy[3] = tmp;
+          setItems(copy);
+        };
+        return <div><button onClick={swap}>swap</button><ul>{items.map((item) => <li key={item.id}>{item.id}</li>)}</ul></div>;
+      }
+    `);
+    const view = mount(exports.List);
+    const before = [...view.container.querySelectorAll("li")];
+    const observer = new MutationObserver(() => {});
+    observer.observe(view.find("ul"), { childList: true });
+
+    view.click("button");
+    const records = observer.takeRecords();
+    observer.disconnect();
+
+    const after = [...view.container.querySelectorAll("li")];
+    expect(after.map((li) => li.textContent)).toEqual(["1", "4", "3", "2", "5"]);
+    expect(after[1]).toBe(before[3]);
+    expect(after[3]).toBe(before[1]);
+    // Two moves: each is one removal+insertion pair, not a cascade.
+    expect(records.length).toBeLessThanOrEqual(4);
+    view.dispose();
+  });
+
+  it("delegates bubbling events through the document", () => {
+    const { code, exports } = build(`
+      function App() {
+        const [n, setN] = useState(0);
+        return <div><button onClick={() => setN(n + 1)}>hit</button><b>{n}</b></div>;
+      }
+    `);
+    expect(code).toContain('delegate(');
+    const view = mount(exports.App);
+    view.click("button");
+    view.click("button");
+    expect(view.find("b").textContent).toBe("2");
+    view.dispose();
+  });
+
+  it("respects stopPropagation in delegated handlers", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (name: string) => seen.push(name);
+    const { exports } = build(`
+      function App() {
+        return (
+          <div onClick={() => record("outer")}>
+            <button onClick={(e) => { record("inner"); e.stopPropagation(); }}>hit</button>
+          </div>
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    view.click("button");
+    expect(seen).toEqual(["inner"]);
+    view.dispose();
+  });
+});
+
+describe("unkeyed lists", () => {
+  it("keys by index and still renders and updates", () => {
+    const { exports } = build(`
+      function L() {
+        const [xs, setXs] = useState([10, 20]);
+        return <div><button onClick={() => setXs([...xs, 30])}>+</button><ul>{xs.map(x => <li>{x}</li>)}</ul></div>;
+      }
+    `);
+    const view = mount(exports.L);
+    expect([...view.container.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["10", "20"]);
+    view.click("button");
+    expect([...view.container.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["10", "20", "30"]);
+    view.dispose();
   });
 });

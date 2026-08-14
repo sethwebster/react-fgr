@@ -58,6 +58,19 @@ class Emitter {
     }
     return local;
   };
+
+  /** Static HTML -> hoisted template identifier, shared across call sites. */
+  templates = new Map<string, string>();
+
+  template(html: string): t.Identifier {
+    let name = this.templates.get(html);
+    if (!name) {
+      name = `_$tmpl${this.templates.size}`;
+      this.templates.set(html, name);
+      this.used.add("template");
+    }
+    return t.identifier(name);
+  }
 }
 
 /** Lowering-time mirror of the analyzer's environment. */
@@ -67,6 +80,10 @@ interface LEnv {
   propsName?: string;
   snapshots?: Map<string, string>;
   propSnapshots?: Map<string, string>;
+  /** Inside a keyed-list row: the row-scoped accessor names (item, index). */
+  rowScope?: Set<string>;
+  /** Selector locals hoisted for this list, keyed by source accessor name. */
+  selectors?: Map<string, t.Identifier>;
 }
 
 function newEnv(propsName?: string): LEnv {
@@ -282,6 +299,326 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
 /* View                                                                */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* Template compilation                                                */
+/* ------------------------------------------------------------------ */
+
+const VOID_ELEMENTS = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+]);
+
+/** DOM properties that must be set on the element, never serialized. */
+const PROPERTY_PROPS = new Set(["value", "checked", "selected", "muted", "playbackRate", "srcObject"]);
+
+const ATTRIBUTE_NAMES: Record<string, string> = { className: "class", htmlFor: "for" };
+
+/** Events that bubble reliably and are safe to delegate to the document. */
+const DELEGATABLE_EVENTS = new Set([
+  "click", "dblclick", "mousedown", "mouseup", "input", "change",
+  "keydown", "keyup", "keypress", "pointerdown", "pointerup", "touchstart", "touchend",
+]);
+
+function escapeText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeAttr(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+
+type TplOp =
+  | { kind: "bind"; path: number[]; name: string; value: t.Expression }
+  | { kind: "set"; path: number[]; name: string; value: t.Expression }
+  | { kind: "event"; path: number[]; event: string; handler: t.Expression }
+  | { kind: "ref"; path: number[]; value: t.Expression }
+  | { kind: "insert"; path: number[]; value: t.Expression; soleChild?: boolean };
+
+/** Fragments are transparent for child-shape decisions. */
+function flattenChildren(children: View[]): View[] {
+  return children.flatMap((child) => (child.kind === "fragment" ? flattenChildren(child.children) : [child]));
+}
+
+function isMarkerChild(view: View): boolean {
+  return view.kind !== "text" && view.kind !== "element";
+}
+
+interface TplPlan {
+  html: string[];
+  ops: TplOp[];
+}
+
+/** A literal the serializer can place directly in the HTML string. */
+function staticAttrText(value: t.Expression): string | true | null | undefined {
+  switch (value.type) {
+    case "StringLiteral":
+      return value.value;
+    case "NumericLiteral":
+      return String(value.value);
+    case "BooleanLiteral":
+      return value.value ? true : undefined;
+    case "NullLiteral":
+      return undefined;
+    default:
+      return null; // not serializable; set at bind time
+  }
+}
+
+/**
+ * Serializes an element view into static HTML plus a list of bind-time
+ * operations addressed by childNodes paths. Returns null when the tree cannot
+ * be templated (an svg root falls back to the builder path).
+ */
+function planElement(view: View & { kind: "element" }, env: LEnv, e: Emitter): TplPlan | null {
+  if (view.namespace === "svg") return null;
+  const plan: TplPlan = { html: [], ops: [] };
+  if (!serializeElement(view, [], plan, env, e)) return null;
+  return plan;
+}
+
+function serializeElement(
+  view: View & { kind: "element" },
+  path: number[],
+  plan: TplPlan,
+  env: LEnv,
+  e: Emitter,
+): boolean {
+  if (view.tag === "svg") return false;
+  plan.html.push(`<${view.tag}`);
+
+  for (const prop of view.props) {
+    if (prop.jsxView) {
+      plan.ops.push({ kind: "set", path, name: prop.name, value: thunk(emitView(prop.jsxView, env, e)) });
+      continue;
+    }
+    if (prop.name === "ref") {
+      plan.ops.push({ kind: "ref", path, value: expr(prop.value, env) });
+      continue;
+    }
+    if (prop.handler) {
+      const handler =
+        prop.value.type === "ArrowFunctionExpression" || prop.value.type === "FunctionExpression"
+          ? emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e)
+          : expr(prop.value, env);
+      plan.ops.push({ kind: "event", path, event: prop.name.slice(2).toLowerCase(), handler });
+      continue;
+    }
+    if (prop.dynamic) {
+      plan.ops.push({ kind: "bind", path, name: prop.name, value: accessor(expr(prop.value, env), env) });
+      continue;
+    }
+    const literal = staticAttrText(prop.value);
+    if (literal === null || PROPERTY_PROPS.has(prop.name) || prop.name === "style") {
+      plan.ops.push({ kind: "set", path, name: prop.name, value: expr(prop.value, env) });
+      continue;
+    }
+    if (literal === undefined) continue;
+    const attr = ATTRIBUTE_NAMES[prop.name] ?? prop.name;
+    plan.html.push(literal === true ? ` ${attr}=""` : ` ${attr}="${escapeAttr(literal)}"`);
+  }
+
+  plan.html.push(">");
+  if (VOID_ELEMENTS.has(view.tag)) return true;
+
+  // A dynamic slot that is its element's only child needs no marker: insert
+  // appends at the end, and the text fast-path binds the sole text node.
+  const flat = flattenChildren(view.children);
+  if (flat.length === 1 && isMarkerChild(flat[0])) {
+    plan.ops.push({ kind: "insert", path, value: emitView(flat[0], env, e), soleChild: true });
+    plan.html.push(`</${view.tag}>`);
+    return true;
+  }
+
+  let index = 0;
+  let lastWasText = false;
+  const walkChildren = (children: View[]): boolean => {
+    for (const child of children) {
+      switch (child.kind) {
+        case "text":
+          plan.html.push(escapeText(child.value));
+          // Adjacent source texts parse as one node; count once.
+          if (!lastWasText) index++;
+          lastWasText = true;
+          break;
+        case "fragment":
+          if (!walkChildren(child.children)) return false;
+          break;
+        case "element":
+          if (!serializeElement(child, [...path, index], plan, env, e)) return false;
+          index++;
+          lastWasText = false;
+          break;
+        default: {
+          // Dynamic content anchors to a comment marker baked into the shape.
+          plan.html.push("<!---->");
+          plan.ops.push({ kind: "insert", path: [...path, index], value: emitView(child, env, e) });
+          index++;
+          lastWasText = false;
+        }
+      }
+    }
+    return true;
+  };
+  if (!walkChildren(view.children)) return false;
+
+  plan.html.push(`</${view.tag}>`);
+  return true;
+}
+
+/** Turns a plan into `(() => { const _r = _$tmplN(); ...ops; return _r; })()`. */
+function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
+  const statements: t.Statement[] = [];
+  const locals = new Map<string, t.Identifier>();
+  const root = t.identifier("_$r");
+  statements.push(
+    t.variableDeclaration("const", [t.variableDeclarator(root, t.callExpression(e.template(plan.html.join("")), []))]),
+  );
+
+  const nodeRef = (path: number[]): t.Identifier => {
+    if (!path.length) return root;
+    const key = path.join(".");
+    const cached = locals.get(key);
+    if (cached) return cached;
+    const parent = nodeRef(path.slice(0, -1));
+    const id = t.identifier(`_$n${locals.size}`);
+    statements.push(
+      t.variableDeclaration("const", [
+        t.variableDeclarator(
+          id,
+          t.memberExpression(
+            t.memberExpression(parent, t.identifier("childNodes")),
+            t.numericLiteral(path[path.length - 1]),
+            true,
+          ),
+        ),
+      ]),
+    );
+    locals.set(key, id);
+    return id;
+  };
+
+  // Resolve every node reference before any op runs: an insert shifts
+  // childNodes indices, so later paths must be pinned to the pristine clone.
+  for (const op of plan.ops) {
+    nodeRef(op.path);
+    if (op.kind === "insert" && !op.soleChild) nodeRef(op.path.slice(0, -1));
+  }
+
+  for (const op of plan.ops) {
+    switch (op.kind) {
+      case "bind":
+        statements.push(
+          t.expressionStatement(
+            t.callExpression(e.helper("bindProp"), [nodeRef(op.path), t.stringLiteral(op.name), op.value]),
+          ),
+        );
+        break;
+      case "set":
+        statements.push(
+          t.expressionStatement(
+            t.callExpression(e.helper("applyProp"), [nodeRef(op.path), t.stringLiteral(op.name), op.value]),
+          ),
+        );
+        break;
+      case "event":
+        statements.push(
+          t.expressionStatement(
+            DELEGATABLE_EVENTS.has(op.event)
+              ? t.callExpression(e.helper("delegate"), [
+                  nodeRef(op.path),
+                  t.stringLiteral(op.event),
+                  op.handler,
+                ])
+              : t.callExpression(t.memberExpression(nodeRef(op.path), t.identifier("addEventListener")), [
+                  t.stringLiteral(op.event),
+                  op.handler,
+                ]),
+          ),
+        );
+        break;
+      case "ref":
+        statements.push(
+          t.expressionStatement(t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value])),
+        );
+        break;
+      case "insert": {
+        if (op.soleChild) {
+          statements.push(
+            t.expressionStatement(t.callExpression(e.helper("insert"), [nodeRef(op.path), op.value])),
+          );
+          break;
+        }
+        const marker = nodeRef(op.path);
+        const parent = nodeRef(op.path.slice(0, -1));
+        statements.push(
+          t.expressionStatement(t.callExpression(e.helper("insert"), [parent, op.value, marker])),
+        );
+        break;
+      }
+    }
+  }
+
+  statements.push(t.returnStatement(root));
+  return t.callExpression(t.arrowFunctionExpression([], t.blockStatement(statements)), []);
+}
+
+/**
+ * A prop of the shape `rowKey === sharedAccessor` (either side) inside a keyed
+ * list. Returns the shared accessor's name and the row-side key expression.
+ */
+function matchSelectorProp(prop: PropIR, env: LEnv): { source: string; key: t.Expression } | null {
+  if (!env.rowScope || !prop.cutoff) return null;
+  const value = prop.value;
+  if (value.type !== "BinaryExpression" || value.operator !== "===") return null;
+  const sides = [value.left, value.right] as [t.Expression | t.PrivateName, t.Expression];
+  for (let i = 0; i < 2; i++) {
+    const shared = sides[i];
+    const rowSide = sides[1 - i];
+    if (shared.type !== "Identifier" || !env.accessors.has(shared.name) || env.rowScope.has(shared.name)) continue;
+    const rowDeps = rowSide.type === "PrivateName" ? [] : depsWithin(rowSide, env);
+    if (rowSide.type === "PrivateName") continue;
+    if (!rowDeps.every((name) => env.rowScope!.has(name)) || !rowDeps.length) continue;
+    return { source: shared.name, key: rowSide as t.Expression };
+  }
+  return null;
+}
+
+/** Accessor names an expression reads, per the lowering env. */
+function depsWithin(node: t.Node, env: LEnv): string[] {
+  const names: string[] = [];
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current) return;
+    if (current.type === "Identifier" && env.accessors.has(current.name)) names.push(current.name);
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return names;
+}
+
+/** Shared signals compared against row keys anywhere in a list body. */
+function collectSelectorSources(view: View, env: LEnv): string[] {
+  const sources = new Set<string>();
+  const walk = (current: View) => {
+    if ("props" in current && Array.isArray(current.props)) {
+      for (const prop of current.props) {
+        const match = matchSelectorProp(prop, env);
+        if (match) sources.add(match.source);
+      }
+    }
+    if ("children" in current && Array.isArray(current.children)) current.children.forEach(walk);
+    if (current.kind === "when") {
+      walk(current.consequent);
+      if (current.alternate) walk(current.alternate);
+    }
+    if (current.kind === "each") walk(current.body);
+  };
+  walk(view);
+  return [...sources];
+}
+
 function propKey(name: string): t.Identifier | t.StringLiteral {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
 }
@@ -297,7 +634,14 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter): t.ObjectProperty {
         ? emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e)
         : expr(prop.value, env);
   } else if (prop.dynamic) {
-    value = accessor(expr(prop.value, env), env);
+    const match = env.selectors ? matchSelectorProp(prop, env) : null;
+    const selectorId = match ? env.selectors!.get(match.source) : undefined;
+    if (match && selectorId) {
+      value = thunk(t.callExpression(selectorId, [expr(match.key, env)]));
+    } else {
+      const rewritten = accessor(expr(prop.value, env), env);
+      value = prop.cutoff ? t.callExpression(e.helper("computed"), [rewritten]) : rewritten;
+    }
   } else {
     value = expr(prop.value, env);
   }
@@ -322,6 +666,8 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       return t.arrayExpression(emitChildren(view.children, env, e));
 
     case "element": {
+      const plan = planElement(view, env, e);
+      if (plan) return emitTemplate(plan, env, e);
       const props = view.props.map((prop) => emitProp(prop, env, e));
       const children = emitChildren(view.children, env, e);
       const args: t.Expression[] = [t.stringLiteral(view.tag)];
@@ -374,18 +720,46 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "each": {
       const itemName = (view.item as t.Identifier).name;
       const indexName = view.index ? view.index.name : "_$i";
-      const params = [t.identifier(itemName), t.identifier(indexName)];
+      // The key callback always receives (item, index); the render arrow's
+      // arity tells the runtime whether the row needs an index signal at all.
+      const keyParams = [t.identifier(itemName), t.identifier(indexName)];
+      const params = view.index
+        ? [t.identifier(itemName), t.identifier(indexName)]
+        : [t.identifier(itemName)];
 
       // The key runs against raw values; the body runs against accessors.
       const keyEnv = fork(env, [], [itemName, indexName]);
       const keyBody = view.key ? expr(view.key, keyEnv) : t.identifier(indexName);
       const rowEnv = fork(env, [itemName, indexName]);
+      rowEnv.rowScope = new Set([itemName, indexName]);
 
-      return t.callExpression(e.helper("each"), [
+      // Hoist one selector per shared signal compared against a row key, so a
+      // shared-value change wakes O(changed) rows instead of recomputing all.
+      const selectorSources = collectSelectorSources(view.body, rowEnv);
+      const selectorDecls: t.Statement[] = [];
+      if (selectorSources.length) {
+        rowEnv.selectors = new Map();
+        for (const source of selectorSources) {
+          const id = t.identifier(`_$sel_${source}`);
+          rowEnv.selectors.set(source, id);
+          selectorDecls.push(
+            t.variableDeclaration("const", [
+              t.variableDeclarator(id, t.callExpression(e.helper("selector"), [t.identifier(source)])),
+            ]),
+          );
+        }
+      }
+
+      const call = t.callExpression(e.helper("each"), [
         accessor(expr(view.list, env), env),
-        t.arrowFunctionExpression(params, keyBody),
+        t.arrowFunctionExpression(keyParams, keyBody),
         t.arrowFunctionExpression(params, emitView(view.body, rowEnv, e)),
       ]);
+      if (!selectorDecls.length) return call;
+      return t.callExpression(
+        t.arrowFunctionExpression([], t.blockStatement([...selectorDecls, t.returnStatement(call)])),
+        [],
+      );
     }
   }
 }
@@ -599,6 +973,19 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
 
   const needsReact = reactSide.size > 0;
   pruneReactImports(program, needsReact);
+
+  // Hoisted templates go directly under the imports: one parse per shape.
+  if (e.templates.size) {
+    const declarations = [...e.templates].map(([html, name]) =>
+      t.variableDeclaration("const", [
+        t.variableDeclarator(
+          t.identifier(name),
+          t.callExpression(t.identifier("template"), [t.stringLiteral(html)]),
+        ),
+      ]),
+    );
+    program.body.unshift(...declarations);
+  }
 
   const destructure = (names: string[], source: t.Expression) =>
     t.variableDeclaration("const", [

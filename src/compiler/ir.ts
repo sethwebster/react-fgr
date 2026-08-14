@@ -138,6 +138,12 @@ export interface PropIR {
   jsxView?: View;
   /** Reactive: emitted as an accessor and bound independently of its siblings. */
   dynamic: boolean;
+  /**
+   * Comparison-shaped and crossing a component boundary: emitted as a cached
+   * node with equality cutoff, so a shared-signal change stops at consumers
+   * whose value did not flip instead of fanning out per row.
+   */
+  cutoff?: boolean;
   /** Event handler: imperative, snapshots its reactive reads at invocation. */
   handler: boolean;
   snapshots: string[];

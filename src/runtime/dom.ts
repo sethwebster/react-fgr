@@ -9,6 +9,7 @@
 
 import {
   Accessor,
+  Signal,
   batch,
   computed,
   createRoot,
@@ -23,6 +24,8 @@ import {
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
 const PROPERTIES = new Set(["value", "checked", "selected", "muted", "playbackRate", "srcObject"]);
+
+const UNSET = Symbol("unset");
 
 /* ------------------------------------------------------------------ */
 /* Elements                                                            */
@@ -59,9 +62,77 @@ function applyProps(el: Element, props: Record<string, any>) {
       el.addEventListener(key.slice(2).toLowerCase(), value);
       continue;
     }
-    if (typeof value === "function") effect(() => setProp(el, key, value()));
+    if (typeof value === "function") bindProp(el, key, value);
     else setProp(el, key, value);
   }
+}
+
+/**
+ * Reactive prop binding with an identical-write guard: a no-op setAttribute
+ * still costs a mutation record and style invalidation, and cutoffs upstream
+ * cannot catch every equal-value recomputation.
+ */
+export function bindProp(el: Element, key: string, value: () => unknown): void {
+  let previous: any = UNSET;
+  effect(() => {
+    const next = value();
+    if (next === previous && typeof next !== "object") return;
+    previous = next;
+    setProp(el, key, next);
+  });
+}
+
+/**
+ * Bubbling events are delegated to one document-level listener per type —
+ * the same strategy React uses at its root. A 1k-row list costs 0 listener
+ * registrations instead of 2k. The synthetic walk honours stopPropagation
+ * via cancelBubble.
+ */
+const DELEGATED = new Set<string>();
+
+export function delegate(el: Element, event: string, handler: unknown): void {
+  (el as any)[`$$${event}`] = handler;
+  if (DELEGATED.has(event)) return;
+  DELEGATED.add(event);
+  document.addEventListener(event, (e) => {
+    let node = e.target as any;
+    while (node) {
+      const handlerAt = node[`$$${e.type}`];
+      if (handlerAt) {
+        handlerAt(e);
+        if (e.cancelBubble) return;
+      }
+      node = node.parentNode;
+    }
+  });
+}
+
+/** One-time prop application at template bind time. */
+export function applyProp(el: Element, key: string, value: unknown): void {
+  setProp(el, key, value);
+}
+
+/** Ref attachment: callback refs and box refs both work. */
+export function applyRef(el: Element, ref: unknown): void {
+  if (typeof ref === "function") ref(el);
+  else if (ref && typeof ref === "object") (ref as { current: unknown }).current = el;
+}
+
+/**
+ * Compiled static structure: one parse per shape at first use, one
+ * `cloneNode(true)` per instance afterwards. Replaces per-element
+ * createElement + per-prop set for everything the compiler proves static.
+ */
+export function template(html: string): () => Element {
+  let proto: Element | undefined;
+  return () => {
+    if (!proto) {
+      const host = document.createElement("template");
+      host.innerHTML = html;
+      proto = host.content.firstChild as Element;
+    }
+    return proto.cloneNode(true) as Element;
+  };
 }
 
 function setProp(el: Element, key: string, value: any) {
@@ -79,7 +150,7 @@ function setProp(el: Element, key: string, value: any) {
     return;
   }
   if (PROPERTIES.has(key)) {
-    (el as any)[key] = value;
+    if ((el as any)[key] !== value) (el as any)[key] = value;
     return;
   }
   if (value == null || value === false) el.removeAttribute(key);
@@ -151,15 +222,21 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
   let current: Node[] = [];
   // Registered on the enclosing owner, not on our own effect: it must fire when
   // the surrounding branch is torn down, not on every re-run of this slot.
+  // Nodes already detached with their subtree (a disposed list row, a cleared
+  // container) are skipped — removing them one by one from a discarded tree
+  // tripled teardown mutations.
   onCleanup(() => {
-    for (const node of current) node.parentNode?.removeChild(node);
+    for (const node of current) {
+      if (node.isConnected) node.parentNode?.removeChild(node);
+    }
     current = [];
   });
 
   effect(() => {
     const next = (value as () => Child)();
     if ((typeof next === "string" || typeof next === "number") && current.length === 1 && current[0].nodeType === 3) {
-      (current[0] as Text).data = textOf(next);
+      const text = textOf(next);
+      if ((current[0] as Text).data !== text) (current[0] as Text).data = text;
       return;
     }
     current = reconcile(parent, current, materialize(next), marker);
@@ -168,19 +245,96 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
 }
 
 function reconcile(parent: Element, current: Node[], next: Node[], marker?: Comment): Node[] {
+  const endRef: Node | null = marker ?? null;
+
+  // First fill of a slot: one fragment insertion instead of n insertBefore calls.
+  if (!current.length && next.length > 1) {
+    const fragment = document.createDocumentFragment();
+    for (const node of next) fragment.appendChild(node);
+    parent.insertBefore(fragment, endRef);
+    return next;
+  }
+
   if (current.length) {
+    // Trim the stable prefix and suffix, then recognise the exchange of the
+    // window's endpoints — a keyed-list swap is two moves, not a cascade of
+    // insertBefore calls down the whole list.
+    let aStart = 0;
+    let aEnd = current.length;
+    let bEnd = next.length;
+    while (aStart < aEnd && aStart < bEnd && current[aStart] === next[aStart]) aStart++;
+    while (aEnd > aStart && bEnd > aStart && current[aEnd - 1] === next[bEnd - 1]) {
+      aEnd--;
+      bEnd--;
+    }
+    if (aEnd - aStart === bEnd - aStart && aEnd - aStart >= 2) {
+      const width = aEnd - aStart;
+      let interiorEqual = current[aStart] === next[bEnd - 1] && current[aEnd - 1] === next[aStart];
+      for (let i = 1; interiorEqual && i < width - 1; i++) {
+        if (current[aStart + i] !== next[aStart + i]) interiorEqual = false;
+      }
+      if (interiorEqual) {
+        const first = current[aStart];
+        const last = current[aEnd - 1];
+        const after = aEnd < current.length ? current[aEnd] : endRef;
+        parent.insertBefore(last, first);
+        parent.insertBefore(first, after);
+        return next;
+      }
+    }
+
     const keep = new Set(next);
     for (const node of current) {
       if (!keep.has(node) && node.parentNode === parent) parent.removeChild(node);
     }
   }
-  let ref: Node | null = marker ?? null;
+
+  let ref: Node | null = endRef;
   for (let i = next.length - 1; i >= 0; i--) {
     const node = next[i];
     if (node.nextSibling !== ref || node.parentNode !== parent) parent.insertBefore(node, ref);
     ref = node;
   }
   return next;
+}
+
+/**
+ * O(changed) membership over a shared signal. `selector(selected)` returns a
+ * per-key accessor: when `selected` moves from key A to key B, exactly the
+ * subscribers of A and B wake — not every row that ever asked. The compiler
+ * emits this for `rowKey === sharedSignal` props in keyed lists.
+ */
+export function selector<T>(source: Accessor<T>): (key: T) => boolean {
+  interface Entry {
+    flag: Signal<boolean>;
+    uses: number;
+  }
+  const entries = new Map<T, Entry>();
+  let currentKey = untrack(source);
+
+  effect(() => {
+    const nextKey = source();
+    if (nextKey === currentKey) return;
+    batch(() => {
+      entries.get(currentKey)?.flag.set(false);
+      entries.get(nextKey)?.flag.set(true);
+      currentKey = nextKey;
+    });
+  });
+
+  return (key: T) => {
+    let entry = entries.get(key);
+    if (!entry) {
+      entry = { flag: signal(key === currentKey), uses: 0 };
+      entries.set(key, entry);
+    }
+    entry.uses++;
+    const owned = entry;
+    onCleanup(() => {
+      if (--owned.uses === 0) entries.delete(key);
+    });
+    return entry.flag();
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -204,7 +358,7 @@ export function match(key: Accessor<any>, cases: Record<string, () => Child>, fa
 
 interface Row<T> {
   item: ReturnType<typeof signal<T>>;
-  index: ReturnType<typeof signal<number>>;
+  index: ReturnType<typeof signal<number>> | null;
   nodes: Node[];
   dispose: () => void;
 }
@@ -225,7 +379,12 @@ export function each<T>(
   // every surviving row's bindings before it got a chance to update.
   const owner = getOwner();
   onCleanup(() => {
-    for (const row of rows.values()) row.dispose();
+    for (const row of rows.values()) {
+      for (const node of row.nodes) {
+        if (node.isConnected) (node as ChildNode).parentNode?.removeChild(node as ChildNode);
+      }
+      row.dispose();
+    }
     rows.clear();
   });
 
@@ -243,7 +402,7 @@ export function each<T>(
         if (row) {
           rows.delete(key);
           row.item.set(() => item);
-          row.index.set(i);
+          row.index?.set(i);
         } else {
           row = runWithOwner(owner, () => createRow(item, i, render));
         }
@@ -251,7 +410,10 @@ export function each<T>(
         for (const node of row.nodes) out.push(node);
       }
 
-      for (const row of rows.values()) row.dispose();
+      for (const row of rows.values()) {
+        for (const node of row.nodes) (node as ChildNode).parentNode?.removeChild(node as ChildNode);
+        row.dispose();
+      }
       rows = nextRows;
       return out;
     });
@@ -260,8 +422,9 @@ export function each<T>(
 function createRow<T>(item: T, index: number, render: (i: Accessor<T>, n: Accessor<number>) => Child): Row<T> {
   return createRoot((dispose) => {
     const itemSignal = signal(item);
-    const indexSignal = signal(index);
-    const nodes = materialize(render(itemSignal, indexSignal));
+    // A render that never reads the index costs no index signal.
+    const indexSignal = render.length >= 2 ? signal(index) : null;
+    const nodes = materialize(render(itemSignal, indexSignal ?? (() => index)));
     return { item: itemSignal, index: indexSignal, nodes, dispose };
   });
 }

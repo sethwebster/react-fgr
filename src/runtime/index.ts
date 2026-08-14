@@ -17,7 +17,22 @@ export {
   type Signal,
 } from "./signal.js";
 
-export { h, svg, insert, when, match, each, render, type Child } from "./dom.js";
+export {
+  h,
+  svg,
+  insert,
+  when,
+  match,
+  each,
+  render,
+  template,
+  delegate,
+  selector,
+  bindProp,
+  applyProp,
+  applyRef,
+  type Child,
+} from "./dom.js";
 
 export {
   useReducer,
