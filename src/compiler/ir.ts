@@ -1,0 +1,225 @@
+/**
+ * Reactive IR.
+ *
+ * The compiler's product is not transformed JSX — it is this graph. A component
+ * becomes an ordered list of reactive bindings plus a view tree whose leaves name
+ * the bindings they depend on. Backends decide how to realise it.
+ */
+
+import type * as t from "@babel/types";
+
+export type Mode = "native" | "compat" | "bailout";
+
+export type Severity = "error" | "warning" | "info";
+
+export interface Diagnostic {
+  severity: Severity;
+  code: string;
+  message: string;
+  component?: string;
+  line?: number;
+  column?: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Bindings                                                            */
+/* ------------------------------------------------------------------ */
+
+export type Binding =
+  | SignalBinding
+  | DerivedBinding
+  | ConstBinding
+  | FunctionBinding
+  | RefBinding
+  | HookBinding
+  | RawBinding;
+
+/** `const [x, setX] = useState(init)` */
+export interface SignalBinding {
+  kind: "signal";
+  name: string;
+  setter: string | null;
+  init: t.Expression | null;
+}
+
+/** A value computed from reactive inputs. Emitted as a plain thunk or a memo. */
+export interface DerivedBinding {
+  kind: "derived";
+  name: string;
+  expr: t.Expression;
+  /** Set instead of `expr` when the value comes from a block-bodied `useMemo`. */
+  block: t.BlockStatement | null;
+  deps: string[];
+  /** True when the value is cached in the graph rather than recomputed at each read. */
+  memoized: boolean;
+  /** Set when the developer wrote an explicit `useMemo`. */
+  explicit: boolean;
+}
+
+/** A value with no reactive inputs. Computed once at setup. */
+export interface ConstBinding {
+  kind: "const";
+  name: string;
+  declaration: t.VariableDeclaration | t.FunctionDeclaration;
+}
+
+/** An imperative function: event handler, callback, or local helper. */
+export interface FunctionBinding {
+  kind: "function";
+  name: string;
+  fn: t.FunctionExpression | t.ArrowFunctionExpression | t.FunctionDeclaration;
+  /** Reactive values it reads, captured at invocation entry (React snapshot semantics). */
+  snapshots: string[];
+  propSnapshots: string[];
+}
+
+/** `useRef(init)` — a stable box, deliberately outside the graph. */
+export interface RefBinding {
+  kind: "ref";
+  name: string;
+  init: t.Expression | null;
+}
+
+/** A call to a compiled custom hook. */
+export interface HookBinding {
+  kind: "hook";
+  pattern: t.LVal;
+  call: t.CallExpression;
+  hook: string;
+  /** Names bound by the pattern that are reactive accessors. */
+  accessors: string[];
+  /** Setter name -> signal name, for hooks that return `[value, setValue]`. */
+  setters: Record<string, string>;
+}
+
+/** A statement carried through untouched (no reactive involvement). */
+export interface RawBinding {
+  kind: "raw";
+  statement: t.Statement;
+}
+
+/* ------------------------------------------------------------------ */
+/* Effects                                                             */
+/* ------------------------------------------------------------------ */
+
+export interface EffectIR {
+  /** `mount` when the developer wrote `[]`; `tracked` when dependencies are inferred. */
+  timing: "mount" | "tracked";
+  body: t.BlockStatement | t.Expression;
+  params: t.Identifier[];
+  async: boolean;
+  snapshots: string[];
+  propSnapshots: string[];
+  /** Dependencies the compiler inferred, for reporting against the written array. */
+  inferred: string[];
+  declared: string[] | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* View                                                                */
+/* ------------------------------------------------------------------ */
+
+export type View = ElementView | ComponentView | TextView | DynamicView | WhenView | EachView | FragmentView;
+
+export interface PropIR {
+  name: string;
+  value: t.Expression;
+  /** Reactive: emitted as an accessor and bound independently of its siblings. */
+  dynamic: boolean;
+  /** Event handler: imperative, snapshots its reactive reads at invocation. */
+  handler: boolean;
+  snapshots: string[];
+  propSnapshots: string[];
+  deps: string[];
+}
+
+export interface ElementView {
+  kind: "element";
+  tag: string;
+  namespace: "html" | "svg";
+  props: PropIR[];
+  children: View[];
+}
+
+export interface ComponentView {
+  kind: "component";
+  target: t.Expression;
+  props: PropIR[];
+  children: View[];
+}
+
+export interface TextView {
+  kind: "text";
+  value: string;
+}
+
+export interface DynamicView {
+  kind: "dynamic";
+  expr: t.Expression;
+  deps: string[];
+  /** False when the expression has no reactive inputs and can be emitted once. */
+  reactive: boolean;
+}
+
+export interface WhenView {
+  kind: "when";
+  test: t.Expression;
+  deps: string[];
+  consequent: View;
+  alternate: View | null;
+}
+
+export interface EachView {
+  kind: "each";
+  list: t.Expression;
+  deps: string[];
+  item: t.LVal;
+  index: t.Identifier | null;
+  key: t.Expression | null;
+  body: View;
+}
+
+export interface FragmentView {
+  kind: "fragment";
+  children: View[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Units                                                               */
+/* ------------------------------------------------------------------ */
+
+export interface ComponentIR {
+  name: string;
+  /** Destructured prop names, or null when the component takes a props object. */
+  destructured: string[] | null;
+  defaults: Record<string, t.Expression>;
+  propsName: string;
+  bindings: Binding[];
+  effects: EffectIR[];
+  view: View | null;
+  mode: Mode;
+  diagnostics: Diagnostic[];
+  /** Original node, kept so a bailout can re-emit the component verbatim. */
+  node: t.Function;
+}
+
+/** What a compiled custom hook returns, so call sites know which fields are reactive. */
+export interface HookSignature {
+  name: string;
+  /** Object field or array index -> role. */
+  fields: Record<string, "accessor" | "setter" | "value">;
+  /** For `[value, setValue]` shapes: setter field -> value field. */
+  setterOf: Record<string, string>;
+  shape: "object" | "array" | "value";
+}
+
+export interface HookIR extends Omit<ComponentIR, "view"> {
+  returns: t.Expression | null;
+  signature: HookSignature;
+}
+
+export interface ModuleIR {
+  components: ComponentIR[];
+  hooks: HookIR[];
+  diagnostics: Diagnostic[];
+}

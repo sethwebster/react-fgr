@@ -1,0 +1,1228 @@
+/**
+ * React semantic analysis.
+ *
+ * Reads a module as React — components, hooks, props, JSX — and produces the
+ * Reactive IR. Nothing here knows about the DOM or about any particular runtime.
+ */
+
+import * as t from "@babel/types";
+import { defersWork, freeIdentifiers, patternNames } from "./ast.js";
+import type {
+  Binding,
+  ComponentIR,
+  Diagnostic,
+  EffectIR,
+  HookIR,
+  HookSignature,
+  ModuleIR,
+  PropIR,
+  View,
+} from "./ir.js";
+
+const REACT_HOOKS = new Set([
+  "useState",
+  "useEffect",
+  "useLayoutEffect",
+  "useInsertionEffect",
+  "useMemo",
+  "useCallback",
+  "useRef",
+  "useReducer",
+  "useContext",
+  "useImperativeHandle",
+  "useDeferredValue",
+  "useTransition",
+  "useId",
+  "useSyncExternalStore",
+]);
+
+const UNSUPPORTED_HOOKS = new Set([
+  "useReducer",
+  "useContext",
+  "useImperativeHandle",
+  "useDeferredValue",
+  "useTransition",
+  "useSyncExternalStore",
+]);
+
+/**
+ * The hook a call targets, whether written bare (`useState`) or through a
+ * namespace (`React.useState`). Returns null when the callee is not a hook.
+ */
+function hookNameOf(callee: t.Expression | t.V8IntrinsicIdentifier): string | null {
+  if (callee.type === "Identifier") return /^use[A-Z]/.test(callee.name) ? callee.name : null;
+  if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
+    return /^use[A-Z]/.test(callee.property.name) ? callee.property.name : null;
+  }
+  return null;
+}
+
+/** True when a namespaced hook call resolves to a React built-in we handle. */
+function isNamespaced(callee: t.Expression | t.V8IntrinsicIdentifier): boolean {
+  return callee.type !== "Identifier";
+}
+
+/** Handler props are imperative callbacks, passed and received as plain functions. */
+export function isHandlerProp(name: string): boolean {
+  return /^on[A-Z]/.test(name);
+}
+
+/** Bookkeeping for one function body being analyzed. */
+class Env {
+  accessors = new Set<string>();
+  /** Setter name -> the signal it writes. */
+  setters = new Map<string, string>();
+  /** Local functions whose bodies read reactive values, so calling them is reactive. */
+  reactiveFunctions = new Set<string>();
+  refs = new Set<string>();
+  propsName = "props";
+  /** Prop names bound by destructuring; null when the unit uses a props object. */
+  destructured: Set<string> | null = null;
+  usesPropsObject = false;
+
+  constructor(init?: Partial<Env>) {
+    if (init) Object.assign(this, init);
+  }
+
+  fork(extraAccessors: string[]): Env {
+    const next = new Env();
+    next.accessors = new Set([...this.accessors, ...extraAccessors]);
+    next.setters = new Map(this.setters);
+    next.reactiveFunctions = new Set(this.reactiveFunctions);
+    next.refs = new Set(this.refs);
+    next.propsName = this.propsName;
+    next.destructured = this.destructured;
+    next.usesPropsObject = this.usesPropsObject;
+    return next;
+  }
+
+  isAccessor = (name: string) => this.accessors.has(name);
+  isSetter = (name: string) => this.setters.has(name);
+}
+
+interface Ctx {
+  env: Env;
+  diagnostics: Diagnostic[];
+  hooks: Map<string, HookSignature>;
+  unit: string;
+  bail: (code: string, message: string, node?: t.Node) => void;
+  warn: (code: string, message: string, node?: t.Node) => void;
+  note: (code: string, message: string, node?: t.Node) => void;
+}
+
+function makeCtx(unit: string, env: Env, hooks: Map<string, HookSignature>, diagnostics: Diagnostic[]): Ctx {
+  const emit = (severity: Diagnostic["severity"]) => (code: string, message: string, node?: t.Node) => {
+    diagnostics.push({
+      severity,
+      code,
+      message,
+      component: unit,
+      line: node?.loc?.start.line,
+      column: node?.loc?.start.column,
+    });
+  };
+  return {
+    env,
+    diagnostics,
+    hooks,
+    unit,
+    bail: emit("error"),
+    warn: emit("warning"),
+    note: emit("info"),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Reactivity queries                                                  */
+/* ------------------------------------------------------------------ */
+
+function reactiveDeps(node: t.Node, env: Env): string[] {
+  const free = freeIdentifiers(node, env.usesPropsObject ? env.propsName : undefined);
+  const deps: string[] = [];
+  for (const name of free.names) {
+    if (env.accessors.has(name) || env.reactiveFunctions.has(name)) deps.push(name);
+  }
+  for (const name of free.props) if (!isHandlerProp(name)) deps.push(`${env.propsName}.${name}`);
+  return deps;
+}
+
+function isReactive(node: t.Node, env: Env): boolean {
+  return reactiveDeps(node, env).length > 0;
+}
+
+/** Reactive reads a function body performs, snapshotted at invocation entry. */
+function snapshotTargets(node: t.Node, env: Env): { snapshots: string[]; propSnapshots: string[] } {
+  const free = freeIdentifiers(node, env.usesPropsObject ? env.propsName : undefined);
+  const snapshots: string[] = [];
+  for (const name of free.names) if (env.accessors.has(name)) snapshots.push(name);
+  return { snapshots, propSnapshots: [...free.props].filter((name) => !isHandlerProp(name)) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Memoization policy                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Whether a derived value earns a cache node.
+ *
+ * Cheap scalar expressions are better fused into their consumers: a memo node
+ * costs a graph edge and an allocation to save an addition. A value is cached
+ * when it allocates (identity matters downstream), when it calls anything (cost
+ * is unknown), or when more than one consumer would otherwise repeat the work.
+ */
+function shouldMemoize(expr: t.Node, useCount: number): boolean {
+  if (useCount > 1) return true;
+  let expensive = false;
+  const visit = (node: t.Node | null | undefined) => {
+    if (!node || expensive) return;
+    if (
+      node.type === "ObjectExpression" ||
+      node.type === "ArrayExpression" ||
+      node.type === "NewExpression" ||
+      node.type === "CallExpression" ||
+      node.type === "OptionalCallExpression"
+    ) {
+      expensive = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || []) {
+      const child = (node as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(expr);
+  return expensive;
+}
+
+/* ------------------------------------------------------------------ */
+/* JSX                                                                 */
+/* ------------------------------------------------------------------ */
+
+function jsxName(node: t.JSXIdentifier | t.JSXMemberExpression | t.JSXNamespacedName): string {
+  if (node.type === "JSXIdentifier") return node.name;
+  if (node.type === "JSXNamespacedName") return `${node.namespace.name}:${node.name.name}`;
+  return `${jsxName(node.object)}.${node.property.name}`;
+}
+
+function jsxNameToExpression(node: t.JSXIdentifier | t.JSXMemberExpression | t.JSXNamespacedName): t.Expression {
+  if (node.type === "JSXIdentifier") return t.identifier(node.name);
+  if (node.type === "JSXNamespacedName") return t.identifier(node.name.name);
+  return t.memberExpression(jsxNameToExpression(node.object), t.identifier(node.property.name));
+}
+
+function isComponentTag(name: string): boolean {
+  return /^[A-Z]/.test(name) || name.includes(".");
+}
+
+/** JSX text semantics: interior whitespace collapses, lines that are only whitespace vanish. */
+function normalizeJSXText(raw: string): string {
+  const lines = raw.split(/\r\n|\n|\r/);
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (i > 0) line = line.replace(/^[ \t]+/, "");
+    if (i < lines.length - 1) line = line.replace(/[ \t]+$/, "");
+    if (line) kept.push(line);
+  }
+  return kept.join(" ");
+}
+
+function analyzeProps(
+  attributes: Array<t.JSXAttribute | t.JSXSpreadAttribute>,
+  ctx: Ctx,
+  env: Env,
+  isComponent: boolean,
+): { props: PropIR[]; key: t.Expression | null } {
+  const props: PropIR[] = [];
+  let key: t.Expression | null = null;
+
+  for (const attribute of attributes) {
+    if (attribute.type === "JSXSpreadAttribute") {
+      ctx.bail(
+        "spread-props",
+        "JSX spread attributes are not supported; the compiler cannot know which props are reactive.",
+        attribute,
+      );
+      continue;
+    }
+    const name = jsxName(attribute.name);
+    let value: t.Expression;
+    if (attribute.value == null) {
+      value = t.booleanLiteral(true);
+    } else if (attribute.value.type === "StringLiteral") {
+      value = attribute.value;
+    } else if (attribute.value.type === "JSXExpressionContainer") {
+      if (attribute.value.expression.type === "JSXEmptyExpression") continue;
+      value = attribute.value.expression as t.Expression;
+    } else {
+      value = attribute.value as t.Expression;
+    }
+
+    if (name === "key") {
+      key = value;
+      continue;
+    }
+
+    const handler = /^on[A-Z]/.test(name);
+    const deps = reactiveDeps(value, env);
+    const isFunctionValue =
+      value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression";
+    // Components take every non-handler prop as an accessor so the child can
+    // depend on it without the parent re-running. Host elements only need an
+    // accessor when the value actually varies.
+    const dynamic = !handler && (isComponent ? !isFunctionValue : deps.length > 0);
+    const imperative = handler || isFunctionValue;
+    const snap = imperative ? snapshotTargets(value, env) : { snapshots: [], propSnapshots: [] };
+
+    props.push({
+      name,
+      value,
+      dynamic,
+      handler: imperative,
+      deps,
+      snapshots: snap.snapshots,
+      propSnapshots: snap.propSnapshots,
+    });
+  }
+
+  return { props, key };
+}
+
+function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env): View[] {
+  const views: View[] = [];
+  for (const child of children) {
+    switch (child.type) {
+      case "JSXText": {
+        const text = normalizeJSXText(child.value);
+        if (text) views.push({ kind: "text", value: text });
+        break;
+      }
+      case "JSXElement":
+      case "JSXFragment":
+        views.push(analyzeJSX(child, ctx, env));
+        break;
+      case "JSXExpressionContainer": {
+        const expression = (child as t.JSXExpressionContainer).expression;
+        if (expression.type === "JSXEmptyExpression") break;
+        views.push(analyzeChildExpression(expression as t.Expression, ctx, env));
+        break;
+      }
+      case "JSXSpreadChild":
+        ctx.bail("spread-child", "JSX spread children are not supported.", child);
+        break;
+    }
+  }
+  return views;
+}
+
+function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): View {
+  if (expression.type === "ConditionalExpression") {
+    return {
+      kind: "when",
+      test: expression.test,
+      deps: reactiveDeps(expression.test, env),
+      consequent: analyzeChildExpression(expression.consequent, ctx, env),
+      alternate: analyzeChildExpression(expression.alternate, ctx, env),
+    };
+  }
+
+  if (expression.type === "LogicalExpression" && expression.operator === "&&") {
+    return {
+      kind: "when",
+      test: expression.left,
+      deps: reactiveDeps(expression.left, env),
+      consequent: analyzeChildExpression(expression.right, ctx, env),
+      alternate: null,
+    };
+  }
+
+  const each = analyzeMap(expression, ctx, env);
+  if (each) return each;
+
+  if (expression.type === "JSXElement" || expression.type === "JSXFragment") {
+    return analyzeJSX(expression, ctx, env);
+  }
+
+  const deps = reactiveDeps(expression, env);
+  return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0 };
+}
+
+function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
+  if (expression.type !== "CallExpression") return null;
+  const callee = expression.callee;
+  if (callee.type !== "MemberExpression" || callee.computed) return null;
+  if (callee.property.type !== "Identifier" || callee.property.name !== "map") return null;
+  const [callback] = expression.arguments;
+  if (!callback || (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression")) return null;
+
+  const returned = returnedJSX(callback);
+  if (!returned) return null;
+
+  const itemParam = callback.params[0];
+  const indexParam = callback.params[1];
+  if (!itemParam) {
+    ctx.bail("map-no-param", "`.map()` used as a list needs a parameter for the item.", expression);
+    return null;
+  }
+  if (indexParam && indexParam.type !== "Identifier") {
+    ctx.bail("map-index-pattern", "The index parameter of a list `.map()` must be a plain identifier.", expression);
+    return null;
+  }
+
+  const rowNames = patternNames(itemParam);
+  const rowEnv = env.fork(indexParam ? [...rowNames, (indexParam as t.Identifier).name] : rowNames);
+  // A destructured item (`({ id, title }) => ...`) would need each field to be its
+  // own accessor; require the plain form so row identity stays a single signal.
+  if (itemParam.type !== "Identifier") {
+    ctx.bail(
+      "map-destructured-item",
+      "Destructuring the item parameter of a list `.map()` is not supported; take the item and read its fields.",
+      expression,
+    );
+    return null;
+  }
+
+  const body = analyzeJSX(returned, ctx, rowEnv);
+  const key = extractKey(returned, ctx, rowEnv);
+
+  return {
+    kind: "each",
+    list: callee.object as t.Expression,
+    deps: reactiveDeps(callee.object, env),
+    item: itemParam,
+    index: (indexParam as t.Identifier) ?? null,
+    key,
+    body,
+  };
+}
+
+function returnedJSX(fn: t.ArrowFunctionExpression | t.FunctionExpression): t.JSXElement | t.JSXFragment | null {
+  if (fn.body.type === "JSXElement" || fn.body.type === "JSXFragment") return fn.body;
+  if (fn.body.type !== "BlockStatement") return null;
+  const statements = fn.body.body;
+  const last = statements[statements.length - 1];
+  if (statements.length !== 1 || !last || last.type !== "ReturnStatement" || !last.argument) return null;
+  if (last.argument.type === "JSXElement" || last.argument.type === "JSXFragment") return last.argument;
+  return null;
+}
+
+function extractKey(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): t.Expression | null {
+  if (node.type !== "JSXElement") return null;
+  for (const attribute of node.openingElement.attributes) {
+    if (attribute.type !== "JSXAttribute") continue;
+    if (jsxName(attribute.name) !== "key") continue;
+    if (attribute.value?.type === "JSXExpressionContainer") return attribute.value.expression as t.Expression;
+    if (attribute.value?.type === "StringLiteral") return attribute.value;
+  }
+  ctx.warn(
+    "missing-key",
+    "List item has no `key`; rows will be keyed by index and lose identity when the list reorders.",
+    node,
+  );
+  return null;
+}
+
+function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): View {
+  if (node.type === "JSXFragment") {
+    return { kind: "fragment", children: analyzeChildren(node.children, ctx, env) };
+  }
+
+  const tag = jsxName(node.openingElement.name);
+  const component = isComponentTag(tag);
+  const { props } = analyzeProps(node.openingElement.attributes, ctx, env, component);
+  const children = analyzeChildren(node.children, ctx, env);
+
+  if (component) {
+    return { kind: "component", target: jsxNameToExpression(node.openingElement.name), props, children };
+  }
+  return {
+    kind: "element",
+    tag,
+    namespace: tag === "svg" ? "svg" : "html",
+    props,
+    children,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Function bodies                                                     */
+/* ------------------------------------------------------------------ */
+
+interface BodyResult {
+  bindings: Binding[];
+  effects: EffectIR[];
+  returned: t.Expression | null;
+  tail: Array<{ test: t.Expression; value: t.Expression }>;
+}
+
+function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
+  const env = ctx.env;
+  const bindings: Binding[] = [];
+  const effects: EffectIR[] = [];
+  const tail: BodyResult["tail"] = [];
+  let returned: t.Expression | null = null;
+  const useCounts = countUses(body);
+
+  for (const statement of body.body) {
+    if (returned) {
+      ctx.bail("unreachable", "Statements after the component's return are not supported.", statement);
+      continue;
+    }
+
+    switch (statement.type) {
+      case "VariableDeclaration":
+        for (const declarator of statement.declarations) {
+          analyzeDeclarator(declarator, statement.kind, bindings, ctx, useCounts);
+        }
+        break;
+
+      case "FunctionDeclaration": {
+        if (!statement.id) break;
+        const snap = snapshotTargets(statement, env);
+        bindings.push({ kind: "function", name: statement.id.name, fn: statement, ...snap });
+        env.accessors.delete(statement.id.name);
+        if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.add(statement.id.name);
+        break;
+      }
+
+      case "ExpressionStatement": {
+        const effect = analyzeEffect(statement.expression, ctx);
+        if (effect) {
+          effects.push(effect);
+          break;
+        }
+        if (isReactive(statement.expression, env)) {
+          ctx.bail(
+            "reactive-statement",
+            "Bare expression statements that read reactive values have no place in the graph.",
+            statement,
+          );
+          break;
+        }
+        bindings.push({ kind: "raw", statement });
+        break;
+      }
+
+      case "IfStatement": {
+        const early = earlyReturn(statement);
+        if (early) {
+          tail.push({ test: statement.test, value: early });
+          break;
+        }
+        ctx.bail(
+          "control-flow",
+          "Conditional logic in a component body must be expressed as a value or an early return of markup.",
+          statement,
+        );
+        break;
+      }
+
+      case "ReturnStatement":
+        returned = (statement.argument as t.Expression) ?? t.nullLiteral();
+        break;
+
+      default:
+        if (isReactive(statement, env)) {
+          ctx.bail("unsupported-statement", `\`${statement.type}\` cannot be lowered into the reactive graph.`, statement);
+        } else {
+          bindings.push({ kind: "raw", statement });
+        }
+    }
+  }
+
+  return { bindings, effects, returned, tail };
+}
+
+function earlyReturn(statement: t.IfStatement): t.Expression | null {
+  if (statement.alternate) return null;
+  const consequent = statement.consequent;
+  if (consequent.type === "ReturnStatement") return (consequent.argument as t.Expression) ?? t.nullLiteral();
+  if (consequent.type === "BlockStatement" && consequent.body.length === 1) {
+    const only = consequent.body[0];
+    if (only.type === "ReturnStatement") return (only.argument as t.Expression) ?? t.nullLiteral();
+  }
+  return null;
+}
+
+/** Reads of a binding, excluding the declaration that introduced the name. */
+function consumersOf(name: string, counts: Map<string, number>): number {
+  return Math.max((counts.get(name) ?? 1) - 1, 0);
+}
+
+/** Occurrence counts per identifier. Drives the memoization policy. */
+function countUses(body: t.Node): Map<string, number> {
+  const counts = new Map<string, number>();
+  const seen = (name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
+  const visit = (node: t.Node | null | undefined) => {
+    if (!node) return;
+    if (node.type === "Identifier") seen(node.name);
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || []) {
+      const child = (node as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(body);
+  return counts;
+}
+
+function analyzeDeclarator(
+  declarator: t.VariableDeclarator,
+  kind: t.VariableDeclaration["kind"],
+  bindings: Binding[],
+  ctx: Ctx,
+  useCounts: Map<string, number>,
+) {
+  const env = ctx.env;
+  const init = declarator.init;
+
+  if (!init) {
+    ctx.bail("uninitialized", "Uninitialized bindings are not supported in a component body.", declarator);
+    return;
+  }
+
+  if (kind === "let" || kind === "var") {
+    if (isReactive(init, env)) {
+      ctx.bail(
+        "mutable-reactive",
+        "A reassignable binding cannot hold a reactive value; use state or a derived const.",
+        declarator,
+      );
+      return;
+    }
+  }
+
+  const hook = init.type === "CallExpression" ? hookNameOf(init.callee) : null;
+  if (init.type === "CallExpression" && hook) {
+    if (isNamespaced(init.callee) && !REACT_HOOKS.has(hook)) {
+      ctx.bail(
+        "unknown-hook",
+        `\`${hook}\` is reached through a namespace, so its reactive shape cannot be resolved statically.`,
+        declarator,
+      );
+      return;
+    }
+
+    if (hook === "useState") {
+      declareState(declarator, init, bindings, ctx);
+      return;
+    }
+
+    if (hook === "useRef") {
+      if (declarator.id.type !== "Identifier") {
+        ctx.bail("ref-pattern", "`useRef` must be assigned to a plain identifier.", declarator);
+        return;
+      }
+      env.refs.add(declarator.id.name);
+      bindings.push({ kind: "ref", name: declarator.id.name, init: (init.arguments[0] as t.Expression) ?? null });
+      return;
+    }
+
+    if (hook === "useMemo") {
+      declareMemo(declarator, init, bindings, ctx, useCounts);
+      return;
+    }
+
+    if (hook === "useCallback") {
+      const fn = init.arguments[0];
+      if (declarator.id.type !== "Identifier" || !fn || (fn.type !== "ArrowFunctionExpression" && fn.type !== "FunctionExpression")) {
+        ctx.bail("callback-shape", "`useCallback` must wrap a function literal assigned to an identifier.", declarator);
+        return;
+      }
+      const snap = snapshotTargets(fn, env);
+      bindings.push({ kind: "function", name: declarator.id.name, fn, ...snap });
+      if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.add(declarator.id.name);
+      ctx.note(
+        "useCallback-redundant",
+        "`useCallback` is unnecessary here: handlers are created once, not per render.",
+        declarator,
+      );
+      return;
+    }
+
+    if (UNSUPPORTED_HOOKS.has(hook)) {
+      ctx.bail("unsupported-hook", `\`${hook}\` has no reactive lowering yet.`, declarator);
+      return;
+    }
+
+    declareHookCall(declarator, init, hook, bindings, ctx);
+    return;
+  }
+
+  if (init.type === "ArrowFunctionExpression" || init.type === "FunctionExpression") {
+    if (declarator.id.type !== "Identifier") {
+      ctx.bail("function-pattern", "A function binding must be assigned to a plain identifier.", declarator);
+      return;
+    }
+    const snap = snapshotTargets(init, env);
+    bindings.push({ kind: "function", name: declarator.id.name, fn: init, ...snap });
+    env.accessors.delete(declarator.id.name);
+    if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.add(declarator.id.name);
+    return;
+  }
+
+  const deps = reactiveDeps(init, env);
+  if (deps.length === 0) {
+    bindings.push({
+      kind: "const",
+      name: declarator.id.type === "Identifier" ? declarator.id.name : "",
+      declaration: t.variableDeclaration(kind, [declarator]),
+    });
+    return;
+  }
+
+  if (declarator.id.type === "Identifier") {
+    const name = declarator.id.name;
+    bindings.push({
+      kind: "derived",
+      name,
+      expr: init,
+      block: null,
+      deps,
+      memoized: shouldMemoize(init, consumersOf(name, useCounts)),
+      explicit: false,
+    });
+    env.accessors.add(name);
+    return;
+  }
+
+  declareDestructuredDerived(declarator, init, deps, bindings, ctx, useCounts);
+}
+
+/** `const { a, b } = reactiveExpr` becomes one derived accessor per bound name. */
+function declareDestructuredDerived(
+  declarator: t.VariableDeclarator,
+  init: t.Expression,
+  deps: string[],
+  bindings: Binding[],
+  ctx: Ctx,
+  useCounts: Map<string, number>,
+) {
+  const env = ctx.env;
+  const source = `__src${bindings.length}`;
+  bindings.push({
+    kind: "derived",
+    name: source,
+    expr: init,
+    block: null,
+    deps,
+    memoized: true,
+    explicit: false,
+  });
+  env.accessors.add(source);
+
+  const pattern = declarator.id;
+  const emit = (name: string, access: t.Expression) => {
+    bindings.push({
+      kind: "derived",
+      name,
+      expr: access,
+      block: null,
+      deps: [source],
+      memoized: shouldMemoize(access, consumersOf(name, useCounts)),
+      explicit: false,
+    });
+    env.accessors.add(name);
+  };
+
+  if (pattern.type === "ObjectPattern") {
+    for (const property of pattern.properties) {
+      if (property.type === "RestElement" || property.value.type !== "Identifier" || property.computed) {
+        ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+        return;
+      }
+      const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+      emit(property.value.name, t.memberExpression(t.identifier(source), t.identifier(key)));
+    }
+    return;
+  }
+
+  if (pattern.type === "ArrayPattern") {
+    pattern.elements.forEach((element, index) => {
+      if (!element) return;
+      if (element.type !== "Identifier") {
+        ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+        return;
+      }
+      emit(element.name, t.memberExpression(t.identifier(source), t.numericLiteral(index), true));
+    });
+    return;
+  }
+
+  ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+}
+
+function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, bindings: Binding[], ctx: Ctx) {
+  const env = ctx.env;
+  const pattern = declarator.id;
+  let name: string;
+  let setter: string | null = null;
+
+  if (pattern.type === "ArrayPattern") {
+    const [value, set] = pattern.elements;
+    if (!value || value.type !== "Identifier") {
+      ctx.bail("state-pattern", "`useState` must destructure to `[value, setValue]`.", declarator);
+      return;
+    }
+    name = value.name;
+    if (set) {
+      if (set.type !== "Identifier") {
+        ctx.bail("state-pattern", "`useState` must destructure to `[value, setValue]`.", declarator);
+        return;
+      }
+      setter = set.name;
+    }
+  } else if (pattern.type === "Identifier") {
+    name = pattern.name;
+  } else {
+    ctx.bail("state-pattern", "`useState` must destructure to `[value, setValue]`.", declarator);
+    return;
+  }
+
+  let initial = (init.arguments[0] as t.Expression) ?? t.identifier("undefined");
+  // Lazy initial state runs once; call it at setup.
+  if (initial.type === "ArrowFunctionExpression" && initial.params.length === 0) {
+    initial = initial.body.type === "BlockStatement" ? t.callExpression(initial, []) : (initial.body as t.Expression);
+  }
+
+  bindings.push({ kind: "signal", name, setter, init: initial });
+  env.accessors.add(name);
+  if (setter) env.setters.set(setter, name);
+}
+
+function declareMemo(
+  declarator: t.VariableDeclarator,
+  init: t.CallExpression,
+  bindings: Binding[],
+  ctx: Ctx,
+  useCounts: Map<string, number>,
+) {
+  const env = ctx.env;
+  if (declarator.id.type !== "Identifier") {
+    ctx.bail("memo-pattern", "`useMemo` must be assigned to a plain identifier.", declarator);
+    return;
+  }
+  const fn = init.arguments[0];
+  if (!fn || (fn.type !== "ArrowFunctionExpression" && fn.type !== "FunctionExpression")) {
+    ctx.bail("memo-shape", "`useMemo` must wrap a function literal.", declarator);
+    return;
+  }
+  const name = declarator.id.name;
+  const block = fn.body.type === "BlockStatement" ? fn.body : null;
+  const expr = block ? t.nullLiteral() : (fn.body as t.Expression);
+  const deps = reactiveDeps(block ?? expr, env);
+
+  bindings.push({ kind: "derived", name, expr, block, deps, memoized: true, explicit: true });
+  env.accessors.add(name);
+
+  if (deps.length && !shouldMemoize(block ?? expr, consumersOf(name, useCounts))) {
+    ctx.note("useMemo-redundant", "`useMemo` is unnecessary here; this value is cheap enough to fuse.", declarator);
+  }
+}
+
+function declareHookCall(
+  declarator: t.VariableDeclarator,
+  init: t.CallExpression,
+  hook: string,
+  bindings: Binding[],
+  ctx: Ctx,
+) {
+  const env = ctx.env;
+  const signature = ctx.hooks.get(hook);
+  if (!signature) {
+    ctx.bail(
+      "unknown-hook",
+      `\`${hook}\` is not defined in this module, so its reactive shape is unknown. Compile it alongside, or move the call behind a compatibility boundary.`,
+      declarator,
+    );
+    return;
+  }
+
+  const accessors: string[] = [];
+  const setters: Record<string, string> = {};
+  const pattern = declarator.id;
+
+  const bind = (field: string, name: string) => {
+    const role = signature.fields[field];
+    if (role === "accessor") {
+      accessors.push(name);
+      env.accessors.add(name);
+    }
+  };
+
+  if (pattern.type === "ObjectPattern" && signature.shape === "object") {
+    for (const property of pattern.properties) {
+      if (property.type === "RestElement" || property.value.type !== "Identifier") {
+        ctx.bail("hook-pattern", "Only simple destructuring of a hook result is supported.", declarator);
+        return;
+      }
+      const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+      bind(key, property.value.name);
+    }
+  } else if (pattern.type === "ArrayPattern" && signature.shape === "array") {
+    pattern.elements.forEach((element, index) => {
+      if (!element) return;
+      if (element.type !== "Identifier") {
+        ctx.bail("hook-pattern", "Only simple destructuring of a hook result is supported.", declarator);
+        return;
+      }
+      bind(String(index), element.name);
+    });
+  } else if (pattern.type === "Identifier") {
+    if (signature.shape === "value") bind("value", pattern.name);
+    else {
+      ctx.bail(
+        "hook-pattern",
+        `\`${hook}\` returns a ${signature.shape}; bind it with matching destructuring so field reactivity is known.`,
+        declarator,
+      );
+      return;
+    }
+  } else {
+    ctx.bail("hook-pattern", `The binding shape does not match what \`${hook}\` returns.`, declarator);
+    return;
+  }
+
+  bindings.push({ kind: "hook", pattern, call: init, hook, accessors, setters });
+}
+
+function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
+  if (expression.type !== "CallExpression") return null;
+  const name = hookNameOf(expression.callee);
+  if (name !== "useEffect" && name !== "useLayoutEffect" && name !== "useInsertionEffect") return null;
+
+  const env = ctx.env;
+  const fn = expression.arguments[0];
+  if (!fn || (fn.type !== "ArrowFunctionExpression" && fn.type !== "FunctionExpression")) {
+    ctx.bail("effect-shape", `\`${name}\` must take a function literal.`, expression);
+    return null;
+  }
+
+  const depsArg = expression.arguments[1];
+  let declared: string[] | null = null;
+  if (depsArg) {
+    if (depsArg.type !== "ArrayExpression") {
+      ctx.bail("effect-deps", "The dependency argument must be an array literal.", expression);
+      return null;
+    }
+    declared = depsArg.elements.map((element) =>
+      element && element.type === "Identifier" ? element.name : "<expression>",
+    );
+  }
+
+  const snap = snapshotTargets(fn, env);
+  const inferred = reactiveDeps(fn, env);
+  const timing = declared !== null && declared.length === 0 ? "mount" : "tracked";
+
+  if (declared !== null && declared.length > 0) {
+    const missing = inferred.filter((dep) => !declared!.includes(dep) && !dep.startsWith(`${env.propsName}.`));
+    if (missing.length) {
+      ctx.note(
+        "deps-inferred",
+        `Dependencies are inferred from the body; the written array omits ${missing.join(", ")}, which will now be tracked.`,
+        expression,
+      );
+    }
+  }
+
+  if (timing === "mount" && inferred.length) {
+    ctx.note(
+      "mount-snapshot",
+      `\`[]\` keeps React's mount snapshot: ${inferred.join(", ")} are captured once and will not update.`,
+      expression,
+    );
+  }
+
+  if (defersWork(fn)) {
+    ctx.note(
+      "snapshot-preserved",
+      "This effect defers work; reactive reads are captured at effect entry to preserve React's snapshot semantics.",
+      expression,
+    );
+  }
+
+  return {
+    timing,
+    body: fn.body as t.BlockStatement | t.Expression,
+    params: [],
+    async: !!fn.async,
+    snapshots: snap.snapshots,
+    propSnapshots: snap.propSnapshots,
+    inferred,
+    declared,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Units                                                               */
+/* ------------------------------------------------------------------ */
+
+function readParams(fn: t.Function, ctx: Ctx, env: Env) {
+  const defaults: Record<string, t.Expression> = {};
+  const param = fn.params[0];
+  if (!param) {
+    env.destructured = new Set();
+    return { destructured: [] as string[], defaults };
+  }
+  if (param.type === "Identifier") {
+    env.propsName = param.name;
+    env.usesPropsObject = true;
+    env.destructured = null;
+    return { destructured: null, defaults };
+  }
+  if (param.type === "ObjectPattern") {
+    const names: string[] = [];
+    for (const property of param.properties) {
+      if (property.type === "RestElement") {
+        ctx.bail("rest-props", "Rest props are not supported; the compiler cannot enumerate them statically.", property);
+        continue;
+      }
+      let value = property.value;
+      if (value.type === "AssignmentPattern") {
+        if (value.left.type !== "Identifier") {
+          ctx.bail("props-pattern", "Nested destructuring of props is not supported.", property);
+          continue;
+        }
+        defaults[value.left.name] = value.right as t.Expression;
+        value = value.left;
+      }
+      if (value.type !== "Identifier") {
+        ctx.bail("props-pattern", "Nested destructuring of props is not supported.", property);
+        continue;
+      }
+      names.push(value.name);
+      if (!isHandlerProp(value.name)) env.accessors.add(value.name);
+    }
+    env.destructured = new Set(names);
+    return { destructured: names, defaults };
+  }
+  ctx.bail("props-pattern", "A component's parameter must be a props object or a destructuring pattern.", param);
+  return { destructured: [] as string[], defaults };
+}
+
+function buildView(result: BodyResult, ctx: Ctx): View | null {
+  const env = ctx.env;
+  if (!result.returned) return null;
+  let view = viewFromExpression(result.returned, ctx, env);
+  for (let i = result.tail.length - 1; i >= 0; i--) {
+    const { test, value } = result.tail[i];
+    view = {
+      kind: "when",
+      test,
+      deps: reactiveDeps(test, env),
+      consequent: viewFromExpression(value, ctx, env),
+      alternate: view,
+    };
+  }
+  return view;
+}
+
+function viewFromExpression(expression: t.Expression, ctx: Ctx, env: Env): View {
+  if (expression.type === "JSXElement" || expression.type === "JSXFragment") return analyzeJSX(expression, ctx, env);
+  return analyzeChildExpression(expression, ctx, env);
+}
+
+function bodyOf(fn: t.Function, ctx: Ctx): t.BlockStatement | null {
+  if (fn.body.type === "BlockStatement") return fn.body;
+  if (t.isExpression(fn.body)) return t.blockStatement([t.returnStatement(fn.body)]);
+  ctx.bail("body-shape", "Unsupported function body.", fn);
+  return null;
+}
+
+function analyzeComponent(name: string, fn: t.Function, hooks: Map<string, HookSignature>): ComponentIR {
+  const diagnostics: Diagnostic[] = [];
+  const env = new Env();
+  const ctx = makeCtx(name, env, hooks, diagnostics);
+  const { destructured, defaults } = readParams(fn, ctx, env);
+
+  const body = bodyOf(fn, ctx);
+  const result = body
+    ? analyzeBody(body, ctx)
+    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"] };
+  const view = buildView(result, ctx);
+
+  if (!view && !diagnostics.some((d) => d.severity === "error")) {
+    ctx.bail("no-view", "A component must return markup.", fn);
+  }
+
+  const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")
+    ? "bailout"
+    : diagnostics.some((d) => d.severity === "warning")
+      ? "compat"
+      : "native";
+
+  return {
+    name,
+    destructured,
+    defaults,
+    propsName: env.propsName,
+    bindings: result.bindings,
+    effects: result.effects,
+    view,
+    mode,
+    diagnostics,
+    node: fn,
+  };
+}
+
+function analyzeHook(name: string, fn: t.Function, hooks: Map<string, HookSignature>): HookIR {
+  const diagnostics: Diagnostic[] = [];
+  const env = new Env();
+  const ctx = makeCtx(name, env, hooks, diagnostics);
+
+  // Hook parameters are accessors, matching how components receive props.
+  const paramNames: string[] = [];
+  for (const param of fn.params) {
+    if (param.type !== "Identifier") {
+      ctx.bail("hook-params", "Hook parameters must be plain identifiers; they are passed as accessors.", param);
+      continue;
+    }
+    paramNames.push(param.name);
+    env.accessors.add(param.name);
+  }
+  env.destructured = new Set(paramNames);
+
+  const body = bodyOf(fn, ctx);
+  const result = body
+    ? analyzeBody(body, ctx)
+    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"] };
+
+  const signature = hookSignature(name, result.returned, env, ctx);
+
+  const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error") ? "bailout" : "native";
+
+  return {
+    name,
+    destructured: paramNames,
+    defaults: {},
+    propsName: env.propsName,
+    bindings: result.bindings,
+    effects: result.effects,
+    mode,
+    diagnostics,
+    node: fn,
+    returns: result.returned,
+    signature,
+  };
+}
+
+function hookSignature(name: string, returned: t.Expression | null, env: Env, ctx: Ctx): HookSignature {
+  const fields: HookSignature["fields"] = {};
+  const setterOf: HookSignature["setterOf"] = {};
+
+  const roleOf = (expression: t.Expression): "accessor" | "setter" | "value" => {
+    if (expression.type === "Identifier") {
+      if (env.accessors.has(expression.name)) return "accessor";
+      if (env.setters.has(expression.name)) return "setter";
+    }
+    return "value";
+  };
+
+  if (!returned) return { name, fields, setterOf, shape: "value" };
+
+  if (returned.type === "ObjectExpression") {
+    for (const property of returned.properties) {
+      if (property.type !== "ObjectProperty") {
+        ctx.bail("hook-return", "A hook must return a plain object, array, or value.", property);
+        continue;
+      }
+      const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+      fields[key] = roleOf(property.value as t.Expression);
+    }
+    return { name, fields, setterOf, shape: "object" };
+  }
+
+  if (returned.type === "ArrayExpression") {
+    returned.elements.forEach((element, index) => {
+      if (!element || element.type === "SpreadElement") return;
+      fields[String(index)] = roleOf(element as t.Expression);
+    });
+    return { name, fields, setterOf, shape: "array" };
+  }
+
+  fields.value = roleOf(returned);
+  return { name, fields, setterOf, shape: "value" };
+}
+
+/* ------------------------------------------------------------------ */
+/* Module                                                              */
+/* ------------------------------------------------------------------ */
+
+interface Candidate {
+  name: string;
+  fn: t.Function;
+  kind: "component" | "hook";
+}
+
+function collectCandidates(program: t.Program, diagnostics: Diagnostic[]): Candidate[] {
+  const candidates: Candidate[] = [];
+
+  const consider = (name: string, fn: t.Function) => {
+    if (/^use[A-Z]/.test(name)) candidates.push({ name, fn, kind: "hook" });
+    else if (/^[A-Z]/.test(name) && containsJSX(fn)) candidates.push({ name, fn, kind: "component" });
+  };
+
+  for (const statement of program.body) {
+    const node =
+      statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
+        ? (statement.declaration as t.Statement | null)
+        : statement;
+    if (!node) continue;
+
+    if (node.type === "FunctionDeclaration" && node.id) {
+      consider(node.id.name, node);
+    } else if (node.type === "VariableDeclaration") {
+      for (const declarator of node.declarations) {
+        if (declarator.id.type !== "Identifier" || !declarator.init) continue;
+        if (declarator.init.type === "ArrowFunctionExpression" || declarator.init.type === "FunctionExpression") {
+          consider(declarator.id.name, declarator.init);
+        }
+      }
+    }
+  }
+
+  void diagnostics;
+  return candidates;
+}
+
+function containsJSX(node: t.Node): boolean {
+  let found = false;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (current.type === "JSXElement" || current.type === "JSXFragment") {
+      found = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
+}
+
+export function analyzeModule(program: t.Program): ModuleIR {
+  const diagnostics: Diagnostic[] = [];
+  const candidates = collectCandidates(program, diagnostics);
+  const signatures = new Map<string, HookSignature>();
+
+  // Hooks first, twice: the second pass lets a hook consume another hook
+  // declared later in the file.
+  const hookCandidates = candidates.filter((candidate) => candidate.kind === "hook");
+  let hookResults: HookIR[] = [];
+  for (let pass = 0; pass < 2; pass++) {
+    hookResults = hookCandidates.map((candidate) => analyzeHook(candidate.name, candidate.fn, signatures));
+    for (const hook of hookResults) signatures.set(hook.name, hook.signature);
+  }
+
+  const components = candidates
+    .filter((candidate) => candidate.kind === "component")
+    .map((candidate) => analyzeComponent(candidate.name, candidate.fn, signatures));
+
+  return { components, hooks: hookResults, diagnostics };
+}
+
+export { REACT_HOOKS };

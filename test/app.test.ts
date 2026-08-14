@@ -1,0 +1,124 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { build, mount, tick } from "./harness.js";
+
+const source = readFileSync(join(process.cwd(), "examples/app.tsx"), "utf8");
+
+function setup() {
+  const counts: Record<string, number> = {};
+  (globalThis as any).renderCount = (name: string) => {
+    counts[name] = (counts[name] ?? 0) + 1;
+  };
+  const { exports, report, diagnostics } = build(source);
+  return { counts, exports, report, diagnostics };
+}
+
+describe("the example app", () => {
+  it("lowers everything it can and isolates what it cannot", () => {
+    const { report, diagnostics } = setup();
+    expect(report.map((unit) => `${unit.name}:${unit.mode}`)).toEqual([
+      "useFilteredTodos:native",
+      "Row:native",
+      "LegacyBanner:bailout",
+      "Stats:native",
+      "App:native",
+    ]);
+    // The only error is the one that put LegacyBanner on the React side.
+    expect(diagnostics.filter((d) => d.severity === "error").map((d) => d.code)).toEqual(["unsupported-hook"]);
+    expect(diagnostics.filter((d) => d.severity === "warning")).toEqual([]);
+  });
+
+  it("mounts the React island and feeds it from the graph", async () => {
+    const { counts, exports } = setup();
+    const view = mount(exports.App);
+    await tick();
+    expect(view.find(".legacy").textContent).toContain("3 left");
+
+    const before = counts["legacy (React)"];
+    view.find('li:nth-child(2) input[type="checkbox"]').dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    expect(view.find(".legacy").textContent).toContain("2 left");
+    // The island re-renders on a prop change, as a React component does.
+    expect(counts["legacy (React)"]).toBe(before + 1);
+    // Its fine-grained neighbours did not.
+    expect(counts.stats).toBe(1);
+    expect(counts.app).toBe(1);
+    view.dispose();
+  });
+
+  it("renders the initial list", () => {
+    const { exports } = setup();
+    const view = mount(exports.App);
+    expect(view.container.querySelectorAll("li")).toHaveLength(4);
+    expect(view.find(".stats").textContent).toBe("3 items left of 4");
+    view.dispose();
+  });
+
+  it("toggles one row without re-running any component function", () => {
+    const { counts, exports } = setup();
+    const view = mount(exports.App);
+    const before = { ...counts };
+    const rows = [...view.container.querySelectorAll("li")];
+
+    view.find('li:nth-child(2) input[type="checkbox"]').dispatchEvent(new Event("change", { bubbles: true }));
+
+    expect(view.find(".stats").textContent).toBe("2 items left of 4");
+    expect([...view.container.querySelectorAll("li")][1]).toBe(rows[1]);
+    // No component re-ran: the change reached the class binding and the stats text directly.
+    expect(counts).toEqual(before);
+    view.dispose();
+  });
+
+  it("filters the list and switches to the empty branch", () => {
+    const { exports } = setup();
+    const view = mount(exports.App);
+
+    const filter = view.find(".filter") as HTMLInputElement;
+    filter.value = "key";
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(view.container.querySelectorAll("li")).toHaveLength(1);
+
+    filter.value = "zzz";
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(view.container.querySelectorAll("li")).toHaveLength(0);
+    expect(view.find(".empty").textContent).toBe('nothing matches "zzz"');
+
+    filter.value = "";
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(view.container.querySelectorAll("li")).toHaveLength(4);
+    view.dispose();
+  });
+
+  it("only renders the row that was added", () => {
+    const { counts, exports } = setup();
+    const view = mount(exports.App);
+    const rowsBefore = counts.row;
+
+    const draft = view.find(".draft") as HTMLInputElement;
+    draft.value = "new thing";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    view.click("button");
+
+    expect(view.container.querySelectorAll("li")).toHaveLength(5);
+    expect(counts.row).toBe(rowsBefore + 1);
+    expect(draft.value).toBe("");
+    view.dispose();
+  });
+
+  it("runs the title effect only when its own input changes", () => {
+    const { exports } = setup();
+    const view = mount(exports.App);
+    expect(document.title).toBe("3 left");
+
+    const filter = view.find(".filter") as HTMLInputElement;
+    filter.value = "key";
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+    // Filtering does not change how many are left.
+    expect(document.title).toBe("3 left");
+
+    view.find('li input[type="checkbox"]').dispatchEvent(new Event("change", { bubbles: true }));
+    expect(document.title).toBe("2 left");
+    view.dispose();
+  });
+});

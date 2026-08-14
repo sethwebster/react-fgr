@@ -1,0 +1,693 @@
+import { describe, expect, it } from "vitest";
+import { build, measure, mount } from "./harness.js";
+
+describe("state and derived values", () => {
+  const source = `
+    function Counter() {
+      const [count, setCount] = useState(0);
+      const doubled = count * 2;
+      return (
+        <button onClick={() => setCount(count + 1)}>
+          {count} x 2 = {doubled}
+        </button>
+      );
+    }
+  `;
+
+  it("renders and updates through the graph", () => {
+    const { exports } = build(source);
+    const view = mount(exports.Counter);
+    expect(view.text).toBe("0 x 2 = 0");
+    view.click("button");
+    expect(view.text).toBe("1 x 2 = 2");
+    view.dispose();
+  });
+
+  it("compiles cleanly", () => {
+    const { report, diagnostics } = build(source);
+    expect(report).toEqual([{ name: "Counter", kind: "component", mode: "native" }]);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("fuses a cheap derived value instead of allocating a memo node", () => {
+    const { code } = build(source);
+    expect(code).toContain("const doubled = () => count() * 2");
+    expect(code).not.toContain("computed(() => count() * 2)");
+  });
+
+  it("caches a derived value that allocates", () => {
+    const { code } = build(`
+      function List() {
+        const [items, setItems] = useState([1, 2, 3]);
+        const visible = items.filter(n => n > 1);
+        return <p>{visible.length}</p>;
+      }
+    `);
+    expect(code).toContain("computed(");
+  });
+
+  it("does not re-run the component when state changes", () => {
+    let setups = 0;
+    const { exports } = build(`
+      function Counter() {
+        const [count, setCount] = useState(0);
+        track();
+        return <button onClick={() => setCount(count + 1)}>{count}</button>;
+      }
+    `);
+    (globalThis as any).track = () => setups++;
+    const view = mount(exports.Counter);
+    expect(setups).toBe(1);
+    view.click("button");
+    view.click("button");
+    expect(setups).toBe(1);
+    expect(view.text).toBe("2");
+    view.dispose();
+  });
+});
+
+describe("independent bindings", () => {
+  const source = `
+    function Panel() {
+      const [a, setA] = useState(0);
+      const [b, setB] = useState(0);
+      const heavyA = compute(a);
+      const heavyB = compute(b);
+      return (
+        <div>
+          <span id="a">{heavyA}</span>
+          <span id="b">{heavyB}</span>
+          <button id="bumpA" onClick={() => setA(a + 1)}>a</button>
+        </div>
+      );
+    }
+  `;
+
+  it("updates only the computations that depend on what changed", () => {
+    const calls: number[] = [];
+    (globalThis as any).compute = (n: number) => {
+      calls.push(n);
+      return n * 10;
+    };
+    const { exports } = build(source);
+    const view = mount(exports.Panel);
+    calls.length = 0;
+
+    view.click("#bumpA");
+    // Only the branch fed by `a` recomputes.
+    expect(calls).toEqual([1]);
+    expect(view.find("#a").textContent).toBe("10");
+    expect(view.find("#b").textContent).toBe("0");
+    view.dispose();
+  });
+
+  it("touches a bounded amount of graph work per update", () => {
+    (globalThis as any).compute = (n: number) => n * 10;
+    const { exports } = build(source);
+    const view = mount(exports.Panel);
+
+    const { effects } = measure(() => view.click("#bumpA"));
+    // One memo for heavyA plus the single text binding that reads it.
+    expect(effects).toBe(1);
+    view.dispose();
+  });
+});
+
+describe("props", () => {
+  it("passes props as accessors so a child updates without the parent rebuilding", () => {
+    let childSetups = 0;
+    (globalThis as any).childSetup = () => childSetups++;
+    const { exports } = build(`
+      function Child({ name }) {
+        childSetup();
+        return <span>{name}</span>;
+      }
+      function Parent() {
+        const [name, setName] = useState("Seth");
+        return (
+          <div>
+            <Child name={name} />
+            <button onClick={() => setName("Webster")}>rename</button>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.Parent);
+    expect(view.find("span").textContent).toBe("Seth");
+    expect(childSetups).toBe(1);
+
+    view.click("button");
+    expect(view.find("span").textContent).toBe("Webster");
+    expect(childSetups).toBe(1);
+    view.dispose();
+  });
+
+  it("supports a props object", () => {
+    const { exports } = build(`
+      function Greeting(props) {
+        return <h1>Hello {props.name}</h1>;
+      }
+      function App() {
+        const [name, setName] = useState("world");
+        return <div><Greeting name={name} /><button onClick={() => setName("there")}>x</button></div>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.text).toContain("Hello world");
+    view.click("button");
+    expect(view.text).toContain("Hello there");
+    view.dispose();
+  });
+
+  it("applies default prop values on undefined", () => {
+    const { exports } = build(`
+      function Badge({ label = "none" }) {
+        return <span>{label}</span>;
+      }
+      function App() {
+        return <div><Badge /><Badge label="set" /></div>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.text).toBe("noneset");
+    view.dispose();
+  });
+
+  it("passes children through", () => {
+    const { exports } = build(`
+      function Card({ children }) {
+        return <section class="card">{children}</section>;
+      }
+      function App() {
+        const [n, setN] = useState(1);
+        return <Card><b>{n}</b><button onClick={() => setN(n + 1)}>+</button></Card>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.find("section.card b").textContent).toBe("1");
+    view.click("button");
+    expect(view.find("section.card b").textContent).toBe("2");
+    view.dispose();
+  });
+});
+
+describe("attributes and events", () => {
+  it("binds a single attribute without touching siblings", () => {
+    const { exports } = build(`
+      function Box() {
+        const [on, setOn] = useState(false);
+        const cls = on ? "on" : "off";
+        return <div id="box" class={cls} title="static" onClick={() => setOn(!on)}>x</div>;
+      }
+    `);
+    const view = mount(exports.Box);
+    const box = view.find("#box");
+    expect(box.getAttribute("class")).toBe("off");
+    expect(box.getAttribute("title")).toBe("static");
+    view.click("#box");
+    expect(box.getAttribute("class")).toBe("on");
+    view.dispose();
+  });
+
+  it("emits static attributes as literals, not bindings", () => {
+    const { code } = build(`
+      function Box() {
+        const [on, setOn] = useState(false);
+        return <div class={on ? "on" : "off"} title="static" />;
+      }
+    `);
+    expect(code).toContain('title: "static"');
+  });
+
+  it("reads event handler arguments", () => {
+    const { exports } = build(`
+      function Input() {
+        const [text, setText] = useState("");
+        return (
+          <div>
+            <input value={text} onInput={(e) => setText(e.target.value)} />
+            <p>{text}</p>
+          </div>
+        );
+      }
+    `);
+    const view = mount(exports.Input);
+    const input = view.find("input") as HTMLInputElement;
+    input.value = "typed";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(view.find("p").textContent).toBe("typed");
+    view.dispose();
+  });
+});
+
+describe("conditionals", () => {
+  const source = `
+    function Toggle() {
+      const [open, setOpen] = useState(false);
+      const [count, setCount] = useState(0);
+      return (
+        <div>
+          <button id="toggle" onClick={() => setOpen(!open)}>toggle</button>
+          <button id="inc" onClick={() => setCount(count + 1)}>inc</button>
+          {open ? <p id="body">open {count}</p> : <p id="body">closed</p>}
+        </div>
+      );
+    }
+  `;
+
+  it("switches branches", () => {
+    const { exports } = build(source);
+    const view = mount(exports.Toggle);
+    expect(view.find("#body").textContent).toBe("closed");
+    view.click("#toggle");
+    expect(view.find("#body").textContent).toBe("open 0");
+    view.click("#inc");
+    expect(view.find("#body").textContent).toBe("open 1");
+    view.dispose();
+  });
+
+  it("keeps the branch alive across updates to its contents", () => {
+    const { exports } = build(source);
+    const view = mount(exports.Toggle);
+    view.click("#toggle");
+    const node = view.find("#body");
+    view.click("#inc");
+    // The branch did not flip, so the element is the same instance.
+    expect(view.find("#body")).toBe(node);
+    view.dispose();
+  });
+
+  it("handles `&&`", () => {
+    const { exports } = build(`
+      function Maybe() {
+        const [show, setShow] = useState(false);
+        return <div><button onClick={() => setShow(!show)}>t</button>{show && <span>here</span>}</div>;
+      }
+    `);
+    const view = mount(exports.Maybe);
+    expect(view.text).toBe("t");
+    view.click("button");
+    expect(view.text).toBe("there");
+    view.click("button");
+    expect(view.text).toBe("t");
+    view.dispose();
+  });
+
+  it("supports nested conditionals without rebuilding the outer branch", () => {
+    const { exports } = build(`
+      function Nested() {
+        const [outer, setOuter] = useState(true);
+        const [inner, setInner] = useState(true);
+        return (
+          <div>
+            <button id="o" onClick={() => setOuter(!outer)}>o</button>
+            <button id="i" onClick={() => setInner(!inner)}>i</button>
+            {outer ? <div id="wrap">{inner ? <em>yes</em> : <em>no</em>}</div> : <p>gone</p>}
+          </div>
+        );
+      }
+    `);
+    const view = mount(exports.Nested);
+    const wrap = view.find("#wrap");
+    expect(view.find("em").textContent).toBe("yes");
+    view.click("#i");
+    expect(view.find("em").textContent).toBe("no");
+    expect(view.find("#wrap")).toBe(wrap);
+    view.dispose();
+  });
+
+  it("supports early returns of markup", () => {
+    const { exports } = build(`
+      function Gate({ ready }) {
+        if (!ready) return <p>loading</p>;
+        return <p>ready</p>;
+      }
+      function App() {
+        const [ready, setReady] = useState(false);
+        return <div><Gate ready={ready} /><button onClick={() => setReady(true)}>go</button></div>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.text).toContain("loading");
+    view.click("button");
+    expect(view.text).toContain("ready");
+    view.dispose();
+  });
+});
+
+describe("lists", () => {
+  const source = `
+    function Todos() {
+      const [todos, setTodos] = useState([
+        { id: 1, title: "a" },
+        { id: 2, title: "b" },
+      ]);
+      const add = () => setTodos([...todos, { id: todos.length + 1, title: "n" }]);
+      const reverse = () => setTodos([...todos].reverse());
+      return (
+        <div>
+          <button id="add" onClick={add}>add</button>
+          <button id="rev" onClick={reverse}>rev</button>
+          <ul>
+            {todos.map(todo => <li key={todo.id}>{todo.title}</li>)}
+          </ul>
+        </div>
+      );
+    }
+  `;
+
+  it("renders and grows", () => {
+    const { exports } = build(source);
+    const view = mount(exports.Todos);
+    expect([...view.container.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["a", "b"]);
+    view.click("#add");
+    expect([...view.container.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["a", "b", "n"]);
+    view.dispose();
+  });
+
+  it("keeps row identity across a reorder", () => {
+    const { exports } = build(source);
+    const view = mount(exports.Todos);
+    const [first, second] = [...view.container.querySelectorAll("li")];
+    view.click("#rev");
+    const reordered = [...view.container.querySelectorAll("li")];
+    expect(reordered.map((li) => li.textContent)).toEqual(["b", "a"]);
+    // Same DOM nodes, moved rather than re-rendered.
+    expect(reordered[0]).toBe(second);
+    expect(reordered[1]).toBe(first);
+    view.dispose();
+  });
+
+  it("does not re-render untouched rows when one item changes", () => {
+    let renders = 0;
+    (globalThis as any).rowRender = () => renders++;
+    const { exports } = build(`
+      function Row({ item }) {
+        rowRender();
+        return <li>{item.title}</li>;
+      }
+      function List() {
+        const [items, setItems] = useState([{ id: 1, title: "a" }, { id: 2, title: "b" }]);
+        const rename = () => setItems(items.map(i => i.id === 1 ? { id: 1, title: "A" } : i));
+        return (
+          <div>
+            <button onClick={rename}>rename</button>
+            <ul>{items.map(item => <Row key={item.id} item={item} />)}</ul>
+          </div>
+        );
+      }
+    `);
+    const view = mount(exports.List);
+    expect(renders).toBe(2);
+    view.click("button");
+    expect([...view.container.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["A", "b"]);
+    // Rows are reused; nothing re-rendered.
+    expect(renders).toBe(2);
+    view.dispose();
+  });
+
+  it("exposes the index", () => {
+    const { exports } = build(`
+      function Ranked() {
+        const [names] = useState(["x", "y"]);
+        return <ul>{names.map((name, i) => <li key={name}>{i}:{name}</li>)}</ul>;
+      }
+    `);
+    const view = mount(exports.Ranked);
+    expect([...view.container.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["0:x", "1:y"]);
+    view.dispose();
+  });
+
+  it("warns when a list has no key", () => {
+    const { diagnostics } = build(`
+      function L() {
+        const [xs] = useState([1]);
+        return <ul>{xs.map(x => <li>{x}</li>)}</ul>;
+      }
+    `);
+    expect(diagnostics.map((d) => d.code)).toContain("missing-key");
+  });
+});
+
+describe("effects", () => {
+  it("infers dependencies and re-runs on change", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+    const { exports } = build(`
+      function Title() {
+        const [count, setCount] = useState(0);
+        useEffect(() => {
+          record("count:" + count);
+        });
+        return <button onClick={() => setCount(count + 1)}>go</button>;
+      }
+    `);
+    const view = mount(exports.Title);
+    expect(seen).toEqual(["count:0"]);
+    view.click("button");
+    expect(seen).toEqual(["count:0", "count:1"]);
+    view.dispose();
+  });
+
+  it("runs a `[]` effect once and keeps its mount snapshot", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+    const { exports, diagnostics } = build(`
+      function Once() {
+        const [count, setCount] = useState(0);
+        useEffect(() => {
+          record("mount:" + count);
+        }, []);
+        return <button onClick={() => setCount(count + 1)}>go</button>;
+      }
+    `);
+    const view = mount(exports.Once);
+    view.click("button");
+    expect(seen).toEqual(["mount:0"]);
+    expect(diagnostics.map((d) => d.code)).toContain("mount-snapshot");
+    view.dispose();
+  });
+
+  it("runs cleanup between re-runs and on unmount", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+    const { exports } = build(`
+      function Sub() {
+        const [id, setId] = useState(1);
+        useEffect(() => {
+          record("open:" + id);
+          return () => record("close:" + id);
+        });
+        return <button onClick={() => setId(id + 1)}>go</button>;
+      }
+    `);
+    const view = mount(exports.Sub);
+    view.click("button");
+    view.dispose();
+    expect(seen).toEqual(["open:1", "close:1", "open:2", "close:2"]);
+  });
+});
+
+describe("snapshot semantics", () => {
+  it("a deferred read sees the value from when the handler ran, as React does", async () => {
+    const seen: number[] = [];
+    (globalThis as any).record = (value: number) => seen.push(value);
+    const { exports } = build(`
+      function Counter() {
+        const [count, setCount] = useState(0);
+        function handleClick() {
+          setTimeout(() => { record(count); }, 0);
+          setCount(count + 1);
+        }
+        return <button onClick={handleClick}>{count}</button>;
+      }
+    `);
+    const view = mount(exports.Counter);
+    view.click("button");
+    view.click("button");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // React would log the count captured by each render: 0 then 1.
+    expect(seen).toEqual([0, 1]);
+    view.dispose();
+  });
+
+  it("a handler sees frozen state after it writes, as React does", () => {
+    const seen: number[] = [];
+    (globalThis as any).record = (value: number) => seen.push(value);
+    const { exports } = build(`
+      function Counter() {
+        const [count, setCount] = useState(0);
+        const bump = () => {
+          setCount(count + 1);
+          record(count);
+        };
+        return <button onClick={bump}>{count}</button>;
+      }
+    `);
+    const view = mount(exports.Counter);
+    view.click("button");
+    expect(seen).toEqual([0]);
+    expect(view.text).toBe("1");
+    view.dispose();
+  });
+
+  it("functional updates compose within one handler", () => {
+    const { exports } = build(`
+      function Counter() {
+        const [count, setCount] = useState(0);
+        const triple = () => { setCount(c => c + 1); setCount(c => c + 1); setCount(c => c + 1); };
+        return <button onClick={triple}>{count}</button>;
+      }
+    `);
+    const view = mount(exports.Counter);
+    view.click("button");
+    expect(view.text).toBe("3");
+    view.dispose();
+  });
+});
+
+describe("custom hooks", () => {
+  it("compiles a hook into graph nodes shared by its caller", () => {
+    const { exports, report } = build(`
+      function useCounter(start) {
+        const [count, setCount] = useState(start);
+        const increment = () => setCount(count + 1);
+        return { count, increment };
+      }
+      function App() {
+        const { count, increment } = useCounter(10);
+        const doubled = count * 2;
+        return <button onClick={increment}>{count}/{doubled}</button>;
+      }
+    `);
+    expect(report.find((unit) => unit.name === "useCounter")?.mode).toBe("native");
+    const view = mount(exports.App);
+    expect(view.text).toBe("10/20");
+    view.click("button");
+    expect(view.text).toBe("11/22");
+    view.dispose();
+  });
+
+  it("supports the tuple-returning shape", () => {
+    const { exports } = build(`
+      function useToggle(initial) {
+        const [on, setOn] = useState(initial);
+        const toggle = () => setOn(!on);
+        return [on, toggle];
+      }
+      function App() {
+        const [on, toggle] = useToggle(false);
+        return <button onClick={toggle}>{on ? "on" : "off"}</button>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.text).toBe("off");
+    view.click("button");
+    expect(view.text).toBe("on");
+    view.dispose();
+  });
+
+  it("threads reactive arguments into a hook", () => {
+    const { exports } = build(`
+      function useDoubled(value) {
+        const doubled = value * 2;
+        return { doubled };
+      }
+      function App() {
+        const [n, setN] = useState(2);
+        const { doubled } = useDoubled(n);
+        return <button onClick={() => setN(n + 1)}>{doubled}</button>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.text).toBe("4");
+    view.click("button");
+    expect(view.text).toBe("6");
+    view.dispose();
+  });
+});
+
+describe("useMemo, useCallback and useRef", () => {
+  it("honours useMemo and reports when it is unnecessary", () => {
+    const { exports, diagnostics } = build(`
+      function App() {
+        const [items, setItems] = useState([1, 2, 3]);
+        const total = useMemo(() => items.reduce((sum, n) => sum + n, 0), [items]);
+        return <button onClick={() => setItems([...items, 4])}>{total}</button>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.text).toBe("6");
+    view.click("button");
+    expect(view.text).toBe("10");
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    view.dispose();
+  });
+
+  it("flags useCallback as redundant", () => {
+    const { diagnostics } = build(`
+      function App() {
+        const [n, setN] = useState(0);
+        const bump = useCallback(() => setN(n + 1), [n]);
+        return <button onClick={bump}>{n}</button>;
+      }
+    `);
+    expect(diagnostics.map((d) => d.code)).toContain("useCallback-redundant");
+  });
+
+  it("keeps useRef outside the graph", () => {
+    const { exports } = build(`
+      function App() {
+        const box = useRef(0);
+        const [n, setN] = useState(0);
+        const bump = () => { box.current = box.current + 1; setN(n + 1); };
+        return <button onClick={bump}>{n}:{box.current}</button>;
+      }
+    `);
+    const view = mount(exports.App);
+    view.click("button");
+    // The ref is not reactive, so the text that read it does not update.
+    expect(view.text).toBe("1:0");
+    view.dispose();
+  });
+});
+
+describe("bailout", () => {
+  it("reports unsupported hooks per component and leaves the rest native", () => {
+    const { report, diagnostics } = build(`
+      function Fine() {
+        const [n, setN] = useState(0);
+        return <button onClick={() => setN(n + 1)}>{n}</button>;
+      }
+      function Legacy() {
+        const [state, dispatch] = useReducer(reducer, {});
+        return <p>{state.value}</p>;
+      }
+    `);
+    expect(report).toEqual([
+      { name: "Fine", kind: "component", mode: "native" },
+      { name: "Legacy", kind: "component", mode: "bailout" },
+    ]);
+    expect(diagnostics.find((d) => d.code === "unsupported-hook")?.component).toBe("Legacy");
+  });
+
+  it("rejects spread props rather than guessing their reactivity", () => {
+    const { diagnostics } = build(`
+      function App(props) {
+        return <div {...props} />;
+      }
+    `);
+    expect(diagnostics.map((d) => d.code)).toContain("spread-props");
+  });
+
+  it("rejects an unknown hook instead of assuming a shape", () => {
+    const { diagnostics } = build(`
+      function App() {
+        const value = useThirdParty();
+        return <p>{value}</p>;
+      }
+    `);
+    expect(diagnostics.map((d) => d.code)).toContain("unknown-hook");
+  });
+});

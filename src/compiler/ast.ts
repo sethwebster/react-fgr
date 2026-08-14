@@ -1,0 +1,345 @@
+/**
+ * Scope-aware AST utilities.
+ *
+ * Everything the compiler does to expressions — finding which reactive values an
+ * expression reads, and rewriting those reads into accessor calls — needs to know
+ * which identifiers are shadowed by an inner binding. That is the whole job of
+ * this module.
+ */
+
+import * as t from "@babel/types";
+
+type Replace = (node: t.Node) => void;
+
+interface Visitor {
+  enter(node: t.Node, parent: t.Node | null, key: string, replace: Replace, scope: ScopeChain): boolean | void;
+}
+
+export class ScopeChain {
+  private frames: Set<string>[] = [new Set()];
+
+  push(names: Iterable<string>) {
+    this.frames.push(new Set(names));
+  }
+
+  pop() {
+    this.frames.pop();
+  }
+
+  has(name: string): boolean {
+    for (let i = this.frames.length - 1; i > 0; i--) if (this.frames[i].has(name)) return true;
+    return false;
+  }
+}
+
+/** Names introduced by a binding pattern (params, declarators, catch clauses). */
+export function patternNames(node: t.Node | null | undefined, out: string[] = []): string[] {
+  if (!node) return out;
+  switch (node.type) {
+    case "Identifier":
+      out.push(node.name);
+      break;
+    case "ObjectPattern":
+      for (const prop of node.properties) {
+        if (prop.type === "RestElement") patternNames(prop.argument, out);
+        else patternNames(prop.value, out);
+      }
+      break;
+    case "ArrayPattern":
+      for (const element of node.elements) patternNames(element, out);
+      break;
+    case "AssignmentPattern":
+      patternNames(node.left, out);
+      break;
+    case "RestElement":
+      patternNames(node.argument, out);
+      break;
+  }
+  return out;
+}
+
+function isFunctionNode(node: t.Node): node is t.Function {
+  return (
+    node.type === "FunctionDeclaration" ||
+    node.type === "FunctionExpression" ||
+    node.type === "ArrowFunctionExpression" ||
+    node.type === "ObjectMethod" ||
+    node.type === "ClassMethod"
+  );
+}
+
+/** Names declared directly inside a statement list (let/const/var/function/class). */
+function blockNames(body: t.Statement[]): string[] {
+  const names: string[] = [];
+  for (const statement of body) {
+    if (statement.type === "VariableDeclaration") {
+      for (const declarator of statement.declarations) patternNames(declarator.id, names);
+    } else if (statement.type === "FunctionDeclaration" && statement.id) {
+      names.push(statement.id.name);
+    } else if (statement.type === "ClassDeclaration" && statement.id) {
+      names.push(statement.id.name);
+    }
+  }
+  return names;
+}
+
+function scopeNamesFor(node: t.Node): string[] | null {
+  if (isFunctionNode(node)) {
+    const names: string[] = [];
+    for (const param of node.params) patternNames(param, names);
+    if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") {
+      if (node.id) names.push(node.id.name);
+    }
+    if (node.body.type === "BlockStatement") names.push(...blockNames(node.body.body));
+    return names;
+  }
+  if (node.type === "BlockStatement") return blockNames(node.body);
+  if (node.type === "CatchClause") return patternNames(node.param);
+  if (node.type === "ForStatement" || node.type === "ForOfStatement" || node.type === "ForInStatement") {
+    const init = node.type === "ForStatement" ? node.init : node.left;
+    if (init && init.type === "VariableDeclaration") {
+      const names: string[] = [];
+      for (const declarator of init.declarations) patternNames(declarator.id, names);
+      return names;
+    }
+    return [];
+  }
+  return null;
+}
+
+export function walk(root: t.Node, visitor: Visitor, replaceRoot?: Replace): void {
+  const scope = new ScopeChain();
+
+  function visit(node: t.Node, parent: t.Node | null, key: string, replace: Replace) {
+    const result = visitor.enter(node, parent, key, replace, scope);
+    if (result === false) return;
+
+    const names = scopeNamesFor(node);
+    if (names) scope.push(names);
+
+    const keys = (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || [];
+    for (const childKey of keys) {
+      const child = (node as any)[childKey];
+      if (Array.isArray(child)) {
+        for (let i = 0; i < child.length; i++) {
+          const item = child[i];
+          if (item && typeof item.type === "string") {
+            visit(item, node, childKey, (next) => {
+              child[i] = next;
+            });
+          }
+        }
+      } else if (child && typeof child.type === "string") {
+        visit(child, node, childKey, (next) => {
+          (node as any)[childKey] = next;
+        });
+      }
+    }
+
+    if (names) scope.pop();
+  }
+
+  visit(
+    root,
+    null,
+    "",
+    replaceRoot ??
+      (() => {
+        throw new Error("react-fgr: cannot replace the traversal root");
+      }),
+  );
+}
+
+/** True when this Identifier node is a value reference rather than a name slot. */
+export function isReferencePosition(node: t.Identifier, parent: t.Node | null, key: string): boolean {
+  if (!parent) return true;
+  switch (parent.type) {
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return key !== "property" || parent.computed;
+    case "ObjectProperty":
+      return key !== "key" || parent.computed;
+    case "ObjectMethod":
+    case "ClassMethod":
+    case "ClassProperty":
+      return key !== "key" || (parent as any).computed;
+    case "VariableDeclarator":
+      return key !== "id";
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+    case "ClassDeclaration":
+    case "ClassExpression":
+      return key !== "id" && key !== "params";
+    case "LabeledStatement":
+    case "BreakStatement":
+    case "ContinueStatement":
+      return key !== "label";
+    case "ImportSpecifier":
+    case "ImportDefaultSpecifier":
+    case "ImportNamespaceSpecifier":
+    case "ExportSpecifier":
+      return false;
+    case "AssignmentPattern":
+      return key !== "left";
+    case "RestElement":
+    case "ArrayPattern":
+    case "ObjectPattern":
+      return false;
+    case "JSXAttribute":
+      return false;
+    default:
+      return true;
+  }
+}
+
+export interface FreeIdentifiers {
+  /** Every free identifier referenced as a value. */
+  names: Set<string>;
+  /** `props.x` member reads, when the unit takes a props object. */
+  props: Set<string>;
+}
+
+/** Free (unshadowed) value references in a subtree. */
+export function freeIdentifiers(root: t.Node, propsName?: string): FreeIdentifiers {
+  const result: FreeIdentifiers = { names: new Set(), props: new Set() };
+  walk(root, {
+    enter(node, parent, key, _replace, scope) {
+      if (
+        propsName &&
+        (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") &&
+        !node.computed &&
+        node.object.type === "Identifier" &&
+        node.object.name === propsName &&
+        node.property.type === "Identifier" &&
+        !scope.has(propsName)
+      ) {
+        result.props.add(node.property.name);
+        return false;
+      }
+      if (node.type !== "Identifier") return;
+      if (!isReferencePosition(node, parent, key)) return;
+      if (scope.has(node.name)) return;
+      result.names.add(node.name);
+    },
+  });
+  return result;
+}
+
+export interface RewriteEnv {
+  isAccessor(name: string): boolean;
+  /** Maps a setter name to the signal identifier it writes. */
+  setterTarget(name: string): string | null;
+  /** When set, reads are replaced by these locals instead of accessor calls. */
+  snapshots?: Map<string, string>;
+  propsName?: string;
+  /** Snapshot locals keyed by prop name, for `props.x` reads. */
+  propSnapshots?: Map<string, string>;
+  /** Handler props are passed as plain functions, so `props.onX` is not a read. */
+  isHandlerProp?(name: string): boolean;
+  onWriteToReactive?(name: string): void;
+}
+
+/** Deep-clones `node` and rewrites reactive reads/writes into runtime form. */
+export function rewrite<T extends t.Node>(node: T, env: RewriteEnv): T {
+  let result = t.cloneNode(node, true, false) as T;
+  walk(result, {
+    enter(current, parent, key, replace, scope) {
+      // `{ count }` must become `{ count: count() }`, not stay shorthand.
+      if (current.type === "ObjectProperty" && current.shorthand && current.key.type === "Identifier") {
+        current.shorthand = false;
+        current.key = t.identifier(current.key.name);
+      }
+
+      // props.x  ->  props.x()  (or a snapshot local)
+      if (
+        env.propsName &&
+        (current.type === "MemberExpression" || current.type === "OptionalMemberExpression") &&
+        !current.computed &&
+        current.object.type === "Identifier" &&
+        current.object.name === env.propsName &&
+        current.property.type === "Identifier" &&
+        !scope.has(env.propsName)
+      ) {
+        if (env.isHandlerProp?.(current.property.name)) return false;
+        const snapshot = env.propSnapshots?.get(current.property.name);
+        replace(snapshot ? t.identifier(snapshot) : t.callExpression(current as t.Expression, []));
+        return false;
+      }
+
+      if (current.type === "CallExpression" && current.callee.type === "Identifier" && !scope.has(current.callee.name)) {
+        const target = env.setterTarget(current.callee.name);
+        if (target) {
+          const args = current.arguments.map((arg) => rewrite(arg as t.Node, env)) as t.CallExpression["arguments"];
+          replace(t.callExpression(t.memberExpression(t.identifier(target), t.identifier("set")), args));
+          return false;
+        }
+      }
+
+      if (current.type !== "Identifier") return;
+      if (!isReferencePosition(current, parent, key)) return;
+      if (scope.has(current.name)) return;
+
+      const target = env.setterTarget(current.name);
+      if (target) {
+        replace(t.memberExpression(t.identifier(target), t.identifier("set")));
+        return false;
+      }
+
+      if (!env.isAccessor(current.name)) return;
+
+      if (
+        parent &&
+        parent.type === "AssignmentExpression" &&
+        key === "left" &&
+        env.onWriteToReactive
+      ) {
+        env.onWriteToReactive(current.name);
+        return false;
+      }
+
+      const snapshot = env.snapshots?.get(current.name);
+      replace(snapshot ? t.identifier(snapshot) : t.callExpression(t.identifier(current.name), []));
+      return false;
+    },
+  }, (next) => {
+    result = next as T;
+  });
+  return result;
+}
+
+/** Functions whose callbacks run after the current turn, where React would have captured a snapshot. */
+const DEFERRED_CALLEES = new Set([
+  "setTimeout",
+  "setInterval",
+  "queueMicrotask",
+  "requestAnimationFrame",
+  "requestIdleCallback",
+  "then",
+  "catch",
+  "finally",
+]);
+
+export function calleeName(node: t.CallExpression): string | null {
+  if (node.callee.type === "Identifier") return node.callee.name;
+  if (node.callee.type === "MemberExpression" && !node.callee.computed && node.callee.property.type === "Identifier") {
+    return node.callee.property.name;
+  }
+  return null;
+}
+
+/** True when the body defers work past the current turn, so React-style snapshots are observable. */
+export function defersWork(root: t.Node): boolean {
+  let deferred = false;
+  walk(root, {
+    enter(node) {
+      if (deferred) return false;
+      if (node.type === "AwaitExpression") deferred = true;
+      else if (node.type === "CallExpression") {
+        const name = calleeName(node);
+        if (name && DEFERRED_CALLEES.has(name)) deferred = true;
+      } else if (isFunctionNode(node) && node.async) deferred = true;
+    },
+  });
+  return deferred;
+}

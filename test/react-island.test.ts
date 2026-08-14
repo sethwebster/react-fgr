@@ -1,0 +1,240 @@
+import { describe, expect, it } from "vitest";
+import { build, compileModule, mount, tick } from "./harness.js";
+
+/**
+ * The boundary the brief asks for:
+ *
+ *   fine-grained application
+ *          │
+ *          ▼
+ *   React compatibility island
+ *          │
+ *          ▼
+ *   fine-grained application
+ */
+
+describe("fine-grained parent, React island child", () => {
+  const source = `
+    function Legacy({ label, count }) {
+      const [state, dispatch] = React.useReducer((n) => n + 1, 0);
+      return <p id="legacy">{label}:{count}:{state}</p>;
+    }
+    function App() {
+      const [count, setCount] = useState(0);
+      return (
+        <div>
+          <button id="bump" onClick={() => setCount(count + 1)}>bump</button>
+          <Legacy label="hits" count={count} />
+        </div>
+      );
+    }
+  `;
+
+  it("compiles the incompatible component as React and the rest natively", () => {
+    const { report } = build(source);
+    expect(report).toEqual([
+      { name: "Legacy", kind: "component", mode: "bailout" },
+      { name: "App", kind: "component", mode: "native" },
+    ]);
+  });
+
+  it("emits valid JavaScript for the bailed-out component", () => {
+    const { code } = build(source);
+    expect(code).not.toContain("<p");
+    expect(code).toContain("React.createElement");
+    expect(code).toContain("island(Legacy,");
+  });
+
+  it("mounts the island and keeps it updated from the graph", async () => {
+    const { exports } = build(source);
+    const view = mount(exports.App);
+    await tick();
+    expect(view.find("#legacy").textContent).toBe("hits:0:0");
+
+    view.click("#bump");
+    await tick();
+    expect(view.find("#legacy").textContent).toBe("hits:1:0");
+    view.dispose();
+  });
+
+  it("tears the React root down when the branch unmounts", async () => {
+    const { exports } = build(`
+      function Legacy() {
+        const [n] = React.useReducer((x) => x, 1);
+        return <p id="legacy">{n}</p>;
+      }
+      function App() {
+        const [show, setShow] = useState(true);
+        return <div><button onClick={() => setShow(!show)}>t</button>{show && <Legacy />}</div>;
+      }
+    `);
+    const view = mount(exports.App);
+    await tick();
+    expect(view.container.querySelector("#legacy")).not.toBeNull();
+
+    view.click("button");
+    await tick();
+    expect(view.container.querySelector("#legacy")).toBeNull();
+    view.dispose();
+  });
+});
+
+describe("React parent, fine-grained child", () => {
+  const source = `
+    function Counter({ start, onReport }) {
+      const [count, setCount] = useState(start);
+      const doubled = count * 2;
+      return (
+        <button id="counter" onClick={() => { setCount(count + 1); onReport(count + 1); }}>
+          {count}/{doubled}
+        </button>
+      );
+    }
+    function Legacy({ seed }) {
+      const [reported, dispatch] = React.useReducer((_, n) => n, 0);
+      return (
+        <section>
+          <span id="reported">{reported}</span>
+          <Counter start={seed} onReport={dispatch} />
+        </section>
+      );
+    }
+  `;
+
+  it("bridges the compiled component once, so React never remounts it", () => {
+    const { code } = build(source);
+    expect(code).toContain("const _$bridge_Counter = bridge(Counter)");
+    expect(code).toContain("React.createElement(_$bridge_Counter");
+  });
+
+  it("renders the compiled subtree inside React and keeps it fine-grained", async () => {
+    const { exports } = build(source);
+    // Mount the React component the way a React application would.
+    const { createRoot } = await import("react-dom/client");
+    const React = await import("react");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(React.createElement(exports.Legacy, { seed: 5 }));
+    await tick();
+
+    const button = container.querySelector("#counter") as HTMLElement;
+    expect(button.textContent).toBe("5/10");
+
+    button.dispatchEvent(new Event("click", { bubbles: true }));
+    await tick();
+    // The compiled child updated its own bindings, and told React about it.
+    expect((container.querySelector("#counter") as HTMLElement).textContent).toBe("6/12");
+    expect((container.querySelector("#reported") as HTMLElement).textContent).toBe("6");
+    // Same DOM node: the bridge is stable across the parent's re-render.
+    expect(container.querySelector("#counter")).toBe(button);
+
+    root.unmount();
+    container.remove();
+  });
+});
+
+describe("the full sandwich", () => {
+  it("runs fine-grained -> React island -> fine-grained", async () => {
+    const { exports, report } = build(`
+      function Leaf({ value }) {
+        return <em id="leaf">{value}</em>;
+      }
+      function Island({ value }) {
+        const [tag] = React.useReducer((x) => x, "island");
+        return (
+          <div id="island">
+            <span>{tag}</span>
+            <Leaf value={value} />
+          </div>
+        );
+      }
+      function App() {
+        const [n, setN] = useState(1);
+        return <div><button onClick={() => setN(n + 1)}>go</button><Island value={n} /></div>;
+      }
+    `);
+
+    expect(report.map((unit) => `${unit.name}:${unit.mode}`)).toEqual([
+      "Leaf:native",
+      "Island:bailout",
+      "App:native",
+    ]);
+
+    const view = mount(exports.App);
+    await tick();
+    expect(view.find("#island span").textContent).toBe("island");
+    expect(view.find("#leaf").textContent).toBe("1");
+
+    const leaf = view.find("#leaf");
+    view.click("button");
+    await tick();
+    expect(view.find("#leaf").textContent).toBe("2");
+    // The value crossed both seams without the leaf being rebuilt.
+    expect(view.find("#leaf")).toBe(leaf);
+    view.dispose();
+  });
+
+  it("passes children through an island", async () => {
+    const { exports } = build(`
+      function Frame({ children }) {
+        const [border] = React.useReducer((x) => x, "solid");
+        return <div id="frame" data-border={border}>{children}</div>;
+      }
+      function App() {
+        const [n, setN] = useState(0);
+        return <Frame><button onClick={() => setN(n + 1)}>hit</button><b id="n">{n}</b></Frame>;
+      }
+    `);
+    const view = mount(exports.App);
+    await tick();
+    expect(view.find("#frame").getAttribute("data-border")).toBe("solid");
+    expect(view.find("#n").textContent).toBe("0");
+
+    view.click("button");
+    await tick();
+    expect(view.find("#n").textContent).toBe("1");
+    view.dispose();
+  });
+});
+
+describe("boundary hygiene", () => {
+  it("does not pull React in when nothing bails out", () => {
+    const { code } = build(`
+      function App() {
+        const [n, setN] = useState(0);
+        return <button onClick={() => setN(n + 1)}>{n}</button>;
+      }
+    `);
+    expect(code).not.toContain("React");
+    expect(code).not.toContain("island");
+    expect(code).not.toContain("bridge");
+  });
+
+  it("imports the compatibility entry only where a boundary exists", () => {
+    const { code } = build(`
+      function Legacy() {
+        const [n] = React.useReducer((x) => x, 1);
+        return <p>{n}</p>;
+      }
+      function App() {
+        return <div><Legacy /></div>;
+      }
+    `);
+    expect(code).toContain("island");
+  });
+
+  it("keeps the module's own React import when a component bails out", () => {
+    const { code } = compileModule(`
+      import React from "react";
+      function Legacy() {
+        const [n] = React.useReducer((x) => x, 1);
+        return <p>{n}</p>;
+      }
+      function App() {
+        return <div><Legacy /></div>;
+      }
+    `);
+    expect(code).toContain('import React from "react"');
+  });
+});

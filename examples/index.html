@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>react-fgr</title>
+    <style>
+      body { font: 15px/1.5 ui-sans-serif, system-ui, sans-serif; margin: 3rem auto; max-width: 34rem; color: #111; }
+      h1 { font-size: 1.4rem; }
+      .controls { display: flex; gap: .5rem; margin: 1rem 0; }
+      input[type=text], input:not([type]) { padding: .4rem .6rem; border: 1px solid #ccc; border-radius: 6px; }
+      button { padding: .4rem .8rem; border: 1px solid #ccc; border-radius: 6px; background: #fafafa; cursor: pointer; }
+      ul { list-style: none; padding: 0; }
+      li { padding: .3rem 0; border-bottom: 1px solid #eee; }
+      li.done label { text-decoration: line-through; color: #999; }
+      .stats { color: #555; }
+      .counts { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #eee; color: #666; font-size: 13px; }
+      .counts b { color: #111; }
+      .legacy { margin: 1rem 0; padding: .5rem .75rem; border: 1px dashed #c9a227; border-radius: 6px; background: #fffbe9; font-size: 13px; display: flex; gap: .75rem; align-items: center; justify-content: space-between; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div class="counts" id="counts"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
