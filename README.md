@@ -7,6 +7,9 @@ dependency graph implicit in it, and emits code where state, derived values,
 effects, conditions, attributes and rendered expressions update independently.
 Components do not re-run. There is no virtual DOM diff for a local update.
 
+For the complete architecture, semantics, and benchmark analysis, see
+[ARCHITECTURE.md](./ARCHITECTURE.md).
+
 ```jsx
 function Counter() {
   const [count, setCount] = useState(0);

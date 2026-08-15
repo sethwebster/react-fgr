@@ -1,0 +1,5389 @@
+{
+  "buildMeta": {
+    "targets": {
+      "fgr": {
+        "buildMs": 441,
+        "jsBytes": 8738,
+        "jsBrotliBytes": 3262,
+        "sha256": "ee69f4ee37b46396e35bbd903d2d2844de265c85044bf6a6ac2c9eeed8ae9a12"
+      },
+      "react": {
+        "buildMs": 599,
+        "jsBytes": 196020,
+        "jsBrotliBytes": 52888,
+        "sha256": "4cfbf9d8c4e70d5d3d5360168c9aeb9ca4cd9d4eb336739da6fac66e08072f7f"
+      },
+      "react-memo": {
+        "buildMs": 745,
+        "jsBytes": 198569,
+        "jsBrotliBytes": 53568,
+        "sha256": "35fc1f1e7e0e29a166d1c0ec4a0393e4b2c4ea7a6999119e15cb11a1e07fda6f"
+      },
+      "solid": {
+        "buildMs": 426,
+        "jsBytes": 11412,
+        "jsBrotliBytes": 4414,
+        "sha256": "87862638005987b10a01143daa7364bc9a645da89ce969b44991b754ffef093f"
+      }
+    },
+    "compileModes": [
+      {
+        "name": "Row",
+        "kind": "component",
+        "mode": "native"
+      },
+      {
+        "name": "App",
+        "kind": "component",
+        "mode": "native"
+      }
+    ],
+    "keepRc": false
+  },
+  "gate": {
+    "ok": true,
+    "mutations": {
+      "fgr": {
+        "create": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "update": {
+          "childList": 0,
+          "attributes": 0,
+          "characterData": 100
+        },
+        "select": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        },
+        "swap": {
+          "childList": 4,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "remove": {
+          "childList": 1,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "append": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "clear": {
+          "childList": 1999,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "recreate": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "replace": {
+          "childList": 2000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "select-after-replace": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        }
+      },
+      "react": {
+        "create": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "update": {
+          "childList": 0,
+          "attributes": 0,
+          "characterData": 100
+        },
+        "select": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        },
+        "swap": {
+          "childList": 1994,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "remove": {
+          "childList": 1,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "append": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "clear": {
+          "childList": 1999,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "recreate": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "replace": {
+          "childList": 2000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "select-after-replace": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        }
+      },
+      "react-memo": {
+        "create": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "update": {
+          "childList": 0,
+          "attributes": 0,
+          "characterData": 100
+        },
+        "select": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        },
+        "swap": {
+          "childList": 1994,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "remove": {
+          "childList": 1,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "append": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "clear": {
+          "childList": 1999,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "recreate": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "replace": {
+          "childList": 2000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "select-after-replace": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        }
+      },
+      "solid": {
+        "create": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "update": {
+          "childList": 200,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "select": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        },
+        "swap": {
+          "childList": 4,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "remove": {
+          "childList": 1,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "append": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "clear": {
+          "childList": 1999,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "recreate": {
+          "childList": 1000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "replace": {
+          "childList": 2000,
+          "attributes": 0,
+          "characterData": 0
+        },
+        "select-after-replace": {
+          "childList": 0,
+          "attributes": 1,
+          "characterData": 0
+        }
+      }
+    },
+    "mismatches": []
+  },
+  "timed": {
+    "create-1k": {
+      "fgr": [
+        {
+          "ms": 18.647,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.031,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.487,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.837,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.271,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.854,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.973,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.562,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.169,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.403,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.367,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.146,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.721,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.036,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.476,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.995,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.908,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.036,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.32,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.008,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.715,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.307,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.958,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.458,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.339,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 29.007,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.869,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.62,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.283,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.223,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.94,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.249,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.203,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.918,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.303,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.231,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.856,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.506,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.362,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.245,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.519,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.181,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.831,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.436,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.764,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.711,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.201,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.534,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.625,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.232,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 20.428,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 30.817,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.027,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.732,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.287,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.908,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.73,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.679,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.943,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.076,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.846,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.679,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.918,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.598,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.544,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.199,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.598,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.626,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.608,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.375,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.634,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.718,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.552,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.377,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.374,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 16.697,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.46,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.39,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.76,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.818,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.398,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.179,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.233,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.22,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.492,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.222,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.313,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.919,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.245,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.105,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.238,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.967,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.65,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.794,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.959,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.157,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.846,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.263,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.703,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.583,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "replace-1k": {
+      "fgr": [
+        {
+          "ms": 18.976,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.963,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.971,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.134,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.84,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.967,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.377,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.621,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.005,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.16,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.551,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.471,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.892,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.569,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.605,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.336,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.796,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.922,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.023,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.362,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.827,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.118,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.799,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.414,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.646,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 30.66,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.314,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.752,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.455,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.235,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.072,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.333,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.806,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.779,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.965,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.343,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.727,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.396,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.465,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.634,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.162,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.354,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.808,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.28,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.285,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.814,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.326,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.962,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.757,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.965,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 21.717,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.227,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.317,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.556,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.921,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.33,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.698,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.933,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.312,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.638,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.791,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.121,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.243,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.344,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.163,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.167,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.936,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.046,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.104,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.427,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.595,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.596,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.337,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.727,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.814,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 17.467,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.483,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.345,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.176,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.304,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.706,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.736,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.068,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.9,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.593,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.816,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.758,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.171,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.227,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.776,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.444,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.155,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.181,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.97,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.158,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.795,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.561,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.832,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.581,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.772,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "partial-update": {
+      "fgr": [
+        {
+          "ms": 8.661,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.014,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.238,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.95,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.07,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.038,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.204,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.783,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.596,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.026,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.863,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.431,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.296,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.284,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.51,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.294,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.921,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.765,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.267,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.996,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.17,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.198,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.864,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.795,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.568,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 12.164,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.163,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.375,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.81,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.507,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.864,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.609,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.567,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.108,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.928,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.645,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.979,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.192,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.509,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.535,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.433,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.456,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.917,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.484,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.131,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.436,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.838,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.881,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.096,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.332,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 10.86,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.155,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.597,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.386,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.803,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.537,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.546,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.56,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.683,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.926,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.261,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.068,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.423,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.243,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.653,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.174,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.387,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.426,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.814,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.253,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.701,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.544,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.874,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.139,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.018,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 16.439,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.825,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.306,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.676,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.61,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.969,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.109,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.822,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.853,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.001,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.669,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.133,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.457,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.875,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.912,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.913,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.466,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.763,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.37,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.087,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.74,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.916,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.737,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.023,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.545,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "select-row": {
+      "fgr": [
+        {
+          "ms": 15.83,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.644,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.219,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.797,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.045,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.999,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.564,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.087,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.073,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.777,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.708,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.246,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.491,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.701,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.826,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 0.542,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.945,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.069,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.844,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.276,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.147,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.633,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.04,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.42,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.626,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 15.206,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.465,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.002,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.896,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.445,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.917,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.682,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.875,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.145,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.305,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.525,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 3.968,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.369,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.219,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.328,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.688,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.31,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.308,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.072,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.469,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.064,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.462,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.344,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.631,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.803,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 14.222,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.899,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.274,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.188,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.475,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.309,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.015,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.188,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.055,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.31,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.06,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.962,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.455,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.312,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.445,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.175,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.411,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.294,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.628,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.555,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.642,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.61,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.554,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.401,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.828,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 0.774,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 0.749,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.474,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.647,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.219,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 0.745,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.017,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 0.857,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.682,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 0.801,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.891,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 0.646,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.438,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.477,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.202,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.865,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.147,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.73,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.551,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.589,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.337,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.002,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.555,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.631,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.439,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "swap-rows": {
+      "fgr": [
+        {
+          "ms": 14.744,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.496,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.053,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.874,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.829,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 3.086,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.797,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.109,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.669,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.286,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 3.208,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.394,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.642,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.377,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.707,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.909,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.108,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.696,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.987,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.206,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.992,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.185,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.612,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.329,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.255,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 23.035,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.563,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.368,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.621,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.877,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.998,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.354,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.94,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.968,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.199,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.691,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.685,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.89,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.864,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.544,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.121,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.148,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.702,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.532,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.463,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.836,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.141,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.567,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.255,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.558,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 21.8,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.054,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.285,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.845,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.861,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.791,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.919,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.111,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.776,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.326,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.121,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.977,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.588,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.813,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.956,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.76,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.717,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.195,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.297,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.778,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.919,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.306,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.474,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.789,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.217,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 16.115,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.838,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.758,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.072,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.293,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.387,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.604,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.213,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.425,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.376,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.666,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.167,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 2.691,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.554,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.098,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.503,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.331,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 2.999,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.482,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.245,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.521,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.709,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.353,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.342,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.721,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "remove-row": {
+      "fgr": [
+        {
+          "ms": 5.301,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.725,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.735,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.078,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.478,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.204,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.096,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.569,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.147,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.66,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.3,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.725,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.465,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.255,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.265,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.038,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.227,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.08,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.65,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.064,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.877,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.34,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.971,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.157,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.259,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 15.211,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.946,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.195,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.777,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.286,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.194,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.627,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.2,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.484,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.807,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.488,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.18,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.141,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.48,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.753,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.098,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.788,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.931,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.203,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.886,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.333,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.248,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.147,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.366,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.011,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 15.835,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.933,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.33,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.378,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.385,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.805,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.047,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.12,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.1,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.524,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.981,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.356,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.096,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.021,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.351,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.829,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.15,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.121,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.389,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.756,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.746,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.92,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.956,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.297,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.502,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 15.036,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.452,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.24,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.175,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.057,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.886,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.755,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.168,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.859,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.872,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.291,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.564,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.343,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.327,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.221,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.621,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.26,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.665,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.074,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.003,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.212,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.737,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.747,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.872,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.909,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "append-1k": {
+      "fgr": [
+        {
+          "ms": 18.236,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.205,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.316,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.501,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.281,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.01,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.889,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.247,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.52,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.868,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.99,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.418,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.408,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.477,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.538,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.146,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.384,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.563,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.443,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.278,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.598,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.768,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.248,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.379,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.164,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 22.309,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.519,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.207,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.944,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.104,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.786,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.399,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.412,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.481,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.549,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.751,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.759,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.267,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.985,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.478,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.384,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.323,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.501,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.252,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.717,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.378,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.822,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.216,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.611,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.391,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 29.691,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.04,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 26.024,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.705,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.663,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.459,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.309,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.221,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.428,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.915,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.011,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.953,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.994,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.474,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.832,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.783,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.799,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.481,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.622,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 27.523,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.726,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.562,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.196,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 20.992,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.051,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 15.824,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.889,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.523,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.608,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.009,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.287,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.922,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.448,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.729,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 22.357,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.695,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.06,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.699,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.898,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.052,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.653,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.882,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.835,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.885,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.134,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 21.55,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.393,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 25.967,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 23.674,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 24.124,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "clear-1k": {
+      "fgr": [
+        {
+          "ms": 15.057,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.489,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.384,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.113,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.607,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.892,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.439,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.956,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.024,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.089,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.857,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 3.218,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.192,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.364,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.169,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.542,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.845,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.578,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 2.788,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.392,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.846,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.146,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.893,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.852,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.504,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 13.347,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.566,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.709,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.522,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.096,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.222,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.477,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 3.563,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.099,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.192,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.288,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.722,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.806,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.892,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.689,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.474,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.365,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.1,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.195,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.103,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.262,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.405,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.904,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.023,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.391,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 13.601,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.309,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.751,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.643,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.046,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.666,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 3.54,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.896,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.974,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.102,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.9,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.944,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.306,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 3.328,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.096,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.481,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.58,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.47,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.878,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.446,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.882,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.005,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.279,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.947,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.778,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 14.566,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.508,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.315,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.56,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.579,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.851,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.815,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.598,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.641,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.147,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.743,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.996,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.653,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.345,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 13.667,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.268,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 14.853,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.065,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.218,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.514,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.089,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 16.188,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.949,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 15.349,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.14,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "partial-update-10k": {
+      "fgr": [
+        {
+          "ms": 83.799,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 86.345,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 86.272,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 84.602,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 84.931,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 85.485,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 82.362,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 84.532,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 83.068,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 83.379,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 82.544,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 83.437,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 84.535,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 85.244,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 84.247,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 84.209,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 88.308,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 80.149,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 82.71,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 82.715,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 84.738,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 82.626,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 83.638,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 83.998,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 83.407,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 94.477,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 96.815,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.721,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.439,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.498,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.807,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.256,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.648,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.955,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.119,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.459,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.434,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 96.486,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.621,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.59,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 97.107,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 100.26,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.051,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.302,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 91.965,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.471,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.746,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.441,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.761,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.188,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 94.097,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.053,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.368,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.245,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.86,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.074,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.026,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.023,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 98.184,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.888,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.833,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 91.741,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 90.481,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.669,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.926,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.653,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.062,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.853,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 89.881,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.805,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.524,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.224,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.059,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.732,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.912,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 96.633,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.777,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.235,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 96.932,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.027,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.91,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 91.392,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 96.564,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 96.1,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 94.75,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.017,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 93.343,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.283,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 96.391,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 91.473,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 97.861,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 89.117,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 98.064,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 91.032,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 95.99,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.931,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 96.078,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.898,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 88.956,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 92.484,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "select-row-10k": {
+      "fgr": [
+        {
+          "ms": 7.751,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.829,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.404,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.717,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.337,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.292,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.135,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.566,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.255,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.996,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.523,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.739,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.438,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 7.452,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.597,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.454,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.58,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.283,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.726,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.385,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.23,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.508,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.63,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.871,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.849,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react": [
+        {
+          "ms": 19.055,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.656,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.385,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.651,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.862,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.046,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.151,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.884,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.035,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.115,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.337,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.44,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.273,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.252,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.969,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.26,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.676,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.985,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.09,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.242,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.625,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 19.03,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.703,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 17.962,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 18.916,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "react-memo": [
+        {
+          "ms": 9.64,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.09,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.668,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.952,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.922,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.596,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.776,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.126,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.158,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.527,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.823,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.46,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.35,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.156,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.39,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 7.54,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.031,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.57,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.738,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 7.756,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.925,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.2,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.14,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.593,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.601,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "solid": [
+        {
+          "ms": 11.896,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.639,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.744,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.967,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.668,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.068,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.497,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.842,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.775,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.118,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 11.221,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.13,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.468,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 7.352,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.464,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 12.773,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.745,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.292,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.82,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 9.959,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.966,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.465,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.572,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 8.088,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 10.18,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    }
+  },
+  "memory": {
+    "fgr": [
+      3524544,
+      3524864,
+      3524436,
+      3524888,
+      3524800
+    ],
+    "react": [
+      3350772,
+      3350400,
+      3351020,
+      3350928,
+      3351196
+    ],
+    "react-memo": [
+      3635692,
+      3635904,
+      3635800,
+      3635780,
+      3636048
+    ],
+    "solid": [
+      2148536,
+      2148540,
+      2148544,
+      2148508,
+      2148452
+    ]
+  }
+}

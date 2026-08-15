@@ -11,9 +11,14 @@ const dir = resolve(process.argv[2] ?? "");
 const man = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
 const { buildMeta, gate, timed, memory } = JSON.parse(readFileSync(join(dir, "samples.json"), "utf8"));
 
-const TARGETS = ["fgr", "react", "react-memo"];
-const LABEL = { fgr: "React on FGR", react: "React 19", "react-memo": "React 19 + Compiler" };
 const OPS = Object.keys(timed);
+// Canonical series order — also the palette slot order, so orange (slot 2) and
+// yellow (slot 4) are never adjacent lanes. Filtered by what the run actually
+// contains, so pre-solid result dirs still regenerate.
+const CANONICAL = ["fgr", "react", "react-memo", "solid"];
+const TARGETS = CANONICAL.filter((t) => Boolean(timed[OPS[0]]?.[t]));
+const LABEL = { fgr: "React on FGR", react: "React 19", "react-memo": "React 19 + Compiler", solid: "SolidJS" };
+const hasSolid = TARGETS.includes("solid");
 const msOf = (op, t) => timed[op][t].map((s) => s.ms);
 const fmt = (v, d = 1) => Number(v).toFixed(d);
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -84,7 +89,10 @@ function mutationsChart() {
     const m = gate.mutations[t][s];
     return m.childList + m.attributes + m.characterData;
   };
-  const W = 900, LEFT = 130, RIGHT = 40, ROW = 34, TOP = 8;
+  // One lane per series: LANE ≥ dot diameter + 2px so identical values sit in a
+  // readable stack rather than hiding behind each other.
+  const R = 5, LANE = 12;
+  const W = 900, LEFT = 130, RIGHT = 40, ROW = TARGETS.length * LANE + 10, TOP = 8;
   const H = TOP + steps.length * ROW + 40;
   const maxV = Math.max(...steps.flatMap((s) => TARGETS.map((t) => total(t, s))), 10);
   const maxExp = Math.ceil(Math.log10(maxV));
@@ -102,9 +110,9 @@ function mutationsChart() {
     svg += `<line class="grid" x1="${LEFT}" y1="${cy}" x2="${W - RIGHT}" y2="${cy}"/>`;
     TARGETS.forEach((t, ti) => {
       const v = total(t, s);
-      const cyJ = cy + (ti - 1) * 8; // per-series lane: identical values must not stack invisibly
-      svg += `<circle class="dot s${ti + 1}" cx="${x(v)}" cy="${cyJ}" r="6"/>`;
-      svg += `<circle class="hit" cx="${x(v)}" cy="${cyJ}" r="12" tabindex="0" data-tip="${esc(
+      const cyJ = cy + (ti - (TARGETS.length - 1) / 2) * LANE; // per-series lane, centered on the row
+      svg += `<circle class="dot s${ti + 1}" cx="${x(v)}" cy="${cyJ}" r="${R}"/>`;
+      svg += `<circle class="hit" cx="${x(v)}" cy="${cyJ}" r="${LANE}" tabindex="0" data-tip="${esc(
         `${LABEL[t]} — ${s}: ${v.toLocaleString("en-US")} DOM writes`,
       )}"/>`;
     });
@@ -134,13 +142,27 @@ function targetBars(values, unit, aria, digits = 1) {
 
 /* ---------------- tables ---------------- */
 
+const chip = (verdict) =>
+  `<span class="chip ${verdict === "not significant" ? "neutral" : verdict.startsWith("fgr faster") ? "good" : "bad"}">${verdict}</span>`;
+
 function opsTable() {
   const rows = opComparisons(timed, "react", "fgr").map((c) => {
     const verdict = !c.significant ? "not significant" : c.ratio < 1 ? "fgr faster" : "fgr slower";
-    const cell = (t) => `${fmt(median(msOf(c.op, t)))} <span class="mut">(${fmt(quantile(msOf(c.op, t), 0.95))})</span>`;
-    return `<tr><td>${c.op}</td><td>${cell("fgr")}</td><td>${cell("react")}</td><td>${cell("react-memo")}</td><td>${fmt(c.ratio, 2)}</td><td>[${fmt(c.diffCI.lo)}, ${fmt(c.diffCI.hi)}]</td><td>${c.pAdj.toExponential(1)}</td><td><span class="chip ${verdict === "not significant" ? "neutral" : verdict === "fgr faster" ? "good" : "bad"}">${verdict}</span></td></tr>`;
+    const cell = (t) => `<td>${fmt(median(msOf(c.op, t)))} <span class="mut">(${fmt(quantile(msOf(c.op, t), 0.95))})</span></td>`;
+    return `<tr><td>${c.op}</td>${TARGETS.map(cell).join("")}<td>${fmt(c.ratio, 2)}</td><td>[${fmt(c.diffCI.lo)}, ${fmt(c.diffCI.hi)}]</td><td>${c.pAdj.toExponential(1)}</td><td>${chip(verdict)}</td></tr>`;
   }).join("");
-  return `<table><thead><tr><th>op</th><th>FGR med (p95) ms</th><th>React med (p95)</th><th>React+Compiler med (p95)</th><th>FGR/React</th><th>95% CI diff (ms)</th><th>p (Holm)</th><th>verdict</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const heads = TARGETS.map((t) => `<th>${LABEL[t]} med (p95) ms</th>`).join("");
+  return `<table><thead><tr><th>op</th>${heads}<th>FGR/React</th><th>95% CI diff (ms)</th><th>p (Holm)</th><th>verdict</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// Solid gets its own Holm family: it is a separate hypothesis, not another op in
+// the React family, and folding it in would silently change every React p-value.
+function solidTable() {
+  const rows = opComparisons(timed, "solid", "fgr").map((c) => {
+    const verdict = !c.significant ? "not significant" : c.ratio < 1 ? "fgr faster" : "solid faster";
+    return `<tr><td>${c.op}</td><td>${fmt(c.ratio, 2)}</td><td>[${fmt(c.diffCI.lo)}, ${fmt(c.diffCI.hi)}]</td><td>${c.pAdj.toExponential(1)}</td><td>${chip(verdict)}</td></tr>`;
+  }).join("");
+  return `<table><thead><tr><th>op</th><th>FGR/Solid</th><th>95% CI diff (ms)</th><th>p (Holm)</th><th>verdict</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function mutationsTable() {
@@ -171,11 +193,11 @@ const html = `<!doctype html>
 .viz-root{color-scheme:light;
   --surface-1:#fcfcfb;--page:#f9f9f7;--text-primary:#0b0b0b;--text-secondary:#52514e;--muted:#898781;
   --grid:#e1e0d9;--baseline:#c3c2b7;--border:rgba(11,11,11,.10);--good-text:#006300;
-  --series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a;--status-good:#0ca30c;--status-critical:#d03b3b}
+  --series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a;--series-4:#eda100;--status-good:#0ca30c;--status-critical:#d03b3b}
 @media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
   --surface-1:#1a1a19;--page:#0d0d0d;--text-primary:#fff;--text-secondary:#c3c2b7;--muted:#898781;
   --grid:#2c2c2a;--baseline:#383835;--border:rgba(255,255,255,.10);--good-text:#0ca30c;
-  --series-1:#3987e5;--series-2:#d95926;--series-3:#199e70}}
+  --series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--series-4:#c98500}}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 .viz-root{background:var(--page);color:var(--text-primary);min-height:100vh;padding:32px 24px 64px}
 .wrap{max-width:960px;margin:0 auto}
@@ -194,7 +216,7 @@ h2{font-size:15px;font-weight:600;margin:0 0 2px}
 .legend{display:flex;gap:16px;font-size:12.5px;color:var(--text-secondary);margin:0 0 10px;flex-wrap:wrap}
 .key{display:inline-flex;align-items:center;gap:6px}
 .swatch{width:10px;height:10px;border-radius:3px;display:inline-block}
-.s1{fill:var(--series-1);background:var(--series-1)}.s2{fill:var(--series-2);background:var(--series-2)}.s3{fill:var(--series-3);background:var(--series-3)}
+.s1{fill:var(--series-1);background:var(--series-1)}.s2{fill:var(--series-2);background:var(--series-2)}.s3{fill:var(--series-3);background:var(--series-3)}.s4{fill:var(--series-4);background:var(--series-4)}
 svg{width:100%;height:auto;display:block}
 .grid{stroke:var(--grid);stroke-width:1}
 .axis{stroke:var(--baseline);stroke-width:1}
@@ -220,9 +242,9 @@ td{font-variant-numeric:tabular-nums;white-space:nowrap}
 footer{color:var(--muted);font-size:11.5px;margin-top:24px}
 </style></head>
 <body><div class="viz-root"><div class="wrap">
-<h1>keyed-rows: React execution models, one source</h1>
+<h1>keyed-rows: React execution models, one source${hasSolid ? " — plus a SolidJS reference arm" : ""}</h1>
 <p class="sub">${esc(man.cpu)} · ${man.cores} cores · macOS ${man.os} · ${esc(man.browser)} (headless) · CPU throttle ${man.cpuThrottle}× ·
-commit ${man.commit.slice(0, 10)}${man.dirty ? " (dirty)" : ""} · React ${man.versions.react} · ${man.samples} samples/cell (+1 warmup discarded) · ${esc(man.timestamp)}</p>
+commit ${man.commit.slice(0, 10)}${man.dirty ? " (dirty)" : ""} · React ${man.versions.react}${hasSolid ? ` · Solid ${man.versions["solid-js"]}` : ""} · ${man.samples} samples/cell (+1 warmup discarded) · ${esc(man.timestamp)}</p>
 
 <div class="tiles">
   <div class="tile"><div class="label">Correctness gate</div>
@@ -233,15 +255,20 @@ commit ${man.commit.slice(0, 10)}${man.dirty ? " (dirty)" : ""} · React ${man.v
     <div class="delta good">${fmt(sizeRatio, 1)}× smaller than React 19 (${fmt(brotli.react)} KB)</div></div>
   <div class="tile"><div class="label">Heap after 1k rows (forced GC)</div>
     <div class="value">${fmt(heap.fgr, 1)} MB</div>
-    <div class="delta">vs ${fmt(heap.react, 1)} MB React 19</div></div>
+    <div class="delta">vs ${fmt(heap.react, 1)} MB React 19${hasSolid ? ` · ${fmt(heap.solid, 1)} MB SolidJS` : ""}</div></div>
 </div>
 
 <div class="card"><h2>Click → paint per operation</h2>
 <p class="note">Median of ${man.samples} CDP-trace samples; whisker to p95. Interleaved A/B/C sampling, fresh page per sample. Lower is better.</p>
 ${opsChart()}
 ${opsTable()}
-<p class="note">A verdict is claimed only when the Holm-adjusted permutation p (family = all ops) is &lt;0.01 and the bootstrap 95% CI of the median difference excludes zero.</p>
+<p class="note">A verdict is claimed only when the Holm-adjusted permutation p (family = all ops) is &lt;0.01 and the bootstrap 95% CI of the median difference excludes zero. The ratio, CI, p and verdict columns compare FGR against React 19 only.</p>
 </div>
+
+${hasSolid ? `<div class="card"><h2>FGR vs SolidJS — same machinery, its own Holm family</h2>
+<p class="note">Solid is an idiomatic port (createSignal / For / createSelector) implementing the same gate-verified DOM contract — it is held to the same equivalence gate but sits <em>outside</em> the identical-source control that makes the React arms a clean comparison. Read it as a reference point against a mature fine-grained runtime, not as the controlled experiment.</p>
+${solidTable()}
+</div>` : ""}
 
 <div class="card"><h2>Mechanism: DOM writes per user action</h2>
 <p class="note">MutationObserver totals from the (untimed) correctness-gate session — why the timings look the way they do. Log scale.</p>
@@ -250,7 +277,7 @@ ${mutationsTable()}
 </div>
 
 <div class="card"><h2>App JS shipped (brotli)</h2>
-<p class="note">Production build, identical app source; the difference is the runtime each target ships.</p>
+<p class="note">Production build. The React arms share identical app source, so the difference is purely the runtime each ships${hasSolid ? "; the Solid arm is a separate idiomatic port and is shown for reference" : ""}.</p>
 ${targetBars(brotli, "KB", "App JS size per target")}
 </div>
 
@@ -264,6 +291,7 @@ ${targetBars(heap, "MB", "Heap per target")}
 ${man.cpuThrottle === 1 ? "<li>This page is the native-CPU pass; see the 4×-throttled run's page for the low-end profile.</li>" : "<li>This page is the 4×-CPU-throttled pass simulating low-end hardware.</li>"}
 <li>Startup metrics and 10k-row variants deferred; headless (new) Chrome, not headed.</li>
 <li>Single-day run; the plan's two-day stability check has not been performed.</li>
+${hasSolid ? "<li>The Solid arm is an idiomatic Solid port, not the shared React source; it passes the same equivalence gate but sits outside the identical-source control.</li>" : ""}
 </ul></div>
 
 <footer>Raw samples: samples.json · environment: manifest.json · methodology: bench/PLAN.md · regenerate: node bench/driver/report-html.mjs &lt;resultsDir&gt;</footer>
