@@ -331,6 +331,10 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
     return () => {
       cancelled = true;
       dispose();
+      // React Strict Mode replays layout effects without removing this host.
+      // Disposing tears down the graph; clear its imperative DOM before the
+      // replay mounts a fresh compiled subtree into the same container.
+      container.replaceChildren();
     };
   }, []);
 

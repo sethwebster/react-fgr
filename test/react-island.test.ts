@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { bridge } from "../src/runtime/react.js";
 import { build, compileModule, mount, tick } from "./harness.js";
 
 /**
@@ -128,6 +129,35 @@ describe("React parent, fine-grained child", () => {
     expect(container.querySelector("#counter")).toBe(button);
 
     root.unmount();
+    container.remove();
+  });
+
+  it("does not leave a speculative mount behind in React Strict Mode", async () => {
+    const { exports } = build(`
+      function Leaf() {
+        return <span id="strict-leaf">leaf</span>;
+      }
+    `);
+    const { createRoot } = await import("react-dom/client");
+    const React = await import("react");
+    const BridgedLeaf = bridge(exports.Leaf);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    root.render(
+      React.createElement(
+        React.StrictMode,
+        null,
+        React.createElement(BridgedLeaf),
+      ),
+    );
+    await tick();
+
+    expect(container.querySelectorAll("#strict-leaf")).toHaveLength(1);
+
+    root.unmount();
+    expect(container.querySelectorAll("#strict-leaf")).toHaveLength(0);
     container.remove();
   });
 });
