@@ -1085,14 +1085,14 @@ function declareHookIsland(
       return;
     }
     // Stable field (dispatch, register, an i18n instance): identity is stable
-    // per the manifest. Two-phase setup guarantees the island has published
-    // by the time setup completes, so it is read once, untracked, as a plain
-    // value — a function stays callable, an object stays an object.
-    const once = t.callExpression(t.identifier("untrack"), [t.arrowFunctionExpression([], access)]);
+    // per the manifest, but a hosted island publishes one commit after setup.
+    // A forwarder resolves it on first use — callable or property-readable —
+    // so compiled code uses it exactly as written, with no ordering caveat.
+    const forwarder = t.callExpression(t.identifier("stableField"), [t.arrowFunctionExpression([], access)]);
     bindings.push({
       kind: "const",
       name,
-      declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), once)]),
+      declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), forwarder)]),
     });
     env.accessors.delete(name);
   };

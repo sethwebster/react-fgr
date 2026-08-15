@@ -21,7 +21,8 @@
     "build": "tsc -p tsconfig.build.json",
     "prepublishOnly": "npm run build",
     "bench": "node bench/driver/run.mjs",
-    "bench:demo": "node bench/driver/demo.mjs"
+    "bench:demo": "node bench/driver/demo.mjs",
+    "demo:ecosystem": "vite examples/ecosystem --config examples/ecosystem/vite.config.ts"
   },
   "dependencies": {
     "@babel/generator": "^7.26.0",

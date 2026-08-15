@@ -194,9 +194,9 @@ describe("built-in adapter table", () => {
     expect(diagnostics.map((d) => d.code)).toContain("hook-adapter");
     expect(diagnostics.map((d) => d.code)).not.toContain("hook-island");
     expect(code).toContain("useReactHook(useQuery");
-    // data/isPending are live reads; refetch is bound once as a stable value.
+    // data/isPending are live reads; refetch is a stable-identity forwarder.
     expect(code).toContain("_$hook0()?.data");
-    expect(code).toContain("const refetch = untrack(() => _$hook0()?.refetch)");
+    expect(code).toContain("const refetch = stableField(() => _$hook0()?.refetch)");
   });
 
   it("marks stable function fields as values, not accessors", () => {

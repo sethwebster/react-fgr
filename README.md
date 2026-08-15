@@ -42,8 +42,9 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 116 tests: core, compiler, semantics, external hooks, example app, React boundary
+npm test            # 142 tests: core, compiler, semantics, external hooks, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
+npm run demo:ecosystem  # zustand + TanStack Query + react-router + RHF in one app
 npx rfx examples/app.tsx --graph
 ```
 
@@ -235,6 +236,35 @@ resolves `import { useThing } from "./hooks"` automatically — a sibling module
 that has not been transformed yet is analyzed on demand, so cross-module hooks
 compile natively regardless of build order. `examples/xmod` is a two-file
 demonstration: 6 KB, no islands, no React.
+
+## Ecosystem libraries, proven
+
+`test/ecosystem-state.test.ts`, `test/ecosystem-ui.test.ts` and
+`test/ecosystem-guarantees.test.ts` build sample apps against the real
+packages — zustand, jotai, valtio, Redux Toolkit + react-redux, immer,
+TanStack Query, TanStack Table, SWR, react-hook-form, react-router,
+react-select, Radix, react-hot-toast, framer-motion, react-use, usehooks-ts,
+react-i18next, date-fns — and assert three things for each: it works, the
+compiled units stay `native`, and values that cross the boundary agree.
+
+`examples/ecosystem` is a runnable composite: zustand + TanStack Query +
+react-router + react-hook-form + date-fns in one app. Its on-page counter shows
+compiled components running **once** (`App 1 · Nav 1`) across navigation, cart
+updates and form submission.
+
+The guarantee tests are adversarial: two independent readers of one store (a
+native subscription and a hook island, or two islands) record what every
+effect observed during an update, and assert no observation ever disagreed.
+That found and fixed real tearing — hook islands published on React's
+schedule while native subscriptions ran synchronously. The runtime now drains
+React's sync lane before our effects observe, holds effect flushing across a
+React commit, and renders every top-level island into one shared root so hooks
+woken by one notification commit together.
+
+One dev-mode wrinkle: when a foreign library render is already in flight,
+React refuses our synchronous mount and logs a `flushSync` warning. It does
+not throw; the value arrives on React's schedule and the optional reads cover
+it. Production builds do not log it.
 
 ## The compatibility boundary
 

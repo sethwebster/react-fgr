@@ -119,6 +119,38 @@ export function jsxProp(view: () => unknown): () => unknown {
   return view;
 }
 
+/**
+ * A hook-island field the manifest calls stable (dispatch, register, an i18n
+ * instance). Its identity does not change, but a hosted island publishes one
+ * commit after setup, so the value may not exist yet at bind time. This
+ * forwards to the live value on first use — callable if it is a function,
+ * property-readable if it is an object — so compiled code uses it exactly as
+ * written with no timing caveat.
+ */
+export function stableField<T extends object>(read: () => T | undefined): T {
+  const target = function () {} as unknown as T;
+  return new Proxy(target, {
+    apply: (_t, thisArg, args) => Reflect.apply(read() as any, thisArg, args),
+    get: (_t, key, receiver) => {
+      const value = read();
+      if (value == null) return undefined;
+      const property = Reflect.get(value as object, key, receiver);
+      return typeof property === "function" ? property.bind(value) : property;
+    },
+    has: (_t, key) => {
+      const value = read();
+      return value != null && Reflect.has(value as object, key);
+    },
+    ownKeys: () => Reflect.ownKeys((read() ?? {}) as object),
+    getOwnPropertyDescriptor: (_t, key) => {
+      const value = read();
+      if (value == null) return undefined;
+      const descriptor = Reflect.getOwnPropertyDescriptor(value as object, key);
+      return descriptor && { ...descriptor, configurable: true };
+    },
+  }) as T;
+}
+
 /** One-time prop application at template bind time. */
 export function applyProp(el: Element, key: string, value: unknown): void {
   setProp(el, key, value);

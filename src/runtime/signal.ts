@@ -337,6 +337,11 @@ export function setBeforeFlush(fn: (() => void) | null): void {
  */
 let holds = 0;
 
+/** True while an external renderer holds effect flushing (mid-commit). */
+export function isFlushHeld(): boolean {
+  return holds > 0;
+}
+
 export function holdFlush(): () => void {
   holds++;
   let released = false;

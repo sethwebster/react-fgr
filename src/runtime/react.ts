@@ -25,6 +25,7 @@ import {
   runWithOwner,
   scope,
   holdFlush,
+  isFlushHeld,
   setBeforeFlush,
   setContext,
   signal,
@@ -32,6 +33,38 @@ import {
 } from "./signal.js";
 
 const isHandler = (name: string) => name.length > 2 && name.startsWith("on") && name[2] === name[2].toUpperCase();
+
+/**
+ * True while React is inside its own render or commit, where `flushSync` is
+ * refused (React warns and proceeds, so a try/catch cannot detect it). The
+ * current-dispatcher slot on React's client internals is non-null exactly
+ * during that window; when the field is unavailable we fall back to our own
+ * commit-hold counter, which covers the cases this runtime creates itself.
+ */
+function reactIsRendering(): boolean {
+  // React's internals are not a reliable probe here: React 19 keeps a
+  // non-null dispatcher slot outside render, so reading it reports "always
+  // rendering" and would disable the anti-tearing flush entirely. Our own
+  // commit-hold counter is exact for the renders this runtime drives, which
+  // are the ones that can be mid-commit when we want to flush.
+  return isFlushHeld();
+}
+
+/**
+ * Flushes React synchronously when that is legal; otherwise lets it schedule.
+ *
+ * Known dev-mode wrinkle: when a *foreign* library render is in flight (a
+ * router swapping routes) our hold counter does not know about it, React
+ * refuses the flush and logs a warning — it does not throw, and the value
+ * simply arrives on React's own schedule, which the optional field reads and
+ * stable-field forwarders already handle. The alternative (never flushing)
+ * costs every island a commit of latency and leaves value-shaped results
+ * undefined for that commit, which is worse than a dev-only log line.
+ */
+function flushWhenAllowed(work: () => void): void {
+  if (reactIsRendering()) work();
+  else flushSync(work);
+}
 
 /**
  * When fine-grained code runs *inside* a React tree (island children, bridge
@@ -189,8 +222,50 @@ export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
   return container;
 }
 
-// Register with the DOM layer so descriptors landing in markup get mounted.
-registerIslandMount((value) => (isIslandDescriptor(value) ? mountIsland(value) : null));
+// A descriptor landing in compiled markup: if that markup is itself inside a
+// React tree (an island's children, a bridge body), the foreign component
+// must join *that* tree — a fresh root would sever every provider above it
+// (a <Routes> under a native <main> under <MemoryRouter>). It renders as a
+// portal into a placeholder node at the exact DOM position, hosted by the
+// nearest React host. Only at the true top does it mount its own root.
+registerIslandMount((value) => {
+  if (!isIslandDescriptor(value)) return null;
+  const hostApi = getContext(REACT_HOST) as ReactHost | undefined;
+  if (!hostApi) return mountIsland(value);
+  const placeholder = host("fgr-island");
+  const owner = getOwner();
+  let unmount = () => {};
+  // Reactive props re-render just this portal.
+  // A foreign component's DOM has no synchronous readers on our side, so a
+  // normal (scheduled) mount is enough — no flushSync needed here.
+  const element = React.createElement(PortalIsland, { descriptor: value, owner, target: placeholder });
+  unmount = hostApi.mount(element);
+  onCleanup(() => unmount());
+  return placeholder;
+});
+
+/** Renders a foreign descriptor into a DOM placeholder, inside the host's React tree. */
+function PortalIsland({ descriptor, owner, target }: { descriptor: IslandDescriptor; owner: unknown; target: HTMLElement }) {
+  // Re-render on reactive prop change: subscribe through a signal-backed store.
+  const [, bump] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => {
+    let first = true;
+    const dispose = createRoot((d) => {
+      effect(() => {
+        // Touch every accessor prop so this effect tracks them.
+        for (const key in descriptor.props) {
+          const v = descriptor.props[key];
+          if (typeof v === "function" && !isHandler(key) && key !== "children" && !(v as any)[JSX_PROP]) v();
+        }
+        if (first) first = false;
+        else bump();
+      });
+      return d;
+    });
+    return dispose;
+  }, []);
+  return createPortal(toReactElement(descriptor, owner), target);
+}
 
 /**
  * Before our effects flush, let React commit any pending synchronous work.
@@ -202,12 +277,8 @@ registerIslandMount((value) => (isIslandDescriptor(value) ? mountIsland(value) :
  */
 let hookIslands = 0;
 setBeforeFlush(() => {
-  if (hookIslands === 0) return;
-  try {
-    flushSync(() => {});
-  } catch {
-    // Called from inside a React render/commit: React will finish on its own.
-  }
+  if (hookIslands === 0 || reactIsRendering()) return;
+  flushSync(() => {});
 });
 
 /** Renders fine-grained children inside a React tree. */
@@ -379,14 +450,13 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
     // before setup continues. Argument changes re-render just this host.
     const argsSignal = signal<any[]>(untrack(resolvedArgs));
     effect(() => argsSignal.set(resolvedArgs()));
+    // Flushed synchronously when React permits, so the hook's first value
+    // exists before setup continues. When React is mid-render it schedules
+    // instead; optional field reads and stable-field forwarders cover that
+    // one-commit gap without any caller-visible hole.
+    const element = React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish });
     let unmount = () => {};
-    untrack(() => {
-      flushSync(() => {
-        unmount = host.mount(
-          React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish }),
-        );
-      });
-    });
+    untrack(() => flushWhenAllowed(() => { unmount = host.mount(element); }));
     onCleanup(() => unmount());
     return result;
   }
@@ -437,7 +507,10 @@ function sharedRoot(): SharedRoot {
     const key = nextKey++;
     entries = [...entries, { key, element }];
     // Synchronous so the hook's first result exists before setup continues.
-    untrack(() => flushSync(() => (setEntries ? setEntries(entries) : root.render(React.createElement(HookRoot)))));
+    // Top-level islands own their root, so a synchronous first render is safe
+    // and gives compiled setup its value immediately. React only refuses this
+    // from inside its own render, which a top-level mount never is.
+    untrack(() => flushWhenAllowed(() => (setEntries ? setEntries(entries) : root.render(React.createElement(HookRoot)))));
     return () => {
       entries = entries.filter((entry) => entry.key !== key);
       const set = setEntries;

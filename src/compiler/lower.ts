@@ -1085,6 +1085,7 @@ const RUNTIME_GLOBALS = new Set([
   "Suspense",
   "ErrorBoundary",
   "Portal",
+  "stableField",
 ]);
 
 /** React named exports whose semantics the runtime replaces; their react-import specifiers are dead. */
