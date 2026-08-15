@@ -5,20 +5,24 @@ import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
 import reactFgr from "../../dist/vite.js";
 import react from "@vitejs/plugin-react";
+import solid from "vite-plugin-solid";
 
 const target = process.env.BENCH_TARGET;
-if (!["fgr", "react", "react-memo"].includes(target)) {
+if (!["fgr", "react", "react-memo", "solid"].includes(target)) {
   throw new Error(`BENCH_TARGET must be fgr|react|react-memo, got: ${target}`);
 }
 
 const dir = (p) => fileURLToPath(new URL(p, import.meta.url));
-const entry = target === "fgr" ? "/entries/entry-fgr.ts" : "/entries/entry-react.ts";
+const entry =
+  target === "fgr" ? "/entries/entry-fgr.ts" : target === "solid" ? "/entries/entry-solid.ts" : "/entries/entry-react.ts";
 
 const plugins = [
   { name: "bench-entry", transformIndexHtml: { order: "pre", handler: (html) => html.replace("%ENTRY%", entry) } },
 ];
 if (target === "fgr") {
   plugins.push(reactFgr({ runtimeModule: "react-fgr/runtime" }));
+} else if (target === "solid") {
+  plugins.push(solid());
 } else if (target === "react-memo") {
   plugins.push(react({ babel: { plugins: [["babel-plugin-react-compiler", {}]] } }));
 }

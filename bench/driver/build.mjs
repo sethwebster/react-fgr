@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const benchDist = join(root, "bench/dist");
-export const TARGETS = ["fgr", "react", "react-memo"];
+export const TARGETS = ["fgr", "react", "react-memo", "solid"];
 
 export async function buildAll({ keepRc = false, outDir = benchDist } = {}) {
   const { compile } = await import(join(root, "dist/compiler/index.js"));

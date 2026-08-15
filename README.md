@@ -259,10 +259,20 @@ events delegate to one document listener, and handlers batch. DOM mutation
 counts match React's exactly on every step — except swap, where React moves
 1994 nodes and fgr moves 2.
 
-Honest edges: at 1k rows, select is within ~1ms of React Compiler output (both
-sit near the paint floor; at 10k fgr is 2.5× faster), and heap after create-1k
-is ~5% above plain React (3.36 vs 3.20 MB — below React Compiler's 3.47 MB).
-App bundle: 3.2 KB brotli vs 51.6 KB.
+Against **SolidJS** (idiomatic port, same gate-verified DOM contract, run
+`2026-08-15T02-36-36`): statistical dead heat on every interaction op (select,
+swap, remove, clear — swap medians identical to 0.1ms), **fgr faster on keyed
+updates** (0.92× at 1k, 0.88× at 10k — React's `key` semantics preserve row
+identity where Solid's reference-keyed `<For>` recreates changed rows; at 10k
+that makes idiomatic Solid slower than React), Solid faster on creation
+(1.07–1.15× — its array-based reactive core allocates less than our Set-based
+one, the known remaining lever). Bundle: fgr 3.2 KB, Solid 4.3 KB, React
+51.6 KB brotli. Heap: Solid 2.05 MB, React 3.20, fgr 3.36, React Compiler 3.47.
+
+Honest edges: at 1k rows, select sits at the compositor frame boundary for
+every fine-grained arm (fgr and Solid tie exactly; React Compiler lands ~1ms
+closer to the tick), creation trails Solid by 12–15%, and heap after create-1k
+is ~5% above plain React.
 
 ## Layout
 
