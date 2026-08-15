@@ -180,17 +180,23 @@ describe("manifests", () => {
 });
 
 describe("built-in adapter table", () => {
-  it("resolves well-known ecosystem hooks natively with a note", () => {
+  it("islands well-known React hooks with per-field reactivity from their known shape", () => {
     const { report, diagnostics, code } = build(`
       import { useQuery } from "@tanstack/react-query";
       function App() {
-        const { data, isPending } = useQuery({ queryKey: ["x"] });
-        return <p>{isPending ? "..." : data}</p>;
+        const { data, isPending, refetch } = useQuery({ queryKey: ["x"] });
+        return <p onClick={() => refetch()}>{isPending ? "..." : data}</p>;
       }
     `);
+    // A genuine React hook must run inside React (it uses the dispatcher); the
+    // adapter's value is knowing which result fields are reactive.
     expect(report[0].mode).toBe("native");
     expect(diagnostics.map((d) => d.code)).toContain("hook-adapter");
-    expect(code).not.toContain("useReactHook");
+    expect(diagnostics.map((d) => d.code)).not.toContain("hook-island");
+    expect(code).toContain("useReactHook(useQuery");
+    // data/isPending are live reads; refetch is a stable forwarding value.
+    expect(code).toContain("_$hook0()?.data");
+    expect(code).toContain("const refetch = (..._$a) =>");
   });
 
   it("marks stable function fields as values, not accessors", () => {

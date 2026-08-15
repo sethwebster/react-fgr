@@ -17,14 +17,25 @@ import type { HookSignature } from "./ir.js";
 
 export type ManifestRole = "accessor" | "setter" | "value";
 
+export interface ManifestEntry {
+  shape: "object" | "array" | "value";
+  fields: Record<string, ManifestRole>;
+  /** For `[value, setValue]` shapes: setter field -> value field. */
+  setterOf?: Record<string, string>;
+  /**
+   * How the hook executes. `compiled`: built by this compiler — takes and
+   * returns accessors, call it directly. `react`: a genuine React hook — it
+   * calls React's dispatcher internally and must run inside a hook island; the
+   * manifest then describes which result fields are reactive so the island can
+   * publish them as separate signals rather than one blob. Defaults to
+   * `compiled` for emitted manifests and `react` for the built-in table.
+   */
+  runtime?: "compiled" | "react";
+}
+
 /** One package's declared hook shapes: export name -> signature. */
 export interface PackageManifest {
-  [exportName: string]: {
-    shape: "object" | "array" | "value";
-    fields: Record<string, ManifestRole>;
-    /** For `[value, setValue]` shapes: setter field -> value field. */
-    setterOf?: Record<string, string>;
-  };
+  [exportName: string]: ManifestEntry;
 }
 
 /** Manifests keyed by package specifier. */
@@ -120,6 +131,8 @@ export const BUILTIN_MANIFESTS: ManifestSet = {
 export interface ExternalHook {
   signature: HookSignature;
   source: "manifest" | "builtin";
+  /** Whether the hook can be called directly (compiled) or must be islanded (react). */
+  runtime: "compiled" | "react";
 }
 
 /** Resolves an imported hook's shape, or null when nothing declares it. */
@@ -129,9 +142,9 @@ export function resolveExternalHook(
   manifests: ManifestSet | undefined,
 ): ExternalHook | null {
   const fromUser = manifests?.[packageSpecifier]?.[name];
-  if (fromUser) return { signature: toSignature(name, fromUser), source: "manifest" };
+  if (fromUser) return { signature: toSignature(name, fromUser), source: "manifest", runtime: fromUser.runtime ?? "compiled" };
   const fromBuiltin = BUILTIN_MANIFESTS[packageSpecifier]?.[name];
-  if (fromBuiltin) return { signature: toSignature(name, fromBuiltin), source: "builtin" };
+  if (fromBuiltin) return { signature: toSignature(name, fromBuiltin), source: "builtin", runtime: "react" };
   return null;
 }
 

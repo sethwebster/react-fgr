@@ -1055,9 +1055,13 @@ function declareHookIsland(
   hook: string,
   bindings: Binding[],
   ctx: Ctx,
+  signature?: HookSignature,
 ) {
   const env = ctx.env;
   const resultName = `_$hook${bindings.length}`;
+  // With a known shape, a field the manifest calls a stable value (a setter, a
+  // register function) is read once off the first result rather than tracked.
+  const roleOf = (field: string) => signature?.fields[field] ?? "accessor";
   const call = t.callExpression(t.identifier("useReactHook"), [t.identifier(hook), ...init.arguments]);
   bindings.push({
     kind: "hook",
@@ -1070,15 +1074,36 @@ function declareHookIsland(
   });
   env.accessors.add(resultName);
 
-  const emit = (name: string, access: t.Expression) => {
-    bindings.push({ kind: "derived", name, expr: access, block: null, deps: [resultName], memoized: false, explicit: false });
-    env.accessors.add(name);
+  const emit = (name: string, access: t.Expression, role: "accessor" | "setter" | "value") => {
+    if (role === "accessor") {
+      // Expressions are written against the accessor *name*; lowering rewrites
+      // the read into a call, as for every other reactive binding.
+      bindings.push({ kind: "derived", name, expr: access, block: null, deps: [resultName], memoized: false, explicit: false });
+      env.accessors.add(name);
+      return;
+    }
+    // Stable field (a setter, dispatch, register): the *identity* is stable
+    // per the manifest, but a hosted island's first result may arrive after
+    // setup, so it is bound as a forwarding function that reads the current
+    // result at call time. Calling it before the hook has rendered is a
+    // programming error React would also reject.
+    const rest = t.restElement(t.identifier("_$a"));
+    const forward = t.arrowFunctionExpression(
+      [rest],
+      t.callExpression(t.callExpression(t.identifier("untrack"), [t.arrowFunctionExpression([], access)]), [
+        t.spreadElement(t.identifier("_$a")),
+      ]),
+    );
+    bindings.push({
+      kind: "const",
+      name,
+      declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), forward)]),
+    });
+    env.accessors.delete(name);
   };
-  // Expressions are written against the accessor *name*; lowering rewrites
-  // the read into a call, as it does for every other reactive binding.
   const pattern = declarator.id;
   if (pattern.type === "Identifier") {
-    emit(pattern.name, t.identifier(resultName));
+    emit(pattern.name, t.identifier(resultName), roleOf("value"));
     return;
   }
   if (pattern.type === "ObjectPattern") {
@@ -1088,7 +1113,11 @@ function declareHookIsland(
         return;
       }
       const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
-      emit(property.value.name, t.memberExpression(t.identifier(resultName), t.identifier(key)));
+      // Optional: a hook hosted inside a React tree renders as a React child,
+      // so its first result lands one commit after the consumer's setup. Until
+      // then the fields are undefined — the same view React itself shows
+      // during a pending render.
+      emit(property.value.name, t.optionalMemberExpression(t.identifier(resultName), t.identifier(key), false, true), roleOf(key));
     }
     return;
   }
@@ -1099,7 +1128,7 @@ function declareHookIsland(
         ctx.bail("hook-pattern", "Only simple destructuring of a hook island result is supported.", declarator);
         return;
       }
-      emit(element.name, t.memberExpression(t.identifier(resultName), t.numericLiteral(index), true));
+      emit(element.name, t.optionalMemberExpression(t.identifier(resultName), t.numericLiteral(index), true, true), roleOf(String(index)));
     });
   }
 }
@@ -1188,11 +1217,19 @@ function declareHookCall(
       signature = local;
     } else {
       const external = resolveExternalHook(hook, source, ctx.module.manifests);
-      if (external) {
+      if (external && external.runtime === "compiled") {
         signature = external.signature;
-        if (external.source === "builtin") {
-          ctx.note("hook-adapter", `\`${hook}\` from "${source}" resolved via the built-in adapter table.`, declarator);
-        }
+      } else if (external) {
+        // A genuine React hook with a known shape: it must run inside a hook
+        // island (it uses React's dispatcher), but the manifest lets the island
+        // publish each reactive field as its own signal.
+        island = true;
+        signature = external.signature;
+        ctx.note(
+          "hook-adapter",
+          `\`${hook}\` from "${source}" is a React hook with a known shape (${external.source}); it runs in a hook island with per-field reactivity.`,
+          declarator,
+        );
       } else {
         // Unknown shape from a foreign package: run it as a hook island. The
         // whole result is one reactive value that re-derives when the hook's
@@ -1213,7 +1250,7 @@ function declareHookCall(
   const pattern = declarator.id;
 
   if (island) {
-    declareHookIsland(declarator, init, hook, bindings, ctx);
+    declareHookIsland(declarator, init, hook, bindings, ctx, signature);
     return;
   }
 

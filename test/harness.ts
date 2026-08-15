@@ -69,3 +69,41 @@ export function measure<T>(fn: () => T): { result: T; computations: number; effe
     effects: runtime.stats.effects - before.effects,
   };
 }
+
+/**
+ * Compiles a module that imports real npm packages. Import declarations are
+ * satisfied from a module map the test supplies (already-imported namespaces),
+ * so the compiled code runs against the genuine libraries, not stand-ins.
+ */
+export async function buildWithModules(
+  source: string,
+  modules: Record<string, Record<string, any>>,
+  options: { manifests?: import("../src/compiler/index.js").ManifestSet } = {},
+): Promise<Compiled> {
+  const result = compile(source, { inject: true, manifests: options.manifests });
+  const names = topLevelNames(result);
+
+  // Recover the import bindings the compiler saw and bind them from the module map.
+  const { parseModule } = await import("../src/compiler/index.js");
+  const program = parseModule(source).program;
+  const bindings: string[] = [];
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration") continue;
+    const spec = statement.source.value;
+    if (spec === "react" || spec === "react-dom") continue;
+    const mod = modules[spec];
+    if (!mod) throw new Error(`buildWithModules: no module supplied for "${spec}"`);
+    for (const s of statement.specifiers) {
+      const local = s.local.name;
+      if (s.type === "ImportDefaultSpecifier") bindings.push(`const ${local} = __mods[${JSON.stringify(spec)}].default ?? __mods[${JSON.stringify(spec)}];`);
+      else if (s.type === "ImportNamespaceSpecifier") bindings.push(`const ${local} = __mods[${JSON.stringify(spec)}];`);
+      else {
+        const imported = s.imported.type === "Identifier" ? s.imported.name : s.imported.value;
+        bindings.push(`const ${local} = __mods[${JSON.stringify(spec)}][${JSON.stringify(imported)}];`);
+      }
+    }
+  }
+
+  const factory = new Function("__rt", "__mods", `${bindings.join("\n")}\n${result.code}\nreturn { ${names.join(", ")} };`);
+  return { ...result, exports: factory(injected, modules), graph: describeGraph(result.ir) };
+}
