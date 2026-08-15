@@ -129,6 +129,12 @@ export interface ModuleScope {
   imports: Map<string, string>;
   /** Application-supplied hook manifests, keyed by package specifier. */
   manifests?: ManifestSet;
+  /**
+   * Resolves a hook exported by a relative import — supplied by a build
+   * integration that has already compiled the sibling module. Returns null
+   * when the module has not been seen (or does not export the hook).
+   */
+  resolveLocalHook?: (name: string, specifier: string) => HookSignature | null;
 }
 
 interface Ctx {
@@ -1162,32 +1168,43 @@ function declareHookCall(
       return;
     }
     if (source.startsWith(".") || source.startsWith("/")) {
-      // A relative import is compiled by the same pipeline; its shape is
-      // recovered per-module and cannot be seen from here.
-      ctx.bail(
-        "cross-module-hook",
-        `\`${hook}\` is imported from "${source}"; cross-module hook shapes are not resolved yet. Declare it in a manifest or wrap the call in useReactHook().`,
-        declarator,
-      );
-      return;
-    }
-    const external = resolveExternalHook(hook, source, ctx.module.manifests);
-    if (external) {
-      signature = external.signature;
-      if (external.source === "builtin") {
-        ctx.note("hook-adapter", `\`${hook}\` from "${source}" resolved via the built-in adapter table.`, declarator);
+      // A relative import is compiled by the same pipeline. The build
+      // integration hands us the sibling module's recovered signature; a
+      // user manifest keyed by the specifier works too. Only when neither
+      // knows the hook do we refuse.
+      const local =
+        ctx.module.resolveLocalHook?.(hook, source) ??
+        (ctx.module.manifests?.[source]?.[hook]
+          ? resolveExternalHook(hook, source, ctx.module.manifests)?.signature ?? null
+          : null);
+      if (!local) {
+        ctx.bail(
+          "cross-module-hook",
+          `\`${hook}\` is imported from "${source}", which has not been compiled yet (or does not export it). Under the Vite plugin, sibling modules resolve automatically once compiled; otherwise emit its manifest with \`rfx --emit-manifest\` and pass it, or wrap the call in useReactHook().`,
+          declarator,
+        );
+        return;
       }
+      signature = local;
     } else {
-      // Unknown shape from a foreign package: run it as a hook island. The
-      // whole result is one reactive value that re-derives when the hook's
-      // arguments change — the same cost model the hook has under React.
-      island = true;
-      signature = { name: hook, shape: "value", fields: { value: "accessor" }, setterOf: {} };
-      ctx.warn(
-        "hook-island",
-        `\`${hook}\` from "${source}" has no declared reactive shape; it will run inside a React hook island (re-running on argument change). Ship a manifest to compile it natively.`,
-        declarator,
-      );
+      const external = resolveExternalHook(hook, source, ctx.module.manifests);
+      if (external) {
+        signature = external.signature;
+        if (external.source === "builtin") {
+          ctx.note("hook-adapter", `\`${hook}\` from "${source}" resolved via the built-in adapter table.`, declarator);
+        }
+      } else {
+        // Unknown shape from a foreign package: run it as a hook island. The
+        // whole result is one reactive value that re-derives when the hook's
+        // arguments change — the same cost model the hook has under React.
+        island = true;
+        signature = { name: hook, shape: "value", fields: { value: "accessor" }, setterOf: {} };
+        ctx.warn(
+          "hook-island",
+          `\`${hook}\` from "${source}" has no declared reactive shape; it will run inside a React hook island (re-running on argument change). Ship a manifest to compile it natively.`,
+          declarator,
+        );
+      }
     }
   }
 
@@ -1502,12 +1519,17 @@ function hookSignature(name: string, returned: t.Expression | null, env: Env, ct
   const fields: HookSignature["fields"] = {};
   const setterOf: HookSignature["setterOf"] = {};
 
+  // A returned identifier keeps its binding's role. Any other expression that
+  // reads reactive inputs is reactive itself — lowering emits it as a thunk —
+  // except a function literal, which is an imperative value by nature.
   const roleOf = (expression: t.Expression): "accessor" | "setter" | "value" => {
     if (expression.type === "Identifier") {
       if (env.accessors.has(expression.name)) return "accessor";
       if (env.setters.has(expression.name)) return "setter";
+      return "value";
     }
-    return "value";
+    if (expression.type === "ArrowFunctionExpression" || expression.type === "FunctionExpression") return "value";
+    return isReactive(expression, env) ? "accessor" : "value";
   };
 
   if (!returned) return { name, fields, setterOf, shape: "value" };
@@ -1666,7 +1688,10 @@ function containsJSX(node: t.Node): boolean {
   return found;
 }
 
-export function analyzeModule(program: t.Program, options: { manifests?: ManifestSet } = {}): ModuleIR {
+export function analyzeModule(
+  program: t.Program,
+  options: { manifests?: ManifestSet; resolveLocalHook?: ModuleScope["resolveLocalHook"] } = {},
+): ModuleIR {
   const diagnostics: Diagnostic[] = [];
   const survey = surveyModule(program, diagnostics);
   const signatures = new Map<string, HookSignature>();
@@ -1679,6 +1704,7 @@ export function analyzeModule(program: t.Program, options: { manifests?: Manifes
     reactUnits: new Set(survey.reactUnits),
     imports: survey.imports,
     manifests: options.manifests,
+    resolveLocalHook: options.resolveLocalHook,
   };
 
   // Hooks first, twice: the second pass lets a hook consume another hook

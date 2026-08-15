@@ -233,3 +233,101 @@ describe("resolution edges", () => {
     expect(d!.message).toContain("useReactHook");
   });
 });
+
+describe("manifest generation", () => {
+  it("emits the shape of every natively-compiled hook in a module", () => {
+    const { manifest } = build(`
+      function useCounter(start) {
+        const [count, setCount] = useState(start);
+        const increment = () => setCount(count + 1);
+        return { count, increment };
+      }
+      function useToggle(initial) {
+        const [on, setOn] = useState(initial);
+        return [on, () => setOn(!on)];
+      }
+      function useTotal(items) {
+        return items.reduce((sum, n) => sum + n, 0);
+      }
+    `);
+    expect(manifest).toEqual({
+      useCounter: { shape: "object", fields: { count: "accessor", increment: "value" } },
+      useToggle: { shape: "array", fields: { "0": "accessor", "1": "value" } },
+      useTotal: { shape: "value", fields: { value: "accessor" } },
+    });
+  });
+
+  it("round-trips: a generated manifest lets a consumer compile the hook natively", () => {
+    const producer = build(`
+      function useCounter(start) {
+        const [count, setCount] = useState(start);
+        const increment = () => setCount(count + 1);
+        return { count, increment };
+      }
+    `);
+    (globalThis as any).useCounter = producer.exports.useCounter;
+
+    const consumer = build(
+      `
+        import { useCounter } from "counter-lib";
+        function App() {
+          const { count, increment } = useCounter(5);
+          const doubled = count * 2;
+          return <button onClick={increment}>{count}/{doubled}</button>;
+        }
+      `,
+      { manifests: { "counter-lib": producer.manifest } },
+    );
+    expect(consumer.report[0].mode).toBe("native");
+    expect(consumer.code).not.toContain("useReactHook");
+
+    const view = mount(consumer.exports.App);
+    expect(view.text).toBe("5/10");
+    view.click("button");
+    expect(view.text).toBe("6/12");
+    view.dispose();
+  });
+
+  it("resolves relative imports through the local resolver", async () => {
+    const { compile } = await import("../src/compiler/index.js");
+    const hooks = compile(`
+      export function useCounter(start) {
+        const [count, setCount] = useState(start);
+        return { count, increment: () => setCount(count + 1) };
+      }
+    `);
+    const app = compile(
+      `
+        import { useCounter } from "./hooks";
+        function App() {
+          const { count, increment } = useCounter(1);
+          return <button onClick={increment}>{count}</button>;
+        }
+      `,
+      {
+        resolveLocalHook: (name, specifier) => {
+          if (specifier !== "./hooks") return null;
+          const entry = hooks.manifest[name];
+          return entry ? { name, shape: entry.shape, fields: entry.fields, setterOf: entry.setterOf ?? {} } : null;
+        },
+      },
+    );
+    expect(app.report[0].mode).toBe("native");
+    expect(app.diagnostics.filter((d) => d.severity !== "info")).toEqual([]);
+    expect(app.code).toContain("useCounter(() => 1)");
+  });
+
+  it("names the escape hatches when a relative import cannot be resolved", async () => {
+    const { compile } = await import("../src/compiler/index.js");
+    const app = compile(`
+      import { useThing } from "./hooks";
+      function App() {
+        const value = useThing();
+        return <p>{value}</p>;
+      }
+    `);
+    const d = app.diagnostics.find((x) => x.code === "cross-module-hook")!;
+    expect(d.message).toContain("--emit-manifest");
+    expect(d.message).toContain("useReactHook");
+  });
+});

@@ -840,8 +840,15 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
  * a value.
  */
 function emitHookReturn(returns: t.Expression, env: LEnv): t.Expression {
-  const passthrough = (value: t.Expression): t.Expression =>
-    value.type === "Identifier" && env.accessors.has(value.name) ? value : expr(value, env);
+  // Mirrors the analyzer's role rule: an accessor identifier passes through
+  // untouched, a function literal is a value, and any other expression that
+  // reads reactive inputs is exposed as a thunk so the caller gets an accessor.
+  const passthrough = (value: t.Expression): t.Expression => {
+    if (value.type === "Identifier") return env.accessors.has(value.name) ? value : expr(value, env);
+    if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") return expr(value, env);
+    const rewritten = expr(value, env);
+    return depsWithin(value, env).length ? thunk(rewritten) : rewritten;
+  };
 
   if (returns.type === "ObjectExpression") {
     return t.objectExpression(

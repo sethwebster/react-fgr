@@ -138,3 +138,62 @@ export function resolveExternalHook(
 function toSignature(name: string, entry: PackageManifest[string]): HookSignature {
   return { name, shape: entry.shape, fields: entry.fields, setterOf: entry.setterOf ?? {} };
 }
+
+/* ------------------------------------------------------------------ */
+/* Sibling resolution for build integrations                          */
+/* ------------------------------------------------------------------ */
+
+export type LocalHookResolver = (name: string, specifier: string) => HookSignature | null;
+
+const EXTENSIONS = [".tsx", ".jsx", ".ts", ".js"];
+
+export interface SiblingResolver {
+  /** A resolver bound to one importing file: answers its relative hook imports. */
+  forImporter(importer: string): LocalHookResolver;
+  /** Records a compiled module's manifest (a transform already produced it). */
+  register(path: string, manifest: PackageManifest): void;
+  /** Every module seen, keyed by absolute path. */
+  registry: Map<string, PackageManifest>;
+}
+
+/**
+ * Resolves hooks exported by relative imports, backed by on-demand analysis
+ * of the sibling file. Shared by the Vite plugin and the CLI, so a
+ * single-file `rfx` run resolves `./hooks` exactly as a build would.
+ * Cycles terminate: a module is registered (empty) before it is analyzed.
+ */
+export function createSiblingResolver(deps: {
+  readFile: (path: string) => string | null;
+  resolvePath: (importer: string, specifier: string) => string;
+  analyze: (source: string, path: string, resolveLocalHook: LocalHookResolver) => PackageManifest;
+  include?: (path: string) => boolean;
+}): SiblingResolver {
+  const registry = new Map<string, PackageManifest>();
+  const include = deps.include ?? (() => true);
+
+  const manifestFor = (path: string): PackageManifest | null => {
+    const cached = registry.get(path);
+    if (cached) return cached;
+    if (!include(path)) return null;
+    const source = deps.readFile(path);
+    if (source === null) return null;
+    registry.set(path, {});
+    const manifest = deps.analyze(source, path, forImporter(path));
+    registry.set(path, manifest);
+    return manifest;
+  };
+
+  const forImporter =
+    (importer: string): LocalHookResolver =>
+    (name, specifier) => {
+      const base = deps.resolvePath(importer, specifier);
+      const candidates = [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)];
+      for (const candidate of candidates) {
+        const entry = manifestFor(candidate)?.[name];
+        if (entry) return toSignature(name, entry);
+      }
+      return null;
+    };
+
+  return { forImporter, register: (path, manifest) => registry.set(path, manifest), registry };
+}

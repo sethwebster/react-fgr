@@ -42,7 +42,7 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 109 tests: core, compiler, semantics, external hooks, example app, React boundary
+npm test            # 113 tests: core, compiler, semantics, external hooks, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
 npx rfx examples/app.tsx --graph
 ```
@@ -218,15 +218,23 @@ is the explicit form for anything you want islanded on purpose (no warning).
 Unknown hooks stop being a compile error and become a stated cost; the escape
 hatch is named in every diagnostic that still refuses.
 
-A manifest is the same signature vocabulary the compiler recovers for in-module
-custom hooks, externalized — so a library author writes plain React, publishes
-one, and their code runs on both execution models from one source:
+**Manifests are generated, not written.** The compiler already recovers the
+shape of every hook it compiles; that shape *is* the manifest. `compile()`
+returns it, `rfx <file> --emit-manifest --as <package>` prints it, and the Vite
+plugin's `onManifest` hands you the merged manifest of a whole build. A library
+author writes plain React, publishes the emitted manifest, and their hooks
+compile natively in every consumer:
 
 ```json
 { "counter-lib": { "useCounter": { "shape": "object", "fields": { "count": "accessor", "increment": "value" } } } }
 ```
 
-Passed as `manifests` to the Vite plugin, or `--manifests file.json` to `rfx`.
+Consumers pass manifests as `manifests` to the plugin, or `--manifests` to
+`rfx`. **Inside one application, none of this is needed**: the Vite plugin
+resolves `import { useThing } from "./hooks"` automatically — a sibling module
+that has not been transformed yet is analyzed on demand, so cross-module hooks
+compile natively regardless of build order. `examples/xmod` is a two-file
+demonstration: 6 KB, no islands, no React.
 
 ## The compatibility boundary
 
