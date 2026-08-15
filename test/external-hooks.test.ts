@@ -331,3 +331,63 @@ describe("manifest generation", () => {
     expect(d.message).toContain("useReactHook");
   });
 });
+
+describe("inline reactive hook returns", () => {
+  it("a hook returning a reactive expression directly yields a live accessor", () => {
+    const { exports, manifest } = build(`
+      function useTotal(items) {
+        return items.reduce((sum, n) => sum + n, 0);
+      }
+      function App() {
+        const [items, setItems] = useState([1, 2, 3]);
+        const total = useTotal(items);
+        return <button onClick={() => setItems([...items, 10])}>{total}</button>;
+      }
+    `);
+    expect(manifest.useTotal).toEqual({ shape: "value", fields: { value: "accessor" } });
+    const view = mount(exports.App);
+    expect(view.text).toBe("6");
+    view.click("button");
+    // The consumer's text updates: the return was a thunk, not an eager value.
+    expect(view.text).toBe("16");
+    view.dispose();
+  });
+
+  it("mixed object returns: reactive fields live, function and literal fields plain", () => {
+    const { exports, manifest } = build(`
+      function useStats(items) {
+        return {
+          total: items.reduce((s, n) => s + n, 0),
+          count: items.length,
+          label: "stats",
+          double: (n) => n * 2,
+        };
+      }
+      function App() {
+        const [items, setItems] = useState([1, 2]);
+        const { total, count, label, double } = useStats(items);
+        return <button onClick={() => setItems([...items, 3])}>{label}:{count}:{total}:{double(count)}</button>;
+      }
+    `);
+    expect(manifest.useStats).toEqual({
+      shape: "object",
+      fields: { total: "accessor", count: "accessor", label: "value", double: "value" },
+    });
+    const view = mount(exports.App);
+    expect(view.text).toBe("stats:2:3:4");
+    view.click("button");
+    expect(view.text).toBe("stats:3:6:6");
+    view.dispose();
+  });
+
+  it("does not wrap a non-reactive inline return in a thunk", () => {
+    const { code, manifest } = build(`
+      function useConfig() {
+        return { retries: 3, name: "api".toUpperCase() };
+      }
+    `);
+    expect(manifest.useConfig).toEqual({ shape: "object", fields: { retries: "value", name: "value" } });
+    // A one-time computation is emitted eagerly: no closure allocated per read.
+    expect(code).toContain('name: "api".toUpperCase()');
+  });
+});

@@ -42,7 +42,7 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 113 tests: core, compiler, semantics, external hooks, example app, React boundary
+npm test            # 116 tests: core, compiler, semantics, external hooks, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
 npx rfx examples/app.tsx --graph
 ```
