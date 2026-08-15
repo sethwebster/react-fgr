@@ -125,8 +125,10 @@ export interface ModuleScope {
   locals: Set<string>;
   /** Local class components and forwardRef units — React code, mounted as islands. */
   reactUnits: Set<string>;
-  /** Imported name -> module specifier. */
+  /** Local imported name -> module specifier. */
   imports: Map<string, string>;
+  /** Local imported name -> the export it was imported as ("default" for default imports). */
+  importedAs?: Map<string, string>;
   /** Application-supplied hook manifests, keyed by package specifier. */
   manifests?: ManifestSet;
   /**
@@ -1082,55 +1084,60 @@ function declareHookIsland(
       env.accessors.add(name);
       return;
     }
-    // Stable field (a setter, dispatch, register): the *identity* is stable
-    // per the manifest, but a hosted island's first result may arrive after
-    // setup, so it is bound as a forwarding function that reads the current
-    // result at call time. Calling it before the hook has rendered is a
-    // programming error React would also reject.
-    const rest = t.restElement(t.identifier("_$a"));
-    const forward = t.arrowFunctionExpression(
-      [rest],
-      t.callExpression(t.callExpression(t.identifier("untrack"), [t.arrowFunctionExpression([], access)]), [
-        t.spreadElement(t.identifier("_$a")),
-      ]),
-    );
+    // Stable field (dispatch, register, an i18n instance): identity is stable
+    // per the manifest. Two-phase setup guarantees the island has published
+    // by the time setup completes, so it is read once, untracked, as a plain
+    // value — a function stays callable, an object stays an object.
+    const once = t.callExpression(t.identifier("untrack"), [t.arrowFunctionExpression([], access)]);
     bindings.push({
       kind: "const",
       name,
-      declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), forward)]),
+      declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), once)]),
     });
     env.accessors.delete(name);
   };
-  const pattern = declarator.id;
-  if (pattern.type === "Identifier") {
-    emit(pattern.name, t.identifier(resultName), roleOf("value"));
-    return;
-  }
-  if (pattern.type === "ObjectPattern") {
-    for (const property of pattern.properties) {
-      if (property.type === "RestElement" || property.value.type !== "Identifier") {
-        ctx.bail("hook-pattern", "Only simple destructuring of a hook island result is supported.", declarator);
-        return;
-      }
-      const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
-      // Optional: a hook hosted inside a React tree renders as a React child,
-      // so its first result lands one commit after the consumer's setup. Until
-      // then the fields are undefined — the same view React itself shows
-      // during a pending render.
-      emit(property.value.name, t.optionalMemberExpression(t.identifier(resultName), t.identifier(key), false, true), roleOf(key));
+  // Field reads are optional: a hook hosted inside a React tree renders as a
+  // React child, so its first result lands one commit after the consumer's
+  // setup. Until then the fields are undefined — the same view React itself
+  // shows during a pending render. Nested patterns (`[count, { inc }]`)
+  // derive through the same optional chain; a nested field's role comes from
+  // the manifest's top-level entry (a nested stable object stays a value).
+  const bindPattern = (pattern: t.LVal, access: t.Expression, role: "accessor" | "setter" | "value") => {
+    if (pattern.type === "Identifier") {
+      emit(pattern.name, access, role);
+      return true;
     }
-    return;
-  }
-  if (pattern.type === "ArrayPattern") {
-    pattern.elements.forEach((element, index) => {
-      if (!element) return;
-      if (element.type !== "Identifier") {
-        ctx.bail("hook-pattern", "Only simple destructuring of a hook island result is supported.", declarator);
-        return;
+    if (pattern.type === "ObjectPattern") {
+      for (const property of pattern.properties) {
+        if (property.type === "RestElement") {
+          ctx.bail("hook-pattern", "Rest patterns on a hook island result are not supported.", declarator);
+          return false;
+        }
+        const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+        const next = t.optionalMemberExpression(access, t.identifier(key), false, true);
+        const nestedRole = access.type === "Identifier" ? roleOf(key) : role;
+        if (!bindPattern(property.value as t.LVal, next, nestedRole)) return false;
       }
-      emit(element.name, t.optionalMemberExpression(t.identifier(resultName), t.numericLiteral(index), true, true), roleOf(String(index)));
-    });
-  }
+      return true;
+    }
+    if (pattern.type === "ArrayPattern") {
+      for (let index = 0; index < pattern.elements.length; index++) {
+        const element = pattern.elements[index];
+        if (!element) continue;
+        const next = t.optionalMemberExpression(access, t.numericLiteral(index), true, true);
+        const nestedRole = access.type === "Identifier" ? roleOf(String(index)) : role;
+        if (!bindPattern(element as unknown as t.LVal, next, nestedRole)) return false;
+      }
+      return true;
+    }
+    if (pattern.type === "AssignmentPattern") {
+      ctx.bail("hook-pattern", "Default values in a hook island destructuring are not supported.", declarator);
+      return false;
+    }
+    ctx.bail("hook-pattern", "Unsupported destructuring of a hook island result.", declarator);
+    return false;
+  };
+  bindPattern(declarator.id as t.LVal, t.identifier(resultName), roleOf("value"));
 }
 
 /** Binds a built-in hook's result, with the reactivity its signature declares. */
@@ -1216,7 +1223,8 @@ function declareHookCall(
       }
       signature = local;
     } else {
-      const external = resolveExternalHook(hook, source, ctx.module.manifests);
+      const exportName = ctx.module.importedAs?.get(hook) ?? hook;
+      const external = resolveExternalHook(exportName, source, ctx.module.manifests);
       if (external && external.runtime === "compiled") {
         signature = external.signature;
       } else if (external) {
@@ -1612,6 +1620,7 @@ interface ModuleSurvey {
   /** `const X = lazy(...)`: compiled-convention components from the runtime. */
   lazyComponents: string[];
   imports: Map<string, string>;
+  importedAs: Map<string, string>;
 }
 
 function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurvey {
@@ -1619,6 +1628,7 @@ function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurv
   const reactUnits: string[] = [];
   const lazyComponents: string[] = [];
   const imports = new Map<string, string>();
+  const importedAs = new Map<string, string>();
 
   const consider = (name: string, fn: t.Function) => {
     if (/^use[A-Z]/.test(name)) candidates.push({ name, fn, kind: "hook" });
@@ -1641,7 +1651,18 @@ function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurv
 
   for (const statement of program.body) {
     if (statement.type === "ImportDeclaration") {
-      for (const specifier of statement.specifiers) imports.set(specifier.local.name, statement.source.value);
+      for (const specifier of statement.specifiers) {
+        imports.set(specifier.local.name, statement.source.value);
+        const exported =
+          specifier.type === "ImportDefaultSpecifier"
+            ? "default"
+            : specifier.type === "ImportSpecifier"
+              ? specifier.imported.type === "Identifier"
+                ? specifier.imported.name
+                : specifier.imported.value
+              : specifier.local.name;
+        importedAs.set(specifier.local.name, exported);
+      }
       continue;
     }
     const node =
@@ -1704,7 +1725,7 @@ function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurv
     }
   }
 
-  return { candidates, reactUnits, lazyComponents, imports };
+  return { candidates, reactUnits, lazyComponents, imports, importedAs };
 }
 
 function containsJSX(node: t.Node): boolean {
@@ -1740,6 +1761,7 @@ export function analyzeModule(
     ]),
     reactUnits: new Set(survey.reactUnits),
     imports: survey.imports,
+    importedAs: survey.importedAs,
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
   };

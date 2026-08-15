@@ -118,6 +118,39 @@ export const BUILTIN_MANIFESTS: ManifestSet = {
     useDebounce: { shape: "array", fields: { "0": "value", "1": "value" } },
     usePrevious: { shape: "value", fields: { value: "accessor" } },
   },
+  "react-router-dom": {
+    useNavigate: { shape: "value", fields: { value: "value" } },
+    useParams: { shape: "value", fields: { value: "accessor" } },
+    useLocation: { shape: "value", fields: { value: "accessor" } },
+    useSearchParams: { shape: "array", fields: { "0": "accessor", "1": "value" } },
+    useMatch: { shape: "value", fields: { value: "accessor" } },
+    useLoaderData: { shape: "value", fields: { value: "accessor" } },
+    useNavigation: { shape: "value", fields: { value: "accessor" } },
+  },
+  "react-router": {
+    useNavigate: { shape: "value", fields: { value: "value" } },
+    useParams: { shape: "value", fields: { value: "accessor" } },
+    useLocation: { shape: "value", fields: { value: "accessor" } },
+    useSearchParams: { shape: "array", fields: { "0": "accessor", "1": "value" } },
+  },
+  "react-i18next": {
+    // t changes identity when the language changes: it must be a live read.
+    useTranslation: { shape: "object", fields: { t: "accessor", i18n: "value", ready: "accessor" } },
+  },
+  swr: {
+    default: {
+      shape: "object",
+      fields: { data: "accessor", error: "accessor", isLoading: "accessor", isValidating: "accessor", mutate: "value" },
+    },
+    useSWR: {
+      shape: "object",
+      fields: { data: "accessor", error: "accessor", isLoading: "accessor", isValidating: "accessor", mutate: "value" },
+    },
+  },
+  "@tanstack/react-table": {
+    // The table instance is one reactive object; its methods read live state.
+    useReactTable: { shape: "value", fields: { value: "accessor" } },
+  },
   "@uidotdev/usehooks": {
     useDebounce: { shape: "value", fields: { value: "accessor" } },
     useLocalStorage: { shape: "array", fields: { "0": "accessor", "1": "value" } },

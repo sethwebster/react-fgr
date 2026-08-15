@@ -107,6 +107,18 @@ export function delegate(el: Element, event: string, handler: unknown): void {
   });
 }
 
+/**
+ * Marks a JSX-valued prop (`element={<Home/>}`, `icon={<Icon/>}`) as a view.
+ * Compiled consumers just call it; a React island composes it as an element
+ * instead of mistaking it for a data array or object.
+ */
+export const JSX_PROP = Symbol("jsx-prop");
+
+export function jsxProp(view: () => unknown): () => unknown {
+  (view as any)[JSX_PROP] = true;
+  return view;
+}
+
 /** One-time prop application at template bind time. */
 export function applyProp(el: Element, key: string, value: unknown): void {
   setProp(el, key, value);
@@ -174,8 +186,26 @@ function hyphenate(name: string) {
  */
 let pendingSlots: Array<{ marker: Comment; fn: () => Child; owner: unknown }> = [];
 
+/**
+ * The React compatibility layer registers a mounter here; a foreign island
+ * descriptor that lands in compiled markup becomes a mounted React root. The
+ * core stays React-free — without the compat entry, no descriptor ever exists.
+ */
+let islandMount: ((value: unknown) => Node | null) | null = null;
+
+export function registerIslandMount(mount: (value: unknown) => Node | null): void {
+  islandMount = mount;
+}
+
 function materialize(value: Child, out: Node[] = []): Node[] {
   if (value == null || value === false || value === true || value === "") return out;
+  if (islandMount && typeof value === "object" && !(value as Node).nodeType && !Array.isArray(value)) {
+    const mounted = islandMount(value);
+    if (mounted) {
+      out.push(mounted);
+      return out;
+    }
+  }
   if (Array.isArray(value)) {
     for (const item of value) materialize(item, out);
     return out;

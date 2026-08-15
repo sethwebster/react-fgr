@@ -316,8 +316,48 @@ function disposeNode(node: Node, final: boolean) {
   }
 }
 
+/**
+ * Runs before each effect flush. The React compatibility layer registers one
+ * that lets React commit pending synchronous work first, so a hook island
+ * woken by the same external notification publishes *before* our effects
+ * observe — two readers of one store never disagree within a flush.
+ */
+let beforeFlush: (() => void) | null = null;
+let flushing = false;
+
+export function setBeforeFlush(fn: (() => void) | null): void {
+  beforeFlush = fn;
+}
+
+/**
+ * Holds effect flushing while an external renderer (React) is mid-commit:
+ * writes made during its render publish immediately, but our effects observe
+ * only once the whole commit has landed — every hook island in that commit
+ * agrees before any consumer runs. Releasing the last hold flushes.
+ */
+let holds = 0;
+
+export function holdFlush(): () => void {
+  holds++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds--;
+    if (holds === 0) flush();
+  };
+}
+
 function flush() {
-  if (batchDepth > 0) return;
+  if (batchDepth > 0 || flushing || holds > 0) return;
+  if (beforeFlush && pendingEffects.length) {
+    flushing = true;
+    try {
+      beforeFlush();
+    } finally {
+      flushing = false;
+    }
+  }
   // Effects may schedule further effects; drain until stable.
   let guard = 0;
   while (pendingEffects.length) {

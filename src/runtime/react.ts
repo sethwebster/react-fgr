@@ -14,7 +14,7 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, type Root } from "react-dom/client";
-import { insert } from "./dom.js";
+import { insert, JSX_PROP, registerIslandMount } from "./dom.js";
 import {
   type Accessor,
   createRoot,
@@ -24,6 +24,8 @@ import {
   onCleanup,
   runWithOwner,
   scope,
+  holdFlush,
+  setBeforeFlush,
   setContext,
   signal,
   untrack,
@@ -63,9 +65,113 @@ function host(tag: string): HTMLElement {
  * and are read inside an effect, so the island re-renders exactly when one of
  * the values it was given changes — which is what a React component expects.
  */
-export function island(Component: React.ElementType, props: Record<string, any>): HTMLElement {
+/**
+ * A foreign React component reference in compiled output. Rendered as one
+ * coherent React element tree: nested foreign components stay React elements
+ * (so libraries that introspect children — Routes, Radix, React.Children —
+ * see what they expect), and compiled leaves are bridged in. Only the
+ * outermost boundary mounts a React root.
+ */
+const REACT_ISLAND = Symbol("react-island");
+
+interface IslandDescriptor {
+  [REACT_ISLAND]: true;
+  Component: React.ElementType;
+  props: Record<string, any>;
+}
+
+function isIslandDescriptor(value: unknown): value is IslandDescriptor {
+  return !!value && typeof value === "object" && (value as any)[REACT_ISLAND] === true;
+}
+
+/**
+ * Converts a compiled value (an island descriptor, a DOM node, text, an array,
+ * or an accessor of those) into what React can render at that position.
+ */
+function toReactNode(value: unknown, owner: unknown): React.ReactNode {
+  if (value == null || value === false || value === true) return null;
+  if (isIslandDescriptor(value)) return toReactElement(value, owner);
+  if (Array.isArray(value)) {
+    return React.createElement(React.Fragment, null, ...value.map((v, i) => {
+      const node = toReactNode(v, owner);
+      return React.isValidElement(node) && node.key == null ? React.cloneElement(node, { key: i }) : node;
+    }));
+  }
+  if (typeof value === "string" || typeof value === "number") return value;
+  if (typeof value === "function") {
+    // A thunk: compiled children or a compiled component call. It is never
+    // evaluated here — the compiler already emitted all-foreign children as a
+    // plain array of descriptors. A thunk means real compiled content, which
+    // ReactiveChildren runs inside its own render so hook islands find a host.
+    // Keyed by the thunk's identity: two different compiled views rendered at
+    // the same React position (Routes swapping <Home/> for <User/>) must be
+    // different instances, not one instance whose setup already ran.
+    return React.createElement(ReactiveChildren, { key: keyFor(value), accessor: value as () => unknown, owner });
+  }
+  if (typeof value === "object" && (value as Node).nodeType) {
+    return React.createElement(ReactiveChildren, { accessor: () => value, owner });
+  }
+  return value as React.ReactNode;
+}
+
+/** Stable per-function keys, so React distinguishes distinct compiled views. */
+const thunkKeys = new WeakMap<object, string>();
+let nextThunkKey = 0;
+function keyFor(fn: unknown): string {
+  let key = thunkKeys.get(fn as object);
+  if (!key) {
+    key = `fgr${nextThunkKey++}`;
+    thunkKeys.set(fn as object, key);
+  }
+  return key;
+}
+
+function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.ReactElement {
+  const { Component, props } = descriptor;
+  const resolved: Record<string, any> = {};
+  for (const key in props) {
+    const value = props[key];
+    if (key === "children") continue;
+    if (isHandler(key)) {
+      resolved[key] = value;
+      continue;
+    }
+    // A JSX-valued prop (`element={<Home/>}`) is marked by the compiler and
+    // composed as an element. Everything else is data: reactive props are read
+    // now (the enclosing island effect tracks them) and passed through as-is —
+    // an array prop is an array, not children.
+    if (typeof value === "function" && (value as any)[JSX_PROP]) {
+      resolved[key] = toReactNode(value, owner);
+      continue;
+    }
+    resolved[key] = typeof value === "function" ? value() : value;
+  }
+  const children = props.children !== undefined ? toReactNode(props.children, owner) : undefined;
+  return children === undefined
+    ? React.createElement(Component, resolved)
+    : React.createElement(Component, resolved, children);
+}
+
+/**
+ * The compiler emits `island(Component, props)` for every foreign component
+ * reference. Nested inside another island's props/children it is composed
+ * into that island's element tree; at the outermost boundary it mounts a
+ * React root. Both cases go through the same descriptor.
+ */
+export function island(Component: React.ElementType, props: Record<string, any>): IslandDescriptor {
+  return { [REACT_ISLAND]: true, Component, props };
+}
+
+/**
+ * A descriptor that reaches the DOM (a foreign component placed in compiled
+ * markup, or returned as a component's whole view) mounts a React root there.
+ * The DOM layer calls this through `mountIslandHook`, so the core runtime
+ * stays free of React.
+ */
+export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
   const container = host("fgr-island");
   let root: Root | null = null;
+  const owner = getOwner();
 
   onCleanup(() => {
     // React forbids unmounting while it is rendering; defer past the current turn.
@@ -75,136 +181,127 @@ export function island(Component: React.ElementType, props: Record<string, any>)
   });
 
   effect(() => {
-    const resolved: Record<string, any> = {};
-    for (const key in props) {
-      const value = props[key];
-      if (key === "children") continue;
-      resolved[key] = typeof value === "function" && !isHandler(key) ? value() : value;
-    }
-
-    const children = props.children
-      ? React.createElement(ReactiveChildren, { accessor: props.children, owner: getOwner() })
-      : undefined;
-
+    const element = toReactElement(descriptor, owner);
     root ||= createReactRoot(container);
-    root.render(React.createElement(Component, resolved, children));
+    root.render(element);
   });
 
   return container;
 }
 
+// Register with the DOM layer so descriptors landing in markup get mounted.
+registerIslandMount((value) => (isIslandDescriptor(value) ? mountIsland(value) : null));
+
+/**
+ * Before our effects flush, let React commit any pending synchronous work.
+ * An external store notifying both a native subscription and a hook island
+ * schedules the island's re-render on React's sync lane; without this the
+ * native effect would run first and observe a torn frame. `flushSync` with an
+ * empty callback drains that lane; it is a no-op when React is idle and is
+ * skipped when React is already rendering (where it is not permitted).
+ */
+let hookIslands = 0;
+setBeforeFlush(() => {
+  if (hookIslands === 0) return;
+  try {
+    flushSync(() => {});
+  } catch {
+    // Called from inside a React render/commit: React will finish on its own.
+  }
+});
+
 /** Renders fine-grained children inside a React tree. */
 type Nested = { key: number; element: React.ReactElement };
 
-interface ChildrenState {
-  fragment: DocumentFragment;
-  dispose: () => void;
-  nested: Nested[];
-  nextKey: number;
-  /** Elements mounted after the initial render go through state instead. */
-  setLater: React.Dispatch<React.SetStateAction<Nested[]>> | null;
-}
-
 /**
- * Fine-grained content inside a React tree. The fine-grained setup runs
- * *during this component's render* (once, guarded by a ref), so hook islands
- * it creates are collected into `nested` before React finishes rendering us —
- * they commit in the same pass, inherit every provider above, and their first
- * result is published in the same commit. Running setup in an effect instead
- * would put those islands a full render behind their consumers.
+ * Fine-grained content inside a React tree.
+ *
+ * Setup runs in a microtask after this component commits. React forbids
+ * `flushSync` anywhere inside its own render/commit — including passive
+ * effects, which React 19 flushes synchronously for sync-lane commits — and
+ * flushSync is what lets a hook island mounted here have its first value
+ * before the compiled code that reads it continues. So setup waits for the
+ * first legal moment. The cost is one microtask (sub-frame, before paint);
+ * the gain is single-pass setup with no undefined hook results.
  */
 function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner: unknown }) {
-  const state = React.useRef<ChildrenState | null>(null);
-  const [later, setLater] = React.useState<Nested[]>([]);
   const ref = React.useRef<HTMLElement | null>(null);
-
-  if (!state.current) {
-    const fragment = document.createDocumentFragment();
-    const current: ChildrenState = { fragment, dispose: () => {}, nested: [], nextKey: 0, setLater: null };
-    const mount: Mount = (element) => {
-      const key = current.nextKey++;
-      if (current.setLater) {
-        current.setLater((n) => [...n, { key, element }]);
-        return () => current.setLater!((n) => n.filter((entry) => entry.key !== key));
-      }
-      current.nested.push({ key, element });
-      return () => {
-        current.nested = current.nested.filter((entry) => entry.key !== key);
-        current.setLater?.((n) => n.filter((entry) => entry.key !== key));
-      };
-    };
-    runWithOwner(owner, () => {
-      current.dispose = createRoot((d) => {
-        scope(() => {
-          setContext(REACT_HOST, { mount } satisfies ReactHost);
-          insert(fragment as unknown as Element, accessor as any);
-        });
-        return d;
-      });
-    });
-    state.current = current;
-  }
+  const [nested, setNested] = React.useState<Nested[]>([]);
+  const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
+  const nextKey = React.useRef(0);
 
   React.useLayoutEffect(() => {
-    const current = state.current!;
-    current.setLater = setLater;
-    ref.current?.appendChild(current.fragment);
+    const container = ref.current;
+    if (!container) return;
+
+    const mount: Mount = (element) => {
+      const key = nextKey.current++;
+      setNested((current) => [...current, { key, element }]);
+      return () => setNested((current) => current.filter((entry) => entry.key !== key));
+    };
+    const hostApi: ReactHost = { mount };
+
+    let dispose = () => {};
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      runWithOwner(owner, () => {
+        dispose = createRoot((d) => {
+          scope(() => {
+            setContext(REACT_HOST, hostApi);
+            const produced = untrack(() => accessor());
+            if (containsDescriptor(produced)) setComposed(toReactNode(produced, owner));
+            else insert(container, produced as any);
+          });
+          return d;
+        });
+      });
+    });
     return () => {
-      current.setLater = null;
-      current.dispose();
+      cancelled = true;
+      dispose();
     };
   }, []);
 
-  const initial = state.current.nested;
   return React.createElement(
     React.Fragment,
     null,
-    React.createElement("fgr-children", { ref, style: { display: "contents" } }),
-    ...initial.map((entry) => React.createElement(React.Fragment, { key: entry.key }, entry.element)),
-    ...later.map((entry) => React.createElement(React.Fragment, { key: entry.key }, entry.element)),
+    composed ?? React.createElement("fgr-children", { ref, style: { display: "contents" } }),
+    ...nested.map((entry) => React.createElement(React.Fragment, { key: entry.key }, entry.element)),
   );
 }
+
+/** True when a compiled value is (or contains) a foreign island descriptor. */
+function containsDescriptor(value: unknown): boolean {
+  if (isIslandDescriptor(value)) return true;
+  if (Array.isArray(value)) return value.some(containsDescriptor);
+  return false;
+}
+
 
 /* ------------------------------------------------------------------ */
 /* React -> fine-grained                                               */
 /* ------------------------------------------------------------------ */
 
-interface BridgeState {
-  signals: Map<string, ReturnType<typeof signal<any>>>;
-  handlers: Map<string, { current: any; stable: (...args: any[]) => any }>;
-  childHost: HTMLElement;
-  dispose: (() => void) | null;
-  nested: Array<{ key: number; element: React.ReactElement }>;
-  nextKey: number;
-}
-
 /**
- * Wraps a compiled component so a React parent can render it. Each prop becomes
- * a signal written on every React render, so the compiled subtree keeps updating
- * fine-grained even though its parent re-renders wholesale.
+ * Wraps a compiled component so a React parent can render it. Each prop
+ * becomes a signal written on every React render, so the compiled subtree
+ * keeps updating fine-grained even though its parent re-renders wholesale.
+ * The body renders through ReactiveChildren, so hook islands it creates are
+ * hosted in this React tree (context flows) with two-phase setup.
  */
 export function bridge<P extends Record<string, any>>(Compiled: (props: any) => unknown): React.FC<P> {
   return function Bridged(props: P) {
-    const ref = React.useRef<HTMLElement | null>(null);
-    const state = React.useRef<BridgeState | null>(null);
-
+    const state = React.useRef<{
+      signals: Map<string, ReturnType<typeof signal<any>>>;
+      handlers: Map<string, { current: any; stable: (...args: any[]) => any }>;
+      childHost: HTMLElement;
+      bridged: Record<string, any> | null;
+    } | null>(null);
     if (!state.current) {
-      state.current = { signals: new Map(), handlers: new Map(), childHost: host("fgr-slot"), dispose: null, nested: [], nextKey: 0 };
+      state.current = { signals: new Map(), handlers: new Map(), childHost: host("fgr-slot"), bridged: null };
     }
     const current = state.current;
-    const [, rerender] = React.useReducer((n: number) => n + 1, 0);
-
-    // Hook islands created by the compiled body render as our React children,
-    // inheriting every provider above this bridge.
-    const mount = React.useCallback<Mount>((element) => {
-      const key = current.nextKey++;
-      current.nested = [...current.nested, { key, element }];
-      rerender();
-      return () => {
-        current.nested = current.nested.filter((entry) => entry.key !== key);
-        rerender();
-      };
-    }, []);
 
     // Handlers keep a stable identity across React renders; the compiled child
     // holds one function forever and always calls the latest implementation.
@@ -217,45 +314,31 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       }
       entry.current = props[key];
     }
-
     for (const key in props) {
       if (isHandler(key) || key === "children") continue;
       if (!current.signals.has(key)) current.signals.set(key, signal(props[key]));
     }
-
     React.useEffect(() => {
       for (const [key, source] of current.signals) source.set(() => (props as any)[key]);
     });
 
-    React.useEffect(() => {
-      const container = ref.current;
-      if (!container) return;
-
+    if (!current.bridged) {
       const bridged: Record<string, any> = {};
       for (const [key, source] of current.signals) bridged[key] = source;
       for (const [key, entry] of current.handlers) bridged[key] = entry.stable;
       if (props.children !== undefined) bridged.children = () => current.childHost;
-
-      current.dispose = createRoot((dispose) => {
-        scope(() => {
-          setContext(REACT_HOST, { mount } satisfies ReactHost);
-          insert(container, () => untrack(() => Compiled(bridged)) as any);
-        });
-        return dispose;
-      });
-      return () => {
-        current.dispose?.();
-        current.dispose = null;
-      };
-    }, []);
+      current.bridged = bridged;
+    }
+    const bridged = current.bridged;
+    const owner = React.useMemo(() => getOwner(), []);
+    const accessor = React.useMemo(() => () => untrack(() => Compiled(bridged)), []);
 
     return React.createElement(
       React.Fragment,
       null,
-      React.createElement("fgr-bridge", { ref, style: { display: "contents" } }),
+      React.createElement(ReactiveChildren, { accessor, owner }),
       // The compiled child places `childHost` in the document; React fills it.
       props.children !== undefined ? createPortal(props.children, current.childHost) : null,
-      ...current.nested.map((entry) => React.createElement(React.Fragment, { key: entry.key }, entry.element)),
     );
   };
 }
@@ -277,7 +360,12 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
  * through untouched.
  */
 export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Accessor<T> {
-  const result = signal<T>(undefined as T);
+  hookIslands++;
+  onCleanup(() => hookIslands--);
+  // Every React render of the host is a new version, even when the hook hands
+  // back the same object identity (react-table's instance, a form-state
+  // proxy) — mutable results must still notify readers. `equals: false`.
+  const result = signal<T>(undefined as T, { equals: false });
   const host = getContext(REACT_HOST) as ReactHost | undefined;
 
   // Arguments are read live; the hook itself re-runs inside React on change.
@@ -286,45 +374,79 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
 
   if (host) {
     // Inside a React tree: render as a child of it, so context flows. The
-    // element reads its arguments through a signal it owns, so argument
-    // changes re-render just this host, not the tree above. Mounting into a
-    // parent is a state update React schedules; the first result is needed
-    // synchronously, so it is flushed.
+    // host runs our setup in a passive effect, outside React's render, so the
+    // mount can be flushed synchronously and the first value is available
+    // before setup continues. Argument changes re-render just this host.
     const argsSignal = signal<any[]>(untrack(resolvedArgs));
     effect(() => argsSignal.set(resolvedArgs()));
-    const unmount = host.mount(
-      React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish }),
-    );
-    onCleanup(unmount);
+    let unmount = () => {};
+    untrack(() => {
+      flushSync(() => {
+        unmount = host.mount(
+          React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish }),
+        );
+      });
+    });
+    onCleanup(() => unmount());
     return result;
   }
 
-  // Top-level: a hidden root of our own. The first render is flushed
-  // synchronously so the hook's initial result exists by the time setup
-  // returns — every other binding in a component is available at setup, and
-  // this one must be too. Later re-renders follow React's own scheduling.
-  const container = document.createElement("fgr-hook-island");
-  container.style.display = "none";
-  let root: Root | null = null;
-
-  onCleanup(() => {
-    const current = root;
-    root = null;
-    if (current) queueMicrotask(() => current.unmount());
-  });
-
-  effect(() => {
-    const element = React.createElement(HookHost as React.FC<HookHostProps>, { hook, args: resolvedArgs(), publish });
-    if (!root) {
-      root = createReactRoot(container);
-      const first = root;
-      untrack(() => flushSync(() => first.render(element)));
-    } else {
-      root.render(element);
-    }
-  });
-
+  // Top-level: all islands share one hidden React root, so hooks woken by
+  // the same external notification commit together — as they would in a
+  // single React component — and consumers of two of them never see one
+  // ahead of the other. The first render is flushed synchronously so the
+  // hook's initial result exists by the time setup returns.
+  const argsSignal = signal<any[]>(untrack(resolvedArgs));
+  effect(() => argsSignal.set(resolvedArgs()));
+  const unmount = sharedRoot().mount(
+    React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish }),
+  );
+  onCleanup(unmount);
   return result;
+}
+
+interface SharedRoot {
+  mount: Mount;
+}
+
+let shared: SharedRoot | null = null;
+
+/** The one hidden root every top-level hook island renders into. */
+function sharedRoot(): SharedRoot {
+  if (shared) return shared;
+  const container = document.createElement("fgr-hook-islands");
+  container.style.display = "none";
+  document.body.appendChild(container);
+  const root = createReactRoot(container);
+
+  let entries: Nested[] = [];
+  let nextKey = 0;
+  let setEntries: React.Dispatch<React.SetStateAction<Nested[]>> | null = null;
+
+  function HookRoot() {
+    const [list, set] = React.useState<Nested[]>(entries);
+    setEntries = set;
+    return React.createElement(
+      React.Fragment,
+      null,
+      ...list.map((entry) => React.createElement(React.Fragment, { key: entry.key }, entry.element)),
+    );
+  }
+
+  const mount: Mount = (element) => {
+    const key = nextKey++;
+    entries = [...entries, { key, element }];
+    // Synchronous so the hook's first result exists before setup continues.
+    untrack(() => flushSync(() => (setEntries ? setEntries(entries) : root.render(React.createElement(HookRoot)))));
+    return () => {
+      entries = entries.filter((entry) => entry.key !== key);
+      const set = setEntries;
+      if (set) queueMicrotask(() => set(entries));
+    };
+  };
+
+  shared = { mount };
+  return shared;
 }
 
 interface HostedHookProps {
@@ -335,6 +457,7 @@ interface HostedHookProps {
 
 /** A hook host living inside a foreign React tree; subscribes to its own args signal. */
 function HostedHook({ hook, args, publish }: HostedHookProps) {
+  useCommitHold();
   const current = React.useSyncExternalStore(
     (onChange) => {
       // Subscribe by creating a fine-grained effect on the args signal.
@@ -368,7 +491,24 @@ interface HookHostProps {
   publish: (value: unknown) => void;
 }
 
+/**
+ * Publishing during render must not let our effects observe a half-committed
+ * frame: several hosts in one React commit each publish in turn, and a
+ * consumer of two of them would otherwise run between the two. A hold is
+ * taken for the render and released in a layout effect after commit.
+ */
+function useCommitHold() {
+  const release = React.useRef<(() => void) | null>(null);
+  release.current?.();
+  release.current = holdFlush();
+  React.useLayoutEffect(() => {
+    release.current?.();
+    release.current = null;
+  });
+}
+
 function HookHost({ hook, args, publish }: HookHostProps) {
+  useCommitHold();
   const value = hook(...args);
   // Publish during commit, not render: React may render more than once per
   // update (StrictMode, suspense retries) and only committed values count.

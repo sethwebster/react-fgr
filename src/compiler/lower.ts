@@ -626,6 +626,13 @@ function collectSelectorSources(view: View, env: LEnv): string[] {
   return [...sources];
 }
 
+/** A view that is a foreign React component (island) or fragments/text around them. */
+function isForeignComponentView(view: View): boolean {
+  if (view.kind === "component") return !!view.island;
+  if (view.kind === "fragment") return view.children.every(isForeignComponentView);
+  return false;
+}
+
 function propKey(name: string): t.Identifier | t.StringLiteral {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
 }
@@ -633,7 +640,12 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
 function emitProp(prop: PropIR, env: LEnv, e: Emitter): t.ObjectProperty {
   let value: t.Expression;
   if (prop.jsxView) {
-    return t.objectProperty(propKey(prop.name), thunk(emitView(prop.jsxView, env, e)));
+    // A JSX-valued prop is a view, not data: wrapped so a React island can
+    // tell it from a plain array/object prop and compose it as an element.
+    return t.objectProperty(
+      propKey(prop.name),
+      t.callExpression(e.helper("jsxProp"), [thunk(emitView(prop.jsxView, env, e))]),
+    );
   }
   if (prop.handler) {
     value =
@@ -685,18 +697,30 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 
     case "component": {
       const props = view.props.map((prop) => emitProp(prop, env, e));
+      const name = view.target.type === "Identifier" ? view.target.name : null;
+      const isIsland = view.island || (name && e.bailouts.has(name));
+
       if (view.children.length) {
         const children = emitChildren(view.children, env, e);
+        // An island whose children are themselves all foreign components (a
+        // <Routes> of <Route>s, a Radix compound) gets them as a plain array of
+        // descriptors — no thunk — so the runtime composes one React element
+        // tree without evaluating anything, and libraries that introspect their
+        // children see the real component types.
+        const allForeign = isIsland && view.children.every(isForeignComponentView);
         const single = children.length === 1 && isAccessorExpression(children[0], env);
         props.push(
           t.objectProperty(
             t.identifier("children"),
-            single ? children[0] : thunk(children.length === 1 ? children[0] : t.arrayExpression(children)),
+            allForeign
+              ? t.arrayExpression(children)
+              : single
+                ? children[0]
+                : thunk(children.length === 1 ? children[0] : t.arrayExpression(children)),
           ),
         );
       }
-      const name = view.target.type === "Identifier" ? view.target.name : null;
-      if (view.island || (name && e.bailouts.has(name))) {
+      if (isIsland) {
         return t.callExpression(e.compatHelper("island"), [view.target, t.objectExpression(props)]);
       }
       const target = view.runtime && name ? e.helper(name) : view.target;

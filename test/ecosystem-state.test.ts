@@ -266,7 +266,7 @@ describe("@tanstack/react-query", () => {
 });
 
 describe("swr", () => {
-  it("unknown-shape hook runs as a hook island and still delivers data", async () => {
+  it("default-import hook resolves via the adapter table and delivers data", async () => {
     let resolveFetch!: (v: string) => void;
     const fetched = new Promise<string>((r) => (resolveFetch = r));
     (globalThis as any).__swrFetch = () => fetched;
@@ -280,9 +280,9 @@ describe("swr", () => {
       `,
       { swr },
     );
-    // swr is not in the adapter table: it islands, with the warning that says so.
-    expect(app.report[0].mode).toBe("compat");
-    expect(app.diagnostics.map((d) => d.code)).toContain("hook-island");
+    // swr is in the adapter table now: known shape, per-field island, no warning.
+    expect(app.report[0].mode).toBe("native");
+    expect(app.diagnostics.map((d) => d.code)).toContain("hook-adapter");
     const view = mount(app.exports.App);
     await tick(3);
     expect(view.text).toBe("loading");
