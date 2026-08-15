@@ -42,7 +42,7 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 91 tests: core, compiler, semantics, example app, React boundary
+npm test            # 97 tests: core, compiler, semantics, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
 npx rfx examples/app.tsx --graph
 ```
@@ -232,6 +232,37 @@ React is only imported by modules that actually contain a bailout, and only from
 a separate runtime entry — an application with no bailouts never pulls it in.
 The example app is 8 kB with the boundary unused, and 202 kB once one island
 drags React in, which is the real cost of keeping a component on React.
+
+## Performance
+
+Measured by `bench/` — a js-framework-benchmark-style keyed-rows app compiled
+from identical React source through three toolchains (fgr, React 19, React 19 +
+React Compiler), correctness-gated so every target produces byte-identical
+normalized DOM, timed click→paint from CDP traces, Holm-corrected, with an A/A
+harness control. On an M5 Max at 4× CPU throttle, n=25 (run
+`2026-08-14T23-50-34`), every op is significantly faster than React, and all but
+two are faster than React Compiler output:
+
+| op | vs React | mechanism |
+| --- | ---: | --- |
+| swap rows | **0.19×** | 4 DOM mutations vs React's 1994 (swap-aware reconcile) |
+| select row, 10k | **0.19×** | selector: O(changed) wakes, 2.5× faster than React Compiler |
+| remove row | 0.59× | no reconciliation |
+| select row, 1k | 0.72× | 1 attribute write, same as memoized React |
+| append / clear / replace / update | 0.83–0.85× | write-guarded sinks, detach-first teardown |
+| create 1k rows | 0.93× | template cloning + event delegation |
+
+The compiler earns this, not the runtime alone: comparison-shaped props become
+equality-cutoff memos, `rowKey === signal` in a keyed list becomes a hoisted
+selector, static structure becomes one `<template>` cloned per row, bubbling
+events delegate to one document listener, and handlers batch. DOM mutation
+counts match React's exactly on every step — except swap, where React moves
+1994 nodes and fgr moves 2.
+
+Honest edges: at 1k rows, select is within ~1ms of React Compiler output (both
+sit near the paint floor; at 10k fgr is 2.5× faster), and heap after create-1k
+is ~5% above plain React (3.36 vs 3.20 MB — below React Compiler's 3.47 MB).
+App bundle: 3.2 KB brotli vs 51.6 KB.
 
 ## Layout
 

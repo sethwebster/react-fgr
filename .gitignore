@@ -4,3 +4,4 @@ dist
 .playwright-mcp
 bench/dist/
 bench/dist-demo/
+graphify-out
