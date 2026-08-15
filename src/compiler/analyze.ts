@@ -7,6 +7,7 @@
 
 import * as t from "@babel/types";
 import { defersWork, freeIdentifiers, patternNames } from "./ast.js";
+import { resolveExternalHook, type ManifestSet } from "./manifest.js";
 import type {
   Binding,
   ComponentIR,
@@ -55,6 +56,9 @@ const BUILTIN_HOOKS: Record<string, BuiltinHook> = {
   useSyncExternalStore: { helper: "useSyncExternalStore", shape: "value", fields: { value: "accessor" }, args: ["raw", "raw", "raw"] },
   useContext: { helper: "useContext", shape: "value", fields: { value: "accessor" }, args: ["raw"] },
   useId: { helper: "useId", shape: "value", fields: { value: "value" }, args: [] },
+  // Explicit hook island: `const r = useReactHook(useThing, a, b)`. The hook
+  // itself is passed raw; every argument crosses as an accessor.
+  useReactHook: { helper: "useReactHook", shape: "value", fields: { value: "accessor" }, args: ["raw", "accessor"] },
 };
 
 /** Components the runtime provides natively when referenced by bare name or imported from React. */
@@ -123,6 +127,8 @@ export interface ModuleScope {
   reactUnits: Set<string>;
   /** Imported name -> module specifier. */
   imports: Map<string, string>;
+  /** Application-supplied hook manifests, keyed by package specifier. */
+  manifests?: ManifestSet;
 }
 
 interface Ctx {
@@ -1031,6 +1037,67 @@ function declareMemo(
   }
 }
 
+/**
+ * A foreign hook with no known shape: the whole result becomes one accessor
+ * (`_$hookN`), and every destructured name is a derived read off it. Fields the
+ * hook returns as stable functions still work — they are read through the
+ * accessor at call time.
+ */
+function declareHookIsland(
+  declarator: t.VariableDeclarator,
+  init: t.CallExpression,
+  hook: string,
+  bindings: Binding[],
+  ctx: Ctx,
+) {
+  const env = ctx.env;
+  const resultName = `_$hook${bindings.length}`;
+  const call = t.callExpression(t.identifier("useReactHook"), [t.identifier(hook), ...init.arguments]);
+  bindings.push({
+    kind: "hook",
+    pattern: t.identifier(resultName),
+    call,
+    hook,
+    accessors: [resultName],
+    setters: {},
+    builtin: { helper: "useReactHook", args: ["raw", ...init.arguments.map(() => "accessor" as const)] },
+  });
+  env.accessors.add(resultName);
+
+  const emit = (name: string, access: t.Expression) => {
+    bindings.push({ kind: "derived", name, expr: access, block: null, deps: [resultName], memoized: false, explicit: false });
+    env.accessors.add(name);
+  };
+  // Expressions are written against the accessor *name*; lowering rewrites
+  // the read into a call, as it does for every other reactive binding.
+  const pattern = declarator.id;
+  if (pattern.type === "Identifier") {
+    emit(pattern.name, t.identifier(resultName));
+    return;
+  }
+  if (pattern.type === "ObjectPattern") {
+    for (const property of pattern.properties) {
+      if (property.type === "RestElement" || property.value.type !== "Identifier") {
+        ctx.bail("hook-pattern", "Only simple destructuring of a hook island result is supported.", declarator);
+        return;
+      }
+      const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+      emit(property.value.name, t.memberExpression(t.identifier(resultName), t.identifier(key)));
+    }
+    return;
+  }
+  if (pattern.type === "ArrayPattern") {
+    pattern.elements.forEach((element, index) => {
+      if (!element) return;
+      if (element.type !== "Identifier") {
+        ctx.bail("hook-pattern", "Only simple destructuring of a hook island result is supported.", declarator);
+        return;
+      }
+      emit(element.name, t.memberExpression(t.identifier(resultName), t.numericLiteral(index), true));
+    });
+  }
+}
+
 /** Binds a built-in hook's result, with the reactivity its signature declares. */
 function declareBuiltinHook(
   declarator: t.VariableDeclarator,
@@ -1081,22 +1148,60 @@ function declareHookCall(
   ctx: Ctx,
 ) {
   const env = ctx.env;
-  const signature = ctx.hooks.get(hook);
+  let signature = ctx.hooks.get(hook);
+  let island = false;
+
   if (!signature) {
-    ctx.bail(
-      "unknown-hook",
-      `\`${hook}\` is not defined in this module, so its reactive shape is unknown. Compile it alongside, or move the call behind a compatibility boundary.`,
-      declarator,
-    );
-    return;
+    const source = ctx.module.imports.get(hook);
+    if (!source) {
+      ctx.bail(
+        "unknown-hook",
+        `\`${hook}\` is not defined in this module or imported, so its reactive shape is unknown.`,
+        declarator,
+      );
+      return;
+    }
+    if (source.startsWith(".") || source.startsWith("/")) {
+      // A relative import is compiled by the same pipeline; its shape is
+      // recovered per-module and cannot be seen from here.
+      ctx.bail(
+        "cross-module-hook",
+        `\`${hook}\` is imported from "${source}"; cross-module hook shapes are not resolved yet. Declare it in a manifest or wrap the call in useReactHook().`,
+        declarator,
+      );
+      return;
+    }
+    const external = resolveExternalHook(hook, source, ctx.module.manifests);
+    if (external) {
+      signature = external.signature;
+      if (external.source === "builtin") {
+        ctx.note("hook-adapter", `\`${hook}\` from "${source}" resolved via the built-in adapter table.`, declarator);
+      }
+    } else {
+      // Unknown shape from a foreign package: run it as a hook island. The
+      // whole result is one reactive value that re-derives when the hook's
+      // arguments change — the same cost model the hook has under React.
+      island = true;
+      signature = { name: hook, shape: "value", fields: { value: "accessor" }, setterOf: {} };
+      ctx.warn(
+        "hook-island",
+        `\`${hook}\` from "${source}" has no declared reactive shape; it will run inside a React hook island (re-running on argument change). Ship a manifest to compile it natively.`,
+        declarator,
+      );
+    }
   }
 
   const accessors: string[] = [];
   const setters: Record<string, string> = {};
   const pattern = declarator.id;
 
+  if (island) {
+    declareHookIsland(declarator, init, hook, bindings, ctx);
+    return;
+  }
+
   const bind = (field: string, name: string) => {
-    const role = signature.fields[field];
+    const role = signature!.fields[field];
     if (role === "accessor") {
       accessors.push(name);
       env.accessors.add(name);
@@ -1561,7 +1666,7 @@ function containsJSX(node: t.Node): boolean {
   return found;
 }
 
-export function analyzeModule(program: t.Program): ModuleIR {
+export function analyzeModule(program: t.Program, options: { manifests?: ManifestSet } = {}): ModuleIR {
   const diagnostics: Diagnostic[] = [];
   const survey = surveyModule(program, diagnostics);
   const signatures = new Map<string, HookSignature>();
@@ -1573,6 +1678,7 @@ export function analyzeModule(program: t.Program): ModuleIR {
     ]),
     reactUnits: new Set(survey.reactUnits),
     imports: survey.imports,
+    manifests: options.manifests,
   };
 
   // Hooks first, twice: the second pass lets a hook consume another hook

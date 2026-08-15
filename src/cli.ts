@@ -11,6 +11,7 @@ const USAGE = `rfx — compile React source into fine-grained reactive code
 options
   --runtime <specifier>        module the output imports the runtime from
   --react-compat <specifier>   module the React compatibility boundary comes from
+  --manifests <file.json>      hook shape declarations for external packages
 `;
 
 export function main(argv: string[]): number {
@@ -20,7 +21,7 @@ export function main(argv: string[]): number {
     return args.length ? 0 : 1;
   }
 
-  const valued = new Set(["-o", "--runtime", "--react-compat"]);
+  const valued = new Set(["-o", "--runtime", "--react-compat", "--manifests"]);
   const options: Record<string, string> = {};
   let file: string | null = null;
   for (let i = 0; i < args.length; i++) {
@@ -39,6 +40,7 @@ export function main(argv: string[]): number {
     filename: file,
     runtimeModule: options["--runtime"] ?? "react-fgr/runtime",
     reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
+    manifests: options["--manifests"] ? JSON.parse(readFileSync(options["--manifests"], "utf8")) : undefined,
   });
 
   for (const diagnostic of result.diagnostics) {

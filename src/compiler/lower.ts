@@ -267,11 +267,18 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter): t.Statement[] {
         // A built-in lowers to its runtime helper; each argument crosses as
         // its contract requires (a live accessor, or a value evaluated once).
         const spec = binding.builtin;
+        // Arguments past the declared list follow the last declared policy,
+        // so a variadic helper like useReactHook(hook, ...args) can say
+        // "hook raw, everything after it as accessors".
+        const policyAt = (index: number) => spec.args[index] ?? spec.args[spec.args.length - 1] ?? "raw";
         const args = binding.call.arguments.map((arg, index) => {
           const rewritten = expr(arg as t.Expression, env);
-          return (spec.args[index] ?? "raw") === "accessor" ? accessor(rewritten, env) : rewritten;
+          return policyAt(index) === "accessor" ? accessor(rewritten, env) : rewritten;
         });
-        call = t.callExpression(e.helper(spec.helper), args);
+        // The hook island lives in the React compatibility entry: only a
+        // module that actually islands a hook pays for React.
+        const helper = spec.helper === "useReactHook" ? e.compatHelper(spec.helper) : e.helper(spec.helper);
+        call = t.callExpression(helper, args);
       } else {
         // Custom hook parameters are accessors, exactly like component props.
         const args = binding.call.arguments.map((arg) => thunk(expr(arg as t.Expression, env)));

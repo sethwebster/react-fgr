@@ -14,8 +14,8 @@ const injected = { ...runtime, ...reactCompat, React };
  * Compiles a source string and evaluates it against the real runtime, so tests
  * assert on behavior in a live DOM rather than on generated text.
  */
-export function build(source: string): Compiled {
-  const result = compile(source, { inject: true });
+export function build(source: string, options: { manifests?: import("../src/compiler/index.js").ManifestSet } = {}): Compiled {
+  const result = compile(source, { inject: true, manifests: options.manifests });
   const names = topLevelNames(result);
   const factory = new Function("__rt", `${result.code}\nreturn { ${names.join(", ")} };`);
   return { ...result, exports: factory(injected), graph: describeGraph(result.ir) };

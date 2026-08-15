@@ -3,7 +3,7 @@
  * a JSX transform, so React source runs on the signal runtime.
  */
 
-import { compile, describeGraph, type Diagnostic } from "./compiler/index.js";
+import { compile, describeGraph, type Diagnostic, type ManifestSet } from "./compiler/index.js";
 
 export interface PluginOptions {
   /** Files to compile. Defaults to every `.jsx`/`.tsx` outside `node_modules`. */
@@ -13,6 +13,8 @@ export interface PluginOptions {
   reactCompatModule?: string;
   /** Print the recovered dependency graph for each file. */
   logGraph?: boolean;
+  /** Hook shape declarations for external packages, keyed by specifier. */
+  manifests?: ManifestSet;
 }
 
 export default function reactFgr(options: PluginOptions = {}) {
@@ -30,6 +32,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         filename,
         runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
         reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
+        manifests: options.manifests,
       });
 
       for (const diagnostic of result.diagnostics) this.warn(format(diagnostic, filename));

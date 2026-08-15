@@ -42,7 +42,7 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 97 tests: core, compiler, semantics, example app, React boundary
+npm test            # 109 tests: core, compiler, semantics, external hooks, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
 npx rfx examples/app.tsx --graph
 ```
@@ -197,6 +197,37 @@ One knowing divergence: when a Suspense boundary resolves, its content is
 re-created rather than resumed, so sibling state inside the boundary resets
 where React would preserve it.
 
+## Third-party libraries
+
+A dependency's relationship to the compiler depends on what it exports, and
+each kind has a defined path:
+
+| kind | examples | path | cost |
+| --- | --- | --- | --- |
+| plain JS | lodash, date-fns, zod | works as-is; calls are opaque, results reactive if their inputs are | none |
+| framework-agnostic stores | zustand vanilla, query-core, xstate | `useSyncExternalStore` → a signal; updates flow fine-grained | none — better than in React |
+| hooks with a **manifest** | any package shipping shape metadata | compile natively, accessors in and out | none |
+| hooks in the **built-in adapter table** | `useQuery`, `useStore`, `useForm`, `useSelector`, `useAtom`, react-use, usehooks | compile natively; info diagnostic names the adapter | none |
+| hooks with **unknown shape** | anything else from a bare package | **hook island**: runs inside a hidden React root, re-runs when its arguments change, result published as one signal | React in the bundle; the hook's own React cost |
+| component libraries | MUI, Radix, react-select | auto-islanded, with a warning | React in the bundle; a pocket of React's model |
+| runtime-coupled | react-router, framer-motion, DevTools | island only; not portable in principle | same |
+
+The compiler resolves an imported hook in that order — manifest, adapter
+table, island — and always says which it chose. `useReactHook(hook, ...args)`
+is the explicit form for anything you want islanded on purpose (no warning).
+Unknown hooks stop being a compile error and become a stated cost; the escape
+hatch is named in every diagnostic that still refuses.
+
+A manifest is the same signature vocabulary the compiler recovers for in-module
+custom hooks, externalized — so a library author writes plain React, publishes
+one, and their code runs on both execution models from one source:
+
+```json
+{ "counter-lib": { "useCounter": { "shape": "object", "fields": { "count": "accessor", "increment": "value" } } } }
+```
+
+Passed as `manifests` to the Vite plugin, or `--manifests file.json` to `rfx`.
+
 ## The compatibility boundary
 
 A bailed-out component keeps React's execution model. The compiler transforms its
@@ -283,7 +314,8 @@ src/compiler/ir.ts        the Reactive IR
 src/compiler/ast.ts       scope-aware traversal, free-variable analysis, read rewriting
 src/compiler/analyze.ts   React semantics -> IR
 src/compiler/lower.ts     IR -> JavaScript
-src/runtime/react.ts      React compatibility boundary: island() and bridge()
+src/runtime/react.ts      React compatibility boundary: island(), bridge(), useReactHook()
+src/compiler/manifest.ts  external hook shapes: manifests + built-in adapter table
 src/compiler/react-compat.ts  JSX -> React.createElement for bailed-out components
 src/vite.ts               Vite plugin
 src/cli.ts                rfx

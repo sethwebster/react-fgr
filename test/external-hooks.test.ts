@@ -1,0 +1,235 @@
+import { describe, expect, it } from "vitest";
+import * as React from "react";
+import { build, mount, tick } from "./harness.js";
+import { signal } from "../src/runtime/index.js";
+
+/**
+ * Third-party hooks. Three resolution paths, in priority order:
+ *   1. a manifest declares the shape        -> compiles natively
+ *   2. the built-in adapter table knows it   -> compiles natively (info diagnostic)
+ *   3. nothing knows it                      -> React hook island (warning)
+ * Plus the explicit form: `useReactHook(hook, ...args)`.
+ *
+ * Foreign hooks are simulated by injecting them as globals under the imported
+ * name; the compiler only sees the import specifier.
+ */
+
+// A genuinely React hook, opaque to the compiler: state + effect + closure identity.
+function useForeignCounter(step: number) {
+  const [count, setCount] = React.useState(0);
+  const increment = React.useCallback(() => setCount((c) => c + step), [step]);
+  return { count, increment, step };
+}
+
+// A hook that re-derives from its argument on every render — the render-count-
+// dependent shape that a hook island must reproduce faithfully.
+function useDoubled(value: number) {
+  return value * 2;
+}
+
+describe("hook islands (unknown foreign hooks)", () => {
+  it("islands an unknown foreign hook and warns", () => {
+    (globalThis as any).useForeignCounter = useForeignCounter;
+    const { code, diagnostics, report } = build(`
+      import { useForeignCounter } from "some-hooks-lib";
+      function App() {
+        const { count, increment } = useForeignCounter(5);
+        return <button onClick={increment}>{count}</button>;
+      }
+    `);
+    expect(report[0].mode).toBe("compat");
+    expect(diagnostics.map((d) => d.code)).toContain("hook-island");
+    expect(code).toContain("useReactHook(useForeignCounter");
+  });
+
+  it("runs the foreign hook inside React and publishes its result into the graph", async () => {
+    (globalThis as any).useForeignCounter = useForeignCounter;
+    const { exports } = build(`
+      import { useForeignCounter } from "some-hooks-lib";
+      function App() {
+        const { count, increment } = useForeignCounter(5);
+        return <button onClick={() => increment()}>{count}</button>;
+      }
+    `);
+    const view = mount(exports.App);
+    await tick();
+    expect(view.text).toBe("0");
+    view.click("button");
+    await tick();
+    expect(view.text).toBe("5");
+    view.click("button");
+    await tick();
+    expect(view.text).toBe("10");
+    view.dispose();
+  });
+
+  it("re-runs the foreign hook when a reactive argument changes", async () => {
+    (globalThis as any).useDoubled = useDoubled;
+    const { exports } = build(`
+      import { useDoubled } from "some-hooks-lib";
+      function App() {
+        const [n, setN] = useState(1);
+        const doubled = useDoubled(n);
+        return <button onClick={() => setN(n + 1)}>{doubled}</button>;
+      }
+    `);
+    const view = mount(exports.App);
+    await tick();
+    expect(view.text).toBe("2");
+    view.click("button");
+    await tick();
+    expect(view.text).toBe("4");
+    view.dispose();
+  });
+
+  it("supports the explicit useReactHook form", async () => {
+    (globalThis as any).useDoubled = useDoubled;
+    const { exports, report, diagnostics } = build(`
+      import { useDoubled } from "some-hooks-lib";
+      function App() {
+        const [n, setN] = useState(3);
+        const doubled = useReactHook(useDoubled, n);
+        return <button onClick={() => setN(n + 1)}>{doubled}</button>;
+      }
+    `);
+    // Explicit opt-in is a decision, not a surprise: no warning.
+    expect(diagnostics.filter((d) => d.code === "hook-island")).toEqual([]);
+    expect(report[0].mode).toBe("native");
+    const view = mount(exports.App);
+    await tick();
+    expect(view.text).toBe("6");
+    view.click("button");
+    await tick();
+    expect(view.text).toBe("8");
+    view.dispose();
+  });
+
+  it("only imports the compatibility entry when an island is actually needed", () => {
+    const { code } = build(`
+      function App() {
+        const [n, setN] = useState(0);
+        return <button onClick={() => setN(n + 1)}>{n}</button>;
+      }
+    `);
+    expect(code).not.toContain("useReactHook");
+  });
+});
+
+describe("manifests", () => {
+  it("compiles a manifest-declared hook natively", () => {
+    const { code, report, diagnostics } = build(
+      `
+        import { useCounter } from "counter-lib";
+        function App() {
+          const { count, increment } = useCounter(1);
+          return <button onClick={increment}>{count}</button>;
+        }
+      `,
+      {
+        manifests: {
+          "counter-lib": {
+            useCounter: { shape: "object", fields: { count: "accessor", increment: "value" } },
+          },
+        },
+      },
+    );
+    expect(report[0].mode).toBe("native");
+    expect(diagnostics.filter((d) => d.severity !== "info")).toEqual([]);
+    expect(code).not.toContain("useReactHook");
+    // The call site passes accessors, exactly like an in-module custom hook.
+    expect(code).toContain("useCounter(() => 1)");
+  });
+
+  it("wires a manifest hook's accessor fields into the graph", () => {
+    // Simulate a compiled-convention library hook: takes accessors, returns accessors.
+    (globalThis as any).useCounter = (start: () => number) => {
+      const count = signal(start());
+      return { count, increment: () => count.set((c: number) => c + 1) };
+    };
+    const { exports } = build(
+      `
+        import { useCounter } from "counter-lib";
+        function App() {
+          const { count, increment } = useCounter(10);
+          const doubled = count * 2;
+          return <button onClick={increment}>{count}/{doubled}</button>;
+        }
+      `,
+      { manifests: { "counter-lib": { useCounter: { shape: "object", fields: { count: "accessor", increment: "value" } } } } },
+    );
+    const view = mount(exports.App);
+    expect(view.text).toBe("10/20");
+    view.click("button");
+    expect(view.text).toBe("11/22");
+    view.dispose();
+  });
+
+  it("user manifests take priority over the built-in table", () => {
+    const { diagnostics } = build(
+      `
+        import { useStore } from "zustand";
+        function App() {
+          const value = useStore(s);
+          return <p>{value}</p>;
+        }
+      `,
+      { manifests: { zustand: { useStore: { shape: "value", fields: { value: "accessor" } } } } },
+    );
+    expect(diagnostics.filter((d) => d.code === "hook-adapter")).toEqual([]);
+  });
+});
+
+describe("built-in adapter table", () => {
+  it("resolves well-known ecosystem hooks natively with a note", () => {
+    const { report, diagnostics, code } = build(`
+      import { useQuery } from "@tanstack/react-query";
+      function App() {
+        const { data, isPending } = useQuery({ queryKey: ["x"] });
+        return <p>{isPending ? "..." : data}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("native");
+    expect(diagnostics.map((d) => d.code)).toContain("hook-adapter");
+    expect(code).not.toContain("useReactHook");
+  });
+
+  it("marks stable function fields as values, not accessors", () => {
+    const { code } = build(`
+      import { useForm } from "react-hook-form";
+      function App() {
+        const { register, formState } = useForm();
+        const field = register("name");
+        return <form><input name={field.name} /><p>{formState.isDirty ? "dirty" : "clean"}</p></form>;
+      }
+    `);
+    // formState is reactive (read as accessor); register is a plain value.
+    expect(code).toContain("formState()");
+    expect(code).not.toContain("register()");
+  });
+});
+
+describe("resolution edges", () => {
+  it("still refuses a hook that is neither declared nor imported", () => {
+    const { diagnostics, report } = build(`
+      function App() {
+        const value = useNowhere();
+        return <p>{value}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.map((d) => d.code)).toContain("unknown-hook");
+  });
+
+  it("names the escape hatch for cross-module application hooks", () => {
+    const { diagnostics } = build(`
+      import { useThing } from "./hooks";
+      function App() {
+        const value = useThing();
+        return <p>{value}</p>;
+      }
+    `);
+    const d = diagnostics.find((x) => x.code === "cross-module-hook");
+    expect(d).toBeDefined();
+    expect(d!.message).toContain("useReactHook");
+  });
+});

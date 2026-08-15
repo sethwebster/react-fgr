@@ -3,10 +3,12 @@ import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
 import { analyzeModule } from "./analyze.js";
 import { lowerModule } from "./lower.js";
+import type { ManifestSet } from "./manifest.js";
 import type { ComponentIR, Diagnostic, ModuleIR, View } from "./ir.js";
 
 export * from "./ir.js";
 export { analyzeModule } from "./analyze.js";
+export { BUILTIN_MANIFESTS, type ManifestSet, type PackageManifest } from "./manifest.js";
 
 // @babel/generator ships CJS; the default export lands one level deep under ESM.
 const generate = (generatorExports as unknown as { default?: typeof generatorExports }).default ?? generatorExports;
@@ -19,6 +21,8 @@ export interface CompileOptions {
   inject?: boolean;
   /** Module specifier for the React compatibility boundary, used by bailouts. */
   reactCompatModule?: string;
+  /** Hook shape declarations for external packages, keyed by specifier. */
+  manifests?: ManifestSet;
 }
 
 export interface CompileResult {
@@ -39,7 +43,7 @@ export function parseModule(source: string, filename = "input.tsx"): t.File {
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
   const file = parseModule(source, options.filename);
-  const ir = analyzeModule(file.program);
+  const ir = analyzeModule(file.program, { manifests: options.manifests });
 
   const program = lowerModule(file.program, ir, {
     runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
