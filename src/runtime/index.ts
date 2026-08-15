@@ -57,6 +57,7 @@ export {
   ErrorBoundary,
   Portal,
   memo,
+  spreadAccessors,
   type Context,
 } from "./semantics.js";
 

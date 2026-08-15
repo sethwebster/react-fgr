@@ -33,6 +33,10 @@ export interface CompileOptions {
   manifests?: ManifestSet;
   /** Resolves hooks exported by relative imports; supplied by a build integration. */
   resolveLocalHook?: (name: string, specifier: string) => HookSignature | null;
+  /** Claims components exported by relative imports for the same pipeline. */
+  resolveLocalComponent?: (name: string, specifier: string) => boolean;
+  /** Enables the experimental accessor-backed object-spread protocol. */
+  allowHookObjectSpread?: boolean;
 }
 
 export interface CompileResult {
@@ -63,6 +67,8 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const ir = analyzeModule(file.program, {
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
+    resolveLocalComponent: options.resolveLocalComponent,
+    allowHookObjectSpread: options.allowHookObjectSpread,
   });
 
   const program = lowerModule(file.program, ir, {
@@ -91,8 +97,13 @@ export function manifestOf(ir: ModuleIR): PackageManifest {
   const manifest: PackageManifest = {};
   for (const hook of ir.hooks) {
     if (hook.mode === "bailout") continue;
-    const { shape, fields, setterOf } = hook.signature;
-    manifest[hook.name] = Object.keys(setterOf).length ? { shape, fields, setterOf } : { shape, fields };
+    const { shape, fields, rest, setterOf } = hook.signature;
+    manifest[hook.name] = {
+      shape,
+      fields,
+      ...(rest ? { rest } : {}),
+      ...(Object.keys(setterOf).length ? { setterOf } : {}),
+    };
   }
   return manifest;
 }

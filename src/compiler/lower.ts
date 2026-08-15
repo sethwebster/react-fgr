@@ -863,7 +863,7 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
  * `return { count }` exposes the node, where `return { total: a + b }` computes
  * a value.
  */
-function emitHookReturn(returns: t.Expression, env: LEnv): t.Expression {
+function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Expression {
   // Mirrors the analyzer's role rule: an accessor identifier passes through
   // untouched, a function literal is a value, and any other expression that
   // reads reactive inputs is exposed as a thunk so the caller gets an accessor.
@@ -877,6 +877,14 @@ function emitHookReturn(returns: t.Expression, env: LEnv): t.Expression {
   if (returns.type === "ObjectExpression") {
     return t.objectExpression(
       returns.properties.map((property) => {
+        if (property.type === "SpreadElement") {
+          if (property.argument.type === "Identifier" && env.accessors.has(property.argument.name)) {
+            return t.spreadElement(
+              t.callExpression(e.helper("spreadAccessors"), [t.identifier(property.argument.name)]),
+            );
+          }
+          return property;
+        }
         if (property.type !== "ObjectProperty") return property;
         return t.objectProperty(property.key, passthrough(property.value as t.Expression), property.computed);
       }),
@@ -896,7 +904,7 @@ export function emitHook(ir: HookIR, e: Emitter): t.FunctionExpression {
   const env = newEnv();
   for (const name of ir.destructured ?? []) env.accessors.add(name);
   const statements = emitSetup(ir, env, e);
-  if (ir.returns) statements.push(t.returnStatement(emitHookReturn(ir.returns, env)));
+  if (ir.returns) statements.push(t.returnStatement(emitHookReturn(ir.returns, env, e)));
   const params = (ir.destructured ?? []).map((name) => t.identifier(name));
   return t.functionExpression(t.identifier(ir.name), params, untracked(statements, e));
 }

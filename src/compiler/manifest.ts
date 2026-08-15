@@ -20,6 +20,8 @@ export type ManifestRole = "accessor" | "setter" | "value";
 export interface ManifestEntry {
   shape: "object" | "array" | "value";
   fields: Record<string, ManifestRole>;
+  /** Role inherited by object fields introduced through a supported spread. */
+  rest?: ManifestRole;
   /** For `[value, setValue]` shapes: setter field -> value field. */
   setterOf?: Record<string, string>;
   /**
@@ -182,7 +184,7 @@ export function resolveExternalHook(
 }
 
 function toSignature(name: string, entry: PackageManifest[string]): HookSignature {
-  return { name, shape: entry.shape, fields: entry.fields, setterOf: entry.setterOf ?? {} };
+  return { name, shape: entry.shape, fields: entry.fields, rest: entry.rest, setterOf: entry.setterOf ?? {} };
 }
 
 /* ------------------------------------------------------------------ */

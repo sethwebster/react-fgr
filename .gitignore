@@ -5,3 +5,4 @@ dist
 bench/dist/
 bench/dist-demo/
 graphify-out
+prototype/**/.out

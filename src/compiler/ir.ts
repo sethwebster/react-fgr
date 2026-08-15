@@ -239,6 +239,8 @@ export interface HookSignature {
   name: string;
   /** Object field or array index -> role. */
   fields: Record<string, "accessor" | "setter" | "value">;
+  /** Role inherited by object fields introduced through a supported spread. */
+  rest?: "accessor" | "setter" | "value";
   /** For `[value, setValue]` shapes: setter field -> value field. */
   setterOf: Record<string, string>;
   shape: "object" | "array" | "value";

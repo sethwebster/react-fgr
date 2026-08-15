@@ -18,6 +18,7 @@
 import {
   type Accessor,
   batch,
+  computed,
   effect,
   getContext,
   onCleanup,
@@ -28,6 +29,26 @@ import {
   untrack,
 } from "./signal.js";
 import { type Child, insert } from "./dom.js";
+
+/**
+ * Projects an accessor-backed object into the calling convention of a compiled
+ * hook: each enumerable field becomes an accessor that reads the latest object.
+ * Object keys are captured when the hook is set up, matching ordinary typed
+ * hook result shapes while keeping every field live thereafter.
+ */
+export function spreadAccessors<T extends object>(source: Accessor<T>): { [K in keyof T]: Accessor<T[K]> } {
+  const projected: Record<PropertyKey, Accessor<unknown>> = {};
+  const initial = untrack(source);
+  for (const key of Reflect.ownKeys(initial)) {
+    if (!Object.prototype.propertyIsEnumerable.call(initial, key)) continue;
+    Object.defineProperty(projected, key, {
+      configurable: true,
+      enumerable: true,
+      value: computed(() => source()[key as keyof T]),
+    });
+  }
+  return projected as { [K in keyof T]: Accessor<T[K]> };
+}
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
   return !!value && typeof (value as any).then === "function";
