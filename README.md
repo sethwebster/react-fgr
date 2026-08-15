@@ -45,7 +45,7 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 142 tests: core, compiler, semantics, external hooks, example app, React boundary
+npm test            # 143 tests: core, compiler, semantics, external hooks, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
 npm run demo:ecosystem  # zustand + TanStack Query + react-router + RHF in one app
 npx rfx examples/app.tsx --graph
@@ -67,11 +67,11 @@ a persistent dependency to the application:
 ```bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.1.0 \
+gh release download v0.1.1 \
   --repo sethwebster/react-fgr \
-  --pattern react-fgr-0.1.0.tgz \
+  --pattern react-fgr-0.1.1.tgz \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.1.0.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.1.1.tgz"
 npm ls react-fgr
 ```
 
@@ -79,13 +79,58 @@ For a persistent dependency, install the tagged private repository over SSH.
 The package's `prepare` script builds `dist` after npm clones it:
 
 ```bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.1.0"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.1.1"
 ```
 
 Do not run `npm install react-fgr`: no package is published under that name in
 the npm registry. The package is marked `private` and has a failing
 `prepublishOnly` guard so an accidental `npm publish` cannot create a registry
 listing.
+
+### Copy-paste prompt for a coding agent
+
+Replace the bracketed component name, then paste this into an agent working in
+the consumer application:
+
+```text
+Integrate the private react-fgr v0.1.1 release into this existing Vite React app
+and convert [COMPONENT_OR_ROUTE] as the first fine-grained boundary.
+
+Before editing, inspect the package manager, Vite config, React root,
+SSR/hydration usage, and the selected component's complete relative component
+and custom-hook dependency closure. Stop and explain if this is not a
+client-rendered Vite app or if SSR/hydration is required.
+
+Install the pinned private release. For a disposable test, use `gh release
+download v0.1.1 --repo sethwebster/react-fgr --pattern
+react-fgr-0.1.1.tgz` followed by `npm install --no-save <downloaded-tarball>`.
+For a persistent dependency, use `npm install
+"git+ssh://git@github.com/sethwebster/react-fgr.git#v0.1.1"`. Never install
+`react-fgr` from the npm registry.
+
+Keep the existing React root. Configure `react-fgr/vite` before
+`@vitejs/plugin-react`, include only a dedicated dependency-closed file set,
+and exclude that exact set from every other JSX transform. Keep component
+source as ordinary React. Create `bridge(CompiledComponent)` once at module
+scope in a React-owned parent or seam module; React parents render the bridge,
+while compiled parents import the original compiled component. Include every
+relative component and custom-hook dependency, but never compile node_modules.
+If a compiled custom hook returns an object with spread syntax, replace it with
+an explicit behavior-equivalent property list so its reactive shape can be
+analyzed.
+
+Temporarily enable `logGraph`. Require the selected component and local hooks to
+report `native`, or document every accepted compat, bailout, component island,
+or hook island. Run the app's typecheck, lint, tests, and production build.
+Exercise local state, parent/child callbacks, controlled inputs, lists, context,
+external stores, and cleanup as applicable. Under React Strict Mode, confirm
+there is only one committed bridged subtree; local updates must preserve its DOM
+nodes and must not rerun component setup. Report changed files, the exact
+boundary, diagnostics, and checks. Disable `logGraph` after the audit.
+
+Do not migrate the whole root until this leaf is verified. Never mount React
+and react-fgr into the same DOM root.
+```
 
 ### Start with one bridged leaf
 
@@ -112,16 +157,13 @@ export default defineConfig({
 });
 ```
 
-Write the leaf as ordinary React source, then export a React-facing wrapper with
-`bridge()`. The wrapper converts ordinary React props to reactive inputs and
-keeps handler identities stable across parent renders:
+Write and export the leaf as ordinary React source:
 
 ```jsx
 // src/fgr/FastCounter.jsx
 import { useState } from "react";
-import { bridge } from "react-fgr/runtime/react";
 
-function FastCounter({ initial = 0, onChange }) {
+export function FastCounter({ initial = 0, onChange }) {
   console.count("FastCounter setup");
   const [count, setCount] = useState(initial);
 
@@ -137,16 +179,19 @@ function FastCounter({ initial = 0, onChange }) {
     </button>
   );
 }
-
-export const FastCounterForReact = bridge(FastCounter);
 ```
 
-Render only the bridged export from the existing React tree:
+Create the wrapper once at module scope in a React-owned parent or seam module.
+The wrapper converts ordinary React props to reactive inputs and keeps handler
+identities stable across parent renders. Render only that wrapper from React:
 
 ```jsx
 // ExistingPage.jsx — still runs on React
 import { useState } from "react";
-import { FastCounterForReact } from "./fgr/FastCounter.jsx";
+import { bridge } from "react-fgr/runtime/react";
+import { FastCounter } from "./fgr/FastCounter.jsx";
+
+const FastCounterForReact = bridge(FastCounter);
 
 export function ExistingPage() {
   const [reported, setReported] = useState(10);
@@ -168,6 +213,11 @@ also match the plugin's `include` predicate. Relative imports are assumed to
 share the compiler pipeline. Keep the first leaf self-contained, or move its
 whole local component/hook dependency closure into `src/fgr`. Plain JavaScript
 utilities can remain outside that directory.
+
+Custom hooks must expose an analyzable return shape. In `0.1.x`, return a plain
+object with explicit properties, an array, or a single value; object spread in a
+hook return produces a `hook-return` bailout. Preserve behavior when expanding a
+spread into explicit fields.
 
 Components imported from bare npm packages, local class components, and
 `forwardRef` units stay on React through automatic islands. Unknown third-party
