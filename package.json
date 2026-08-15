@@ -1,6 +1,7 @@
 {
   "name": "react-fgr",
   "version": "0.1.0",
+  "private": true,
   "description": "Compile idiomatic React source into fine-grained reactive execution.",
   "type": "module",
   "bin": {
@@ -19,7 +20,8 @@
     "typecheck": "tsc --noEmit",
     "demo": "vite examples --config examples/vite.config.ts",
     "build": "tsc -p tsconfig.build.json",
-    "prepublishOnly": "npm run build",
+    "prepare": "npm run build",
+    "prepublishOnly": "node -e \"console.error('npm registry publishing is disabled; create a GitHub Release instead.'); process.exit(1)\"",
     "bench": "node bench/driver/run.mjs",
     "bench:demo": "node bench/driver/demo.mjs",
     "demo:ecosystem": "vite examples/ecosystem --config examples/ecosystem/vite.config.ts"

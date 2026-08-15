@@ -51,6 +51,193 @@ npm run demo:ecosystem  # zustand + TanStack Query + react-router + RHF in one a
 npx rfx examples/app.tsx --graph
 ```
 
+## Early integration testing
+
+> [!IMPORTANT]
+> Early builds are distributed from the private GitHub repository, not the npm
+> registry. You need collaborator access to `sethwebster/react-fgr` and an
+> authenticated GitHub CLI (`gh auth status`). Pin an exact release tag while
+> the APIs are experimental.
+
+### Install an early build
+
+For a one-off test, download the packaged release and install it without adding
+a persistent dependency to the application:
+
+```bash
+REACT_FGR_RELEASE_DIR=$(mktemp -d)
+gh auth status
+gh release download v0.1.0 \
+  --repo sethwebster/react-fgr \
+  --pattern react-fgr-0.1.0.tgz \
+  --dir "$REACT_FGR_RELEASE_DIR"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.1.0.tgz"
+npm ls react-fgr
+```
+
+For a persistent dependency, install the tagged private repository over SSH.
+The package's `prepare` script builds `dist` after npm clones it:
+
+```bash
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.1.0"
+```
+
+Do not run `npm install react-fgr`: no package is published under that name in
+the npm registry. The package is marked `private` and has a failing
+`prepublishOnly` guard so an accidental `npm publish` cannot create a registry
+listing.
+
+### Start with one bridged leaf
+
+In an existing Vite React app, keep React as the application root and compile a
+dedicated directory first. Exclude those files from `@vitejs/plugin-react` so
+each file has exactly one JSX transform:
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import reactFgr from "react-fgr/vite";
+
+const fineGrainedFiles = /\/src\/fgr\/.*\.[jt]sx?$/;
+
+export default defineConfig({
+  plugins: [
+    reactFgr({
+      include: (id) => fineGrainedFiles.test(id),
+      logGraph: true,
+    }),
+    react({ exclude: fineGrainedFiles }),
+  ],
+});
+```
+
+Write the leaf as ordinary React source, then export a React-facing wrapper with
+`bridge()`. The wrapper converts ordinary React props to reactive inputs and
+keeps handler identities stable across parent renders:
+
+```jsx
+// src/fgr/FastCounter.jsx
+import { useState } from "react";
+import { bridge } from "react-fgr/runtime/react";
+
+function FastCounter({ initial = 0, onChange }) {
+  console.count("FastCounter setup");
+  const [count, setCount] = useState(initial);
+
+  return (
+    <button
+      onClick={() => {
+        const next = count + 1;
+        setCount(next);
+        onChange?.(next);
+      }}
+    >
+      Count: {count}
+    </button>
+  );
+}
+
+export const FastCounterForReact = bridge(FastCounter);
+```
+
+Render only the bridged export from the existing React tree:
+
+```jsx
+// ExistingPage.jsx — still runs on React
+import { useState } from "react";
+import { FastCounterForReact } from "./fgr/FastCounter.jsx";
+
+export function ExistingPage() {
+  const [reported, setReported] = useState(10);
+
+  return (
+    <section>
+      <FastCounterForReact initial={10} onChange={setReported} />
+      <p>React parent saw: {reported}</p>
+    </section>
+  );
+}
+```
+
+Do not render `FastCounter` directly from React. Its compiled return value is a
+DOM value, not a React element.
+
+Every relative component or custom-hook module used by a compiled leaf must
+also match the plugin's `include` predicate. Relative imports are assumed to
+share the compiler pipeline. Keep the first leaf self-contained, or move its
+whole local component/hook dependency closure into `src/fgr`. Plain JavaScript
+utilities can remain outside that directory.
+
+Components imported from bare npm packages, local class components, and
+`forwardRef` units stay on React through automatic islands. Unknown third-party
+hooks use hook islands. Those paths preserve behavior but retain React's runtime
+and update costs inside the boundary.
+
+### Verify the boundary
+
+1. Run the app in development and find `component FastCounter [native]` in the
+   graph printed by `logGraph`.
+2. Click the counter repeatedly. Its text and the React parent's `onChange`
+   text should agree after every click.
+3. Confirm `FastCounter setup` does not increase because of those local state
+   updates. React Strict Mode may still mount the boundary more than once in
+   development.
+4. Review every compiler diagnostic. A graph mode of `compat` or `bailout`, or
+   a warning such as `foreign-component` or `hook-island`, names code that did
+   not take the fully native path.
+5. Run the application's production build before expanding the `include` set.
+
+Disable `logGraph` after the initial audit; diagnostics are still reported as
+Vite warnings.
+
+### Switch the application root later
+
+After the component dependency closure has been tested, the application can
+use the fine-grained root instead of `ReactDOM.createRoot`. Include application
+JavaScript and TypeScript modules so custom hooks in `.js` or `.ts` files share
+the compiler pipeline, and move the root setup to a no-JSX `main.ts` entry:
+
+```ts
+// main.ts
+import { render } from "react-fgr/runtime";
+import { App } from "./App";
+
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing #root");
+
+const dispose = render(() => App({}), root);
+if (import.meta.hot) import.meta.hot.dispose(dispose);
+```
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import reactFgr from "react-fgr/vite";
+
+const applicationFiles = /\/src\/.*\.[jt]sx?$/;
+
+export default defineConfig({
+  plugins: [reactFgr({ include: (id) => applicationFiles.test(id) })],
+});
+```
+
+Do not mount React and the fine-grained runtime into the same root element.
+Third-party React islands inside the compiled application are managed by the
+compatibility runtime automatically.
+
+### Current integration limits
+
+- The supported build integration is Vite.
+- The Vite transform currently emits no source map.
+- The public runtime has a client DOM renderer, but no SSR or hydration entry
+  point yet.
+- A React island can produce a `flushSync` warning in development when a foreign
+  library is already rendering. The update completes on React's schedule, and
+  production builds do not log the warning.
+- This is an experimental `0.1.x` API. Pin the release tag and expand compiler
+  coverage deliberately rather than enabling an entire production app at once.
+
 ## The pipeline
 
 ```
