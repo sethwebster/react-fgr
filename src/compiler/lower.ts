@@ -1302,6 +1302,8 @@ const RUNTIME_GLOBALS = new Set([
   "useReducer",
   "useSyncExternalStore",
   "useTransition",
+  "useOptimistic",
+  "useActionState",
   "useDeferredValue",
   "useId",
   "useImperativeHandle",
@@ -1309,6 +1311,7 @@ const RUNTIME_GLOBALS = new Set([
   "ErrorBoundary",
   "Portal",
   "stableField",
+  "initialState",
 ]);
 
 /** React named exports whose semantics the runtime replaces; their react-import specifiers are dead. */
@@ -1321,6 +1324,7 @@ const REPLACED_REACT_EXPORTS = new Set([
   "useMemo",
   "useCallback",
   "useRef",
+  "useEffectEvent",
   "forwardRef",
 ]);
 

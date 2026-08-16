@@ -36,6 +36,7 @@ const {
   useState, useEffect, useLayoutEffect, useInsertionEffect, useRef, useMemo, useCallback,
   useReducer, useContext, createContext, useTransition, useDeferredValue, useSyncExternalStore,
   useId, useImperativeHandle, use, Suspense, memo, forwardRef, startTransition, lazy, Fragment,
+  useOptimistic, useActionState, useEffectEvent,
 } = React;
 class ErrorBoundary extends React.Component {
   constructor(props) { super(props); this.state = { failed: false }; }
