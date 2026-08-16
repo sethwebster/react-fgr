@@ -35,6 +35,9 @@ const REACT_HOOKS = new Set([
   "useTransition",
   "useId",
   "useSyncExternalStore",
+  "useOptimistic",
+  "useActionState",
+  "useEffectEvent",
 ]);
 
 /**
@@ -56,6 +59,11 @@ const BUILTIN_HOOKS: Record<string, BuiltinHook> = {
   useSyncExternalStore: { helper: "useSyncExternalStore", shape: "value", fields: { value: "accessor" }, args: ["raw", "raw", "raw"] },
   useContext: { helper: "useContext", shape: "value", fields: { value: "accessor" }, args: ["raw"] },
   useId: { helper: "useId", shape: "value", fields: { value: "value" }, args: [] },
+  useOptimistic: { helper: "useOptimistic", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["accessor", "raw"] },
+  useActionState: { helper: "useActionState", shape: "array", fields: { "0": "accessor", "1": "value", "2": "accessor" }, args: ["raw", "raw", "raw"] },
+  // The event function reads live state untracked; the Effect calling it does
+  // not depend on it, so it is a plain value binding.
+  useEffectEvent: { helper: "effectEvent", shape: "value", fields: { value: "value" }, args: ["raw"] },
   // Explicit hook island: `const r = useReactHook(useThing, a, b)`. The hook
   // itself is passed raw; every argument crosses as an accessor.
   useReactHook: { helper: "useReactHook", shape: "value", fields: { value: "accessor" }, args: ["raw", "accessor"] },
@@ -1002,6 +1010,14 @@ function declareDestructuredDerived(
   ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
 }
 
+/** An initializer React would store as is: it cannot be a function value. */
+function isStaticInitial(node: t.Expression): boolean {
+  if (t.isLiteral(node) || node.type === "ObjectExpression" || node.type === "ArrayExpression") return true;
+  if (node.type === "Identifier") return node.name === "undefined";
+  if (node.type === "UnaryExpression") return isStaticInitial(node.argument);
+  return false;
+}
+
 function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, bindings: Binding[], ctx: Ctx) {
   const env = ctx.env;
   const pattern = declarator.id;
@@ -1030,9 +1046,15 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
   }
 
   let initial = (init.arguments[0] as t.Expression) ?? t.identifier("undefined");
-  // Lazy initial state runs once; call it at setup.
-  if (initial.type === "ArrowFunctionExpression" && initial.params.length === 0) {
-    initial = initial.body.type === "BlockStatement" ? t.callExpression(initial, []) : (initial.body as t.Expression);
+  // Lazy initial state runs once; call it at setup. React invokes any
+  // function-valued initializer, so a non-literal expression is resolved by
+  // the runtime, which cannot mistake it for function-valued state.
+  if (initial.type === "ArrowFunctionExpression" && initial.params.length === 0 && initial.body.type !== "BlockStatement") {
+    initial = initial.body;
+  } else if (initial.type === "ArrowFunctionExpression" || initial.type === "FunctionExpression") {
+    initial = t.callExpression(initial, []);
+  } else if (!isStaticInitial(initial)) {
+    initial = t.callExpression(t.identifier("initialState"), [initial]);
   }
 
   bindings.push({ kind: "signal", name, setter, init: initial });

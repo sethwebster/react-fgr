@@ -442,6 +442,9 @@ one is implemented natively on the graph:
 | `createContext` / `Provider` / `useContext` | dynamic scoping over the owner tree; the value crosses as an accessor, so consumers update fine-grained |
 | `useSyncExternalStore` | a subscription writing a signal |
 | `useTransition` / `useDeferredValue` | staged Transition commits, React 19 async-Action pending lifetimes, and a trailing signal |
+| `useOptimistic` | an urgent overlay on its source, dropped in the Transition that settles the outstanding Actions (fulfilled or rejected) |
+| `useActionState` | a serialized Action queue: dispatches run in order from the previous result, pending covers the queue, and the final state publishes when the Actions settle; failures reach the component's error boundary |
+| `useEffectEvent` | an untracked function reading live state; the Effect that calls it never re-subscribes to it |
 | `useId` | a counter — components run once |
 | `useImperativeHandle` | a layout-phase handle assignment, cleared on dispose |
 | `Suspense` / `use()` / `lazy` | the boundary owns its DOM range and evaluation; after reveal, an urgent suspension hides content in place (React's `display: none`), disconnects layout Effects and refs, keeps state and passive Effects, and retries only the sink that suspended; Transitions retain revealed content |
@@ -691,10 +694,12 @@ runtime included.
 
 ## Supported today
 
-Every first-party React hook and construct compiles natively: `useState`,
-`useEffect`/`useLayoutEffect`, `useMemo`, `useCallback`, `useRef`, `useReducer`,
-`useContext`/`createContext`/`Provider`, `useSyncExternalStore`,
-`useTransition`, `useDeferredValue`, `useId`, `useImperativeHandle`, `use()`,
+Every first-party React 19 hook and construct compiles natively: `useState`
+(including function-valued lazy initializers), `useEffect`/`useLayoutEffect`/
+`useInsertionEffect`, `useEffectEvent`, `useMemo`, `useCallback`, `useRef`,
+`useReducer`, `useContext`/`createContext`/`Provider`, `useSyncExternalStore`,
+`useTransition`, `useOptimistic`, `useActionState`, `useDeferredValue`, `useId`,
+`useImperativeHandle`, `use()`,
 `Suspense`, `lazy`, error boundaries, portals, `memo`, custom hooks, destructured
 and object props, prop defaults, `children`, early returns, conditionals, keyed
 lists, event handlers, dynamic attributes, fragments, and SVG — bare or through

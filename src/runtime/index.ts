@@ -72,6 +72,8 @@ export {
   useReducer,
   useSyncExternalStore,
   useTransition,
+  useOptimistic,
+  useActionState,
   useDeferredValue,
   useId,
   createContext,
@@ -90,7 +92,7 @@ export {
 
 export { hotExport, hotUpdateHandled } from "./hmr.js";
 
-import { onCleanup, readInput, scope, untrack, type Accessor, type Input } from "./signal.js";
+import { batch, onCleanup, readInput, scope, untrack, type Accessor, type Input } from "./signal.js";
 
 /** Mount-only effect: emitted for `useEffect(fn, [])`. Tracks nothing, runs once. */
 export function onMount(fn: () => unknown): void {
@@ -98,6 +100,22 @@ export function onMount(fn: () => unknown): void {
     const cleanup = untrack(fn);
     if (typeof cleanup === "function") onCleanup(cleanup as () => void);
   });
+}
+
+/**
+ * Emitted for `useState(expr)` when `expr` is not a literal: React calls a
+ * function-valued initializer once and stores anything else as is.
+ */
+export function initialState<T>(initial: T | (() => T)): T {
+  return typeof initial === "function" ? (initial as () => T)() : initial;
+}
+
+/**
+ * Emitted for `useEffectEvent(fn)`: an Effect Event reads the latest state each
+ * time it runs and never re-subscribes the Effect that calls it.
+ */
+export function effectEvent<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  return (...args) => untrack(() => batch(() => fn(...args)));
 }
 
 /** Emitted for `useRef` — a plain stable box, no reactivity. */

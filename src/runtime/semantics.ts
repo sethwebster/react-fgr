@@ -8,6 +8,8 @@
  *   context               dynamic scoping over the owner tree
  *   useSyncExternalStore  a subscription writing a signal
  *   useTransition         deferred low-priority writes + a pending signal
+ *   useOptimistic         an overlay on a source, dropped when Actions settle
+ *   useActionState        a serialized Action queue publishing on settle
  *   useDeferredValue      a signal trailing its source by a microtask
  *   Suspense / use / lazy a boundary that owns evaluation and catches thenables
  *   ErrorBoundary         try/catch routed up the owner chain
@@ -97,6 +99,55 @@ export function useSyncExternalStore<T>(
   return () => readSource(value);
 }
 
+/* ------------------------------------------------------------------ */
+/* Action registry                                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * React 19 entangles every pending async Action: work scheduled while any
+ * Action is outstanding — optimistic reverts, `useActionState` results — lands
+ * in one Transition that renders only once the last Action settles. The
+ * registry counts outstanding Actions and runs the settle work as one
+ * Transition commit.
+ */
+let activeActions = 0;
+let settleWork: Array<() => void> = [];
+/** Depth of synchronous Action bodies running; their source writes are staged. */
+let actionDepth = 0;
+let urgentWork: Array<() => void> = [];
+
+/**
+ * Runs an urgent write now, or — inside an Action body, where writes stage as
+ * Transition work — right after the body, in the same flush as the pending
+ * flag. React commits optimistic values on the sync lane, not the Transition.
+ */
+function urgent(fn: () => void): void {
+  if (actionDepth === 0) fn();
+  else urgentWork.push(fn);
+}
+
+function beginAction(): void {
+  activeActions++;
+}
+
+function settleActions(): void {
+  if (activeActions > 0 || !settleWork.length) return;
+  const work = settleWork;
+  settleWork = [];
+  stageWrites(() => batch(() => work.forEach((fn) => fn()))).commit();
+}
+
+function endAction(): void {
+  activeActions--;
+  settleActions();
+}
+
+/** Runs `fn` once no Action is outstanding: with the last one, or on its own Transition. */
+function onActionsSettled(fn: () => void): void {
+  settleWork.push(fn);
+  if (activeActions === 0) queueMicrotask(settleActions);
+}
+
 export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLike<void>) => void] {
   const pending = source(false);
   const owner = getOwner();
@@ -109,21 +160,32 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
    */
   const deliver = (error: unknown): boolean => isDisposed(owner) || routeError(owner, error);
   const startTransition = (fn: () => void | PromiseLike<void>) => {
+    beginAction();
     if (active++ === 0) writeSourceValue(pending, true);
-    const finish = () => {
-      active--;
-      if (active === 0) writeSourceValue(pending, false);
-    };
+    // Pending clears in the same Transition that settles the Actions.
+    const finish = () =>
+      batch(() => {
+        if (--active === 0) writeSourceValue(pending, false);
+        endAction();
+      });
     let action: {
       result: void | PromiseLike<void>;
       commit: (trackThenable?: (thenable: PromiseLike<unknown>) => void) => boolean;
     };
+    actionDepth++;
     try {
       action = stageWrites(() => batch(fn));
     } catch (error) {
+      const delivered = deliver(error);
       finish();
-      if (!deliver(error)) throw error;
+      if (!delivered) throw error;
       return;
+    } finally {
+      if (--actionDepth === 0 && urgentWork.length) {
+        const work = urgentWork;
+        urgentWork = [];
+        batch(() => work.forEach((run) => run()));
+      }
     }
     queueMicrotask(() => {
       // One hold represents the Action itself; Suspense thenables and a
@@ -158,8 +220,11 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
       const result = action.result;
       if (isThenable(result)) {
         result.then(release, (error) => {
+          // The failure reaches the boundary before pending clears, as React's
+          // failed Transition render does.
+          const delivered = deliver(error);
           release();
-          if (deliver(error)) return;
+          if (delivered) return;
           queueMicrotask(() => {
             throw error;
           });
@@ -170,6 +235,71 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
     });
   };
   return [() => readSource(pending), startTransition];
+}
+
+/**
+ * Optimistic values overlay the source until every outstanding Action settles;
+ * React drops the whole overlay on that Transition, whether the Actions
+ * fulfilled or rejected. Called outside an Action, the overlay reverts on the
+ * next Transition, as React's would.
+ */
+export function useOptimistic<S, V = S>(
+  state: Accessor<S>,
+  update: (current: S, value: V) => S = (_, value) => value as unknown as S,
+): [Accessor<S>, (value: V) => void] {
+  const overlay = source<V[]>([]);
+  let armed = false;
+  const value = computed(() => readSource(overlay).reduce((current, next) => update(current, next), state()));
+  const add = (next: V) => {
+    urgent(() => writeSource(overlay, (values) => [...values, next]));
+    if (armed) return;
+    armed = true;
+    onActionsSettled(() => {
+      armed = false;
+      writeSourceValue(overlay, []);
+    });
+  };
+  return [value, add];
+}
+
+/**
+ * Dispatches run the action serially, each from the previous result; the queue
+ * publishes its final state, and clears pending, on the settle Transition. A
+ * failure rejects the queued dispatches too and reaches the component's error
+ * boundary through the Action.
+ */
+export function useActionState<S, P = void>(
+  action: (state: S, payload: P) => S | PromiseLike<S>,
+  initial: S,
+): [Accessor<S>, (payload: P) => void, Accessor<boolean>] {
+  const state = source(initial);
+  const pending = source(false);
+  const [, startTransition] = useTransition();
+  let current = initial;
+  let queue: P[] | null = null;
+  const dispatch = (payload: P) => {
+    if (queue) {
+      queue.push(payload);
+      return;
+    }
+    const own = (queue = [payload]);
+    urgent(() => writeSourceValue(pending, true));
+    startTransition(async () => {
+      try {
+        while (own.length) current = await action(current, own.shift() as P);
+      } catch (error) {
+        queue = null;
+        onActionsSettled(() => writeSourceValue(pending, false));
+        throw error;
+      }
+      queue = null;
+      onActionsSettled(() => {
+        writeSourceValue(state, current);
+        writeSourceValue(pending, false);
+      });
+    });
+  };
+  return [() => readSource(state), dispatch, () => readSource(pending)];
 }
 
 export function useDeferredValue<T>(input: Accessor<T>): Accessor<T> {
