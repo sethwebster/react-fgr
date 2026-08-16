@@ -1,8 +1,9 @@
-// Builds the target matrix, gates the fgr build on zero non-native units,
-// and records bundle sizes + build times to bench/dist/build-meta.json.
+// Builds src → dist, then the target matrix; gates the fgr build on zero
+// non-native units and records bundle sizes, build times and content hashes
+// of src + dist to bench/dist/build-meta.json.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, statSync } from "node:fs";
 import { brotliCompressSync, constants } from "node:zlib";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,34 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const benchDist = join(root, "bench/dist");
 export const TARGETS = ["fgr", "react", "react-memo", "solid"];
 
+/** sha256 over every file under `dir` (sorted relative path + content). */
+export function hashTree(dir) {
+  const hash = createHash("sha256");
+  const walk = (current) => {
+    for (const name of readdirSync(current).sort()) {
+      const path = join(current, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else hash.update(path.slice(dir.length)).update(readFileSync(path));
+    }
+  };
+  walk(dir);
+  return hash.digest("hex");
+}
+
+/** Hashes of the compiler/runtime source and its build output, tying a run to what it measured. */
+export const sourceHashes = () => ({ srcSha256: hashTree(join(root, "src")), distSha256: hashTree(join(root, "dist")) });
+
+/** With --skip-build the recorded hashes must still describe src and dist, or the run measures stale output. */
+export function assertFreshBuild(meta) {
+  const current = sourceHashes();
+  const stale = Object.keys(current).filter((key) => meta[key] !== current[key]);
+  if (stale.length) throw new Error(`bench/dist is stale (${stale.join(", ")} changed since it was built) — rerun without --skip-build`);
+}
+
 export async function buildAll({ keepRc = false, outDir = benchDist, app = "keyed-rows" } = {}) {
+  // The bench imports dist/ (compiler validation, Vite plugin, runtime aliases);
+  // build it here so source edits are always what gets measured.
+  execFileSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
   const { compile } = await import(join(root, "dist/compiler/index.js"));
   const source = readFileSync(join(root, `bench/apps/${app}/src/App.tsx`), "utf8");
   const compiled = compile(source, { filename: "App.tsx" });
@@ -25,7 +53,7 @@ export async function buildAll({ keepRc = false, outDir = benchDist, app = "keye
     );
   }
 
-  const meta = { app, targets: {}, compileModes: compiled.report, keepRc };
+  const meta = { app, ...sourceHashes(), targets: {}, compileModes: compiled.report, keepRc };
   for (const target of TARGETS) {
     const started = performance.now();
     execFileSync("npx", ["vite", "build", "--config", join(root, "bench/toolchain/vite.config.mjs")], {

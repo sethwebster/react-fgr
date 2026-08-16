@@ -21,10 +21,10 @@ import {
   describeGraph,
   manifestOf,
   parseModule,
-  type Diagnostic,
   type ManifestSet,
   type PackageManifest,
 } from "./compiler/index.js";
+import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
 import { linkReactModule } from "./compiler/react-link.js";
 import { injectViteHmr } from "./compiler/hmr.js";
 
@@ -145,7 +145,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       claimed.clear();
     },
 
-    transform(this: { warn(message: string): void }, code: string, id: string) {
+    transform(this: { warn(message: string): void; error(message: string): never }, code: string, id: string) {
       const [filename] = id.split("?");
       if (!isCompiled(filename)) {
         if (!transparent || !/\.[jt]sx$/.test(filename) || filename.includes("node_modules")) return null;
@@ -174,7 +174,11 @@ export default function reactFgr(options: PluginOptions = {}) {
       const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
       siblings.register(filename, result.manifest);
 
-      for (const diagnostic of result.diagnostics) this.warn(format(diagnostic, filename));
+      // Fatal diagnostics mean the emitted module cannot execute; everything
+      // else is a per-component outcome that still runs (natively or on React).
+      const fatal = result.diagnostics.filter(isFatal);
+      if (fatal.length) this.error(fatal.map((diagnostic) => formatDiagnostic(diagnostic, filename)).join("\n"));
+      for (const diagnostic of result.diagnostics) this.warn(formatDiagnostic(diagnostic, filename));
 
       if (options.logGraph && "ir" in result) {
         console.log(`\n${filename}\n${describeGraph((result as ReturnType<typeof compile>).ir)}\n`);
@@ -206,8 +210,3 @@ function canResolve(requireFromRoot: NodeJS.Require, specifier: string): boolean
   }
 }
 
-function format(diagnostic: Diagnostic, filename: string): string {
-  const where = diagnostic.line ? `${filename}:${diagnostic.line}:${diagnostic.column ?? 0}` : filename;
-  const unit = diagnostic.component ? ` in ${diagnostic.component}` : "";
-  return `[${diagnostic.code}] ${where}${unit} — ${diagnostic.message}`;
-}

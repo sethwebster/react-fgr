@@ -1,12 +1,12 @@
 // Orchestrator: build → serve → gate → timed suite → memory → stats → report.
-// Usage: node bench/driver/run.mjs [--samples 25] [--throttle 4] [--skip-build]
+// Usage: node bench/driver/run.mjs [--samples 25] [--throttle 4] [--skip-build] [--allow-gate-failure]
 
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import puppeteer from "puppeteer";
-import { buildAll, TARGETS } from "./build.mjs";
+import { assertFreshBuild, buildAll, TARGETS } from "./build.mjs";
 import { serve } from "./serve.mjs";
 import { runGate } from "./gate.mjs";
 import { OPS } from "./ops.mjs";
@@ -23,6 +23,9 @@ const flag = (name, fallback) => {
 const SAMPLES = Number(flag("samples", 25));
 const THROTTLE = Number(flag("throttle", 1));
 const SKIP_BUILD = args.includes("--skip-build");
+// Diagnostic override: keep timing after a failed equivalence gate. The run is
+// still invalid (exit 1) and the override is recorded in the manifest.
+const ALLOW_GATE_FAILURE = args.includes("--allow-gate-failure");
 // A/A harness falsification: the same built target on both sides of the
 // comparison. Any significant result is a harness artifact.
 const AA = args.includes("--aa");
@@ -45,6 +48,7 @@ function manifest(browserVersion) {
     cpuThrottle: THROTTLE,
     samples: SAMPLES,
     warmupDiscarded: 1,
+    allowGateFailure: ALLOW_GATE_FAILURE,
     versions: {
       react: pkg("react"),
       "solid-js": pkg("solid-js"),
@@ -229,6 +233,7 @@ function reportMarkdown({ man, buildMeta, gate, timed, memory, allocation }) {
 
 const buildMeta = SKIP_BUILD ? JSON.parse(readFileSync(join(root, "bench/dist/build-meta.json"), "utf8")) : await buildAll();
 if (buildMeta.keepRc && !AA) throw new Error("bench/dist was built with RFX_KEEP_RC (demo instrumentation) — rebuild without --skip-build");
+if (SKIP_BUILD) assertFreshBuild(buildMeta);
 
 const { server, port } = await serve();
 const browser = await puppeteer.launch({ headless: true });
@@ -279,28 +284,42 @@ try {
     console.error("[bench] gate...");
     const gate = await runGate(browser, baseUrl, TARGETS);
     console.error(`[bench] gate: ${gate.ok ? "PASS" : "FAIL"}`);
-    if (!gate.ok) console.error(JSON.stringify(gate.mismatches.map((m) => m.step)));
+    if (!gate.ok) {
+      console.error(JSON.stringify(gate.mismatches.map((m) => m.step)));
+      process.exitCode = 1;
+    }
+    if (!gate.ok && !ALLOW_GATE_FAILURE) {
+      // Results measured on non-equivalent DOM are not results. Keep the
+      // evidence, skip the suites, and fail the run.
+      const outDir = join(root, "bench/results", `${stamp}-gate-failed`);
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(join(outDir, "manifest.json"), JSON.stringify(man, null, 2));
+      writeFileSync(join(outDir, "samples.json"), JSON.stringify({ buildMeta, gate }, null, 2));
+      console.error(`[bench] gate failed; timing skipped (pass --allow-gate-failure to time anyway). wrote ${outDir}`);
+    } else {
+      if (!gate.ok) console.error("[bench] --allow-gate-failure: timing invalid DOM for diagnosis; run stays failed");
 
-    console.error(`[bench] timed suite: ${OPS.length} ops x ${TARGETS.length} targets x ${SAMPLES} samples`);
-    const arms = TARGETS.map((t) => ({ key: t, path: t }));
-    const timed = await runTimed(browser, baseUrl, arms, OPS, SAMPLES, {
-      cpuThrottle: THROTTLE,
-      log: (m) => console.error(`[bench] ${m}`),
-    });
+      console.error(`[bench] timed suite: ${OPS.length} ops x ${TARGETS.length} targets x ${SAMPLES} samples`);
+      const arms = TARGETS.map((t) => ({ key: t, path: t }));
+      const timed = await runTimed(browser, baseUrl, arms, OPS, SAMPLES, {
+        cpuThrottle: THROTTLE,
+        log: (m) => console.error(`[bench] ${m}`),
+      });
 
-    console.error("[bench] memory pass...");
-    const memory = await runMemory(browser, baseUrl, TARGETS);
-    console.error("[bench] allocation/GC pass...");
-    const allocation = await runAllocation(browser, baseUrl, TARGETS, 3, (m) => console.error(`[bench] ${m}`));
+      console.error("[bench] memory pass...");
+      const memory = await runMemory(browser, baseUrl, TARGETS);
+      console.error("[bench] allocation/GC pass...");
+      const allocation = await runAllocation(browser, baseUrl, TARGETS, 3, (m) => console.error(`[bench] ${m}`));
 
-    const outDir = join(root, "bench/results", stamp);
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(join(outDir, "manifest.json"), JSON.stringify(man, null, 2));
-    writeFileSync(join(outDir, "samples.json"), JSON.stringify({ buildMeta, gate, timed, memory, allocation }, null, 2));
-    writeFileSync(join(outDir, "REPORT.md"), reportMarkdown({ man, buildMeta, gate, timed, memory, allocation }));
-    archiveRun(outDir);
-    console.error(`[bench] wrote ${outDir}`);
-    console.log(join(outDir, "REPORT.md"));
+      const outDir = join(root, "bench/results", stamp);
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(join(outDir, "manifest.json"), JSON.stringify(man, null, 2));
+      writeFileSync(join(outDir, "samples.json"), JSON.stringify({ buildMeta, gate, timed, memory, allocation }, null, 2));
+      writeFileSync(join(outDir, "REPORT.md"), reportMarkdown({ man, buildMeta, gate, timed, memory, allocation }));
+      archiveRun(outDir);
+      console.error(`[bench] wrote ${outDir}`);
+      console.log(join(outDir, "REPORT.md"));
+    }
   }
 } finally {
   await browser.close();

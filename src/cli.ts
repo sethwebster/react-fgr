@@ -7,8 +7,8 @@ import {
   describeGraph,
   manifestOf,
   parseModule,
-  type Diagnostic,
 } from "./compiler/index.js";
+import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
 
 const USAGE = `rfx — compile React source into fine-grained reactive code
 
@@ -24,6 +24,9 @@ options
   --runtime <specifier>        module the output imports the runtime from
   --react-compat <specifier>   module the React compatibility boundary comes from
   --manifests <file.json>      hook shape declarations for external packages
+  --strict                     exit 1 when any component bails out to React
+
+exit status: 1 when the output cannot execute (e.g. an unresolved component)
 `;
 
 export function main(argv: string[]): number {
@@ -74,7 +77,7 @@ export function main(argv: string[]): number {
   });
 
   for (const diagnostic of result.diagnostics) {
-    process.stderr.write(`${format(diagnostic, file)}\n`);
+    process.stderr.write(`${formatDiagnostic(diagnostic, file)}\n`);
   }
 
   if (args.includes("--emit-manifest")) {
@@ -90,13 +93,9 @@ export function main(argv: string[]): number {
     else process.stdout.write(`${result.code}\n`);
   }
 
-  // A bailout is a reported outcome, not a failure: the component still compiles,
-  // it just keeps running on React.
-  return 0;
+  // A bailout is a reported outcome, not a failure (the component keeps running
+  // on React) unless --strict; a fatal diagnostic means the output cannot run.
+  const failed = result.diagnostics.some(args.includes("--strict") ? (d) => d.severity === "error" : isFatal);
+  return failed ? 1 : 0;
 }
 
-function format(diagnostic: Diagnostic, filename: string): string {
-  const where = diagnostic.line ? `${filename}:${diagnostic.line}:${diagnostic.column ?? 0}` : filename;
-  const unit = diagnostic.component ? ` (${diagnostic.component})` : "";
-  return `${diagnostic.severity}: [${diagnostic.code}] ${where}${unit}\n  ${diagnostic.message}`;
-}
