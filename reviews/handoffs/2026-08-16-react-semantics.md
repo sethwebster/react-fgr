@@ -8,8 +8,58 @@ Starting commit: `2e7f97976487c3a25b0f0c27af31254d56694af1`
 
 Package: `react-fgr@0.1.1`, React `^19.2.8`
 
-Status: implementation and regression tests are present in the working tree but
-are **not committed**.
+Status: implementation and regression tests were committed in `bb52ba4` and
+`445294e`. Follow-up work on 2026-08-16 (uncommitted at time of writing)
+closed every P0 and the P1 items below; see "Status after follow-up" for the
+matrix and the exact remaining gaps.
+
+## Status after follow-up (2026-08-16)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| P0 RFX-COR-014 queue-safe flush | Done | `test/signal.test.ts` "flush failure safety" (7) |
+| P0 React-vs-FGR trace harness | Done | `test/differential/engines.ts`; `lifecycle`, `async`, `zombie` suites (28 fixtures) run each source under React 19.2.8 and react-fgr and assert equal traces + DOM |
+| P0 Retained Suspense content | Done | Suspense is a host slot with a retained content owner; urgent hide = `display:none !important` + layout/ref disconnect; state, DOM identity, passive subscriptions survive; `test/semantics.test.ts` retention/nested/teardown, `test/differential/async.test.ts` |
+| P0 Async Action errors/cancel/disposal | Done | sync throw + async rejection → caller's nearest boundary; dropped after unmount; overlapping + nested Actions; all differential against React |
+| P1 Transition provenance (signal layer) | Done | `test/transition.test.ts` (7), incl. deferred-value coalescing by generation |
+| P1 Adversarial zombie fixtures | Done | `test/differential/zombie.test.ts` (nested conditionals + context, cleanup writes, Transition vs urgent deletion) + keyed-row/external-store in `lifecycle` |
+| P1 Scheduler cost | Measured | 100k structural sinks 9 ms; 100k layout Effects ~40 ms incl. running them; 50k dirtied sinks under a removed root: 0 runs, 4.7 ms; 2000-deep tree 1.3 ms. Post-order commit traversal (`commitOrder`) is O(Σdepth + marked). No optimisation needed yet. |
+| P1 Bridge / Strict Mode | Not extended | existing `test/react-island.test.ts` only; the differential harness has no bridge mode yet |
+| P2 "async React" contract | Option 1 kept | README lists synchronous commits and the other deliberate divergences |
+
+Additional defects found and fixed by the harness during this pass:
+
+- commit-phase order was depth-sorted, not React's post-order (refs interleave
+  with layout Effects per component; siblings complete in order); the compiler
+  now emits `applyRef` after an element's contents and `drainCommitPhase` walks
+  the owner tree post-order;
+- a layout-Effect write ran passive Effects before the layout phase for the new
+  state; the flush wave now re-drains structural/insertion/layout before passive;
+- an Effect whose `needsUpdate` pull threw stayed `CHECK` and unreachable
+  (RFX-COR-014 class); it is settled to `CLEAN` when its failure is routed;
+- a computed that threw kept a stale value; it now stays `DIRTY` and rethrows
+  or recomputes on the next read;
+- `ErrorBoundary`/`Suspense` evaluated `children` untracked, so a sole
+  conditional child (`children: when(...)`) never updated;
+- final disposal ended nested batches mid-teardown (a compiled callback ref
+  called with `null`), flushing deferred passive cleanup between siblings; final
+  disposal is now one batch, and mount paths (`render`, the bridge) are batched;
+- `readInput` crashed on plain root props (`render(<App mode="x"/>)` shape);
+  source records are now a class so seams can tell them from plain values;
+- deletion-cleanup failures were unreachable by the boundary above the deleted
+  subtree because owner pointers were severed before cleanups ran.
+
+Browser check (Playwright, real Chromium): `npm run demo` loaded; toggling a
+row, adding a todo, and the React island's dismiss button all updated
+correctly with no console errors (favicon 404 only). The ecosystem demo and
+HMR were not re-exercised in the browser this pass.
+
+Remaining known divergences are listed in the README (synchronous commits,
+coalesced passive Effects, eager hidden-tree DOM updates, render-count-agnostic
+fixture requirement). Remaining open items: bridge/Strict Mode differential
+mode; ecosystem-demo/HMR browser pass; the wider correctness-sweep findings
+outside this area (RFX-COR-002..013, 015..019, 021..023, 025).
+
 
 ## Purpose
 
@@ -305,7 +355,28 @@ to combine them.
 
 ## Highest-priority next investigations
 
-### P0 — Make flush failure queue-safe (RFX-COR-014)
+### P0 — Make flush failure queue-safe (RFX-COR-014) — DONE 2026-08-16
+
+Resolved. Policy chosen: **continue independent queued work, route each
+failure to its nearest boundary, and rethrow after the flush completes**
+(matches React's per-Effect `captureCommitPhaseError` behavior). Details:
+
+- every drain (`drainStructuralEffects`, `drainCommitPhase`,
+  `drainCommitRefs`, `drainPassiveDisposals`) catches per node and records
+  uncaught failures in `flushFailures`;
+- `disposeOwned()` runs every child disposal and cleanup before rethrowing the
+  first failure, so one throwing cleanup cannot skip its siblings;
+- a non-converging structural wave leaves unprocessed dirty nodes queued
+  (`pendingEffects.splice(0, index)`) instead of clearing them;
+- `afterFlush` callbacks run once the queues have drained, then failures are
+  thrown — one error is rethrown as-is, several become an `AggregateError`;
+- `useTransition` still settles `isPending` because `commit()` throws after
+  the work has run.
+
+Coverage: `test/signal.test.ts` "flush failure safety" (7 tests) including the
+original RFX-COR-014 sibling-starvation reproduction.
+
+Original description of the finding, kept for context:
 
 The previous correctness sweep identified
 [RFX-COR-014](../correctness/2026-08-14T201542-0400-correctness.md#rfx-cor-014--an-unhandled-effect-can-permanently-starve-sibling-effects):

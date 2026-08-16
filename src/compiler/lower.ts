@@ -606,8 +606,19 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
     for (let index = 1; index < group.length; index++) fusedRest.add(group[index].index);
   }
 
+  // A ref attaches after everything inside its element, matching React's
+  // commit traversal (a host node completes after its subtree).
+  const isWithin = (outer: number[], inner: number[]) =>
+    inner.length >= outer.length && outer.every((step, index) => inner[index] === step);
+  const refsAfter = new Map<number, t.Statement[]>();
+  const flushRefs = (opIndex: number) => {
+    const deferred = refsAfter.get(opIndex);
+    if (deferred) statements.push(...deferred);
+  };
+
   let fusedSlot = 0;
   for (let opIndex = 0; opIndex < plan.ops.length; opIndex++) {
+    flushRefs(opIndex - 1);
     const op = plan.ops[opIndex];
     const fused = fusedAt.get(opIndex);
     if (fused) {
@@ -679,11 +690,18 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
           ),
         );
         break;
-      case "ref":
-        statements.push(
-          t.expressionStatement(t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value])),
+      case "ref": {
+        const statement = t.expressionStatement(
+          t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value]),
         );
+        let last = opIndex;
+        for (let index = opIndex + 1; index < plan.ops.length; index++) {
+          if (isWithin(op.path, plan.ops[index].path)) last = index;
+        }
+        if (last === opIndex) statements.push(statement);
+        else refsAfter.set(last, [...(refsAfter.get(last) || []), statement]);
         break;
+      }
       case "insert": {
         if (op.soleChild) {
           statements.push(
@@ -705,6 +723,7 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
     }
   }
 
+  flushRefs(plan.ops.length - 1);
   statements.push(t.returnStatement(root));
   return t.callExpression(t.arrowFunctionExpression([], t.blockStatement(statements)), []);
 }

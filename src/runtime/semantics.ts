@@ -19,12 +19,22 @@ import {
   type Accessor,
   afterFlush,
   batch,
+  captureTransitionState,
   computed,
+  createRoot,
+  disposeOwner,
   effectOwned,
   getContext,
+  getOwner,
+  hideOwner,
+  isDisposed,
   isTransitionCommit,
   onCleanup,
   readSource,
+  retryNode,
+  revealOwner,
+  routeError,
+  runWithOwner,
   scope,
   setCatcher,
   setContext,
@@ -35,7 +45,7 @@ import {
   writeSource,
   writeSourceValue,
 } from "./signal.js";
-import { type Child, insert } from "./dom.js";
+import { type Child, hostSlot, insert, setNodeHidden } from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -89,7 +99,15 @@ export function useSyncExternalStore<T>(
 
 export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLike<void>) => void] {
   const pending = source(false);
+  const owner = getOwner();
   let active = 0;
+  /**
+   * React 19 surfaces an Action's failure — a synchronous throw or a rejection
+   * after `await` — to the nearest error boundary of the component that called
+   * `useTransition`; once that component has unmounted the failure is dropped.
+   * Returns false when the caller must surface it itself.
+   */
+  const deliver = (error: unknown): boolean => isDisposed(owner) || routeError(owner, error);
   const startTransition = (fn: () => void | PromiseLike<void>) => {
     if (active++ === 0) writeSourceValue(pending, true);
     const finish = () => {
@@ -104,7 +122,8 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
       action = stageWrites(() => batch(fn));
     } catch (error) {
       finish();
-      throw error;
+      if (!deliver(error)) throw error;
+      return;
     }
     queueMicrotask(() => {
       // One hold represents the Action itself; Suspense thenables and a
@@ -140,6 +159,7 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
       if (isThenable(result)) {
         result.then(release, (error) => {
           release();
+          if (deliver(error)) return;
           queueMicrotask(() => {
             throw error;
           });
@@ -154,10 +174,16 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
 
 export function useDeferredValue<T>(input: Accessor<T>): Accessor<T> {
   const deferred = source(untrack(input));
+  let generation = 0;
   effectOwned(() => {
     const next = input();
     const staged = stageWrites(() => writeSourceValue(deferred, next));
-    queueMicrotask(staged.commit);
+    // A newer input restarts the deferred work, as React does: only the
+    // latest staged value publishes.
+    const own = ++generation;
+    queueMicrotask(() => {
+      if (own === generation) staged.commit();
+    });
   });
   return () => readSource(deferred);
 }
@@ -261,73 +287,133 @@ interface SuspenseProps {
 /**
  * Shows `fallback` while anything in the subtree is waiting on a thenable.
  *
- * The boundary works because this runtime owns evaluation: a component
- * suspending during setup throws through the boundary's own call; one
- * suspending later inside a nested effect is routed here by the owner chain.
- * Content is re-created when the pending set drains — resolution replaces the
- * subtree rather than resuming it, which is the one divergence from React's
- * sibling-state preservation.
+ * The boundary owns its DOM range and evaluation. Content is created once
+ * under a retained owner; a component suspending during setup throws through
+ * the content slot, one suspending later inside a nested Effect is routed here
+ * by the owner chain together with the node that suspended.
+ *
+ * - Before the first reveal, a settled thenable re-creates the content: React
+ *   also discards an incomplete render.
+ * - After reveal, an urgent suspension hides the content in place (React's
+ *   `display: none` treatment): layout Effects and refs are cleaned up, state,
+ *   computeds, and passive Effects stay live, and only the sink that suspended
+ *   is retried. Reveal restores the DOM and re-runs layout Effects and refs.
+ * - After reveal, a Transition or deferred suspension keeps the content
+ *   visible and retries in the Transition's priority once the thenable settles.
  */
 export function Suspense(props: SuspenseProps): Child {
-  const pendingCount = source(0);
-  const attempt = source(0);
-  const seen = new WeakSet<object>();
-  let preservedPending = 0;
-  let revealed = false;
-
-  const register = (thenable: PromiseLike<unknown>) => {
-    if (seen.has(thenable as object)) return;
-    seen.add(thenable as object);
-    const transition = isTransitionCommit();
-    if (revealed && transition) {
-      preservedPending++;
-      const settlePreserved = () => {
-        preservedPending--;
-        if (preservedPending === 0) writeSource(attempt, (generation) => generation + 1);
-      };
-      thenable.then(settlePreserved, settlePreserved);
-      trackTransitionThenable(thenable);
-      return;
+  return hostSlot((parent, end) => {
+    const contentStart = document.createComment("");
+    const contentEnd = document.createComment("");
+    const owned = [contentStart, contentEnd];
+    if (!end) {
+      end = document.createComment("");
+      owned.push(end);
+      parent.appendChild(end);
     }
-    writeSource(pendingCount, (count) => count + 1);
-    const settle = () =>
-      writeSource(pendingCount, (count) => {
-        if (count === 1) writeSource(attempt, (generation) => generation + 1);
-        return count - 1;
+    parent.insertBefore(contentStart, end);
+    parent.insertBefore(contentEnd, end);
+    onCleanup(() => {
+      for (const node of owned) if (node.isConnected) node.parentNode?.removeChild(node);
+    });
+    const slotOwner = getOwner();
+
+    const fallback = () => {
+      const value = props.fallback;
+      return typeof value === "function" ? untrack(value as () => Child) : (value ?? null);
+    };
+    const visible = source(true);
+    let pendingCount = 0;
+    let revealed = false;
+    let contentEffect: unknown = null;
+    let disposeFallback: (() => void) | null = null;
+    const waiting = new Map<object, Set<unknown>>();
+
+    const contentOwner = scope(() => {
+      setCatcher((thrown, node) => {
+        if (!isThenable(thrown)) return false;
+        register(thrown, node);
+        return true;
       });
-    thenable.then(settle, settle);
-    if (transition) trackTransitionThenable(thenable);
-  };
+      return getOwner();
+    });
 
-  const fallback = () => {
-    const value = props.fallback;
-    return typeof value === "function" ? untrack(value as () => Child) : (value ?? null);
-  };
+    const forEachContentNode = (visit: (node: Node) => void) => {
+      for (let node = contentStart.nextSibling; node && node !== contentEnd; node = node.nextSibling) visit(node);
+    };
 
-  return () => {
-    readSource(attempt);
-    if (readSource(pendingCount) > 0) return fallback();
-    return untrack(() => {
-      try {
-        return scope(() => {
-          setCatcher((thrown) => {
-            if (!isThenable(thrown)) return false;
-            register(thrown);
-            return true;
-          });
-          const content = props.children();
-          if (readSource(pendingCount) === 0) revealed = true;
-          return content;
+    const register = (thenable: PromiseLike<unknown>, node: unknown) => {
+      const key = thenable as object;
+      const nodes = waiting.get(key);
+      if (nodes) {
+        nodes.add(node);
+        return;
+      }
+      const targets = new Set([node]);
+      waiting.set(key, targets);
+      const transition = isTransitionCommit();
+      const priority = captureTransitionState();
+      const preserve = revealed && transition;
+      if (!preserve && pendingCount++ === 0) writeSourceValue(visible, false);
+      const settle = () => {
+        waiting.delete(key);
+        batch(() => {
+          if (revealed) {
+            for (const target of targets) retryNode(target, priority);
+          } else {
+            retryNode(contentEffect, priority);
+          }
+          if (!preserve && --pendingCount === 0) writeSourceValue(visible, true);
         });
-      } catch (thrown) {
-        if (isThenable(thrown)) {
-          register(thrown);
-          return fallback();
-        }
-        throw thrown;
+      };
+      thenable.then(settle, settle);
+      if (transition) trackTransitionThenable(thenable);
+    };
+
+    runWithOwner(contentOwner, () => {
+      insert(
+        parent,
+        () => {
+          contentEffect = getOwner();
+          return scope(() => {
+            const root = getOwner();
+            // Tracked: a sole conditional child arrives as an accessor and the
+            // slot must follow it.
+            const content = props.children();
+            if (pendingCount === 0) revealed = true;
+            if (revealed) return content;
+            // An incomplete first render commits nothing, as in React; the
+            // settled thenable re-runs this slot from scratch.
+            disposeOwner(root);
+            return null;
+          });
+        },
+        contentEnd,
+      );
+    });
+
+    // Runs after the content slot exists, so the first hide sees the nodes it
+    // has already inserted; later toggles run in the same flush as the change.
+    effectOwned(() => {
+      if (readSource(visible)) {
+        disposeFallback?.();
+        disposeFallback = null;
+        forEachContentNode((node) => setNodeHidden(node, false));
+        revealOwner(contentOwner);
+        return;
+      }
+      hideOwner(contentOwner);
+      forEachContentNode((node) => setNodeHidden(node, true));
+      if (!disposeFallback) {
+        disposeFallback = runWithOwner(slotOwner, () =>
+          createRoot((dispose) => {
+            insert(parent, fallback, end);
+            return dispose;
+          }),
+        );
       }
     });
-  };
+  });
 }
 
 type ComponentFn = (props: Record<string, unknown>) => Child;
@@ -354,9 +440,12 @@ interface ErrorBoundaryProps {
 }
 
 /**
- * Catches errors thrown during subtree setup (synchronously, through this
- * call) and errors thrown later by effects in the subtree (routed up the
- * owner chain). Thenables pass through to Suspense.
+ * Catches errors thrown during subtree setup (synchronously, through the
+ * content slot) and errors thrown later by Effects, cleanups, refs, or Actions
+ * in the subtree (routed up the owner chain). Thenables pass through to
+ * Suspense. The boundary owns its DOM range and a persistent catcher scope, so
+ * content can change under it — including its own deletion — and still report
+ * here, as React's nearest-mounted-boundary rule requires.
  */
 export function ErrorBoundary(props: ErrorBoundaryProps): Child {
   const failure = source<{ error: unknown } | null>(null);
@@ -371,25 +460,24 @@ export function ErrorBoundary(props: ErrorBoundaryProps): Child {
     return typeof value === "function" ? untrack(value as () => Child) : (value ?? null);
   };
 
-  return () => {
-    if (readSource(failure)) return fallback();
-    return untrack(() => {
-      try {
-        return scope(() => {
-          setCatcher((thrown) => {
-            if (isThenable(thrown)) return false;
-            caught(thrown);
-            return true;
-          });
-          return props.children();
-        });
-      } catch (thrown) {
-        if (isThenable(thrown)) throw thrown;
+  return hostSlot((parent, end) => {
+    scope(() => {
+      setCatcher((thrown) => {
+        if (isThenable(thrown)) return false;
         caught(thrown);
-        return fallback();
-      }
+        return true;
+      });
+      insert(
+        parent,
+        () => {
+          if (readSource(failure)) return fallback();
+          // Tracked: a sole conditional child arrives as an accessor.
+          return scope(() => props.children());
+        },
+        end ?? undefined,
+      );
     });
-  };
+  });
 }
 
 /* ------------------------------------------------------------------ */

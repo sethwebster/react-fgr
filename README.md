@@ -444,8 +444,8 @@ one is implemented natively on the graph:
 | `useTransition` / `useDeferredValue` | staged Transition commits, React 19 async-Action pending lifetimes, and a trailing signal |
 | `useId` | a counter — components run once |
 | `useImperativeHandle` | a layout-phase handle assignment, cleared on dispose |
-| `Suspense` / `use()` / `lazy` | the boundary owns evaluation, including later suspensions routed from nested computations; urgent updates show the fallback while Transitions retain revealed content |
-| `ErrorBoundary` | try/catch at the boundary plus error routing up the owner chain |
+| `Suspense` / `use()` / `lazy` | the boundary owns its DOM range and evaluation; after reveal, an urgent suspension hides content in place (React's `display: none`), disconnects layout Effects and refs, keeps state and passive Effects, and retries only the sink that suspended; Transitions retain revealed content |
+| `ErrorBoundary` | a persistent catcher scope owning its DOM range: setup, Effect, cleanup, ref, and Action failures in the subtree route to it, including failures raised while the subtree is being deleted |
 | `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained |
 | `memo` | the identity — there are no re-renders to skip |
 
@@ -459,14 +459,38 @@ Structural work is owner-ordered. When one batch updates a child and removes its
 ancestor, the ancestor disposes the branch before any queued child derivation,
 Effect, or DOM sink can run. Commit work is phase-ordered: insertion Effects run
 after DOM attachment but before refs, refs attach before layout Effects, and
-passive Effects follow layout Effects. Mount and update setups follow React's
-current child-to-parent behavior; deletion cleanup is parent-to-child, with
-layout cleanup before DOM removal and passive cleanup after it. On a passive
-update, every old cleanup completes before any new setup begins.
+passive Effects follow layout Effects. Commit-phase setups run in React's
+commit traversal order — post-order over the owner tree, a host element's ref
+after its subtree and before the owning component's layout Effects — and
+deletion cleanup is parent-to-child, with layout cleanup before DOM removal and
+passive cleanup after it. On a passive update, every old cleanup completes
+before any new setup begins, and a state write from a layout Effect re-runs the
+layout phase for the new state before any passive Effect observes it.
 
-One knowing divergence: when a Suspense boundary resolves, its content is
-re-created rather than resumed, so sibling state inside the boundary resets
-where React would preserve it.
+Failures are isolated the way React isolates commit-phase errors: a throwing
+Effect, cleanup, or ref callback is offered to the nearest boundary; if none
+handles it, the rest of the queued work still runs and the error is rethrown
+once the flush completes (several uncaught failures surface as one
+`AggregateError`). No dirty node is dropped from a queue by a sibling's failure.
+A failure raised while a subtree is being deleted goes to the nearest boundary
+above the deletion, and an Action's synchronous throw or rejection goes to the
+nearest boundary of the component that called `useTransition` (dropped once
+that component has unmounted), both as React 19 does.
+
+These claims are checked differentially: `test/differential/` runs each fixture
+under React 19 and under the compiled runtime and asserts identical Effect
+traces and DOM. Known, deliberate divergences of the fine-grained model:
+
+- an individual commit is synchronous, not time-sliced;
+- passive Effects observe the latest committed state — where React re-renders
+  for an intermediate state and runs the passive Effect for it too, the runtime
+  runs it once with the final state;
+- a hidden Suspense subtree keeps updating its DOM eagerly (React defers the
+  hidden tree's render until it is revealed), and a top-level node inserted into
+  hidden content while it is hidden appears immediately;
+- fixtures must be render-count-agnostic: React re-runs a no-dependency Effect
+  and re-attaches an inline ref callback on every parent render; there are no
+  re-renders here.
 
 ## Third-party libraries
 

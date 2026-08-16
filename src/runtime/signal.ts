@@ -26,9 +26,15 @@ const OWNER = 3;
 
 const STRUCTURAL = 0;
 const INSERTION = 1;
-const LAYOUT = 2;
-const PASSIVE = 3;
-type EffectPhase = typeof STRUCTURAL | typeof INSERTION | typeof LAYOUT | typeof PASSIVE;
+const REF = 2;
+const LAYOUT = 3;
+const PASSIVE = 4;
+const PHASE_MASK = 7;
+/** Phase bit: a ref/layout Effect disconnected because a Suspense boundary hid its subtree. */
+const HIDDEN = 8;
+type EffectPhase = typeof STRUCTURAL | typeof INSERTION | typeof REF | typeof LAYOUT | typeof PASSIVE;
+/** Scope state while a Suspense boundary hides the subtree it owns. */
+const HIDDEN_SCOPE = 4;
 
 const NO_OWNER_SLOT = -2;
 const INLINE_OWNER_SLOT = -1;
@@ -72,7 +78,8 @@ interface ComputationBase {
 
 interface EffectNode extends ComputationBase {
   kind: typeof EFFECT;
-  phase: EffectPhase;
+  /** Commit phase in the low bits, plus the HIDDEN flag. */
+  phase: number;
 }
 
 interface ComputedNode<T = unknown> extends ComputationBase {
@@ -107,7 +114,7 @@ interface OwnedState {
   childHoles: number;
   cleanup: Cleanup | Cleanup[] | null;
   contexts: Map<symbol, unknown> | null;
-  catcher: ((value: unknown) => boolean) | null;
+  catcher: ((value: unknown, node: unknown) => boolean) | null;
 }
 
 let listener: ComputationNode | null = null;
@@ -118,10 +125,10 @@ let transitionCommitDepth = 0;
 let transitionThenableTracker: TransitionThenableTracker | null = null;
 const pendingEffects: EffectNode[] = [];
 const pendingInsertionEffects: EffectNode[] = [];
+/** Refs and layout Effects share one commit traversal, as in React. */
 const pendingLayoutEffects: EffectNode[] = [];
 const pendingPassiveEffects: EffectNode[] = [];
 const pendingPassiveDisposals: EffectNode[] = [];
-const pendingCommitRefs: Array<{ owner: OwnerNode | null; attach: () => void }> = [];
 const pendingAfterFlush: Array<() => void> = [];
 
 /** Execution counts and deterministic live-graph census used by tests/benchmarks. */
@@ -146,16 +153,24 @@ function optionComparator<T>(
   return options.equals === false ? (ALWAYS_UNEQUAL as Comparator<T>) : options.equals;
 }
 
+/**
+ * Source records are class instances so a component seam can tell a compact
+ * source from a plain prop value (root props, foreign callers) by identity
+ * rather than by shape.
+ */
+class SourceRecord<T> implements SourceNode<T> {
+  readonly kind = SOURCE;
+  observer: ComputationNode | null = null;
+  observers: ComputationNode[] | null = null;
+  equals?: Comparator<any>;
+  constructor(public value: T) {}
+}
+
 function makeSource<T>(
   value: T,
   options?: { equals?: false | Comparator<T> },
 ): SourceNode<T> {
-  const node: SourceNode<T> = {
-    kind: SOURCE,
-    value,
-    observer: null,
-    observers: null,
-  };
+  const node: SourceNode<T> = new SourceRecord(value);
   const equals = optionComparator(options);
   if (equals) node.equals = equals;
   return node;
@@ -268,10 +283,14 @@ function adopt(node: OwnerNode): void {
 }
 
 /** Removes one ownership edge while preserving eventual sibling cleanup order. */
+/**
+ * Removes `node` from its parent's owned list. The upward `owner` pointer is
+ * kept: teardown and deferred passive cleanup still route failures to the
+ * nearest live boundary above the deleted subtree, as React does.
+ */
 function unlinkOwner(node: OwnerNode): void {
   const parent = node.owner;
-  if (!parent) return;
-  node.owner = null;
+  if (!parent || node.ownerSlot === NO_OWNER_SLOT) return;
   const slot = node.ownerSlot;
   node.ownerSlot = NO_OWNER_SLOT;
   const state = parent.owned;
@@ -362,9 +381,13 @@ export function readSource<T>(node: Source<T>): T {
   return readNode(node);
 }
 
-/** Reads either a public accessor or a compact source at a component seam. */
-export function readInput<T>(input: Input<T>): T {
-  return typeof input === "function" ? input() : readNode(input);
+/**
+ * Reads a prop at a component seam: a public accessor, a compact source, or —
+ * at a root or a foreign caller — a plain value.
+ */
+export function readInput<T>(input: Input<T> | T): T {
+  if (typeof input === "function") return (input as Accessor<T>)();
+  return input instanceof SourceRecord ? readNode(input) : (input as T);
 }
 
 /** React useState-compatible write, including functional updates. */
@@ -462,15 +485,34 @@ export function effectOwned(fn: () => unknown): void {
 }
 
 function enqueueEffect(node: EffectNode): void {
-  if (node.phase === STRUCTURAL) pendingEffects.push(node);
-  else if (node.phase === INSERTION) pendingInsertionEffects.push(node);
-  else if (node.phase === LAYOUT) pendingLayoutEffects.push(node);
+  const phase = node.phase;
+  // A hidden ref/layout Effect stays DIRTY until its boundary reveals it.
+  if (phase & HIDDEN) return;
+  if (phase === STRUCTURAL) pendingEffects.push(node);
+  else if (phase === INSERTION) pendingInsertionEffects.push(node);
+  else if (phase === REF || phase === LAYOUT) pendingLayoutEffects.push(node);
   else pendingPassiveEffects.push(node);
+}
+
+function isVisibilityPhase(phase: number): boolean {
+  const base = phase & PHASE_MASK;
+  return base === REF || base === LAYOUT;
+}
+
+function isHiddenOwner(node: OwnerNode | null): boolean {
+  for (let current = node; current; current = current.owner) {
+    if (current.kind === OWNER && current.state === HIDDEN_SCOPE) return true;
+  }
+  return false;
 }
 
 function commitEffect(fn: () => unknown, phase: EffectPhase, tracked: boolean): void {
   const node = makeEffect(tracked ? fn : () => untrack(fn), phase);
   adopt(node);
+  if (isVisibilityPhase(phase) && isHiddenOwner(owner)) {
+    node.phase |= HIDDEN;
+    return;
+  }
   enqueueEffect(node);
 }
 
@@ -489,7 +531,81 @@ export function passiveEffect(fn: () => unknown, tracked = true): void {
 
 /** Defers ref attachment until insertion Effects finish and before layout Effects. */
 export function commitRef(attach: () => void): void {
-  pendingCommitRefs.push({ owner, attach });
+  commitEffect(attach, REF, false);
+}
+
+/**
+ * Suspense hid the subtree owned by `root`: layout Effects and refs are cleaned
+ * up parent-first and stay disconnected; state, computeds, and passive Effects
+ * remain live. Nested boundaries that are already hidden are left alone.
+ */
+export function hideOwner(root: unknown): void {
+  const node = root as OwnerNode;
+  if (node.kind !== OWNER || node.state !== CLEAN) return;
+  node.state = HIDDEN_SCOPE;
+  forEachOwnedVisible(node, (owned) => {
+    if (owned.kind !== EFFECT || !isVisibilityPhase(owned.phase) || owned.phase & HIDDEN) return;
+    owned.phase |= HIDDEN;
+    disposeNode(owned, false);
+  });
+}
+
+/**
+ * Suspense revealed the subtree owned by `root`: hidden layout Effects and refs
+ * are re-enqueued (child-first in the commit phase). If an ancestor boundary is
+ * still hidden, the Effects stay disconnected until that boundary reveals.
+ */
+export function revealOwner(root: unknown): void {
+  const node = root as OwnerNode;
+  if (node.kind !== OWNER || node.state !== HIDDEN_SCOPE) return;
+  node.state = CLEAN;
+  if (isHiddenOwner(node.owner)) return;
+  forEachOwnedVisible(node, (owned) => {
+    if (owned.kind !== EFFECT || !(owned.phase & HIDDEN)) return;
+    owned.phase &= PHASE_MASK;
+    owned.state = DIRTY;
+    enqueueEffect(owned);
+  });
+}
+
+/** Pre-order walk of the owned tree, skipping subtrees hidden by a nested boundary. */
+function forEachOwnedVisible(node: OwnerNode, visit: (owned: OwnerNode) => void): void {
+  const state = node.owned;
+  if (!state) return;
+  const step = (owned: OwnerNode) => {
+    if (owned.state === DISPOSED) return;
+    if (owned.kind === OWNER && owned.state === HIDDEN_SCOPE) return;
+    visit(owned);
+    forEachOwnedVisible(owned, visit);
+  };
+  if (state.child) step(state.child);
+  else if (state.children) for (const owned of state.children) if (owned) step(owned);
+}
+
+/** Opaque priority of the work currently running, for `retryNode`. */
+export function captureTransitionState(): unknown {
+  return transitionCommitDepth > 0 ? { tracker: transitionThenableTracker } : null;
+}
+
+/**
+ * Re-runs the Effect that suspended once its thenable settles, in the priority
+ * that originally produced it. A node that stays hidden or was disposed is a
+ * no-op; a hidden node runs when its boundary reveals it.
+ */
+export function retryNode(target: unknown, transition: unknown): void {
+  const node = target as OwnerNode;
+  if (node.kind !== EFFECT || node.state === DISPOSED) return;
+  const context = transition as { tracker: TransitionThenableTracker | null } | null;
+  if (context) {
+    node.transition = true;
+    if (context.tracker) (node.transitionTrackers ||= new Set()).add(context.tracker);
+  } else {
+    node.transition = false;
+    node.transitionTrackers = null;
+  }
+  const wasClean = node.state === CLEAN;
+  node.state = DIRTY;
+  if (wasClean) enqueueEffect(node);
 }
 
 export function batch<T>(fn: () => T): T {
@@ -568,16 +684,33 @@ export function getContext(key: symbol): unknown {
 }
 
 /** Registers a thrown-value boundary on the current owner. */
-export function setCatcher(fn: (value: unknown) => boolean): void {
+export function setCatcher(fn: (value: unknown, node: unknown) => boolean): void {
   if (owner) ensureOwned(owner).catcher = fn;
 }
 
 function routeCaught(node: OwnerNode, value: unknown): boolean {
   for (let current: OwnerNode | null = node; current; current = current.owner) {
     const catcher = current.owned?.catcher;
-    if (catcher && catcher(value)) return true;
+    if (catcher && catcher(value, node)) return true;
   }
   return false;
+}
+
+/**
+ * Offers an error raised on behalf of `target` (an Action, a callback) to the
+ * nearest boundary up its owner chain. Returns false if nothing handled it.
+ */
+export function routeError(target: unknown, error: unknown): boolean {
+  return !!target && routeCaught(target as OwnerNode, error);
+}
+
+/** Final disposal of an owner obtained through `getOwner()`. */
+export function disposeOwner(target: unknown): void {
+  if (target) disposeNode(target as OwnerNode, true);
+}
+
+export function isDisposed(target: unknown): boolean {
+  return !target || (target as OwnerNode).state === DISPOSED;
 }
 
 export function runWithOwner<T>(target: unknown, fn: () => T): T {
@@ -949,7 +1082,11 @@ function updateIfNecessary(node: ComputationNode): void {
     try {
       if (needsUpdate(node)) updateNode(node);
     } catch (thrown) {
-      if (node.kind !== EFFECT || !routeCaught(node, thrown)) throw thrown;
+      if (node.kind !== EFFECT) throw thrown;
+      // A failure while pulling sources leaves the effect settled, so later
+      // writes (or a Suspense retry) can enqueue it again.
+      if (node.state !== DISPOSED) node.state = CLEAN;
+      if (!routeCaught(node, thrown)) throw thrown;
     }
   });
 }
@@ -991,7 +1128,9 @@ function updateNode(node: ComputationNode, prepared = false): void {
     }
   } catch (thrown) {
     // Effects are execution roots: values thrown by computeds propagate to the
-    // reader, while effect failures are offered to the nearest boundary.
+    // reader, while effect failures are offered to the nearest boundary. A
+    // computed that threw holds no valid value, so the next read recomputes.
+    if (node.kind === COMPUTED) node.state = DIRTY;
     if (node.kind !== EFFECT || !routeCaught(node, thrown)) throw thrown;
   } finally {
     normalizeSources(node);
@@ -1011,11 +1150,23 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   state.childHoles = 0;
   if (children) stats.ownerArrays--;
 
+  // Every owned child and cleanup runs even if an earlier one throws; the
+  // first failure is rethrown once teardown is complete.
+  let failed = false;
+  let failure: unknown;
+  const fail = (thrown: unknown) => {
+    if (failed) return;
+    failed = true;
+    failure = thrown;
+  };
   const disposeChild = (owned: OwnerNode) => {
-    owned.owner = null;
     owned.ownerSlot = NO_OWNER_SLOT;
     stats.ownedLinks--;
-    disposeNode(owned, true);
+    try {
+      disposeNode(owned, true);
+    } catch (thrown) {
+      fail(thrown);
+    }
   };
   if (child) disposeChild(child);
   else if (children) {
@@ -1027,11 +1178,21 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   if (cleanup) {
     if (typeof cleanup === "function") {
       stats.cleanups--;
-      cleanup();
+      try {
+        cleanup();
+      } catch (thrown) {
+        fail(thrown);
+      }
     } else {
       stats.cleanups -= cleanup.length;
       stats.cleanupArrays--;
-      for (let index = cleanup.length - 1; index >= 0; index--) cleanup[index]();
+      for (let index = cleanup.length - 1; index >= 0; index--) {
+        try {
+          cleanup[index]();
+        } catch (thrown) {
+          fail(thrown);
+        }
+      }
     }
   }
 
@@ -1042,14 +1203,41 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   } else {
     maybeReleaseOwned(node);
   }
+  if (failed) throw failure;
 }
 
 /** Tears down owned work and graph edges. Final disposal also unlinks observers. */
 function disposeNode(node: OwnerNode, final: boolean): void {
-  if (final && node.state === DISPOSED) return;
+  if (!final) {
+    disposeNodeNow(node, false);
+    return;
+  }
+  if (node.state === DISPOSED) return;
+  // Deletion is one batch: a cleanup that ends a nested batch (a compiled
+  // callback ref, a handler) must not flush deferred passive cleanup or other
+  // queued work in the middle of the teardown walk.
+  const outermost = disposeDepth === 0;
+  disposeDepth++;
+  batchDepth++;
+  try {
+    disposeNodeNow(node, true);
+  } catch (thrown) {
+    // A failure inside a deleted subtree is offered to the nearest boundary
+    // above the deletion root, never to a boundary that is itself going away.
+    if (!outermost || !node.owner || !routeCaught(node.owner, thrown)) throw thrown;
+  } finally {
+    disposeDepth--;
+    batchDepth--;
+  }
+  flush();
+}
+
+let disposeDepth = 0;
+
+function disposeNodeNow(node: OwnerNode, final: boolean): void {
   if (final) unlinkOwner(node);
   const deferPassiveCleanup =
-    final && node.kind === EFFECT && node.phase === PASSIVE && node.owned !== null;
+    final && node.kind === EFFECT && (node.phase & PHASE_MASK) === PASSIVE && node.owned !== null;
   if (deferPassiveCleanup) pendingPassiveDisposals.push(node);
   else disposeOwned(node, final);
 
@@ -1077,6 +1265,24 @@ function disposeNode(node: OwnerNode, final: boolean): void {
  */
 let beforeFlush: (() => void) | null = null;
 let flushing = false;
+/**
+ * Uncaught failures raised by queued work during the current flush. Each queue
+ * keeps draining so no dirty live node is left unreachable (RFX-COR-014); the
+ * failures surface once the flush has completed.
+ */
+let flushFailures: unknown[] | null = null;
+
+function recordFlushFailure(thrown: unknown): void {
+  (flushFailures ||= []).push(thrown);
+}
+
+function throwFlushFailures(): void {
+  const failures = flushFailures;
+  if (!failures) return;
+  flushFailures = null;
+  if (failures.length === 1) throw failures[0];
+  throw new AggregateError(failures, "react-fgr: multiple effects failed during one flush");
+}
 
 export function setBeforeFlush(fn: (() => void) | null): void {
   beforeFlush = fn;
@@ -1113,12 +1319,14 @@ function flush(): void {
         if (++commits > MAX_FLUSH_WAVES) {
           throw new Error("react-fgr: effect flush did not converge (cyclic write?)");
         }
-        drainStructuralEffects();
-        drainCommitPhase(pendingInsertionEffects);
-        drainCommitRefs();
-        drainStructuralEffects();
-        drainCommitPhase(pendingLayoutEffects);
-        drainStructuralEffects();
+        // A write from a layout Effect re-renders synchronously in React; the
+        // layout phase for the new state precedes any passive Effect.
+        do {
+          drainStructuralEffects();
+          drainCommitPhase(pendingInsertionEffects);
+          drainStructuralEffects();
+          drainCommitPhase(pendingLayoutEffects);
+        } while (pendingEffects.length || pendingInsertionEffects.length || pendingLayoutEffects.length);
         drainPassiveDisposals();
         drainCommitPhase(pendingPassiveEffects);
       }
@@ -1133,12 +1341,22 @@ function flush(): void {
     const callbacks = pendingAfterFlush.splice(0);
     batchDepth++;
     try {
-      for (const callback of callbacks) callback();
+      for (const callback of callbacks) {
+        try {
+          callback();
+        } catch (thrown) {
+          recordFlushFailure(thrown);
+        }
+      }
     } finally {
       batchDepth--;
-      flush();
     }
+    // Callbacks may have queued more work; surface earlier failures first so a
+    // nested flush's own outcome cannot mask them.
+    if (flushFailures) throwFlushFailures();
+    flush();
   }
+  throwFlushFailures();
 }
 
 function hasPendingWork(): boolean {
@@ -1147,8 +1365,7 @@ function hasPendingWork(): boolean {
     pendingInsertionEffects.length ||
     pendingLayoutEffects.length ||
     pendingPassiveEffects.length ||
-    pendingPassiveDisposals.length ||
-    pendingCommitRefs.length
+    pendingPassiveDisposals.length
   );
 }
 
@@ -1169,49 +1386,103 @@ function drainStructuralEffects(): void {
         for (let offset = 0; offset < ordered.length; offset++) pendingEffects[index + offset] = ordered[offset];
       }
       const node = pendingEffects[index++];
-      if (node.state !== DISPOSED) updateIfNecessary(node);
+      if (node.state === DISPOSED) continue;
+      try {
+        updateIfNecessary(node);
+      } catch (thrown) {
+        recordFlushFailure(thrown);
+      }
     }
   } finally {
-    pendingEffects.length = 0;
+    // A non-converging wave aborts here; unprocessed dirty nodes stay queued so
+    // the next flush can still reach them.
+    pendingEffects.splice(0, index);
   }
+}
+
+/**
+ * Orders queued commit-phase Effects the way React's commit traversal visits
+ * them: post-order over the owner tree, and within one owner its refs and
+ * nested subtrees before its own Effects (a component's children complete
+ * before the component's hooks). Only ancestors of queued nodes are walked.
+ */
+function commitOrder(queued: EffectNode[]): EffectNode[] {
+  const pending = new Set<EffectNode>(queued);
+  const marked = new Set<OwnerNode>();
+  const roots: OwnerNode[] = [];
+  for (const node of queued) {
+    for (let current: OwnerNode | null = node; current && !marked.has(current); current = current.owner) {
+      marked.add(current);
+      if (!current.owner) roots.push(current);
+    }
+  }
+  const ordered: EffectNode[] = [];
+  const isOwnEffect = (node: OwnerNode) =>
+    node.kind === EFFECT && (node.phase & PHASE_MASK) !== STRUCTURAL && (node.phase & PHASE_MASK) !== REF;
+  const walk = (node: OwnerNode) => {
+    const state = node.owned;
+    if (state) {
+      const own: OwnerNode[] = [];
+      const step = (child: OwnerNode) => {
+        if (!marked.has(child)) return;
+        if (isOwnEffect(child)) own.push(child);
+        else walk(child);
+      };
+      if (state.child) step(state.child);
+      else if (state.children) for (const child of state.children) if (child) step(child);
+      for (const child of own) walk(child);
+    }
+    if (node.kind === EFFECT && pending.has(node)) ordered.push(node);
+  };
+  for (const root of roots) walk(root);
+  return ordered;
 }
 
 function drainCommitPhase(queue: EffectNode[]): void {
   if (!queue.length) return;
-  const current = queue.splice(0).sort((left, right) => right.depth - left.depth);
+  const current = commitOrder(queue.splice(0));
   const prepared: Array<{ node: EffectNode; transition: TransitionContext }> = [];
   for (const node of current) {
+    // Hidden by a boundary after it was queued: it stays DIRTY until revealed.
+    if (node.phase & HIDDEN) continue;
     const transition = captureTransition(node);
     runInTransition(transition, () => {
       let update = false;
       try {
         update = needsUpdate(node);
       } catch (thrown) {
-        if (!routeCaught(node, thrown)) throw thrown;
+        if (node.state !== DISPOSED) node.state = CLEAN;
+        if (!routeCaught(node, thrown)) recordFlushFailure(thrown);
       }
       if (!update) return;
-      disposeNode(node, false);
+      try {
+        disposeNode(node, false);
+      } catch (thrown) {
+        if (!routeCaught(node, thrown)) recordFlushFailure(thrown);
+      }
       prepared.push({ node, transition });
     });
   }
   for (const { node, transition } of prepared) {
-    if (node.state !== DISPOSED) runInTransition(transition, () => updateNode(node, true));
-  }
-}
-
-function drainCommitRefs(): void {
-  if (!pendingCommitRefs.length) return;
-  const current = pendingCommitRefs.splice(0);
-  for (const entry of current) {
-    if (entry.owner?.state === DISPOSED) continue;
-    runWithOwner(entry.owner, entry.attach);
+    if (node.state === DISPOSED) continue;
+    try {
+      runInTransition(transition, () => updateNode(node, true));
+    } catch (thrown) {
+      recordFlushFailure(thrown);
+    }
   }
 }
 
 function drainPassiveDisposals(): void {
   while (pendingPassiveDisposals.length) {
     const current = pendingPassiveDisposals.splice(0);
-    for (const node of current) disposeOwned(node, true);
+    for (const node of current) {
+      try {
+        disposeOwned(node, true);
+      } catch (thrown) {
+        if (!node.owner || !routeCaught(node.owner, thrown)) recordFlushFailure(thrown);
+      }
+    }
   }
 }
 

@@ -23,6 +23,13 @@ export {
   setContext,
   getContext,
   setCatcher,
+  hideOwner,
+  disposeOwner,
+  isDisposed,
+  routeError,
+  revealOwner,
+  retryNode,
+  captureTransitionState,
   setBeforeFlush,
   holdFlush,
   isFlushHeld,
@@ -55,6 +62,8 @@ export {
   bindProp,
   applyProp,
   applyRef,
+  hostSlot,
+  setNodeHidden,
   type Child,
 } from "./dom.js";
 

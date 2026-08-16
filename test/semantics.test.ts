@@ -579,7 +579,7 @@ describe("Suspense", () => {
     view.click("#urgent");
     releaseFlush();
 
-    expect(view.container.querySelector("#data")).toBeNull();
+    expect(view.find("#data").style.display).toBe("none");
     expect(view.find("#wait").textContent).toBe("loading");
 
     resolveUrgent("urgent");
@@ -622,7 +622,7 @@ describe("Suspense", () => {
     expect(view.find("#data").textContent).toBe("one");
 
     view.click("button");
-    expect(view.container.querySelector("#data")).toBeNull();
+    expect(view.find("#data").parentElement!.style.display).toBe("none");
     expect(view.find("#wait").textContent).toBe("loading");
 
     resolve("two");
@@ -675,6 +675,262 @@ describe("Suspense", () => {
     await tick();
     expect(view.find("#data").textContent).toBe("two");
     expect(seen).toEqual(["setup:one", "cleanup:one", "setup:two"]);
+    view.dispose();
+  });
+
+  it("retains state, DOM identity, and passive subscriptions across urgent hide/reveal cycles", async () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+    (globalThis as any).initialThenable = { __fgr_status: "fulfilled", __fgr_value: "one", then() {} };
+    let resolveA!: (value: string) => void;
+    let resolveB!: (value: string) => void;
+    (globalThis as any).thenableA = new Promise<string>((done) => (resolveA = done));
+    (globalThis as any).thenableB = new Promise<string>((done) => (resolveB = done));
+    (globalThis as any).box = { current: null };
+    let listeners = 0;
+    (globalThis as any).subscribe = () => {
+      listeners++;
+      return () => {
+        listeners--;
+      };
+    };
+
+    const { exports } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        return <p id="data">{value}</p>;
+      }
+      function Counter() {
+        const [count, setCount] = useState(0);
+        useLayoutEffect(() => {
+          record("layout:setup");
+          return () => record("layout:cleanup");
+        }, []);
+        useEffect(() => {
+          record("passive:setup");
+          const unsubscribe = subscribe();
+          return () => {
+            record("passive:cleanup");
+            unsubscribe();
+          };
+        }, []);
+        return <button id="count" ref={box} onClick={() => setCount(count + 1)}>{count}</button>;
+      }
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        return (
+          <div>
+            <button id="a" onClick={() => setRequest(thenableA)}>a</button>
+            <button id="b" onClick={() => setRequest(thenableB)}>b</button>
+            <Suspense fallback={<p id="wait">loading</p>}>
+              <Counter />
+              <Data request={request} />
+            </Suspense>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    const counter = view.find("#count");
+    const data = view.find("#data");
+    expect(seen).toEqual(["layout:setup", "passive:setup"]);
+    expect((globalThis as any).box.current).toBe(counter);
+    expect(listeners).toBe(1);
+
+    view.click("#count");
+    view.click("#count");
+    expect(counter.textContent).toBe("2");
+
+    // Urgent re-suspension: content hidden in place, layout Effects and refs
+    // disconnected, state and the passive subscription retained.
+    view.click("#a");
+    expect(view.find("#wait").textContent).toBe("loading");
+    expect(counter.style.display).toBe("none");
+    expect(data.style.display).toBe("none");
+    expect(seen).toEqual(["layout:setup", "passive:setup", "layout:cleanup"]);
+    expect((globalThis as any).box.current).toBeNull();
+    expect(listeners).toBe(1);
+
+    // State updates keep flowing into the hidden tree.
+    view.click("#count");
+    expect(counter.textContent).toBe("3");
+
+    resolveA("A");
+    await tick();
+    expect(view.container.querySelector("#wait")).toBeNull();
+    expect(view.find("#count")).toBe(counter);
+    expect(view.find("#data")).toBe(data);
+    expect(counter.style.display).toBe("");
+    expect(counter.textContent).toBe("3");
+    expect(data.textContent).toBe("A");
+    expect((globalThis as any).box.current).toBe(counter);
+    expect(seen).toEqual(["layout:setup", "passive:setup", "layout:cleanup", "layout:setup"]);
+    expect(listeners).toBe(1);
+
+    // Second cycle.
+    view.click("#b");
+    expect(view.find("#wait").textContent).toBe("loading");
+    expect(seen.at(-1)).toBe("layout:cleanup");
+    resolveB("B");
+    await tick();
+    expect(view.find("#count")).toBe(counter);
+    expect(counter.textContent).toBe("3");
+    expect(data.textContent).toBe("B");
+    expect(seen.at(-1)).toBe("layout:setup");
+
+    view.dispose();
+    expect(seen.slice(-2)).toEqual(["layout:cleanup", "passive:cleanup"]);
+    expect(listeners).toBe(0);
+    expect((globalThis as any).box.current).toBeNull();
+  });
+
+  it("keeps a Transition retry non-urgent when the retry suspends again", async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: string) => void;
+    (globalThis as any).initialThenable = { __fgr_status: "fulfilled", __fgr_value: "one", then() {} };
+    (globalThis as any).secondThenable = new Promise<string>((done) => (resolveSecond = done));
+    // Resolves to a value whose consumer immediately suspends on another thenable.
+    (globalThis as any).firstThenable = new Promise<unknown>((done) => (resolveFirst = done));
+
+    const { exports } = build(`
+      function Data({ request }) {
+        const outer = use(request);
+        const value = use(outer.next);
+        return <p id="data">{value}</p>;
+      }
+      function App() {
+        const [request, setRequest] = useState({ __fgr_status: "fulfilled", __fgr_value: { next: initialThenable }, then() {} });
+        const [isPending, startTransition] = useTransition();
+        return (
+          <div>
+            <button onClick={() => startTransition(() => setRequest(firstThenable))}>
+              {isPending ? "pending" : "next"}
+            </button>
+            <Suspense fallback={<p id="wait">loading</p>}>
+              <Data request={request} />
+            </Suspense>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    expect(view.find("#data").textContent).toBe("one");
+    view.click("button");
+    await tick();
+    expect(view.find("button").textContent).toBe("pending");
+    expect(view.find("#data").textContent).toBe("one");
+
+    resolveFirst({ next: (globalThis as any).secondThenable });
+    await tick();
+    // The retry suspended again inside the Transition: still no fallback, still pending.
+    expect(view.container.querySelector("#wait")).toBeNull();
+    expect(view.find("#data").textContent).toBe("one");
+    expect(view.find("button").textContent).toBe("pending");
+
+    resolveSecond("two");
+    await tick();
+    expect(view.find("#data").textContent).toBe("two");
+    expect(view.find("button").textContent).toBe("next");
+    view.dispose();
+  });
+
+  it("keeps a nested boundary's layout Effects disconnected until the outer boundary reveals", async () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+    (globalThis as any).initialThenable = { __fgr_status: "fulfilled", __fgr_value: "one", then() {} };
+    let resolveOuter!: (value: string) => void;
+    let resolveInner!: (value: string) => void;
+    (globalThis as any).outerThenable = new Promise<string>((done) => (resolveOuter = done));
+    (globalThis as any).innerThenable = new Promise<string>((done) => (resolveInner = done));
+
+    const { exports } = build(`
+      function Data({ id, request }) {
+        const value = use(request);
+        useLayoutEffect(() => {
+          record(id + ":setup");
+          return () => record(id + ":cleanup");
+        }, []);
+        return <p id={id}>{value}</p>;
+      }
+      function App() {
+        const [outer, setOuter] = useState(initialThenable);
+        const [inner, setInner] = useState(initialThenable);
+        return (
+          <div>
+            <button id="o" onClick={() => setOuter(outerThenable)}>o</button>
+            <button id="i" onClick={() => setInner(innerThenable)}>i</button>
+            <Suspense fallback={<p id="outer-wait">outer</p>}>
+              <Data id="outer" request={outer} />
+              <Suspense fallback={<p id="inner-wait">inner</p>}>
+                <Data id="inner" request={inner} />
+              </Suspense>
+            </Suspense>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    // Siblings complete in order in React's commit traversal.
+    expect(seen).toEqual(["outer:setup", "inner:setup"]);
+
+    view.click("#i");
+    expect(view.find("#inner-wait").textContent).toBe("inner");
+    expect(seen.at(-1)).toBe("inner:cleanup");
+    view.click("#o");
+    expect(view.find("#outer-wait").textContent).toBe("outer");
+    expect(view.find("#inner-wait").style.display).toBe("none");
+    expect(seen).toEqual(["outer:setup", "inner:setup", "inner:cleanup", "outer:cleanup"]);
+
+    // Inner resolves while outer is hidden: no layout setup yet.
+    resolveInner("inner-2");
+    await tick();
+    expect(view.find("#inner").textContent).toBe("inner-2");
+    expect(view.find("#inner").style.display).toBe("none");
+    expect(seen).toEqual(["outer:setup", "inner:setup", "inner:cleanup", "outer:cleanup"]);
+
+    resolveOuter("outer-2");
+    await tick();
+    expect(view.container.querySelector("#outer-wait")).toBeNull();
+    expect(view.container.querySelector("#inner-wait")).toBeNull();
+    expect(view.find("#inner").style.display).toBe("");
+    expect(seen).toEqual(["outer:setup", "inner:setup", "inner:cleanup", "outer:cleanup", "outer:setup", "inner:setup"]);
+    view.dispose();
+  });
+
+  it("tears down a pending boundary cleanly and ignores a later settlement", async () => {
+    (globalThis as any).initialThenable = { __fgr_status: "fulfilled", __fgr_value: "one", then() {} };
+    let resolve!: (value: string) => void;
+    (globalThis as any).nextThenable = new Promise<string>((done) => (resolve = done));
+    const { exports } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        return <p id="data">{value}</p>;
+      }
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        const [show, setShow] = useState(true);
+        return (
+          <div>
+            <button id="next" onClick={() => setRequest(nextThenable)}>next</button>
+            <button id="hide" onClick={() => setShow(false)}>hide</button>
+            {show ? <Suspense fallback={<p id="wait">loading</p>}><Data request={request} /></Suspense> : <i>gone</i>}
+          </div>
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    view.click("#next");
+    expect(view.find("#wait").textContent).toBe("loading");
+    const before = stats.liveOwners;
+    view.click("#hide");
+    expect(view.html).toBe('<div><button id="next">next</button><button id="hide">hide</button><i>gone</i></div>');
+    expect(stats.liveOwners).toBeLessThan(before);
+    resolve("two");
+    await tick();
+    expect(view.html).toBe('<div><button id="next">next</button><button id="hide">hide</button><i>gone</i></div>');
     view.dispose();
   });
 

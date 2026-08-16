@@ -18,6 +18,7 @@ import { insert, JSX_PROP, registerIslandMount } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
+  batch,
   commitEffects,
   createRoot,
   effectOwned,
@@ -328,7 +329,7 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
             const produced = untrack(() => accessor());
             if (containsDescriptor(produced)) setComposed(toReactNode(produced, owner));
             else {
-              insert(container, produced as any);
+              batch(() => insert(container, produced as any));
               commitEffects();
             }
           });
@@ -338,11 +339,13 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
     });
     return () => {
       cancelled = true;
-      dispose();
       // React Strict Mode replays layout effects without removing this host.
       // Disposing tears down the graph; clear its imperative DOM before the
       // replay mounts a fresh compiled subtree into the same container.
-      container.replaceChildren();
+      batch(() => {
+        dispose();
+        container.replaceChildren();
+      });
       commitEffects();
     };
   }, []);

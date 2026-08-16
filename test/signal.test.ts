@@ -1,5 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
-import { batch, computed, createRoot, effect, onCleanup, signal, stats, untrack } from "../src/runtime/signal.js";
+import {
+  batch,
+  commitEffects,
+  commitRef,
+  computed,
+  createRoot,
+  effect,
+  layoutEffect,
+  onCleanup,
+  passiveEffect,
+  scope,
+  setCatcher,
+  signal,
+  stats,
+  untrack,
+} from "../src/runtime/signal.js";
+import { useTransition } from "../src/runtime/semantics.js";
 
 describe("reactive core", () => {
   it("propagates through derived values", () => {
@@ -248,5 +264,173 @@ describe("reactive core", () => {
     const count = signal(1);
     count.set((previous) => previous + 41);
     expect(count()).toBe(42);
+  });
+});
+
+describe("flush failure safety", () => {
+  it("keeps running dirty siblings when a structural effect throws, then rethrows", () => {
+    const source = signal(0);
+    const seen: number[] = [];
+    createRoot(() => {
+      effect(() => {
+        if (source() > 0) throw new Error("boom");
+      });
+      effect(() => seen.push(source()));
+    });
+
+    expect(() => source.set(1)).toThrow("boom");
+    expect(seen).toEqual([0, 1]);
+    // The failed effect stays live and rethrows; the sibling keeps updating.
+    expect(() => source.set(2)).toThrow("boom");
+    expect(seen).toEqual([0, 1, 2]);
+  });
+
+  it("aggregates several uncaught effect failures from one flush", () => {
+    const source = signal(0);
+    createRoot(() => {
+      effect(() => {
+        if (source() > 0) throw new Error("first");
+      });
+      effect(() => {
+        if (source() > 0) throw new Error("second");
+      });
+    });
+
+    let caught: unknown;
+    try {
+      source.set(1);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors.map((e) => (e as Error).message)).toEqual(["first", "second"]);
+  });
+
+  it("lets a boundary swallow one failure while unrelated work completes", () => {
+    const source = signal(0);
+    const seen: number[] = [];
+    const caught: unknown[] = [];
+    createRoot(() => {
+      scope(() => {
+        setCatcher((value) => {
+          caught.push(value);
+          return true;
+        });
+        effect(() => {
+          if (source() > 0) throw new Error("boundary");
+        });
+      });
+      effect(() => seen.push(source()));
+    });
+
+    source.set(1);
+    source.set(2);
+    expect(caught.map((e) => (e as Error).message)).toEqual(["boundary", "boundary"]);
+    expect(seen).toEqual([0, 1, 2]);
+  });
+
+  it("does not orphan layout/passive setups when a cleanup throws", () => {
+    const source = signal(0);
+    const log: string[] = [];
+    createRoot(() => {
+      layoutEffect(() => {
+        const value = source();
+        log.push(`layout-a:${value}`);
+        return () => {
+          throw new Error("layout cleanup");
+        };
+      });
+      layoutEffect(() => {
+        log.push(`layout-b:${source()}`);
+        return () => log.push("layout-b:cleanup");
+      });
+      passiveEffect(() => {
+        log.push(`passive-a:${source()}`);
+        return () => {
+          throw new Error("passive cleanup");
+        };
+      });
+      passiveEffect(() => {
+        log.push(`passive-b:${source()}`);
+        return () => log.push("passive-b:cleanup");
+      });
+    });
+    commitEffects();
+    log.length = 0;
+
+    let caught: unknown;
+    try {
+      source.set(1);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors.map((e) => (e as Error).message)).toEqual([
+      "layout cleanup",
+      "passive cleanup",
+    ]);
+    expect(log).toEqual([
+      "layout-b:cleanup",
+      "layout-a:1",
+      "layout-b:1",
+      "passive-b:cleanup",
+      "passive-a:1",
+      "passive-b:1",
+    ]);
+  });
+
+  it("attaches remaining refs and runs later phases when a ref callback throws", () => {
+    const log: string[] = [];
+    createRoot(() => {
+      commitRef(() => {
+        throw new Error("ref");
+      });
+      commitRef(() => log.push("ref-b"));
+      layoutEffect(() => log.push("layout"));
+      passiveEffect(() => log.push("passive"));
+    });
+    expect(() => commitEffects()).toThrow("ref");
+    expect(log).toEqual(["ref-b", "layout", "passive"]);
+  });
+
+  it("surfaces a passive deletion cleanup failure without dropping sibling cleanups", () => {
+    const log: string[] = [];
+    let dispose!: () => void;
+    createRoot((d) => {
+      dispose = d;
+      passiveEffect(() => () => {
+        throw new Error("deletion");
+      });
+      passiveEffect(() => () => log.push("cleanup-b"));
+    });
+    commitEffects();
+    // Disposal is one batch; deferred passive cleanup drains as it ends.
+    expect(() => dispose()).toThrow("deletion");
+    expect(log).toEqual(["cleanup-b"]);
+  });
+
+  it("settles a Transition's pending state when its commit throws", async () => {
+    const source = signal(0);
+    const [isPending, startTransition] = createRoot(() => {
+      effect(() => {
+        if (source() > 0) throw new Error("commit");
+      });
+      return useTransition();
+    });
+    // useTransition currently rethrows a failed commit from a microtask;
+    // capture it so the assertion below is about pending state, not reporting.
+    const background: unknown[] = [];
+    const capture = (error: unknown) => void background.push(error);
+    process.on("uncaughtException", capture);
+    try {
+      startTransition(() => source.set(1));
+      expect(isPending()).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off("uncaughtException", capture);
+    }
+    expect(background.map((e) => (e as Error).message)).toEqual(["commit"]);
+    expect(isPending()).toBe(false);
+    expect(source()).toBe(1);
   });
 });

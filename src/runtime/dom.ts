@@ -342,7 +342,65 @@ function textOf(value: any) {
   return value == null || value === false || value === true ? "" : String(value);
 }
 
+const HOST_SLOT = Symbol("host-slot");
+type HostMount = (parent: Element, marker: Comment | null) => void;
+
+/**
+ * A child that manages its own DOM range. `insert` hands it the parent and the
+ * end marker instead of materializing it, so a boundary can hide, reveal, and
+ * replace nodes in place. Runs under the owner of the slot it lands in.
+ */
+export function hostSlot(mount: HostMount): Child {
+  const child = (() => null) as (() => Child) & { [HOST_SLOT]?: HostMount };
+  child[HOST_SLOT] = mount;
+  return child;
+}
+
+const hiddenNodes = new WeakMap<Node, { count: number; saved: string; priority: string }>();
+
+/**
+ * React's hidden-instance treatment: elements get `display: none !important`,
+ * text is blanked. Ref-counted so nested boundaries hiding the same node both
+ * have to reveal it. A value changed while hidden is kept on reveal.
+ */
+export function setNodeHidden(node: Node, hidden: boolean): void {
+  const type = node.nodeType;
+  if (type !== 1 && type !== 3) return;
+  let entry = hiddenNodes.get(node);
+  if (hidden) {
+    if (!entry) {
+      if (type === 1) {
+        const style = (node as HTMLElement).style;
+        entry = { count: 0, saved: style.getPropertyValue("display"), priority: style.getPropertyPriority("display") };
+        style.setProperty("display", "none", "important");
+      } else {
+        entry = { count: 0, saved: (node as Text).data, priority: "" };
+        (node as Text).data = "";
+      }
+      hiddenNodes.set(node, entry);
+    }
+    entry.count++;
+    return;
+  }
+  if (!entry || --entry.count > 0) return;
+  hiddenNodes.delete(node);
+  if (type === 1) {
+    const style = (node as HTMLElement).style;
+    if (style.getPropertyValue("display") === "none") {
+      if (entry.saved) style.setProperty("display", entry.saved, entry.priority);
+      else style.removeProperty("display");
+    }
+  } else if ((node as Text).data === "") {
+    (node as Text).data = entry.saved;
+  }
+}
+
 export function insert(parent: Element, value: Child, marker?: Comment): void {
+  const host = typeof value === "function" ? (value as { [HOST_SLOT]?: HostMount })[HOST_SLOT] : undefined;
+  if (host) {
+    host(parent, marker ?? null);
+    return;
+  }
   if (typeof value !== "function") {
     for (const node of materialize(value)) parent.insertBefore(node, marker ?? null);
     drain();
@@ -661,11 +719,15 @@ function createSourceRow<T>(
 
 export function render(component: () => Child, container: Element): () => void {
   return createRoot((dispose) => {
-    insert(container, component);
+    // Setup is one batch: nothing queued may run before the DOM is attached.
+    batch(() => insert(container, component));
     commitEffects();
     return () => {
-      dispose();
-      container.textContent = "";
+      // Passive deletion cleanup runs after the DOM is gone, as in React.
+      batch(() => {
+        dispose();
+        container.textContent = "";
+      });
       commitEffects();
     };
   });
