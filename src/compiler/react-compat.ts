@@ -9,57 +9,21 @@
 
 import * as t from "@babel/types";
 import { isReferencePosition, walk } from "./ast.js";
+import { REACT_NAMESPACED } from "./react-api.js";
 
 export interface CompatContext {
   /** Components that were lowered, and so need a bridge when React renders them. */
   compiled: Set<string>;
   /** Records each bridge the transform needed, so it can be hoisted once. */
   requireBridge(name: string): string;
-  /** Top-level module names; a local declaration shadows the React API. */
-  moduleLocals?: Set<string>;
+  /**
+   * The React export a free module-level name is bound to (`useState`, or
+   * `state` imported as `useState`), or null when it is not React's.
+   */
+  reactExportOf(name: string): string | null;
 }
 
 const REACT = "React";
-
-/**
- * React's named API surface. Inside a React-side unit, bare references become
- * `React.*` so the module's named react imports can be pruned — the runtime
- * provides those names natively for compiled code, and the two must not collide.
- */
-const REACT_API = new Set([
-  "useState",
-  "useEffect",
-  "useLayoutEffect",
-  "useInsertionEffect",
-  "useMemo",
-  "useCallback",
-  "useRef",
-  "useReducer",
-  "useContext",
-  "useImperativeHandle",
-  "useDeferredValue",
-  "useTransition",
-  "useId",
-  "useSyncExternalStore",
-  "useOptimistic",
-  "useActionState",
-  "useEffectEvent",
-  "use",
-  "memo",
-  "forwardRef",
-  "lazy",
-  "createContext",
-  "createElement",
-  "cloneElement",
-  "createRef",
-  "isValidElement",
-  "Children",
-  "Component",
-  "PureComponent",
-  "Fragment",
-  "StrictMode",
-  "Suspense",
-]);
 
 /** JSX text semantics: interior whitespace collapses, whitespace-only lines vanish. */
 function normalizeText(raw: string): string {
@@ -86,7 +50,10 @@ function targetOf(
 ): t.Expression {
   if (node.type === "JSXIdentifier") {
     if (/^[a-z]/.test(node.name) && !node.name.includes(".")) return t.stringLiteral(node.name);
-    return t.identifier(ctx.compiled.has(node.name) ? ctx.requireBridge(node.name) : node.name);
+    if (ctx.compiled.has(node.name)) return t.identifier(ctx.requireBridge(node.name));
+    const exported = ctx.reactExportOf(node.name);
+    if (exported && REACT_NAMESPACED.has(exported)) return t.memberExpression(t.identifier(REACT), t.identifier(exported));
+    return t.identifier(node.name);
   }
   if (node.type === "JSXNamespacedName") return t.stringLiteral(nameOf(node));
   return t.memberExpression(targetOf(node.object, ctx), t.identifier(node.property.name));
@@ -185,19 +152,16 @@ export function transformNode<T extends t.Node>(node: T, ctx: CompatContext): T 
         replace(createElement(current as t.JSXElement | t.JSXFragment, ctx));
         return false;
       }
-      if (
-        current.type === "Identifier" &&
-        REACT_API.has(current.name) &&
-        current.name !== REACT &&
-        isReferencePosition(current, parent, key) &&
-        !scope.has(current.name) &&
-        !ctx.moduleLocals?.has(current.name) &&
-        !(parent && parent.type === "MemberExpression" && key === "object" && parent.object === current && false)
-      ) {
-        // Skip when already namespaced (React.useState): the object is React.
-        if (parent && parent.type === "MemberExpression" && key === "property") return;
-        replace(t.memberExpression(t.identifier(REACT), t.identifier(current.name)));
-        return false;
+      // A bare reference bound to React's API — by spelling when the module
+      // never binds it, or through its react import under any alias — becomes
+      // `React.<export>`, so the named import can be pruned. Inside a React
+      // unit that is what the name meant all along.
+      if (current.type === "Identifier" && isReferencePosition(current, parent, key) && !scope.has(current.name)) {
+        const exported = ctx.reactExportOf(current.name);
+        if (exported && REACT_NAMESPACED.has(exported)) {
+          replace(t.memberExpression(t.identifier(REACT), t.identifier(exported)));
+          return false;
+        }
       }
     },
   });

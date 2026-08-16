@@ -227,6 +227,10 @@ export function freeIdentifiers(root: t.Node, propsName?: string): FreeIdentifie
 }
 
 export interface RewriteEnv {
+  /** The local identifier for a runtime helper (aliased when the source occupies the name). */
+  helper(name: string): t.Identifier;
+  /** A local name free of collisions with the source, stable per prefix. */
+  local(prefix: string): string;
   isAccessor(name: string): boolean;
   /** Compiler-created compact sources are read/written through shared helpers. */
   isSource?(name: string): boolean;
@@ -284,7 +288,7 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
         replace(
           snapshot
             ? t.identifier(snapshot)
-            : t.callExpression(t.identifier("readInput"), [current as t.Expression]),
+            : t.callExpression(env.helper("readInput"), [current as t.Expression]),
         );
         return false;
       }
@@ -299,7 +303,7 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
           ) as t.CallExpression["arguments"];
           replace(
             env.isSource?.(target)
-              ? t.callExpression(t.identifier("writeSource"), [t.identifier(target), ...args])
+              ? t.callExpression(env.helper("writeSource"), [t.identifier(target), ...args])
               : t.callExpression(t.memberExpression(t.identifier(target), t.identifier("set")), args),
           );
           return false;
@@ -312,11 +316,12 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
 
       const target = env.setterTarget(current.name);
       if (target) {
+        const next = env.local("_$next");
         replace(
           env.isSource?.(target)
             ? t.arrowFunctionExpression(
-                [t.identifier("_$next")],
-                t.callExpression(t.identifier("writeSource"), [t.identifier(target), t.identifier("_$next")]),
+                [t.identifier(next)],
+                t.callExpression(env.helper("writeSource"), [t.identifier(target), t.identifier(next)]),
               )
             : t.memberExpression(t.identifier(target), t.identifier("set")),
         );
@@ -340,9 +345,9 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
         snapshot
           ? t.identifier(snapshot)
           : env.isSource?.(current.name)
-            ? t.callExpression(t.identifier("readSource"), [t.identifier(current.name)])
+            ? t.callExpression(env.helper("readSource"), [t.identifier(current.name)])
             : env.isInput?.(current.name)
-              ? t.callExpression(t.identifier("readInput"), [t.identifier(current.name)])
+              ? t.callExpression(env.helper("readInput"), [t.identifier(current.name)])
             : t.callExpression(t.identifier(current.name), []),
       );
       return false;
@@ -402,4 +407,52 @@ export function defersWork(root: t.Node): boolean {
     },
   });
   return deferred;
+}
+
+/**
+ * Every identifier name the program binds or references — the names generated
+ * code must not collide with. Property names (`obj.signal`, `{ signal: 1 }`)
+ * are not bindings and do not count. `dead` names a module-level binding known
+ * not to survive lowering: it and its unshadowed references are left out.
+ */
+export function identifierNames(program: t.Program, dead?: Set<string>): Set<string> {
+  const names = new Set<string>();
+  const isPropertyName = (parent: t.Node | null, key: string): boolean => {
+    if (!parent) return false;
+    switch (parent.type) {
+      case "MemberExpression":
+      case "OptionalMemberExpression":
+        return key === "property" && !parent.computed;
+      case "ObjectProperty":
+      case "ObjectMethod":
+      case "ClassMethod":
+      case "ClassProperty":
+        return key === "key" && !parent.computed;
+      case "ImportSpecifier":
+        return key === "imported";
+      case "ExportSpecifier":
+        return key === "exported";
+      default:
+        return false;
+    }
+  };
+  walk(program, {
+    enter(node, parent, key, _replace, scope) {
+      if (node.type !== "Identifier") return;
+      if (isPropertyName(parent, key)) return false;
+      if (dead?.has(node.name) && !scope.has(node.name)) return false;
+      names.add(node.name);
+      return false;
+    },
+  });
+  return names;
+}
+
+/** `preferred`, or `preferred_N` when taken; the result is recorded in `occupied`. */
+export function uniqueName(preferred: string, occupied: Set<string>): string {
+  let name = preferred;
+  let suffix = 0;
+  while (occupied.has(name)) name = `${preferred}_${++suffix}`;
+  occupied.add(name);
+  return name;
 }

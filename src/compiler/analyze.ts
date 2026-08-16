@@ -6,8 +6,9 @@
  */
 
 import * as t from "@babel/types";
-import { defersWork, freeIdentifiers, patternNames } from "./ast.js";
+import { defersWork, freeIdentifiers, identifierNames, patternNames, uniqueName } from "./ast.js";
 import { resolveExternalHook, type ManifestSet } from "./manifest.js";
+import { REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
 import type {
   Binding,
   ComponentIR,
@@ -21,26 +22,6 @@ import type {
   PropIR,
   View,
 } from "./ir.js";
-
-const REACT_HOOKS = new Set([
-  "useState",
-  "useEffect",
-  "useLayoutEffect",
-  "useInsertionEffect",
-  "useMemo",
-  "useCallback",
-  "useRef",
-  "useReducer",
-  "useContext",
-  "useImperativeHandle",
-  "useDeferredValue",
-  "useTransition",
-  "useId",
-  "useSyncExternalStore",
-  "useOptimistic",
-  "useActionState",
-  "useEffectEvent",
-]);
 
 /**
  * React built-ins with a native lowering. Each maps to a runtime helper that
@@ -71,24 +52,137 @@ const BUILTIN_HOOKS: Record<string, BuiltinHook> = {
   useReactHook: { helper: "useReactHook", shape: "value", fields: { value: "accessor" }, args: ["raw", "accessor"] },
 };
 
-/** Components the runtime provides natively when referenced by bare name or imported from React. */
-const RUNTIME_COMPONENTS = new Set(["Suspense", "ErrorBoundary", "Portal"]);
+for (const name of Object.keys(BUILTIN_HOOKS)) {
+  if (REACT_API[name]?.kind !== "hook") throw new Error(`react-fgr: built-in hook ${name} is missing from REACT_API`);
+}
+
+/* ------------------------------------------------------------------ */
+/* React bindings                                                      */
+/* ------------------------------------------------------------------ */
 
 /**
- * The hook a call targets, whether written bare (`useState`) or through a
- * namespace (`React.useState`). Returns null when the callee is not a hook.
+ * What the module binds React's API to. Constructs are recognised through
+ * these bindings, never by spelling: `import { useState as state }` makes
+ * `state(0)` state, and a local `function useState` is a custom hook.
  */
-function hookNameOf(callee: t.Expression | t.V8IntrinsicIdentifier): string | null {
-  if (callee.type === "Identifier") return /^use[A-Z]/.test(callee.name) ? callee.name : null;
-  if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
-    return /^use[A-Z]/.test(callee.property.name) ? callee.property.name : null;
+export interface ReactScope {
+  /** Local name of a react/react-dom named import -> the export it binds. */
+  reactBindings: Map<string, string>;
+  /**
+   * Locals holding a React namespace (default and namespace imports). A bare
+   * `React` the module never binds is included, so harness code that receives
+   * React by injection resolves `React.useState` the same way.
+   */
+  reactNamespaces: Set<string>;
+  /** Every module-level binding: imports from any source and top-level declarations. */
+  bound: Set<string>;
+  /** Local imported name -> module specifier. */
+  imports: Map<string, string>;
+  /** Local imported name -> the export it was imported as ("default" for default imports). */
+  importedAs: Map<string, string>;
+}
+
+const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
+
+export function reactScopeOf(program: t.Program): ReactScope {
+  const reactBindings = new Map<string, string>();
+  const reactNamespaces = new Set<string>();
+  const bound = new Set<string>();
+  const imports = new Map<string, string>();
+  const importedAs = new Map<string, string>();
+
+  for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration") {
+      const source = statement.source.value;
+      for (const specifier of statement.specifiers) {
+        const local = specifier.local.name;
+        const exported =
+          specifier.type === "ImportDefaultSpecifier"
+            ? "default"
+            : specifier.type === "ImportSpecifier"
+              ? specifier.imported.type === "Identifier"
+                ? specifier.imported.name
+                : specifier.imported.value
+              : local;
+        bound.add(local);
+        imports.set(local, source);
+        importedAs.set(local, exported);
+        if (!REACT_SOURCES.has(source)) continue;
+        if (specifier.type === "ImportSpecifier") reactBindings.set(local, exported);
+        else reactNamespaces.add(local);
+      }
+      continue;
+    }
+    const node =
+      statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
+        ? (statement.declaration as t.Statement | null)
+        : statement;
+    if (!node) continue;
+    if ((node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && node.id) bound.add(node.id.name);
+    else if (node.type === "VariableDeclaration") {
+      for (const declarator of node.declarations) for (const name of patternNames(declarator.id)) bound.add(name);
+    }
+  }
+  if (!bound.has("React")) reactNamespaces.add("React");
+  return { reactBindings, reactNamespaces, bound, imports, importedAs };
+}
+
+/**
+ * The React export a free identifier resolves to: through its react import,
+ * or by name when the module never binds it (React supplied by the harness).
+ */
+export function reactExportOf(name: string, scope: ReactScope): string | null {
+  const bound = scope.reactBindings.get(name);
+  if (bound) return bound;
+  if (scope.bound.has(name)) return null;
+  return name in REACT_API ? name : null;
+}
+
+/** The React export an identifier or `Namespace.member` expression resolves to. */
+export function reactExportOfExpression(node: t.Node, scope: ReactScope): string | null {
+  if (node.type === "Identifier") return reactExportOf(node.name, scope);
+  if (
+    node.type === "MemberExpression" &&
+    !node.computed &&
+    node.property.type === "Identifier" &&
+    node.object.type === "Identifier" &&
+    scope.reactNamespaces.has(node.object.name)
+  ) {
+    return node.property.name;
   }
   return null;
 }
 
-/** True when a namespaced hook call resolves to a React built-in we handle. */
-function isNamespaced(callee: t.Expression | t.V8IntrinsicIdentifier): boolean {
-  return callee.type !== "Identifier";
+/** The React export a JSX tag (`Suspense`, `S`, `React.Suspense`) resolves to. */
+function reactExportOfTag(tag: string, scope: ReactScope): string | null {
+  const parts = tag.split(".");
+  if (parts.length === 1) return reactExportOf(parts[0], scope);
+  if (parts.length === 2 && scope.reactNamespaces.has(parts[0])) return parts[1];
+  return null;
+}
+
+/** A hook call's target, resolved through the module's bindings. */
+interface HookRef {
+  /** The React export when `react`; otherwise the local (custom) hook name. */
+  name: string;
+  react: boolean;
+  /** Written as `object.useX(...)`. */
+  namespaced: boolean;
+}
+
+function hookNameOf(callee: t.Expression | t.V8IntrinsicIdentifier, scope: ReactScope): HookRef | null {
+  if (callee.type === "Identifier") {
+    const api = reactExportOf(callee.name, scope);
+    if (api && REACT_API[api]?.kind === "hook") return { name: api, react: true, namespaced: false };
+    return /^use[A-Z]/.test(callee.name) ? { name: callee.name, react: false, namespaced: false } : null;
+  }
+  if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
+    const name = callee.property.name;
+    if (!/^use[A-Z]/.test(name)) return null;
+    const react = reactExportOfExpression(callee, scope) === name && REACT_API[name]?.kind === "hook";
+    return { name, react, namespaced: true };
+  }
+  return null;
 }
 
 /** Handler props are imperative callbacks, passed and received as plain functions. */
@@ -130,15 +224,15 @@ class Env {
 }
 
 /** Module-level resolution info: what a capitalized JSX tag can legally be. */
-export interface ModuleScope {
+export interface ModuleScope extends ReactScope {
   /** Function components compiled in this module. */
   locals: Set<string>;
   /** Local class components and forwardRef units — React code, mounted as islands. */
   reactUnits: Set<string>;
-  /** Local imported name -> module specifier. */
-  imports: Map<string, string>;
-  /** Local imported name -> the export it was imported as ("default" for default imports). */
-  importedAs?: Map<string, string>;
+  /** Every identifier the source occupies plus every name analysis synthesises; `fresh` allocates against it. */
+  names: Set<string>;
+  /** A name no source identifier and no earlier synthesised binding uses. */
+  fresh(prefix: string): string;
   /** Application-supplied hook manifests, keyed by package specifier. */
   manifests?: ManifestSet;
   /**
@@ -626,6 +720,9 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
       };
     }
 
+    // <Fragment> / <React.Fragment>: grouping only.
+    if (reactExportOfTag(tag, ctx.module) === "Fragment") return { kind: "fragment", children };
+
     const view: View = { kind: "component", target: jsxNameToExpression(nameNode), props, children };
     resolveComponentTarget(tag, view, ctx, node);
     return view;
@@ -655,19 +752,23 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
     return;
   }
 
+  // A runtime-provided component, however it is bound: `Suspense`,
+  // `Suspense as S`, `React.Suspense`, or bare and unbound.
+  const api = reactExportOfTag(tag, module);
+  if (api && REACT_API[api]?.kind === "component" && REACT_API[api].provider === "runtime") {
+    view.runtime = api;
+    return;
+  }
+
   const source = module.imports.get(root);
   if (source) {
-    if ((source === "react" || source === "react-dom") && RUNTIME_COMPONENTS.has(root)) {
-      view.runtime = true;
-      return;
-    }
     // Relative imports come from this application and are compiled by the same
     // pipeline. A build integration can claim the dependency automatically;
     // without one, preserve the compiler API's historical same-pipeline
     // assumption. Bare package specifiers are foreign React code: island them.
     if (source.startsWith(".") || source.startsWith("/")) {
       if (!module.resolveLocalComponent) return;
-      const exported = module.importedAs?.get(root) ?? root;
+      const exported = module.importedAs.get(root) ?? root;
       const mode = module.resolveLocalComponent(exported, source);
       if (mode === null) {
         ctx.bail(
@@ -688,11 +789,6 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
       `\`${tag}\` comes from "${source}", which is not compiled; it will run as a React island.`,
       node,
     );
-    return;
-  }
-
-  if (RUNTIME_COMPONENTS.has(root)) {
-    view.runtime = true;
     return;
   }
 
@@ -864,14 +960,20 @@ function analyzeDeclarator(
     }
   }
 
-  const hook = init.type === "CallExpression" ? hookNameOf(init.callee) : null;
-  if (init.type === "CallExpression" && hook) {
-    if (isNamespaced(init.callee) && !REACT_HOOKS.has(hook)) {
+  const ref = init.type === "CallExpression" ? hookNameOf(init.callee, ctx.module) : null;
+  if (init.type === "CallExpression" && ref) {
+    const hook = ref.name;
+    if (ref.namespaced && !ref.react) {
       ctx.bail(
         "unknown-hook",
         `\`${hook}\` is reached through a namespace, so its reactive shape cannot be resolved statically.`,
         declarator,
       );
+      return;
+    }
+
+    if (!ref.react) {
+      declareHookCall(declarator, init, hook, bindings, ctx);
       return;
     }
 
@@ -918,7 +1020,7 @@ function analyzeDeclarator(
       return;
     }
 
-    declareHookCall(declarator, init, hook, bindings, ctx);
+    ctx.bail("hook-shape", `\`${hook}\` does not return a value to bind.`, declarator);
     return;
   }
 
@@ -989,7 +1091,7 @@ function declareDestructuredDerived(
   useCounts: Map<string, number>,
 ) {
   const env = ctx.env;
-  const source = `__src${bindings.length}`;
+  const source = ctx.module.fresh(`__src${bindings.length}`);
   bindings.push({
     kind: "derived",
     name: source,
@@ -1085,11 +1187,9 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
     initial = initial.body;
   } else if (initial.type === "ArrowFunctionExpression" || initial.type === "FunctionExpression") {
     initial = t.callExpression(initial, []);
-  } else if (!isStaticInitial(initial)) {
-    initial = t.callExpression(t.identifier("initialState"), [initial]);
   }
 
-  bindings.push({ kind: "signal", name, setter, init: initial });
+  bindings.push({ kind: "signal", name, setter, init: initial, resolve: !isStaticInitial(initial) });
   env.accessors.add(name);
   if (setter) env.setters.set(setter, name);
 }
@@ -1139,7 +1239,7 @@ function declareHookIsland(
   signature?: HookSignature,
 ) {
   const env = ctx.env;
-  const resultName = `_$hook${bindings.length}`;
+  const resultName = ctx.module.fresh(`_$hook${bindings.length}`);
   // With a known shape, a field the manifest calls a stable value (a setter, a
   // register function) is read once off the first result rather than tracked.
   const roleOf = (field: string) => signature?.fields[field] ?? signature?.rest ?? "accessor";
@@ -1167,12 +1267,7 @@ function declareHookIsland(
     // per the manifest, but a hosted island publishes one commit after setup.
     // A forwarder resolves it on first use — callable or property-readable —
     // so compiled code uses it exactly as written, with no ordering caveat.
-    const forwarder = t.callExpression(t.identifier("stableField"), [t.arrowFunctionExpression([], access)]);
-    bindings.push({
-      kind: "const",
-      name,
-      declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), forwarder)]),
-    });
+    bindings.push({ kind: "stable", name, access });
     env.accessors.delete(name);
   };
   // Field reads are optional: a hook hosted inside a React tree renders as a
@@ -1302,7 +1397,7 @@ function declareHookCall(
       }
       signature = local;
     } else {
-      const exportName = ctx.module.importedAs?.get(hook) ?? hook;
+      const exportName = ctx.module.importedAs.get(hook) ?? hook;
       const external = resolveExternalHook(exportName, source, ctx.module.manifests);
       if (external && external.runtime === "compiled") {
         signature = external.signature;
@@ -1387,7 +1482,9 @@ function declareHookCall(
 
 function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   if (expression.type !== "CallExpression") return null;
-  const name = hookNameOf(expression.callee);
+  const ref = hookNameOf(expression.callee, ctx.module);
+  if (!ref?.react) return null;
+  const name = ref.name;
   if (name !== "useEffect" && name !== "useLayoutEffect" && name !== "useInsertionEffect") return null;
 
   const env = ctx.env;
@@ -1456,7 +1553,8 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
 /** `useImperativeHandle(ref, factory, deps?)` lowers to an effect calling the runtime helper. */
 function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR | null {
   if (expression.type !== "CallExpression") return null;
-  if (hookNameOf(expression.callee) !== "useImperativeHandle") return null;
+  const target = hookNameOf(expression.callee, ctx.module);
+  if (!target?.react || target.name !== "useImperativeHandle") return null;
   const env = ctx.env;
   const [ref, factory, deps] = expression.arguments;
   if (!ref || !factory) {
@@ -1469,6 +1567,7 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
     timing,
     phase: "layout",
     body,
+    helper: "useImperativeHandle",
     params: [],
     async: false,
     snapshots: [],
@@ -1734,52 +1833,29 @@ interface ModuleSurvey {
   reactUnits: string[];
   /** `const X = lazy(...)`: compiled-convention components from the runtime. */
   lazyComponents: string[];
-  imports: Map<string, string>;
-  importedAs: Map<string, string>;
 }
 
-function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurvey {
+function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagnostic[]): ModuleSurvey {
   const candidates: Candidate[] = [];
   const reactUnits: string[] = [];
   const lazyComponents: string[] = [];
-  const imports = new Map<string, string>();
-  const importedAs = new Map<string, string>();
 
   const consider = (name: string, fn: t.Function) => {
     if (/^use[A-Z]/.test(name)) candidates.push({ name, fn, kind: "hook" });
     else if (/^[A-Z]/.test(name) && containsJSX(fn)) candidates.push({ name, fn, kind: "component" });
   };
 
-  const isWrapped = (init: t.Expression, wrapper: string): t.Function | null => {
-    if (init.type !== "CallExpression") return null;
-    const callee = init.callee;
-    const name =
-      callee.type === "Identifier"
-        ? callee.name
-        : callee.type === "MemberExpression" && callee.property.type === "Identifier"
-          ? callee.property.name
-          : null;
-    if (name !== wrapper) return null;
-    const inner = init.arguments[0];
+  /** The React export a call's callee resolves to (`memo`, `React.memo`, `memo as m`). */
+  const wrapperOf = (init: t.Expression): string | null =>
+    init.type === "CallExpression" ? reactExportOfExpression(init.callee, scope) : null;
+
+  const wrapped = (init: t.Expression): t.Function | null => {
+    const inner = (init as t.CallExpression).arguments[0];
     return inner && (inner.type === "ArrowFunctionExpression" || inner.type === "FunctionExpression") ? inner : null;
   };
 
   for (const statement of program.body) {
-    if (statement.type === "ImportDeclaration") {
-      for (const specifier of statement.specifiers) {
-        imports.set(specifier.local.name, statement.source.value);
-        const exported =
-          specifier.type === "ImportDefaultSpecifier"
-            ? "default"
-            : specifier.type === "ImportSpecifier"
-              ? specifier.imported.type === "Identifier"
-                ? specifier.imported.name
-                : specifier.imported.value
-              : specifier.local.name;
-        importedAs.set(specifier.local.name, exported);
-      }
-      continue;
-    }
+    if (statement.type === "ImportDeclaration") continue;
     const node =
       statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
         ? (statement.declaration as t.Statement | null)
@@ -1808,25 +1884,19 @@ function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurv
           consider(declarator.id.name, init);
           continue;
         }
+        const wrapper = wrapperOf(init);
         // memo(fn) is the identity here: no re-renders exist to skip.
-        const memoized = isWrapped(init, "memo");
+        const memoized = wrapper === "memo" ? wrapped(init) : null;
         if (memoized) {
           consider(declarator.id.name, memoized);
           continue;
         }
         // lazy(loader) yields a compiled-convention component from the runtime.
-        if (
-          init.type === "CallExpression" &&
-          ((init.callee.type === "Identifier" && init.callee.name === "lazy") ||
-            (init.callee.type === "MemberExpression" &&
-              init.callee.property.type === "Identifier" &&
-              init.callee.property.name === "lazy")) &&
-          /^[A-Z]/.test(declarator.id.name)
-        ) {
+        if (wrapper === "lazy" && /^[A-Z]/.test(declarator.id.name)) {
           lazyComponents.push(declarator.id.name);
           continue;
         }
-        if (isWrapped(init, "forwardRef")) {
+        if (wrapper === "forwardRef" && wrapped(init)) {
           reactUnits.push(declarator.id.name);
           diagnostics.push({
             severity: "info",
@@ -1840,7 +1910,44 @@ function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurv
     }
   }
 
-  return { candidates, reactUnits, lazyComponents, imports, importedAs };
+  return { candidates, reactUnits, lazyComponents };
+}
+
+/**
+ * Gives an anonymous default export a module-local name so it is surveyed,
+ * compiled and re-exported like any other unit:
+ *
+ *     export default function () {...}   ->  export default function Default() {...}
+ *     export default () => ...           ->  const Default = () => ...; export default Default;
+ *     export default memo(() => ...)     ->  const Default = memo(() => ...); export default Default;
+ *
+ * Runs before analysis (analyzeModule calls it), so the survey, lowering and
+ * the exported component modes all see the same declaration.
+ */
+export function nameAnonymousDefaults(program: t.Program): void {
+  const isFunction = (node: t.Node) => node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression";
+  for (let index = 0; index < program.body.length; index++) {
+    const statement = program.body[index];
+    if (statement.type !== "ExportDefaultDeclaration") continue;
+    const declaration = statement.declaration;
+    if (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") {
+      if (!declaration.id) declaration.id = t.identifier(uniqueName("Default", identifierNames(program)));
+      continue;
+    }
+    const hoist =
+      isFunction(declaration) ||
+      declaration.type === "ClassExpression" ||
+      (declaration.type === "CallExpression" && !!declaration.arguments[0] && isFunction(declaration.arguments[0]));
+    if (!hoist) continue;
+    const name = uniqueName("Default", identifierNames(program));
+    program.body.splice(
+      index,
+      1,
+      t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), declaration as t.Expression)]),
+      t.exportDefaultDeclaration(t.identifier(name)),
+    );
+    index++;
+  }
 }
 
 function sameSignature(a: HookSignature, b: HookSignature): boolean {
@@ -1879,18 +1986,29 @@ export function analyzeModule(
     allowHookObjectSpread?: boolean;
   } = {},
 ): ModuleIR {
+  nameAnonymousDefaults(program);
   const diagnostics: Diagnostic[] = [];
-  const survey = surveyModule(program, diagnostics);
+  const scope = reactScopeOf(program);
+  const survey = surveyModule(program, scope, diagnostics);
   const signatures = new Map<string, HookSignature>();
+  // A react import the runtime replaces under the same name (`useContext`,
+  // `Suspense`) is dead after lowering; leaving it out lets the runtime helper
+  // keep its plain spelling instead of an alias.
+  const dead = new Set<string>();
+  for (const [local, exported] of scope.reactBindings) {
+    if (local === exported && REPLACED_REACT_EXPORTS.has(exported)) dead.add(local);
+  }
+  const names = identifierNames(program, dead);
 
   const module: ModuleScope = {
+    ...scope,
     locals: new Set([
       ...survey.candidates.filter((c) => c.kind === "component").map((c) => c.name),
       ...survey.lazyComponents,
     ]),
     reactUnits: new Set(survey.reactUnits),
-    imports: survey.imports,
-    importedAs: survey.importedAs,
+    names,
+    fresh: (prefix) => uniqueName(prefix, names),
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
@@ -1927,7 +2045,5 @@ export function analyzeModule(
     .filter((candidate) => candidate.kind === "component")
     .map((candidate) => analyzeComponent(candidate.name, candidate.fn, signatures, module));
 
-  return { components, hooks: hookResults, classComponents: survey.reactUnits, diagnostics };
+  return { components, hooks: hookResults, classComponents: survey.reactUnits, names, diagnostics };
 }
-
-export { REACT_HOOKS };

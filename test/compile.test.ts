@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { build, measure, mount } from "./harness.js";
+import { build, compileModule, measure, mount } from "./harness.js";
 import { compileLean } from "../src/compiler/index.js";
 
 describe("compiler result lifetime", () => {
@@ -1243,5 +1243,139 @@ describe("unkeyed lists", () => {
     view.click("button");
     expect([...view.container.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["10", "20", "30"]);
     view.dispose();
+  });
+});
+
+describe("React API resolution by binding", () => {
+  it("recognises an aliased hook import and prunes the dead specifier", () => {
+    const source = `
+      import { useState as state } from "react";
+      export function App() {
+        const [n, setN] = state(0);
+        return <button onClick={() => setN(n + 1)}>{n}</button>;
+      }
+    `;
+    const { code } = compileModule(source);
+    expect(code).not.toContain('from "react"');
+    expect(code).not.toContain("state(");
+    const { exports, report } = build(source);
+    expect(report).toEqual([{ name: "App", kind: "component", mode: "native" }]);
+    const view = mount(exports.App);
+    view.click("button");
+    expect(view.text).toBe("1");
+    view.dispose();
+  });
+
+  it("resolves namespaced React constructs to the runtime", () => {
+    const source = `
+      import React from "react";
+      const Ctx = React.createContext("light");
+      export function App() {
+        const theme = React.useContext(Ctx);
+        return <p>{theme}</p>;
+      }
+    `;
+    const { code } = compileModule(source);
+    expect(code).not.toContain("React");
+    expect(code).toContain("const Ctx = createContext(");
+    const view = mount(build(source).exports.App);
+    expect(view.text).toBe("light");
+    view.dispose();
+  });
+
+  it("treats <React.Suspense> and an aliased Suspense as the runtime component", () => {
+    for (const source of [
+      `import React from "react";
+       export function App() { return <React.Suspense fallback={<p>..</p>}><p>ok</p></React.Suspense>; }`,
+      `import { Suspense as S } from "react";
+       export function App() { return <S fallback={<p>..</p>}><p>ok</p></S>; }`,
+    ]) {
+      const { code, report, diagnostics } = build(source);
+      expect(report).toEqual([{ name: "App", kind: "component", mode: "native" }]);
+      expect(diagnostics).toEqual([]);
+      expect(code).not.toContain("island");
+      const view = mount(build(source).exports.App);
+      expect(view.text).toBe("ok");
+      view.dispose();
+    }
+  });
+
+  it("does not mistake a local hook named like React's for React's", () => {
+    const { exports, report } = build(`
+      function useState() { return { a: 7 }; }
+      function App() { const { a } = useState(); return <p>{a}</p>; }
+    `);
+    expect(report.map((u) => u.mode)).toEqual(["native", "native"]);
+    const view = mount(exports.App);
+    expect(view.text).toBe("7");
+    view.dispose();
+  });
+});
+
+describe("hygiene of generated names", () => {
+  it("aliases runtime helpers and temporaries the source already uses", () => {
+    const source = `
+      const _$tmpl0 = "user";
+      function App() {
+        const signal = [1, 2, 3];
+        const computed = 10;
+        const readInput = 5;
+        const runEvent = () => 100;
+        const [n, setN] = useState(0);
+        const big = useMemo(() => signal.filter((x) => x > n), [n]);
+        return (
+          <button onClick={() => setN(n + runEvent())}>
+            <b>{_$tmpl0}</b>{big.length}:{computed + readInput}
+          </button>
+        );
+      }
+    `;
+    const { code, exports, report } = build(source);
+    expect(report).toEqual([{ name: "App", kind: "component", mode: "native" }]);
+    expect(code).toContain('const _$tmpl0 = "user"');
+    const view = mount(exports.App);
+    expect(view.text).toBe("user3:15");
+    view.click("button");
+    expect(view.text).toBe("user0:15");
+    view.dispose();
+  });
+
+  it("keeps a runtime helper's spelling when the source only imported it from React", () => {
+    const { code } = compileModule(`
+      import { useContext, createContext } from "react";
+      const Ctx = createContext(1);
+      export function App() { const v = useContext(Ctx); return <p>{v}</p>; }
+    `);
+    expect(code).toContain("useContext(Ctx)");
+    expect(code).not.toContain("_$useContext");
+    expect(code).not.toContain('from "react"');
+  });
+});
+
+describe("anonymous default exports", () => {
+  it("names, compiles and mounts an anonymous default function", () => {
+    const { exports, report } = build(`
+      export default function () {
+        const [n, setN] = useState(0);
+        return <button onClick={() => setN(n + 1)}>{n}</button>;
+      }
+    `);
+    expect(report).toEqual([{ name: "Default", kind: "component", mode: "native" }]);
+    const view = mount(exports.Default);
+    view.click("button");
+    expect(view.text).toBe("1");
+    view.dispose();
+  });
+
+  it("hoists an anonymous default arrow and memo(arrow) into a named binding", () => {
+    for (const source of [`export default () => <p>hi</p>;`, `export default memo(() => <p>hi</p>);`]) {
+      const { code, exports, report } = build(source);
+      expect(report).toEqual([{ name: "Default", kind: "component", mode: "native" }]);
+      expect(compileModule(source).componentModes).toEqual({ default: "native" });
+      expect(code).toContain("const Default = ");
+      const view = mount(exports.Default);
+      expect(view.text).toBe("hi");
+      view.dispose();
+    }
   });
 });

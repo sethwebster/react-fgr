@@ -684,6 +684,7 @@ src/compiler/analyze.ts   React semantics -> IR
 src/compiler/lower.ts     IR -> JavaScript
 src/runtime/react.ts      React compatibility boundary: island(), bridge(), useReactHook()
 src/compiler/manifest.ts  external hook shapes: manifests + built-in adapter table
+src/compiler/react-api.ts  the one table of React constructs the compiler understands
 src/compiler/react-compat.ts  JSX -> React.createElement for bailed-out components
 src/vite.ts               Vite plugin
 src/cli.ts                rfx
