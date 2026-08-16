@@ -212,6 +212,11 @@ After each boundary change:
 7. Test each accepted component or hook island and inspect browser console and
    network failures.
 8. Disable logGraph after the audit; diagnostics remain enabled.
+9. Make and revert one visible edit in a compiled leaf while the Vite dev
+   server is running. The bridged subtree should update without refreshing its
+   React parent, siblings, or an unrelated compiled root, and without leaving
+   duplicate DOM. Compiled component-local state currently resets on HMR;
+   surrounding React state must remain intact.
 
 Report the exact file boundary, raw and bridged exports, mode of every selected
 unit, accepted islands or bailouts, changed files, commands run, and browser

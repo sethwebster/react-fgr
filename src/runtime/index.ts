@@ -61,6 +61,8 @@ export {
   type Context,
 } from "./semantics.js";
 
+export { hotExport, hotUpdateHandled } from "./hmr.js";
+
 import { effect, untrack, type Accessor } from "./signal.js";
 
 /** Mount-only effect: emitted for `useEffect(fn, [])`. Tracks nothing, runs once. */

@@ -15,6 +15,7 @@ import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, type Root } from "react-dom/client";
 import { insert, JSX_PROP, registerIslandMount } from "./dom.js";
+import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
   createRoot,
@@ -366,7 +367,11 @@ function containsDescriptor(value: unknown): boolean {
  * hosted in this React tree (context flows) with two-phase setup.
  */
 export function bridge<P extends Record<string, any>>(Compiled: (props: any) => unknown): React.FC<P> {
+  const subscribe = (listener: () => void) => subscribeHotExport(Compiled, listener);
+  const getHotRevision = () => hotExportRevision(Compiled);
+
   return function Bridged(props: P) {
+    const hotRevision = React.useSyncExternalStore(subscribe, getHotRevision, getHotRevision);
     const state = React.useRef<{
       signals: Map<string, ReturnType<typeof signal<any>>>;
       handlers: Map<string, { current: any; stable: (...args: any[]) => any }>;
@@ -406,12 +411,18 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     }
     const bridged = current.bridged;
     const owner = React.useMemo(() => getOwner(), []);
-    const accessor = React.useMemo(() => () => untrack(() => Compiled(bridged)), []);
+    const accessor = React.useMemo(
+      () => () => {
+        setHotRoot(Compiled);
+        return untrack(() => Compiled(bridged));
+      },
+      [],
+    );
 
     return React.createElement(
       React.Fragment,
       null,
-      React.createElement(ReactiveChildren, { accessor, owner }),
+      React.createElement(ReactiveChildren, { key: hotRevision, accessor, owner }),
       // The compiled child places `childHost` in the document; React fills it.
       props.children !== undefined ? createPortal(props.children, current.childHost) : null,
     );

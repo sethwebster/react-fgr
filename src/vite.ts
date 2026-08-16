@@ -23,6 +23,7 @@ import {
   type PackageManifest,
 } from "./compiler/index.js";
 import { linkReactModule } from "./compiler/react-link.js";
+import { injectViteHmr } from "./compiler/hmr.js";
 
 export interface PluginOptions {
   /** Files to compile. Defaults to every `.jsx`/`.tsx` outside `node_modules`. */
@@ -50,6 +51,7 @@ export interface PluginOptions {
 export default function reactFgr(options: PluginOptions = {}) {
   const include = options.include ?? ((id: string) => /\.[jt]sx$/.test(id) && !id.includes("node_modules"));
   const transparent = options.experimentalTransparentIntegration ?? false;
+  let devServer = false;
   const claimed = new Set<string>();
   const isSource = (id: string) => /\.[jt]sx?$/.test(id) && !id.includes("node_modules");
   const isCompiled = (id: string) => include(id) || (transparent && claimed.has(id));
@@ -111,6 +113,10 @@ export default function reactFgr(options: PluginOptions = {}) {
     name: "react-fgr",
     enforce: "pre" as const,
 
+    configResolved(config: { command: string }) {
+      devServer = config.command === "serve";
+    },
+
     buildStart() {
       siblings.registry.clear();
       claimed.clear();
@@ -148,7 +154,15 @@ export default function reactFgr(options: PluginOptions = {}) {
 
       if (options.logGraph) console.log(`\n${filename}\n${describeGraph(result.ir)}\n`);
 
-      return { code: result.code, map: null };
+      const output = devServer
+        ? injectViteHmr(result.code, {
+            moduleId: filename,
+            runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
+            units: result.report,
+          })
+        : result.code;
+
+      return { code: output, map: null };
     },
 
     buildEnd() {
