@@ -485,9 +485,9 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
 - passive Effects observe the latest committed state — where React re-renders
   for an intermediate state and runs the passive Effect for it too, the runtime
   runs it once with the final state;
-- a hidden Suspense subtree keeps updating its DOM eagerly (React defers the
-  hidden tree's render until it is revealed), and a top-level node inserted into
-  hidden content while it is hidden appears immediately;
+- a hidden Suspense subtree defers its structural updates until reveal, as
+  React does; a top-level node inserted into hidden content while it is hidden
+  (only possible through a Suspense retry) appears immediately;
 - fixtures must be render-count-agnostic: React re-runs a no-dependency Effect
   and re-attaches an inline ref callback on every parent render; there are no
   re-renders here.

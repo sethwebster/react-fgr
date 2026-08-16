@@ -752,9 +752,10 @@ describe("Suspense", () => {
     expect((globalThis as any).box.current).toBeNull();
     expect(listeners).toBe(1);
 
-    // State updates keep flowing into the hidden tree.
+    // State written into the hidden tree is deferred, as React defers a hidden
+    // Offscreen render; it publishes on reveal.
     view.click("#count");
-    expect(counter.textContent).toBe("3");
+    expect(counter.textContent).toBe("2");
 
     resolveA("A");
     await tick();

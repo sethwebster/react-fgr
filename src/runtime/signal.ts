@@ -35,6 +35,8 @@ const HIDDEN = 8;
 type EffectPhase = typeof STRUCTURAL | typeof INSERTION | typeof REF | typeof LAYOUT | typeof PASSIVE;
 /** Scope state while a Suspense boundary hides the subtree it owns. */
 const HIDDEN_SCOPE = 4;
+/** Scope state for a scope created or living inside a hidden subtree. */
+const HIDDEN_CHILD_SCOPE = 5;
 
 const NO_OWNER_SLOT = -2;
 const INLINE_OWNER_SLOT = -1;
@@ -181,7 +183,7 @@ function makeEffect(fn: () => unknown, phase: EffectPhase = STRUCTURAL): EffectN
   stats.liveComputations++;
   return {
     kind: EFFECT,
-    phase,
+    phase: ownerHidden(owner) ? phase | HIDDEN : phase,
     fn,
     state: DIRTY,
     source: null,
@@ -228,7 +230,7 @@ function makeScope(): ScopeNode {
   stats.liveOwners++;
   return {
     kind: OWNER,
-    state: CLEAN,
+    state: ownerHidden(owner) ? HIDDEN_CHILD_SCOPE : CLEAN,
     owner,
     ownerSlot: NO_OWNER_SLOT,
     depth: owner ? owner.depth + 1 : 0,
@@ -499,6 +501,17 @@ function isVisibilityPhase(phase: number): boolean {
   return base === REF || base === LAYOUT;
 }
 
+/**
+ * O(1) "is this owner inside a hidden Suspense subtree": scopes and Effects
+ * inherit the flag at creation and the hide/reveal walks maintain it.
+ */
+function ownerHidden(node: OwnerNode | null): boolean {
+  if (!node) return false;
+  if (node.kind === OWNER) return node.state === HIDDEN_SCOPE || node.state === HIDDEN_CHILD_SCOPE;
+  if (node.kind === EFFECT) return (node.phase & HIDDEN) !== 0;
+  return ownerHidden(node.owner);
+}
+
 function isHiddenOwner(node: OwnerNode | null): boolean {
   for (let current = node; current; current = current.owner) {
     if (current.kind === OWNER && current.state === HIDDEN_SCOPE) return true;
@@ -509,10 +522,7 @@ function isHiddenOwner(node: OwnerNode | null): boolean {
 function commitEffect(fn: () => unknown, phase: EffectPhase, tracked: boolean): void {
   const node = makeEffect(tracked ? fn : () => untrack(fn), phase);
   adopt(node);
-  if (isVisibilityPhase(phase) && isHiddenOwner(owner)) {
-    node.phase |= HIDDEN;
-    return;
-  }
+  // Created inside a hidden subtree: connects when the boundary reveals.
   enqueueEffect(node);
 }
 
@@ -535,25 +545,35 @@ export function commitRef(attach: () => void): void {
 }
 
 /**
- * Suspense hid the subtree owned by `root`: layout Effects and refs are cleaned
- * up parent-first and stay disconnected; state, computeds, and passive Effects
- * remain live. Nested boundaries that are already hidden are left alone.
+ * Suspense hid the subtree owned by `root`, as React's hidden Offscreen tree:
+ * layout Effects and refs are cleaned up parent-first and stay disconnected;
+ * structural sinks stop updating (their work is deferred to reveal); state,
+ * computeds, and already-connected passive Effects remain live. Nested
+ * boundaries that are already hidden are left alone.
  */
 export function hideOwner(root: unknown): void {
   const node = root as OwnerNode;
   if (node.kind !== OWNER || node.state !== CLEAN) return;
   node.state = HIDDEN_SCOPE;
   forEachOwnedVisible(node, (owned) => {
-    if (owned.kind !== EFFECT || !isVisibilityPhase(owned.phase) || owned.phase & HIDDEN) return;
+    if (owned.kind === OWNER) {
+      if (owned.state === CLEAN) owned.state = HIDDEN_CHILD_SCOPE;
+      return;
+    }
+    if (owned.kind !== EFFECT || owned.phase & HIDDEN) return;
+    const base = owned.phase & PHASE_MASK;
+    // Connected passive/insertion Effects keep running while hidden.
+    if (base === PASSIVE || base === INSERTION) return;
     owned.phase |= HIDDEN;
-    disposeNode(owned, false);
+    if (base !== STRUCTURAL) disposeNode(owned, false);
   });
 }
 
 /**
  * Suspense revealed the subtree owned by `root`: hidden layout Effects and refs
- * are re-enqueued (child-first in the commit phase). If an ancestor boundary is
- * still hidden, the Effects stay disconnected until that boundary reveals.
+ * are re-enqueued (child-first in the commit phase), and structural or newly
+ * created work that went dirty while hidden runs now. If an ancestor boundary
+ * is still hidden, everything stays disconnected until that boundary reveals.
  */
 export function revealOwner(root: unknown): void {
   const node = root as OwnerNode;
@@ -561,10 +581,14 @@ export function revealOwner(root: unknown): void {
   node.state = CLEAN;
   if (isHiddenOwner(node.owner)) return;
   forEachOwnedVisible(node, (owned) => {
+    if (owned.kind === OWNER) {
+      if (owned.state === HIDDEN_CHILD_SCOPE) owned.state = CLEAN;
+      return;
+    }
     if (owned.kind !== EFFECT || !(owned.phase & HIDDEN)) return;
     owned.phase &= PHASE_MASK;
-    owned.state = DIRTY;
-    enqueueEffect(owned);
+    if (isVisibilityPhase(owned.phase)) owned.state = DIRTY;
+    if (owned.state !== CLEAN) enqueueEffect(owned);
   });
 }
 
@@ -603,6 +627,9 @@ export function retryNode(target: unknown, transition: unknown): void {
     node.transition = false;
     node.transitionTrackers = null;
   }
+  // A retry makes progress even while its boundary is hidden (React retries
+  // at the original lane behind the fallback).
+  node.phase &= PHASE_MASK;
   const wasClean = node.state === CLEAN;
   node.state = DIRTY;
   if (wasClean) enqueueEffect(node);
@@ -1386,7 +1413,8 @@ function drainStructuralEffects(): void {
         for (let offset = 0; offset < ordered.length; offset++) pendingEffects[index + offset] = ordered[offset];
       }
       const node = pendingEffects[index++];
-      if (node.state === DISPOSED) continue;
+      // Hidden after it was queued: it stays dirty until its boundary reveals.
+      if (node.state === DISPOSED || node.phase & HIDDEN) continue;
       try {
         updateIfNecessary(node);
       } catch (thrown) {

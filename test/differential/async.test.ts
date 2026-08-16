@@ -82,14 +82,10 @@ describe("differential: Suspense after mount", () => {
       },
       { globals: withGate },
     );
-    // Known divergence: React defers rendering of a hidden tree until reveal,
-    // so its hidden DOM stays at "2"; the fine-grained runtime updates hidden
-    // DOM eagerly. Both reveal "3".
+    expect(results.fgr).toEqual(results.react);
+    // A hidden tree's DOM is deferred until reveal in both engines.
     expect(results.react.whileHidden).toBe("2");
-    expect(results.fgr.whileHidden).toBe("3");
-    const { whileHidden: _r, ...react } = results.react;
-    const { whileHidden: _f, ...fgr } = results.fgr;
-    expect(fgr).toEqual(react);
+    const react = results.react;
     expect(react.hidden).toMatchObject({ fallback: "loading", counterDisplay: "none", dataDisplay: "none", count: "2" });
     expect(react.revealed).toMatchObject({ sameCounter: true, count: "3", data: "two", display: "" });
   });
