@@ -204,22 +204,35 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
         waits++;
         thenable.then(release, release);
       };
-      try {
-        if (!action.commit(retain)) {
-          waits++;
-          afterFlush(release);
+      const commit = (): boolean => {
+        try {
+          if (!action.commit(retain)) {
+            waits++;
+            afterFlush(release);
+          }
+          return true;
+        } catch (error) {
+          complete = true;
+          finish();
+          queueMicrotask(() => {
+            throw error;
+          });
+          return false;
         }
-      } catch (error) {
-        complete = true;
-        finish();
-        queueMicrotask(() => {
-          throw error;
-        });
+      };
+      const result = action.result;
+      if (!isThenable(result)) {
+        if (commit()) release();
         return;
       }
-      const result = action.result;
-      if (isThenable(result)) {
-        result.then(release, (error) => {
+      // React 19 entangles an async Action: writes made before its first
+      // `await` render together with the Action's completion, and a failed
+      // Action's writes never render.
+      result.then(
+        () => {
+          if (commit()) release();
+        },
+        (error) => {
           // The failure reaches the boundary before pending clears, as React's
           // failed Transition render does.
           const delivered = deliver(error);
@@ -228,10 +241,8 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
           queueMicrotask(() => {
             throw error;
           });
-        });
-      } else {
-        release();
-      }
+        },
+      );
     });
   };
   return [() => readSource(pending), startTransition];

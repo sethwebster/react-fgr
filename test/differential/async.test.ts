@@ -367,3 +367,34 @@ describe("differential: throwing cleanups and refs", () => {
     expect(results.react).toEqual({ trace: ["caught:ref-boom"], failed: "failed", sibling: "alive" });
   });
 });
+
+const ENTANGLED = `
+  function App() {
+    const [value, setValue] = useState("idle");
+    const [isPending, startTransition] = useTransition();
+    return (
+      <div>
+        <button id="go" onClick={() => startTransition(async () => { setValue("sync"); await env.gate.promise; setValue("done"); })}>go</button>
+        <span id="value">{value}</span>
+        <span id="pending">{isPending ? "pending" : "idle"}</span>
+      </div>
+    );
+  }
+`;
+
+describe("differential: async Action entanglement", () => {
+  it("a write before await is held until the Action settles", async () => {
+    const results = await differential(
+      ENTANGLED,
+      async (engine) => {
+        await engine.click("#go");
+        const during = { value: engine.find("#value").textContent, pending: engine.find("#pending").textContent };
+        await engine.act(() => env().gate.resolve());
+        return { during, after: { value: engine.find("#value").textContent, pending: engine.find("#pending").textContent } };
+      },
+      { globals: () => ({ env: { gate: deferred<void>() } }) },
+    );
+    expect(results.fgr).toEqual(results.react);
+    expect(results.react).toEqual({ during: { value: "idle", pending: "pending" }, after: { value: "done", pending: "idle" } });
+  });
+});

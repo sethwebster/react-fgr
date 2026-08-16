@@ -129,6 +129,7 @@ let listener: ComputationNode | null = null;
 let owner: OwnerNode | null = null;
 let batchDepth = 0;
 let stagedWrites: Map<SourceNode<any>, unknown> | null = null;
+let stagedBases: Map<SourceNode<any>, unknown> | null = null;
 /**
  * The event frame currently executing. Reads inside a frame resolve once and
  * stay fixed; writes stage until the frame ends, so a handler and every local
@@ -432,12 +433,18 @@ export function stageWrites<T>(
 ): { result: T; commit: (trackThenable?: TransitionThenableTracker) => boolean } {
   if (stagedWrites) return { result: fn(), commit: () => true };
   const writes = new Map<SourceNode<any>, unknown>();
+  // Committed values at staging time: a source written by later, more urgent
+  // work before this commit keeps that newer value (React applies queued
+  // updates in order; the staged one is older).
+  const bases = new Map<SourceNode<any>, unknown>();
   stagedWrites = writes;
+  stagedBases = bases;
   let result: T;
   try {
     result = fn();
   } finally {
     stagedWrites = null;
+    stagedBases = null;
   }
   let committed = false;
   return {
@@ -450,7 +457,9 @@ export function stageWrites<T>(
       transitionThenableTracker = trackThenable ?? previousTracker;
       try {
         batch(() => {
-          for (const [node, value] of writes) writeNode(node, value);
+          for (const [node, value] of writes) {
+            if (isEqual(node, node.value, bases.get(node))) writeNode(node, value);
+          }
         });
       } finally {
         transitionThenableTracker = previousTracker;
@@ -1078,6 +1087,7 @@ function writeNode<T>(node: ReactiveSource<T>, value: T): void {
   if (node.kind === SOURCE) {
     const staged = stagedWrites !== null ? stagedWrites : frame !== null ? frame.writes : null;
     if (staged !== null) {
+      if (stagedBases !== null && staged === stagedWrites && !stagedBases.has(node)) stagedBases.set(node, node.value);
       if (!isEqual(node, pendingValue(node), value)) staged.set(node, value);
       return;
     }
