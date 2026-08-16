@@ -242,6 +242,12 @@ export interface RewriteEnv {
   /** Handler props are passed as plain functions, so `props.onX` is not a read. */
   isHandlerProp?(name: string): boolean;
   onWriteToReactive?(name: string): void;
+  /**
+   * When set, callbacks handed to deferred callees (`setTimeout`, `.then`, ...)
+   * are wrapped in the returned helper so they run against the event frame
+   * that scheduled them.
+   */
+  bindDeferred?(): t.Identifier;
 }
 
 /** Deep-clones `node` and rewrites reactive reads/writes into runtime form. */
@@ -282,6 +288,8 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
         );
         return false;
       }
+
+      if (env.bindDeferred && current.type === "CallExpression") wrapDeferredArguments(current, env.bindDeferred, scope);
 
       if (current.type === "CallExpression" && current.callee.type === "Identifier" && !scope.has(current.callee.name)) {
         const target = env.setterTarget(current.callee.name);
@@ -356,6 +364,21 @@ const DEFERRED_CALLEES = new Set([
   "catch",
   "finally",
 ]);
+/** Deferred callees whose every argument is a callback; the others take one callback first. */
+const THENABLE_METHODS = new Set(["then", "catch", "finally"]);
+
+/** Wraps the callback arguments of a deferred callee in place: `setTimeout(bindFrame(fn), ms)`. */
+function wrapDeferredArguments(call: t.CallExpression, helper: () => t.Identifier, scope: ScopeChain): void {
+  const name = calleeName(call);
+  if (!name || !DEFERRED_CALLEES.has(name)) return;
+  if (call.callee.type === "Identifier" && scope.has(name)) return;
+  const count = THENABLE_METHODS.has(name) ? call.arguments.length : 1;
+  for (let index = 0; index < count && index < call.arguments.length; index++) {
+    const argument = call.arguments[index];
+    if (argument.type === "SpreadElement" || argument.type === "ArgumentPlaceholder") continue;
+    call.arguments[index] = t.callExpression(helper(), [argument]);
+  }
+}
 
 export function calleeName(node: t.CallExpression): string | null {
   if (node.callee.type === "Identifier") return node.callee.name;

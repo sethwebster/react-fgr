@@ -217,8 +217,9 @@ function blockOf(body: t.BlockStatement | t.Expression): t.BlockStatement {
 
 /**
  * An imperative function: params preserved, reactive reads captured at entry,
- * and the body batched so effects observe only the final state of a handler —
- * React never exposes a half-applied event.
+ * and the body run as one event frame so it and every local function it calls
+ * share a single React render snapshot. Writes apply together when the frame
+ * ends, and callbacks it defers stay bound to that frame's reads.
  */
 function emitImperative(
   fn: t.FunctionExpression | t.ArrowFunctionExpression | t.FunctionDeclaration,
@@ -228,16 +229,16 @@ function emitImperative(
   e: Emitter,
 ): t.ArrowFunctionExpression | t.FunctionExpression {
   const { prelude, env: inner } = snapshotPrelude(env, snapshots, propSnapshots);
-  const rewritten = expr(fn as t.Node, inner) as typeof fn;
+  const rewritten = rewrite(fn as t.Node, { ...rewriteEnv(inner), bindDeferred: () => e.helper("bindFrame") }) as typeof fn;
   const original = blockOf(rewritten.body as t.BlockStatement | t.Expression);
 
-  // Async bodies flush per-write after the first await, as React does.
-  const body = rewritten.async
-    ? t.blockStatement([...prelude, ...original.body])
-    : t.blockStatement([
-        ...prelude,
-        t.returnStatement(t.callExpression(e.helper("batch"), [t.arrowFunctionExpression([], original)])),
-      ]);
+  // The prelude runs inside the frame so its reads seed the frame's snapshot.
+  // An async body stays async: its synchronous prefix is one frame, and writes
+  // after the first await flush individually, as React does.
+  const framed = t.blockStatement([...prelude, ...original.body]);
+  const body = t.blockStatement([
+    t.returnStatement(t.callExpression(e.helper("runEvent"), [t.arrowFunctionExpression([], framed, rewritten.async)])),
+  ]);
 
   if (rewritten.type === "ArrowFunctionExpression") {
     return t.arrowFunctionExpression(rewritten.params, body, rewritten.async);

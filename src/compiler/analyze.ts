@@ -91,8 +91,8 @@ class Env {
   accessors = new Set<string>();
   /** Setter name -> the signal it writes. */
   setters = new Map<string, string>();
-  /** Local functions whose bodies read reactive values, so calling them is reactive. */
-  reactiveFunctions = new Set<string>();
+  /** Local functions whose bodies read reactive values (so calling them is reactive), with the reads each performs. */
+  reactiveFunctions = new Map<string, SnapshotTargets>();
   refs = new Set<string>();
   propsName = "props";
   /** Prop names bound by destructuring; null when the unit uses a props object. */
@@ -107,7 +107,7 @@ class Env {
     const next = new Env();
     next.accessors = new Set([...this.accessors, ...extraAccessors]);
     next.setters = new Map(this.setters);
-    next.reactiveFunctions = new Set(this.reactiveFunctions);
+    next.reactiveFunctions = new Map(this.reactiveFunctions);
     next.refs = new Set(this.refs);
     next.propsName = this.propsName;
     next.destructured = this.destructured;
@@ -204,12 +204,29 @@ function isReactive(node: t.Node, env: Env): boolean {
   return reactiveDeps(node, env).length > 0;
 }
 
-/** Reactive reads a function body performs, snapshotted at invocation entry. */
-function snapshotTargets(node: t.Node, env: Env): { snapshots: string[]; propSnapshots: string[] } {
+interface SnapshotTargets {
+  snapshots: string[];
+  propSnapshots: string[];
+}
+
+/**
+ * Reactive reads a function body performs, snapshotted at invocation entry,
+ * including those of the local reactive functions it calls: a handler's entry
+ * snapshot then covers everything its callees read within the frame.
+ */
+function snapshotTargets(node: t.Node, env: Env): SnapshotTargets {
   const free = freeIdentifiers(node, env.usesPropsObject ? env.propsName : undefined);
-  const snapshots: string[] = [];
-  for (const name of free.names) if (env.accessors.has(name)) snapshots.push(name);
-  return { snapshots, propSnapshots: [...free.props].filter((name) => !isHandlerProp(name)) };
+  const snapshots = new Set<string>();
+  const propSnapshots = new Set<string>();
+  for (const name of free.names) {
+    if (env.accessors.has(name)) snapshots.add(name);
+    const callee = env.reactiveFunctions.get(name);
+    if (!callee) continue;
+    for (const snapshot of callee.snapshots) snapshots.add(snapshot);
+    for (const snapshot of callee.propSnapshots) propSnapshots.add(snapshot);
+  }
+  for (const name of free.props) if (!isHandlerProp(name)) propSnapshots.add(name);
+  return { snapshots: [...snapshots], propSnapshots: [...propSnapshots] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -708,7 +725,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
         const snap = snapshotTargets(statement, env);
         bindings.push({ kind: "function", name: statement.id.name, fn: statement, ...snap });
         env.accessors.delete(statement.id.name);
-        if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.add(statement.id.name);
+        if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.set(statement.id.name, snap);
         break;
       }
 
@@ -863,7 +880,7 @@ function analyzeDeclarator(
       }
       const snap = snapshotTargets(fn, env);
       bindings.push({ kind: "function", name: declarator.id.name, fn, ...snap });
-      if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.add(declarator.id.name);
+      if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.set(declarator.id.name, snap);
       ctx.note(
         "useCallback-redundant",
         "`useCallback` is unnecessary here: handlers are created once, not per render.",
@@ -898,7 +915,7 @@ function analyzeDeclarator(
     const snap = snapshotTargets(init, env);
     bindings.push({ kind: "function", name: declarator.id.name, fn: init, ...snap });
     env.accessors.delete(declarator.id.name);
-    if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.add(declarator.id.name);
+    if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.set(declarator.id.name, snap);
     return;
   }
 
