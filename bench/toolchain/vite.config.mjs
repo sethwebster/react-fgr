@@ -8,6 +8,7 @@ import react from "@vitejs/plugin-react";
 import solid from "vite-plugin-solid";
 
 const target = process.env.BENCH_TARGET;
+const app = process.env.BENCH_APP ?? "keyed-rows";
 if (!["fgr", "react", "react-memo", "solid"].includes(target)) {
   throw new Error(`BENCH_TARGET must be fgr|react|react-memo, got: ${target}`);
 }
@@ -34,7 +35,10 @@ if (target === "fgr") {
 const define = process.env.RFX_KEEP_RC ? {} : { "globalThis.__rc": "undefined" };
 
 export default defineConfig({
-  root: dir("../apps/keyed-rows"),
+  root: dir(`../apps/${app}`),
+  // Demo workloads reuse the same guarded instrumentation file. It exits at
+  // the first line for automated benchmark URLs, which carry no live query.
+  publicDir: dir("../apps/keyed-rows/public"),
   base: "./",
   define,
   esbuild: { jsx: "automatic", jsxImportSource: "react" },

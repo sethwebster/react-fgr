@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="A live, switchable framework stress test for the react-fgr keyed-rows benchmark."
+    />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23b8ff3f'/%3E%3Cpath d='M18.8 7.5c-4.4 0-6.1 2.5-6.1 6.4v1H9.8v4h2.9v6h5v-6h3.7l.7-4h-4.4v-1c0-1.5.6-2.1 2-2.1.8 0 1.5.1 2.2.3V8c-.9-.3-1.9-.5-3.1-.5Z' fill='%23080a08'/%3E%3C/svg%3E" />
+    <title>react-fgr framework stress lab</title>
+    <link rel="stylesheet" href="./live.css" />
+  </head>
+  <body>
+    <div class="lab-shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="react-fgr framework stress lab home">
+          <span class="brand-mark" aria-hidden="true">f</span>
+          <span>
+            <strong>react-fgr</strong>
+            <small>framework stress lab</small>
+          </span>
+        </a>
+
+        <nav class="framework-switcher" aria-label="Framework under test">
+          <button type="button" data-framework="fgr" aria-pressed="true">
+            <span>FGR</span>
+            <small>React source</small>
+          </button>
+          <button type="button" data-framework="react" aria-pressed="false">
+            <span>React 19</span>
+            <small>Baseline</small>
+          </button>
+          <button type="button" data-framework="react-memo" aria-pressed="false">
+            <span>Compiler</span>
+            <small>React 19</small>
+          </button>
+          <button type="button" data-framework="solid" aria-pressed="false">
+            <span>SolidJS</span>
+            <small>Reference</small>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button class="quiet-button" id="reset-session" type="button">Reset session</button>
+          <a class="quiet-button" id="open-workload" href="./fgr/?stats" target="_blank" rel="noreferrer">
+            Open workload
+          </a>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="instruments" aria-labelledby="lab-title">
+          <section class="intro">
+            <div class="session-line">
+              <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+              <span id="status-text" role="status" aria-live="polite">Loading FGR…</span>
+              <span class="session-clock" id="session-clock">00:00</span>
+            </div>
+            <p class="eyebrow">Live session</p>
+            <h1 id="lab-title">Push the same UI until it bends.</h1>
+            <p class="intro-copy">
+              Switch execution models without leaving the lab. Run the loop or use the workload controls directly.
+            </p>
+          </section>
+
+          <section class="decision" id="decision-card" aria-labelledby="decision-title">
+            <div class="decision-topline">
+              <p class="eyebrow">Decision view</p>
+              <span class="decision-badge" id="decision-badge">Waiting for evidence</span>
+            </div>
+            <div class="decision-message">
+              <span class="decision-mark" id="decision-mark" aria-hidden="true">?</span>
+              <div>
+                <h2 id="decision-title">No winner yet</h2>
+                <p id="decision-copy">Run the same work across every engine and this panel will explain the result.</p>
+              </div>
+            </div>
+            <div class="decision-context">
+              <span>
+                <small>Live frame health</small>
+                <b id="decision-health">Idle · not scored</b>
+              </span>
+              <span>
+                <small>Ranked operation</small>
+                <b id="decision-operation">Waiting for shared work</b>
+              </span>
+            </div>
+            <div class="decision-ranking" id="decision-ranking" aria-label="Framework ranking"></div>
+            <button class="compare-button" id="compare-all" type="button">
+              <span>Compare all frameworks</span>
+              <small>randomized order</small>
+            </button>
+            <p class="decision-note" id="decision-note">Only like-for-like operations are ranked. Early results are directional, not proof.</p>
+          </section>
+
+          <section class="stress-controls" aria-labelledby="stress-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Workload</p>
+                <h2 id="stress-heading">Stress loop</h2>
+              </div>
+              <span class="cycle-count" id="cycle-count">0 blocks</span>
+            </div>
+
+            <div class="control-row">
+              <label>
+                Workload pattern
+                <select id="workload-pattern">
+                  <option value="keyed" selected>Market churn</option>
+                  <option value="snapshot">Immutable snapshot tax</option>
+                  <option value="fanout">Fan-out sweep</option>
+                  <option value="mount">Mount / teardown</option>
+                </select>
+              </label>
+              <label>
+                Row load
+                <select id="row-load">
+                  <option value="1000">1,000 · warm</option>
+                  <option value="10000" selected>10,000 · heavy</option>
+                  <option value="50000">50,000 · extreme</option>
+                </select>
+              </label>
+              <label>
+                Trial scope
+                <select id="trial-scope">
+                  <option value="current" selected>Current framework</option>
+                  <option value="all">All · randomized block</option>
+                </select>
+              </label>
+              <label>
+                Main-thread pressure
+                <select id="contention">
+                  <option value="0" selected>Off</option>
+                  <option value="4">4 ms / frame</option>
+                  <option value="8">8 ms / frame</option>
+                  <option value="12">12 ms / frame</option>
+                </select>
+              </label>
+              <label>
+                Rest between ops
+                <select id="pace">
+                  <option value="900">900 ms · watch</option>
+                  <option value="350" selected>350 ms · push</option>
+                  <option value="80">80 ms · max</option>
+                </select>
+              </label>
+            </div>
+
+            <button class="run-button" id="run-stress" type="button" aria-pressed="false">
+              <span class="run-icon" aria-hidden="true"></span>
+              <span class="run-label">Start stress test</span>
+              <kbd>Space</kbd>
+            </button>
+            <p class="control-note">create → update → select → swap → append → remove → clear</p>
+          </section>
+
+          <details class="evidence-drawer">
+            <summary>
+              <span>
+                <b>Evidence &amp; raw telemetry</b>
+                <small>Frames, LoAF, DOM work, distributions</small>
+              </span>
+            </summary>
+
+          <section class="metrics" aria-labelledby="signal-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Current signal</p>
+                <h2 id="signal-heading">Frame health</h2>
+              </div>
+              <span class="sample-rate">2 Hz sample</span>
+            </div>
+            <dl class="metric-grid">
+              <div>
+                <dt>Frames / sec</dt>
+                <dd id="fps">—</dd>
+              </div>
+              <div>
+                <dt>Frame p95</dt>
+                <dd><span id="frame-p95">—</span><small>ms</small></dd>
+              </div>
+              <div>
+                <dt>Peak stall</dt>
+                <dd><span id="peak-stall">—</span><small>ms</small></dd>
+              </div>
+              <div>
+                <dt>JS heap</dt>
+                <dd><span id="heap">—</span><small id="heap-unit">MB</small></dd>
+              </div>
+            </dl>
+
+            <div class="trace-wrap">
+              <div class="trace-labels" aria-hidden="true">
+                <span id="trace-ceiling">50 ms</span>
+                <span>16.7 ms budget</span>
+              </div>
+              <svg class="trace" viewBox="0 0 320 92" preserveAspectRatio="none" role="img" aria-labelledby="trace-title trace-summary">
+                <title id="trace-title">Rolling frame-time trace</title>
+                <desc id="trace-summary">Waiting for frame samples.</desc>
+                <line id="budget-line" class="budget-line" x1="0" x2="320" y1="61" y2="61"></line>
+                <path id="trace-area" class="trace-area" d=""></path>
+                <path id="trace-path" class="trace-path" d=""></path>
+              </svg>
+            </div>
+            <div class="signal-foot">
+              <span><i class="signal-key live" aria-hidden="true"></i>frame p95</span>
+              <span id="long-frame-count">0 long frames</span>
+            </div>
+          </section>
+
+          <section class="latest-operation" aria-labelledby="latest-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Latest operation</p>
+                <h2 id="latest-heading">No action yet</h2>
+              </div>
+              <strong id="latest-latency">—</strong>
+            </div>
+            <div class="operation-details">
+              <span><b id="latest-writes">—</b> DOM writes</span>
+              <span><b id="latest-calls">—</b> component calls</span>
+              <span><b id="latest-script">—</b> LoAF script</span>
+              <span><b id="latest-layout">—</b> style / layout</span>
+              <span><b id="latest-blocking">—</b> LoAF blocking</span>
+            </div>
+          </section>
+
+          <section class="comparison" aria-labelledby="comparison-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">This session</p>
+                <h2 id="comparison-heading">Operation distribution</h2>
+              </div>
+              <span class="sample-rate">exploratory · n=1 impl</span>
+            </div>
+            <div class="comparison-list" id="comparison-list"></div>
+            <div class="ecdf-heading">
+              <span id="ecdf-operation">waiting for a shared operation</span>
+              <span>ECDF · lower is better</span>
+            </div>
+            <svg class="ecdf" viewBox="0 0 320 92" role="img" aria-labelledby="ecdf-title ecdf-summary">
+              <title id="ecdf-title">Empirical cumulative distribution of operation latency</title>
+              <desc id="ecdf-summary">Waiting for operation samples.</desc>
+              <g id="ecdf-grid"></g>
+              <g id="ecdf-lines"></g>
+            </svg>
+            <div class="ecdf-legend" id="ecdf-legend"></div>
+          </section>
+          </details>
+        </aside>
+
+        <section class="stage" aria-labelledby="stage-title">
+          <header class="stage-header">
+            <div>
+              <p class="eyebrow">Active workload</p>
+              <h2 id="stage-title">React on FGR</h2>
+            </div>
+            <div class="stage-meta">
+              <span><b id="row-count">0</b> rows</span>
+              <span id="source-contract">shared React source</span>
+            </div>
+          </header>
+
+          <div class="stage-frame is-loading" id="stage-frame">
+            <iframe
+              id="workload-frame"
+              title="React on FGR market-grid workload"
+              src="./fgr/?stats=1&amp;embed=1"
+            ></iframe>
+            <div class="stage-loader" aria-hidden="true">
+              <span></span>
+              <p>Mounting <b id="loading-framework">React on FGR</b></p>
+            </div>
+          </div>
+
+          <section class="activity" aria-labelledby="activity-heading">
+            <div class="activity-heading">
+              <div>
+                <p class="eyebrow">Event tape</p>
+                <h2 id="activity-heading">Recent operations</h2>
+              </div>
+              <p>Live click→paint is an in-page approximation. Publishable runs use CDP traces.</p>
+            </div>
+            <div class="activity-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Time</th>
+                    <th scope="col">Engine</th>
+                    <th scope="col">Operation</th>
+                    <th scope="col">Click → paint</th>
+                    <th scope="col">DOM writes</th>
+                    <th scope="col">Component calls</th>
+                    <th scope="col">LoAF blocking</th>
+                  </tr>
+                </thead>
+                <tbody id="activity-rows">
+                  <tr class="empty-row">
+                    <td colspan="7">Interact with the table or start the stress loop.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      </main>
+
+      <footer class="method-note">
+        <span><b>Exploratory market-grid view.</b> One implementation per engine; no framework-level inference should be made from this page.</span>
+        <span>Use <code>npm run bench</code> for correctness-gated, statistically analyzed measurements.</span>
+      </footer>
+    </div>
+
+    <script type="module" src="./live.js"></script>
+  </body>
+</html>

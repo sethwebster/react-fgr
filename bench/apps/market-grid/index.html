@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23b8ff3f'/%3E%3Cpath d='M7 22V11h4v11H7Zm7 0V6h4v16h-4Zm7 0v-8h4v8h-4Z' fill='%23080a08'/%3E%3C/svg%3E" />
+    <title>market-grid stress workload</title>
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      .controls button { margin: 0 4px 4px 0; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { padding: 3px 7px; border: 1px solid #ddd; white-space: nowrap; }
+      a { cursor: pointer; }
+      .positive { color: #087a35; }
+      .negative { color: #b02a37; }
+    </style>
+  </head>
+  <body>
+    <div id="main"></div>
+    <script src="./stats.js"></script>
+    <script type="module" src="%ENTRY%"></script>
+  </body>
+</html>

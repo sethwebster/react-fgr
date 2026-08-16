@@ -12,9 +12,9 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const benchDist = join(root, "bench/dist");
 export const TARGETS = ["fgr", "react", "react-memo", "solid"];
 
-export async function buildAll({ keepRc = false, outDir = benchDist } = {}) {
+export async function buildAll({ keepRc = false, outDir = benchDist, app = "keyed-rows" } = {}) {
   const { compile } = await import(join(root, "dist/compiler/index.js"));
-  const source = readFileSync(join(root, "bench/apps/keyed-rows/src/App.tsx"), "utf8");
+  const source = readFileSync(join(root, `bench/apps/${app}/src/App.tsx`), "utf8");
   const compiled = compile(source, { filename: "App.tsx" });
   const nonNative = compiled.report.filter((unit) => unit.mode !== "native");
   if (nonNative.length) {
@@ -25,12 +25,19 @@ export async function buildAll({ keepRc = false, outDir = benchDist } = {}) {
     );
   }
 
-  const meta = { targets: {}, compileModes: compiled.report, keepRc };
+  const meta = { app, targets: {}, compileModes: compiled.report, keepRc };
   for (const target of TARGETS) {
     const started = performance.now();
     execFileSync("npx", ["vite", "build", "--config", join(root, "bench/toolchain/vite.config.mjs")], {
       cwd: root,
-      env: { ...process.env, BENCH_TARGET: target, NODE_ENV: "production", RFX_KEEP_RC: keepRc ? "1" : "", BENCH_OUTDIR: outDir },
+      env: {
+        ...process.env,
+        BENCH_TARGET: target,
+        BENCH_APP: app,
+        NODE_ENV: "production",
+        RFX_KEEP_RC: keepRc ? "1" : "",
+        BENCH_OUTDIR: outDir,
+      },
       stdio: "inherit",
     });
     const buildMs = performance.now() - started;
