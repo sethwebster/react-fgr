@@ -54,11 +54,28 @@ row, adding a todo, and the React island's dismiss button all updated
 correctly with no console errors (favicon 404 only). The ecosystem demo and
 HMR were not re-exercised in the browser this pass.
 
+### Second follow-up (2026-08-16, later)
+
+- Hidden Suspense subtrees now defer structural updates until reveal (React
+  parity; `a05a035`), and async Action writes before the first `await` are
+  entangled until the Action settles (`324caa0`).
+- `test/differential/engines.ts` gained `bridged: [names]` and `strict`
+  options; `test/differential/bridge.test.ts` encodes the seam contract: after
+  coalescing bridge mounts per React commit and deferring passive deletion
+  cleanup, update/deletion/remount/unmount match React; residuals are the
+  parent's mount Effects preceding compiled children (microtask seam) and no
+  Strict Mode double-invoke of compiled Effects.
+- The correctness sweep was closed through six work packages
+  (`reviews/plans/2026-08-16-correctness-workpackages.md`): every finding
+  except RFX-COR-007's function-valued-prop residual (thunk contract now in
+  place) has a Fixed status line with its validating test, most of them
+  React-vs-FGR differential fixtures.
+
 Remaining known divergences are listed in the README (synchronous commits,
-coalesced passive Effects, eager hidden-tree DOM updates, render-count-agnostic
-fixture requirement). Remaining open items: bridge/Strict Mode differential
-mode; ecosystem-demo/HMR browser pass; the wider correctness-sweep findings
-outside this area (RFX-COR-002..013, 015..019, 021..023, 025).
+coalesced passive Effects, render-count-agnostic fixture requirement, the
+bridge seam contract). Remaining open items: `<form action>` wiring; runtime
+specifiers imported explicitly from `react-fgr/runtime` are still treated as
+foreign by the binding resolver; ecosystem-demo/HMR browser pass.
 
 
 ## Purpose
