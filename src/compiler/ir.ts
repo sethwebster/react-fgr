@@ -148,6 +148,12 @@ export interface PropIR {
   cutoff?: boolean;
   /** Event handler: imperative, snapshots its reactive reads at invocation. */
   handler: boolean;
+  /**
+   * A function literal given to a component under a non-handler name
+   * (`format={(x) => ...}`). Imperative like a handler, but it crosses the
+   * boundary as a value: the child reads it through the accessor protocol.
+   */
+  functionValue?: boolean;
   snapshots: string[];
   propSnapshots: string[];
   deps: string[];
@@ -223,10 +229,18 @@ export interface FragmentView {
 /* Units                                                               */
 /* ------------------------------------------------------------------ */
 
+export interface DestructuredProp {
+  /** Property name on the incoming props object. */
+  key: string;
+  /** Binding name inside the component. */
+  local: string;
+}
+
 export interface ComponentIR {
   name: string;
-  /** Destructured prop names, or null when the component takes a props object. */
-  destructured: string[] | null;
+  /** Destructured props (`{ value: label }` -> key `value`, local `label`), or null for a props object. */
+  destructured: DestructuredProp[] | null;
+  /** Default expressions keyed by local name. */
   defaults: Record<string, t.Expression>;
   propsName: string;
   bindings: Binding[];

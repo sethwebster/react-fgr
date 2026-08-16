@@ -11,10 +11,12 @@ import { resolveExternalHook, type ManifestSet } from "./manifest.js";
 import type {
   Binding,
   ComponentIR,
+  DestructuredProp,
   Diagnostic,
   EffectIR,
   HookIR,
   HookSignature,
+  Mode,
   ModuleIR,
   PropIR,
   View,
@@ -137,8 +139,11 @@ export interface ModuleScope {
    * when the module has not been seen (or does not export the hook).
    */
   resolveLocalHook?: (name: string, specifier: string) => HookSignature | null;
-  /** Claims a relative component import for the same compilation pipeline. */
-  resolveLocalComponent?: (name: string, specifier: string) => boolean;
+  /**
+   * Resolves a component exported by a relative import: the mode it compiled
+   * to, or null when the module cannot be seen (or does not export it).
+   */
+  resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
   /** Enables the experimental accessor-backed object-spread protocol. */
   allowHookObjectSpread?: boolean;
 }
@@ -332,13 +337,16 @@ function analyzeProps(
       continue;
     }
 
-    const handler = /^on[A-Z]/.test(name);
+    const handler = isHandlerProp(name);
     const deps = reactiveDeps(value, env);
     const isFunctionValue =
       value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression";
     // Components take every non-handler prop as an accessor so the child can
-    // depend on it without the parent re-running. Host elements only need an
-    // accessor when the value actually varies.
+    // depend on it without the parent re-running. A function literal under a
+    // non-handler name is imperative code the child calls itself (`format`);
+    // it crosses the boundary as a value behind that same accessor protocol.
+    // Host elements only need an accessor when the value actually varies.
+    const functionValue = isComponent && !handler && isFunctionValue;
     const dynamic = !handler && (isComponent ? !isFunctionValue : deps.length > 0);
     const cutoff = isComponent && dynamic && deps.length > 0 && isCutoffShaped(value);
     const imperative = handler || isFunctionValue;
@@ -355,6 +363,7 @@ function analyzeProps(
       dynamic,
       cutoff,
       handler: imperative,
+      ...(functionValue ? { functionValue } : {}),
       deps,
       snapshots: snap.snapshots,
       propSnapshots: snap.propSnapshots,
@@ -632,14 +641,20 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
     // without one, preserve the compiler API's historical same-pipeline
     // assumption. Bare package specifiers are foreign React code: island them.
     if (source.startsWith(".") || source.startsWith("/")) {
+      if (!module.resolveLocalComponent) return;
       const exported = module.importedAs?.get(root) ?? root;
-      if (module.resolveLocalComponent && !module.resolveLocalComponent(exported, source)) {
+      const mode = module.resolveLocalComponent(exported, source);
+      if (mode === null) {
         ctx.bail(
           "cross-module-component",
           `\`${tag}\` is imported from "${source}", but that module could not be claimed by the compiler pipeline.`,
           node,
         );
+        return;
       }
+      // A sibling that stayed on React is called through the boundary, not as
+      // a compiled function; its hooks need React's dispatcher.
+      if (mode === "bailout") view.island = true;
       return;
     }
     view.island = true;
@@ -1433,7 +1448,7 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
   const param = fn.params[0];
   if (!param) {
     env.destructured = new Set();
-    return { destructured: [] as string[], defaults };
+    return { destructured: [] as DestructuredProp[], defaults };
   }
   if (param.type === "Identifier") {
     env.propsName = param.name;
@@ -1442,12 +1457,17 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
     return { destructured: null, defaults };
   }
   if (param.type === "ObjectPattern") {
-    const names: string[] = [];
+    const props: DestructuredProp[] = [];
     for (const property of param.properties) {
       if (property.type === "RestElement") {
         ctx.bail("rest-props", "Rest props are not supported; the compiler cannot enumerate them statically.", property);
         continue;
       }
+      if (property.computed || (property.key.type !== "Identifier" && property.key.type !== "StringLiteral")) {
+        ctx.bail("props-pattern", "Computed prop keys are not supported.", property);
+        continue;
+      }
+      const key = property.key.type === "Identifier" ? property.key.name : property.key.value;
       let value = property.value;
       if (value.type === "AssignmentPattern") {
         if (value.left.type !== "Identifier") {
@@ -1461,14 +1481,16 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
         ctx.bail("props-pattern", "Nested destructuring of props is not supported.", property);
         continue;
       }
-      names.push(value.name);
-      if (!isHandlerProp(value.name)) env.accessors.add(value.name);
+      // The role follows the incoming key: `{ onPick: pick }` receives a plain
+      // function because the parent passed `onPick` as one.
+      props.push({ key, local: value.name });
+      if (!isHandlerProp(key)) env.accessors.add(value.name);
     }
-    env.destructured = new Set(names);
-    return { destructured: names, defaults };
+    env.destructured = new Set(props.map((prop) => prop.local));
+    return { destructured: props, defaults };
   }
   ctx.bail("props-pattern", "A component's parameter must be a props object or a destructuring pattern.", param);
-  return { destructured: [] as string[], defaults };
+  return { destructured: [] as DestructuredProp[], defaults };
 }
 
 function buildView(result: BodyResult, ctx: Ctx): View | null {
@@ -1574,7 +1596,7 @@ function analyzeHook(
 
   return {
     name,
-    destructured: paramNames,
+    destructured: paramNames.map((name) => ({ key: name, local: name })),
     defaults: {},
     propsName: env.propsName,
     bindings: result.bindings,
@@ -1782,6 +1804,15 @@ function surveyModule(program: t.Program, diagnostics: Diagnostic[]): ModuleSurv
   return { candidates, reactUnits, lazyComponents, imports, importedAs };
 }
 
+function sameSignature(a: HookSignature, b: HookSignature): boolean {
+  if (a.shape !== b.shape || a.rest !== b.rest) return false;
+  const same = (x: Record<string, string>, y: Record<string, string>) => {
+    const keys = Object.keys(x);
+    return keys.length === Object.keys(y).length && keys.every((key) => x[key] === y[key]);
+  };
+  return same(a.fields, b.fields) && same(a.setterOf, b.setterOf);
+}
+
 function containsJSX(node: t.Node): boolean {
   let found = false;
   const visit = (current: t.Node | null | undefined) => {
@@ -1827,13 +1858,30 @@ export function analyzeModule(
     allowHookObjectSpread: options.allowHookObjectSpread,
   };
 
-  // Hooks first, twice: the second pass lets a hook consume another hook
-  // declared later in the file.
+  // Hooks first, to a fixed point: a hook may consume another declared later
+  // in the file, whose own signature may depend on a third. Each pass sees the
+  // previous pass's signatures; iteration stops once none of them change. A
+  // chain of n hooks stabilises in at most n + 1 passes; the cap only guards
+  // against a pathological oscillation, which is then reported.
   const hookCandidates = survey.candidates.filter((candidate) => candidate.kind === "hook");
   let hookResults: HookIR[] = [];
-  for (let pass = 0; pass < 2; pass++) {
+  let stable = false;
+  for (let pass = 0; pass <= hookCandidates.length && !stable; pass++) {
     hookResults = hookCandidates.map((candidate) => analyzeHook(candidate.name, candidate.fn, signatures, module));
-    for (const hook of hookResults) signatures.set(hook.name, hook.signature);
+    stable = true;
+    for (const hook of hookResults) {
+      const previous = signatures.get(hook.name);
+      if (!previous || !sameSignature(previous, hook.signature)) stable = false;
+      signatures.set(hook.name, hook.signature);
+    }
+  }
+  if (!stable) {
+    diagnostics.push({
+      severity: "error",
+      code: "hook-cycle",
+      message: "Custom hook signatures did not converge; the hooks in this module reference each other cyclically.",
+    });
+    for (const hook of hookResults) hook.mode = "bailout";
   }
 
   const components = survey.candidates

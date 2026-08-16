@@ -3,8 +3,8 @@ import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
 import { analyzeModule } from "./analyze.js";
 import { lowerModule } from "./lower.js";
-import type { ManifestSet, PackageManifest } from "./manifest.js";
-import type { ComponentIR, Diagnostic, HookSignature, ModuleIR, View } from "./ir.js";
+import type { ManifestSet, ModuleManifest, PackageManifest } from "./manifest.js";
+import type { ComponentIR, Diagnostic, HookSignature, Mode, ModuleIR, View } from "./ir.js";
 
 export * from "./ir.js";
 export { analyzeModule } from "./analyze.js";
@@ -13,6 +13,7 @@ export {
   createSiblingResolver,
   type LocalHookResolver,
   type ManifestSet,
+  type ModuleManifest,
   type PackageManifest,
   type SiblingResolver,
 } from "./manifest.js";
@@ -33,8 +34,8 @@ export interface CompileOptions {
   manifests?: ManifestSet;
   /** Resolves hooks exported by relative imports; supplied by a build integration. */
   resolveLocalHook?: (name: string, specifier: string) => HookSignature | null;
-  /** Claims components exported by relative imports for the same pipeline. */
-  resolveLocalComponent?: (name: string, specifier: string) => boolean;
+  /** Resolves the compiled mode of a component exported by a relative import; null when unknown. */
+  resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
   /** Enables the experimental accessor-backed object-spread protocol. */
   allowHookObjectSpread?: boolean;
 }
@@ -52,6 +53,8 @@ export interface CompileResult {
    * natively instead of islanding them.
    */
   manifest: PackageManifest;
+  /** Compiled mode of every component this module exports, keyed by export name. */
+  componentModes: Record<string, Mode>;
 }
 
 /** Build-facing output that releases Babel-backed IR after code generation. */
@@ -92,7 +95,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   ];
 
   const { code } = generate(t.file(program), { jsescOption: { minimal: true }, retainLines: false });
-  return { code, diagnostics, ir, report, manifest: manifestOf(ir) };
+  return { code, diagnostics, ir, report, manifest: manifestOf(ir), componentModes: componentModesOf(file.program, ir) };
 }
 
 /**
@@ -121,6 +124,58 @@ export function manifestOf(ir: ModuleIR): PackageManifest {
   return manifest;
 }
 
+/**
+ * Mode of each exported component, keyed by the name an importer sees
+ * (`default` for the default export). A sibling module calls a bailout
+ * through the React boundary and everything else by the compiled convention.
+ */
+export function componentModesOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
+  const local = new Map<string, Mode>([
+    ...ir.components.map((component) => [component.name, component.mode] as const),
+    // Class components and forwardRef units are React code: islanded like a bailout.
+    ...ir.classComponents.map((name) => [name, "bailout"] as const),
+  ]);
+  const modes: Record<string, Mode> = {};
+  const declared = (declaration: t.Node | null | undefined): string | null =>
+    declaration && (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") && declaration.id
+      ? declaration.id.name
+      : declaration?.type === "Identifier"
+        ? declaration.name
+        : null;
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") {
+      const name = declared(statement.declaration);
+      const mode = name && local.get(name);
+      if (mode) modes.default = mode;
+    } else if (statement.type === "ExportNamedDeclaration") {
+      const declaration = statement.declaration;
+      if (declaration?.type === "VariableDeclaration") {
+        for (const declarator of declaration.declarations) {
+          const name = declared(declarator.id);
+          const mode = name && local.get(name);
+          if (mode) modes[name] = mode;
+        }
+      } else {
+        const name = declared(declaration);
+        const mode = name && local.get(name);
+        if (mode) modes[name] = mode;
+      }
+      for (const specifier of statement.specifiers) {
+        if (specifier.type !== "ExportSpecifier") continue;
+        const mode = local.get(specifier.local.name);
+        const exported = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value;
+        if (mode) modes[exported] = mode;
+      }
+    }
+  }
+  return modes;
+}
+
+/** Everything a sibling module needs to link against this one. */
+export function moduleManifestOf(program: t.Program, ir: ModuleIR): ModuleManifest {
+  return { hooks: manifestOf(ir), components: componentModesOf(program, ir) };
+}
+
 /* ------------------------------------------------------------------ */
 /* Graph rendering                                                     */
 /* ------------------------------------------------------------------ */
@@ -147,7 +202,9 @@ export function describeGraph(ir: ModuleIR): string {
 function describeUnit(unit: ComponentIR, view: View | null): string[] {
   const lines: string[] = [];
 
-  if (unit.destructured?.length) lines.push(`  inputs      ${unit.destructured.join(", ")}`);
+  if (unit.destructured?.length) {
+    lines.push(`  inputs      ${unit.destructured.map((p) => (p.key === p.local ? p.local : `${p.key}:${p.local}`)).join(", ")}`);
+  }
   else if (unit.destructured === null) lines.push(`  inputs      ${unit.propsName} (object)`);
 
   for (const binding of unit.bindings) {

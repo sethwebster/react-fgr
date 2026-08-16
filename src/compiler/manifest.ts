@@ -13,7 +13,7 @@
  * hooks, so a package that publishes one compiles natively.
  */
 
-import type { HookSignature } from "./ir.js";
+import type { HookSignature, Mode } from "./ir.js";
 
 export type ManifestRole = "accessor" | "setter" | "value";
 
@@ -192,56 +192,81 @@ function toSignature(name: string, entry: PackageManifest[string]): HookSignatur
 /* ------------------------------------------------------------------ */
 
 export type LocalHookResolver = (name: string, specifier: string) => HookSignature | null;
+export type LocalComponentResolver = (name: string, specifier: string) => Mode | null;
+
+/** What one compiled module exposes to its siblings. */
+export interface ModuleManifest {
+  hooks: PackageManifest;
+  /** Compiled mode per exported component (`default` for the default export). */
+  components: Record<string, Mode>;
+}
 
 const EXTENSIONS = [".tsx", ".jsx", ".ts", ".js"];
 
 export interface SiblingResolver {
   /** A resolver bound to one importing file: answers its relative hook imports. */
   forImporter(importer: string): LocalHookResolver;
+  /** A resolver bound to one importing file: answers its relative component imports. */
+  componentsFor(importer: string): LocalComponentResolver;
   /** Records a compiled module's manifest (a transform already produced it). */
-  register(path: string, manifest: PackageManifest): void;
+  register(path: string, manifest: ModuleManifest): void;
   /** Every module seen, keyed by absolute path. */
-  registry: Map<string, PackageManifest>;
+  registry: Map<string, ModuleManifest>;
 }
 
 /**
- * Resolves hooks exported by relative imports, backed by on-demand analysis
- * of the sibling file. Shared by the Vite plugin and the CLI, so a
- * single-file `rfx` run resolves `./hooks` exactly as a build would.
- * Cycles terminate: a module is registered (empty) before it is analyzed.
+ * Resolves hooks and components exported by relative imports, backed by
+ * on-demand analysis of the sibling file. Shared by the Vite plugin and the
+ * CLI, so a single-file `rfx` run resolves `./hooks` exactly as a build would.
+ * Cycles terminate: a module is registered (empty) before it is analyzed, so a
+ * component reached through a cycle resolves as unknown and its importer bails.
  */
 export function createSiblingResolver(deps: {
   readFile: (path: string) => string | null;
   resolvePath: (importer: string, specifier: string) => string;
-  analyze: (source: string, path: string, resolveLocalHook: LocalHookResolver) => PackageManifest;
+  analyze: (
+    source: string,
+    path: string,
+    resolvers: { hooks: LocalHookResolver; components: LocalComponentResolver },
+  ) => ModuleManifest;
   include?: (path: string) => boolean;
 }): SiblingResolver {
-  const registry = new Map<string, PackageManifest>();
+  const registry = new Map<string, ModuleManifest>();
   const include = deps.include ?? (() => true);
 
-  const manifestFor = (path: string): PackageManifest | null => {
+  const manifestFor = (path: string): ModuleManifest | null => {
     const cached = registry.get(path);
     if (cached) return cached;
     if (!include(path)) return null;
     const source = deps.readFile(path);
     if (source === null) return null;
-    registry.set(path, {});
-    const manifest = deps.analyze(source, path, forImporter(path));
+    registry.set(path, { hooks: {}, components: {} });
+    const manifest = deps.analyze(source, path, { hooks: forImporter(path), components: componentsFor(path) });
     registry.set(path, manifest);
     return manifest;
+  };
+
+  const lookup = <T>(importer: string, specifier: string, pick: (manifest: ModuleManifest) => T | undefined): T | null => {
+    const base = deps.resolvePath(importer, specifier);
+    const candidates = [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)];
+    for (const candidate of candidates) {
+      const manifest = manifestFor(candidate);
+      if (!manifest) continue;
+      const found = pick(manifest);
+      if (found !== undefined) return found;
+    }
+    return null;
   };
 
   const forImporter =
     (importer: string): LocalHookResolver =>
     (name, specifier) => {
-      const base = deps.resolvePath(importer, specifier);
-      const candidates = [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)];
-      for (const candidate of candidates) {
-        const entry = manifestFor(candidate)?.[name];
-        if (entry) return toSignature(name, entry);
-      }
-      return null;
+      const entry = lookup(importer, specifier, (manifest) => manifest.hooks[name]);
+      return entry ? toSignature(name, entry) : null;
     };
+  const componentsFor =
+    (importer: string): LocalComponentResolver =>
+    (name, specifier) => lookup(importer, specifier, (manifest) => manifest.components[name]);
 
-  return { forImporter, register: (path, manifest) => registry.set(path, manifest), registry };
+  return { forImporter, componentsFor, register: (path, manifest) => registry.set(path, manifest), registry };
 }

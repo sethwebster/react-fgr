@@ -5,7 +5,7 @@ import {
   compile,
   createSiblingResolver,
   describeGraph,
-  manifestOf,
+  moduleManifestOf,
   parseModule,
 } from "./compiler/index.js";
 import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
@@ -53,8 +53,9 @@ export function main(argv: string[]): number {
   const source = readFileSync(file, "utf8");
   const manifests = options["--manifests"] ? JSON.parse(readFileSync(options["--manifests"], "utf8")) : undefined;
 
-  // Relative hook imports resolve by analyzing the sibling file, exactly as
-  // the Vite plugin does — a single-file run sees what a build would see.
+  // Relative hook and component imports resolve by analyzing the sibling
+  // file, exactly as the Vite plugin does — a single-file run sees what a
+  // build would see.
   const siblings = createSiblingResolver({
     readFile: (path) => {
       try {
@@ -64,8 +65,13 @@ export function main(argv: string[]): number {
       }
     },
     resolvePath: (importer, specifier) => resolvePath(dirname(importer), specifier),
-    analyze: (text, path, resolveLocalHook) =>
-      manifestOf(analyzeModule(parseModule(text, path).program, { manifests, resolveLocalHook })),
+    analyze: (text, path, resolvers) => {
+      const program = parseModule(text, path).program;
+      return moduleManifestOf(
+        program,
+        analyzeModule(program, { manifests, resolveLocalHook: resolvers.hooks, resolveLocalComponent: resolvers.components }),
+      );
+    },
   });
 
   const result = compile(source, {
@@ -74,6 +80,7 @@ export function main(argv: string[]): number {
     reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
     manifests,
     resolveLocalHook: siblings.forImporter(resolvePath(file)),
+    resolveLocalComponent: siblings.componentsFor(resolvePath(file)),
   });
 
   for (const diagnostic of result.diagnostics) {
