@@ -47,6 +47,7 @@ export {
   bindText,
   updateChild,
   when,
+  and,
   match,
   each,
   eachSource,

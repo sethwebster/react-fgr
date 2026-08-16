@@ -11,6 +11,7 @@ import * as t from "@babel/types";
 import { rewrite, type RewriteEnv } from "./ast.js";
 import { isHandlerProp } from "./analyze.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
+import { PROPERTY_PROPS, parserFostersText, parserRestructures, reactEventName } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -348,9 +349,6 @@ const VOID_ELEMENTS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
 ]);
 
-/** DOM properties that must be set on the element, never serialized. */
-const PROPERTY_PROPS = new Set(["value", "checked", "selected", "muted", "playbackRate", "srcObject"]);
-
 const ATTRIBUTE_NAMES: Record<string, string> = { className: "class", htmlFor: "for" };
 
 /** Events that bubble reliably and are safe to delegate to the document. */
@@ -370,7 +368,7 @@ function escapeAttr(text: string): string {
 type TplOp =
   | { kind: "bind"; path: number[]; name: string; value: t.Expression }
   | { kind: "set"; path: number[]; name: string; value: t.Expression }
-  | { kind: "event"; path: number[]; event: string; handler: t.Expression }
+  | { kind: "event"; path: number[]; event: string; capture: boolean; handler: t.Expression }
   | { kind: "ref"; path: number[]; value: t.Expression }
   | {
       kind: "insert";
@@ -419,13 +417,32 @@ function staticAttrText(value: t.Expression): string | true | null | undefined {
 /**
  * Serializes an element view into static HTML plus a list of bind-time
  * operations addressed by childNodes paths. Returns null when the tree cannot
- * be templated (an svg root falls back to the builder path).
+ * be templated: an svg-namespace root, or nesting the HTML parser would
+ * restructure (`<table><tr>`), both fall back to the builder path.
  */
 function planElement(view: View & { kind: "element" }, env: LEnv, e: Emitter): TplPlan | null {
-  if (view.namespace === "svg") return null;
   const plan: TplPlan = { html: [], ops: [] };
   if (!serializeElement(view, [], plan, env, e)) return null;
   return plan;
+}
+
+/**
+ * The function bound to an element or passed to a component for an `on*`
+ * prop. A literal is compiled as an imperative callback; a selection such as
+ * `flip ? b : a` is re-read on every event, so a state change picks the new
+ * handler without re-binding, as React's re-render would.
+ */
+function emitHandler(prop: PropIR, env: LEnv, e: Emitter): t.Expression {
+  if (prop.value.type === "ArrowFunctionExpression" || prop.value.type === "FunctionExpression") {
+    return emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e);
+  }
+  const selection = expr(prop.value, env);
+  if (prop.value.type === "Identifier" || !prop.deps.length) return selection;
+  const args = t.identifier("_$args");
+  return t.arrowFunctionExpression(
+    [t.restElement(args)],
+    t.optionalCallExpression(selection, [t.spreadElement(args)], true),
+  );
 }
 
 function serializeElement(
@@ -435,7 +452,7 @@ function serializeElement(
   env: LEnv,
   e: Emitter,
 ): boolean {
-  if (view.tag === "svg") return false;
+  if (view.namespace === "svg") return false;
   plan.html.push(`<${view.tag}`);
 
   for (const prop of view.props) {
@@ -448,12 +465,11 @@ function serializeElement(
       continue;
     }
     if (prop.handler) {
-      const handler =
-        prop.value.type === "ArrowFunctionExpression" || prop.value.type === "FunctionExpression"
-          ? emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e)
-          : expr(prop.value, env);
-      plan.ops.push({ kind: "event", path, event: prop.name.slice(2).toLowerCase(), handler });
-      continue;
+      const event = reactEventName(prop.name);
+      if (event) {
+        plan.ops.push({ kind: "event", path, event: event.type, capture: event.capture, handler: emitHandler(prop, env, e) });
+        continue;
+      }
     }
     if (prop.dynamic) {
       plan.ops.push({ kind: "bind", path, name: prop.name, value: accessor(expr(prop.value, env), env) });
@@ -495,6 +511,7 @@ function serializeElement(
     for (const child of children) {
       switch (child.kind) {
         case "text":
+          if (parserFostersText(view.tag)) return false;
           plan.html.push(escapeText(child.value));
           // Adjacent source texts parse as one node; count once.
           if (!lastWasText) index++;
@@ -504,6 +521,7 @@ function serializeElement(
           if (!walkChildren(child.children)) return false;
           break;
         case "element":
+          if (parserRestructures(view.tag, child.tag)) return false;
           if (!serializeElement(child, [...path, index], plan, env, e)) return false;
           index++;
           lastWasText = false;
@@ -677,7 +695,7 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
       case "event":
         statements.push(
           t.expressionStatement(
-            DELEGATABLE_EVENTS.has(op.event)
+            !op.capture && DELEGATABLE_EVENTS.has(op.event)
               ? t.callExpression(e.helper("delegate"), [
                   nodeRef(op.path),
                   t.stringLiteral(op.event),
@@ -686,6 +704,7 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
               : t.callExpression(t.memberExpression(nodeRef(op.path), t.identifier("addEventListener")), [
                   t.stringLiteral(op.event),
                   op.handler,
+                  ...(op.capture ? [t.booleanLiteral(true)] : []),
                 ]),
           ),
         );
@@ -808,10 +827,7 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false): t.
     );
   }
   if (prop.handler) {
-    value =
-      prop.value.type === "ArrowFunctionExpression" || prop.value.type === "FunctionExpression"
-        ? emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e)
-        : expr(prop.value, env);
+    value = emitHandler(prop, env, e);
   } else if (prop.dynamic) {
     const match = env.selectors ? matchSelectorProp(prop, env) : null;
     const selectorId = match ? env.selectors!.get(match.source) : undefined;
@@ -901,7 +917,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
         thunk(emitView(view.consequent, env, e)),
       ];
       if (view.alternate) args.push(thunk(emitView(view.alternate, env, e)));
-      return t.callExpression(e.helper("when"), args);
+      return t.callExpression(e.helper(view.logical ? "and" : "when"), args);
     }
 
     case "provider": {
