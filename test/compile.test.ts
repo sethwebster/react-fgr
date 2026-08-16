@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { build, measure, mount } from "./harness.js";
+import { compileLean } from "../src/compiler/index.js";
+
+describe("compiler result lifetime", () => {
+  it("offers a build result that does not retain analysis IR", () => {
+    const result = compileLean(`function App() { return <p>lean</p>; }`, { inject: true });
+    expect(result.code).toContain("function App");
+    expect("ir" in result).toBe(false);
+  });
+});
 
 describe("state and derived values", () => {
   const source = `
@@ -31,8 +40,11 @@ describe("state and derived values", () => {
 
   it("fuses a cheap derived value instead of allocating a memo node", () => {
     const { code } = build(source);
-    expect(code).toContain("const doubled = () => count() * 2");
-    expect(code).not.toContain("computed(() => count() * 2)");
+    expect(code).toContain("const count = source(0)");
+    expect(code).toContain("const doubled = () => readSource(count) * 2");
+    expect(code).toContain("writeSource(count,");
+    expect(code).not.toContain("const count = signal(0)");
+    expect(code).not.toContain("computed(() => readSource(count) * 2)");
   });
 
   it("caches a derived value that allocates", () => {
@@ -221,6 +233,65 @@ describe("attributes and events", () => {
     expect(code).toContain('template("<div title=\\"static\\">');
     expect(code).toContain('bindProp(');
     expect(code).not.toContain('bindProp(_$r, "title"');
+  });
+
+  it("does not write a reactive style object when its CSS values are unchanged", () => {
+    (globalThis as any).styleForRevision = (_revision: number) => ({
+      color: "red",
+      "--accent": "gold",
+    });
+    const { exports } = build(`
+      function Box() {
+        const [revision, setRevision] = useState(0);
+        const style = styleForRevision(revision);
+        return <button style={style} onClick={() => setRevision(revision + 1)}>{revision}</button>;
+      }
+    `);
+    const view = mount(exports.Box);
+    const button = view.find("button");
+    const observer = new MutationObserver(() => {});
+    observer.observe(button, { attributes: true, attributeFilter: ["style"] });
+
+    view.click("button");
+    const records = observer.takeRecords();
+    observer.disconnect();
+
+    expect(button.textContent).toBe("1");
+    expect(button.style.color).toBe("red");
+    expect(button.style.getPropertyValue("--accent")).toBe("gold");
+    expect(records).toEqual([]);
+    view.dispose();
+    delete (globalThis as any).styleForRevision;
+  });
+
+  it("updates a reused style object and clears properties it drops", () => {
+    const sharedStyle: Record<string, string> = { color: "red", "--accent": "gold" };
+    (globalThis as any).sharedStyleForRevision = (revision: number) => {
+      if (revision > 0) {
+        sharedStyle.color = "blue";
+        delete sharedStyle["--accent"];
+      }
+      return sharedStyle;
+    };
+    const { exports } = build(`
+      function Box() {
+        const [revision, setRevision] = useState(0);
+        return (
+          <button style={sharedStyleForRevision(revision)} onClick={() => setRevision(revision + 1)}>
+            {revision}
+          </button>
+        );
+      }
+    `);
+    const view = mount(exports.Box);
+    const button = view.find("button");
+
+    view.click("button");
+
+    expect(button.style.color).toBe("blue");
+    expect(button.style.getPropertyValue("--accent")).toBe("");
+    view.dispose();
+    delete (globalThis as any).sharedStyleForRevision;
   });
 
   it("reads event handler arguments", () => {
@@ -437,7 +508,7 @@ describe("effects", () => {
   it("infers dependencies and re-runs on change", () => {
     const seen: string[] = [];
     (globalThis as any).record = (value: string) => seen.push(value);
-    const { exports } = build(`
+    const { code, exports } = build(`
       function Title() {
         const [count, setCount] = useState(0);
         useEffect(() => {
@@ -446,6 +517,7 @@ describe("effects", () => {
         return <button onClick={() => setCount(count + 1)}>go</button>;
       }
     `);
+    expect(code).toContain("effectOwned(");
     const view = mount(exports.Title);
     expect(seen).toEqual(["count:0"]);
     view.click("button");
@@ -695,6 +767,70 @@ describe("bailout", () => {
 });
 
 describe("performance machinery", () => {
+  it("uses scalar template bindings and promotes when a child becomes structural", () => {
+    const { code, exports } = build(`
+      function App() {
+        const [open, setOpen] = useState(false);
+        return <div><button onClick={() => setOpen(!open)}>toggle</button><section>{open ? <b>open</b> : "closed"}</section></div>;
+      }
+    `);
+
+    expect(code).toContain("bindText(");
+    const view = mount(exports.App);
+    expect(view.find("section").textContent).toBe("closed");
+    view.click("button");
+    expect(view.find("section b").textContent).toBe("open");
+    view.click("button");
+    expect(view.find("section").textContent).toBe("closed");
+    view.dispose();
+  });
+
+  it("fuses scalar child sinks with the same dependency vector", () => {
+    const { code, exports } = build(`
+      function App() {
+        const [item, setItem] = useState({ id: 1, label: "one" });
+        return <div>
+          <button onClick={() => setItem({ id: 2, label: "two" })}>update</button>
+          <p>{item.id}</p><span>{item.label}</span>
+        </div>;
+      }
+    `);
+
+    expect(code).toContain("updateChild(");
+    const fusedBody = code.match(/effectOwned\(\(\) => \{[\s\S]*?\}\);/)?.[0] ?? "";
+    expect((fusedBody.match(/updateChild\(/g) ?? []).length).toBe(2);
+
+    const view = mount(exports.App);
+    expect(view.find("p").textContent).toBe("1");
+    expect(view.find("span").textContent).toBe("one");
+    view.click("button");
+    expect(view.find("p").textContent).toBe("2");
+    expect(view.find("span").textContent).toBe("two");
+    view.dispose();
+  });
+
+  it("resolves static template paths without retaining live child collections", () => {
+    const { code, exports } = build(`
+      function App() {
+        const [count, setCount] = useState(0);
+        return (
+          <main>
+            <span>head</span>
+            <section><button onClick={() => setCount(count + 1)}>+</button><strong>{count}</strong></section>
+            <i>tail</i>
+          </main>
+        );
+      }
+    `);
+
+    expect(code).not.toContain(".childNodes[");
+    const view = mount(exports.App);
+    view.click("button");
+    expect(view.find("strong").textContent).toBe("1");
+    expect(view.text).toBe("head+1tail");
+    view.dispose();
+  });
+
   it("compiles shared-signal comparisons in lists into a selector", () => {
     const { code } = build(`
       function List() {
@@ -708,8 +844,12 @@ describe("performance machinery", () => {
         return <li class={active ? "on" : ""} onClick={onPick}>{item.id}</li>;
       }
     `);
-    expect(code).toContain("selector(selected)");
-    expect(code).toContain("_$sel_selected(item().id)");
+    expect(code).toContain("eachSource(");
+    expect(code).toContain("selectorSource(selected)");
+    expect(code).toContain("_$sel_selected(readSource(item).id)");
+    expect(code).toContain("item: item");
+    expect(code).toContain("readInput(item).id");
+    expect(code).not.toContain("item: () => readSource(item)");
   });
 
   it("wakes only the rows whose selection flipped", () => {
@@ -766,6 +906,39 @@ describe("performance machinery", () => {
     expect(after[3]).toBe(before[1]);
     // Two moves: each is one removal+insertion pair, not a cascade.
     expect(records.length).toBeLessThanOrEqual(4);
+    view.dispose();
+  });
+
+  it("moves and removes multi-node keyed rows as stable ranges", () => {
+    const { exports } = build(`
+      function Pair({ item }) {
+        return <><i data-id={item}>{item}</i><b>{item}</b></>;
+      }
+      function List() {
+        const [items, setItems] = useState([1, 2, 3]);
+        return <div>
+          <button id="swap" onClick={() => setItems([3, 2, 1])}>swap</button>
+          <button id="remove" onClick={() => setItems(items.filter(x => x !== 2))}>remove</button>
+          <section>{items.map(item => <Pair key={item} item={item} />)}</section>
+        </div>;
+      }
+    `);
+    const view = mount(exports.List);
+    const before = [...view.container.querySelectorAll("i")];
+
+    view.click("#swap");
+    const swapped = [...view.container.querySelectorAll("i")];
+    expect(swapped.map((node) => node.textContent)).toEqual(["3", "2", "1"]);
+    expect(swapped[0]).toBe(before[2]);
+    expect(swapped[2]).toBe(before[0]);
+
+    view.click("#remove");
+    expect([...view.container.querySelectorAll("section > *")].map((node) => node.textContent)).toEqual([
+      "3",
+      "3",
+      "1",
+      "1",
+    ]);
     view.dispose();
   });
 

@@ -10,8 +10,9 @@ import { buildAll, TARGETS } from "./build.mjs";
 import { serve } from "./serve.mjs";
 import { runGate } from "./gate.mjs";
 import { OPS } from "./ops.mjs";
-import { runTimed, runMemory } from "./bench.mjs";
+import { runTimed, runMemory, runAllocation } from "./bench.mjs";
 import { median, quantile, opComparisons } from "./stats.mjs";
+import { archiveRun } from "./archive-run.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const args = process.argv.slice(2);
@@ -58,8 +59,21 @@ function manifest(browserVersion) {
 
 const fmtMs = (v) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
 const fmtKB = (b) => (b / 1024).toFixed(1) + " KB";
+const slope = (values) => {
+  const n = values.length;
+  const xMean = (n + 1) / 2;
+  const yMean = values.reduce((sum, value) => sum + value, 0) / n;
+  let numerator = 0;
+  let denominator = 0;
+  for (let i = 0; i < n; i++) {
+    const x = i + 1 - xMean;
+    numerator += x * (values[i] - yMean);
+    denominator += x * x;
+  }
+  return denominator ? numerator / denominator : 0;
+};
 
-function reportMarkdown({ man, buildMeta, gate, timed, memory }) {
+function reportMarkdown({ man, buildMeta, gate, timed, memory, allocation }) {
   const lines = [];
   lines.push(`# keyed-rows benchmark — ${man.timestamp}`);
   lines.push("");
@@ -147,11 +161,55 @@ function reportMarkdown({ man, buildMeta, gate, timed, memory }) {
   }
   lines.push("");
 
-  lines.push("## Memory — JS heap after create-1k + forced GC");
+  lines.push("## Memory retention — fresh pages after forced GC");
   lines.push("");
-  lines.push("| target | median used heap |");
-  lines.push("| --- | ---: |");
-  for (const t of TARGETS) lines.push(`| ${t} | ${(median(memory[t]) / 2 ** 20).toFixed(2)} MB |`);
+  lines.push("| target | empty used | +1k used | +10k used | bytes/row at 10k | +10k embedder | clear used | unmount used |");
+  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  const stateMedian = (target, state, field) => median(memory[target].states[state].map((sample) => sample[field]));
+  for (const t of TARGETS) {
+    const empty = stateMedian(t, "empty", "usedSize");
+    const one = stateMedian(t, "create1k", "usedSize") - empty;
+    const ten = stateMedian(t, "create10k", "usedSize") - empty;
+    const embedder = stateMedian(t, "create10k", "embedderHeapUsedSize") - stateMedian(t, "empty", "embedderHeapUsedSize");
+    lines.push(
+      `| ${t} | ${(empty / 2 ** 20).toFixed(2)} MiB | ${(one / 2 ** 20).toFixed(2)} MiB | ${(ten / 2 ** 20).toFixed(2)} MiB | ${Math.round(ten / 10000)} | ${(embedder / 2 ** 20).toFixed(2)} MiB | ${(stateMedian(t, "clear", "usedSize") / 2 ** 20).toFixed(2)} MiB | ${(stateMedian(t, "unmount", "usedSize") / 2 ** 20).toFixed(2)} MiB |`,
+    );
+  }
+  lines.push("");
+  lines.push("### 20-cycle create/clear turnover slope");
+  lines.push("");
+  lines.push("| target | created heap slope | cleared heap slope | final cleared total heap | final browser RSS |");
+  lines.push("| --- | ---: | ---: | ---: | ---: |");
+  for (const t of TARGETS) {
+    const samples = memory[t].turnover;
+    const createdSlope = slope(samples.map((sample) => sample.created.usedSize));
+    const clearedSlope = slope(samples.map((sample) => sample.cleared.usedSize));
+    const final = samples[samples.length - 1].cleared;
+    lines.push(
+      `| ${t} | ${fmtKB(createdSlope)}/cycle | ${fmtKB(clearedSlope)}/cycle | ${(final.totalSize / 2 ** 20).toFixed(2)} MiB | ${final.browserRssBytes == null ? "n/a" : (final.browserRssBytes / 2 ** 20).toFixed(1) + " MiB"} |`,
+    );
+  }
+  const fgrGraph = memory.fgr?.turnover?.at(-1)?.cleared?.graph;
+  if (fgrGraph) {
+    lines.push("");
+    lines.push(
+      `FGR graph after the final clear: ${fgrGraph.ownedLinks} owned links, ${fgrGraph.edges} dependency edges, ${fgrGraph.edgeArrays} promoted edge arrays, ${fgrGraph.cleanups} cleanups.`,
+    );
+  }
+  lines.push("");
+
+  lines.push("## Sampled allocation and GC during operations");
+  lines.push("");
+  lines.push("| op | target | sampled allocation | minor GC | major GC |");
+  lines.push("| --- | --- | ---: | ---: | ---: |");
+  for (const [op, byTarget] of Object.entries(allocation)) {
+    for (const t of TARGETS) {
+      const samples = byTarget[t];
+      lines.push(
+        `| ${op} | ${t} | ${fmtKB(median(samples.map((sample) => sample.sampledBytes)))} | ${median(samples.map((sample) => sample.gc.minorMs)).toFixed(2)} ms | ${median(samples.map((sample) => sample.gc.majorMs)).toFixed(2)} ms |`,
+      );
+    }
+  }
   lines.push("");
 
   lines.push("## Deviations from PLAN.md in this run");
@@ -212,6 +270,7 @@ try {
         "",
       ].join("\n"),
     );
+    archiveRun(outDir);
     console.error(`[bench] A/A: ${verdict}`);
     console.error(`[bench] wrote ${outDir}`);
     console.log(join(outDir, "REPORT.md"));
@@ -231,12 +290,15 @@ try {
 
     console.error("[bench] memory pass...");
     const memory = await runMemory(browser, baseUrl, TARGETS);
+    console.error("[bench] allocation/GC pass...");
+    const allocation = await runAllocation(browser, baseUrl, TARGETS, 3, (m) => console.error(`[bench] ${m}`));
 
     const outDir = join(root, "bench/results", stamp);
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, "manifest.json"), JSON.stringify(man, null, 2));
-    writeFileSync(join(outDir, "samples.json"), JSON.stringify({ buildMeta, gate, timed, memory }, null, 2));
-    writeFileSync(join(outDir, "REPORT.md"), reportMarkdown({ man, buildMeta, gate, timed, memory }));
+    writeFileSync(join(outDir, "samples.json"), JSON.stringify({ buildMeta, gate, timed, memory, allocation }, null, 2));
+    writeFileSync(join(outDir, "REPORT.md"), reportMarkdown({ man, buildMeta, gate, timed, memory, allocation }));
+    archiveRun(outDir);
     console.error(`[bench] wrote ${outDir}`);
     console.log(join(outDir, "REPORT.md"));
   }

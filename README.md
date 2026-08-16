@@ -241,6 +241,23 @@ and update costs inside the boundary.
 Disable `logGraph` after the initial audit; diagnostics are still reported as
 Vite warnings.
 
+### Development HMR
+
+The Vite plugin self-accepts updates to fully compiled modules. Editing a
+compiled leaf or one of its compiled component or hook dependencies replaces
+only the bridged fine-grained subtree; the surrounding React parent and its
+siblings do not refresh. No additional HMR configuration is required.
+
+The replacement disposes the old fine-grained graph before mounting the new
+one, so component-local compiled state is reset. React state outside the bridge
+is preserved. This is HMR, not React Fast Refresh state preservation.
+
+For correctness, a module is not self-accepted when it also exposes a bailout,
+class component, `forwardRef` unit, re-export, or other non-compiled runtime
+value. Vite propagates those mixed-module updates normally so an importer never
+retains a stale export. Split the compiled component into a dependency-closed
+module if leaf-local HMR is important.
+
 ### Switch the application root later
 
 After the component dependency closure has been tested, the application can
@@ -543,6 +560,13 @@ The example app is 8 kB with the boundary unused, and 202 kB once one island
 drags React in, which is the real cost of keeping a component on React.
 
 ## Performance
+
+Browse the committed interactive dashboards and their raw inputs in the
+[benchmark report archive](https://sethwebster.github.io/react-fgr/). The
+archive is regenerated and deployed by GitHub Pages whenever benchmark results
+land on `main`. A successful `npm run bench` also generates that run's HTML
+dashboard and refreshes the local archive automatically; use
+`npm run bench:archive -- bench/results/<timestamp>` to finish an imported run.
 
 Measured by `bench/` — a js-framework-benchmark-style keyed-rows app compiled
 from identical React source through three toolchains (fgr, React 19, React 19 +

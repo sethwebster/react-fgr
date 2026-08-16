@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { batch, computed, createRoot, effect, onCleanup, signal, untrack } from "../src/runtime/signal.js";
+import { batch, computed, createRoot, effect, onCleanup, signal, stats, untrack } from "../src/runtime/signal.js";
 
 describe("reactive core", () => {
   it("propagates through derived values", () => {
@@ -108,6 +108,102 @@ describe("reactive core", () => {
     });
     dispose();
     expect(cleaned).toHaveBeenCalledTimes(1);
+  });
+
+  it("unlinks a directly disposed child root from its live parent", () => {
+    const graphStats = stats as typeof stats & { ownedLinks?: number };
+    const baseline = graphStats.ownedLinks ?? 0;
+    const cleaned = vi.fn();
+    let disposeParent = () => {};
+    let disposeChild = () => {};
+
+    createRoot((dispose) => {
+      disposeParent = dispose;
+      createRoot((disposeNested) => {
+        disposeChild = disposeNested;
+        effect(() => onCleanup(cleaned));
+      });
+    });
+
+    expect(graphStats.ownedLinks).toBe(baseline + 2);
+    disposeChild();
+    expect(graphStats.ownedLinks).toBe(baseline);
+    expect(cleaned).toHaveBeenCalledTimes(1);
+
+    disposeParent();
+    expect(graphStats.ownedLinks).toBe(baseline);
+    expect(cleaned).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores one dependency inline and releases promoted edge arrays", () => {
+    const graphStats = stats as typeof stats & { edges?: number; edgeArrays?: number };
+    const baselineEdges = graphStats.edges ?? 0;
+    const baselineArrays = graphStats.edgeArrays ?? 0;
+    const first = signal(1);
+    const second = signal(2);
+    let dispose = () => {};
+
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      effect(() => first());
+      expect(graphStats.edges).toBe(baselineEdges + 1);
+      expect(graphStats.edgeArrays).toBe(baselineArrays);
+
+      effect(() => first() + second());
+      expect(graphStats.edges).toBe(baselineEdges + 3);
+      expect(graphStats.edgeArrays).toBe(baselineArrays + 2);
+    });
+
+    dispose();
+    expect(graphStats.edges).toBe(baselineEdges);
+    expect(graphStats.edgeArrays).toBe(baselineArrays);
+  });
+
+  it("releases obsolete dynamic dependencies and deduplicates repeated reads", () => {
+    const chooseLeft = signal(true);
+    const left = signal(1);
+    const right = signal(10);
+    const seen = vi.fn(() => (chooseLeft() ? left() + left() : right() + right()));
+    const dispose = effect(seen);
+
+    expect(seen).toHaveBeenCalledTimes(1);
+    left.set(2);
+    expect(seen).toHaveBeenCalledTimes(2);
+    chooseLeft.set(false);
+    expect(seen).toHaveBeenCalledTimes(3);
+    left.set(3);
+    expect(seen).toHaveBeenCalledTimes(3);
+    right.set(11);
+    expect(seen).toHaveBeenCalledTimes(4);
+    dispose();
+  });
+
+  it("preserves sibling cleanup order and skips a sibling disposed during a flush", () => {
+    const source = signal(0);
+    const cleaned: string[] = [];
+    const seen: string[] = [];
+    let disposeRoot = () => {};
+    let disposeSecond = () => {};
+
+    createRoot((dispose) => {
+      disposeRoot = dispose;
+      effect(() => {
+        const value = source();
+        seen.push(`first:${value}`);
+        onCleanup(() => cleaned.push("first"));
+        if (value === 1) disposeSecond();
+      });
+      disposeSecond = effect(() => {
+        seen.push(`second:${source()}`);
+        onCleanup(() => cleaned.push("second"));
+      });
+    });
+
+    source.set(1);
+    expect(seen).toEqual(["first:0", "second:0", "first:1"]);
+    expect(cleaned).toEqual(["first", "second"]);
+    disposeRoot();
+    expect(cleaned).toEqual(["first", "second", "first"]);
   });
 
   it("supports functional updates", () => {

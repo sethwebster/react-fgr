@@ -182,8 +182,13 @@ Playwright/CDP driver replicates its discipline for trace-based suites):
 ## 5. Reporting & reproducibility
 
 - `npm run bench` → builds matrix, runs correctness gate, runs suites, writes
-  `bench/results/<timestamp>/` containing: raw samples (JSON), CDP traces
-  (zipped), manifest, and a generated `REPORT.md` with tables + CIs.
+  `bench/results/<timestamp>/` containing raw samples (JSON), CDP traces
+  (zipped), manifest, `REPORT.md`, and the interactive `report.html`, then
+  rebuilds the local benchmark archive index. Archive generation is part of a
+  successful run, not a separate publishing chore.
+- `npm run bench:archive -- bench/results/<timestamp>` repairs or imports a
+  completed run from its manifest, samples, and Markdown report. Regular runs
+  receive an HTML dashboard; A/A controls remain Markdown-only but are indexed.
 - `npm run bench -- --scenario keyed-rows --targets fgr,react` for partial
   runs.
 - Raw data is committed (or artifact-uploaded in CI) so any published table is

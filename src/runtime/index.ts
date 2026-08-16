@@ -1,7 +1,13 @@
 export {
   signal,
+  source,
+  readSource,
+  readInput,
+  writeSource,
+  writeSourceValue,
   computed,
   effect,
+  effectOwned,
   batch,
   untrack,
   onCleanup,
@@ -18,19 +24,25 @@ export {
   stats,
   type Accessor,
   type Signal,
+  type Source,
+  type Input,
 } from "./signal.js";
 
 export {
   h,
   svg,
   insert,
+  bindText,
+  updateChild,
   when,
   match,
   each,
+  eachSource,
   render,
   template,
   delegate,
   selector,
+  selectorSource,
   jsxProp,
   JSX_PROP,
   stableField,
@@ -57,14 +69,20 @@ export {
   ErrorBoundary,
   Portal,
   memo,
+  spreadAccessors,
   type Context,
 } from "./semantics.js";
 
-import { effect, untrack, type Accessor } from "./signal.js";
+export { hotExport, hotUpdateHandled } from "./hmr.js";
+
+import { onCleanup, readInput, scope, untrack, type Accessor, type Input } from "./signal.js";
 
 /** Mount-only effect: emitted for `useEffect(fn, [])`. Tracks nothing, runs once. */
 export function onMount(fn: () => unknown): void {
-  effect(() => untrack(fn));
+  scope(() => {
+    const cleanup = untrack(fn);
+    if (typeof cleanup === "function") onCleanup(cleanup as () => void);
+  });
 }
 
 /** Emitted for `useRef` — a plain stable box, no reactivity. */
@@ -73,9 +91,9 @@ export function ref<T>(initial: T): { current: T } {
 }
 
 /** Emitted for a destructured prop with a default value, matching React's `undefined` check. */
-export function prop<T>(accessor: Accessor<T> | undefined, fallback: () => T): Accessor<T> {
+export function prop<T>(accessor: Input<T> | undefined, fallback: () => T): Accessor<T> {
   return () => {
-    const value = accessor ? accessor() : undefined;
+    const value = accessor ? readInput(accessor) : undefined;
     return value === undefined ? fallback() : (value as T);
   };
 }

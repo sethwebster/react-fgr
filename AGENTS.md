@@ -212,6 +212,11 @@ After each boundary change:
 7. Test each accepted component or hook island and inspect browser console and
    network failures.
 8. Disable logGraph after the audit; diagnostics remain enabled.
+9. Make and revert one visible edit in a compiled leaf while the Vite dev
+   server is running. The bridged subtree should update without refreshing its
+   React parent, siblings, or an unrelated compiled root, and without leaving
+   duplicate DOM. Compiled component-local state currently resets on HMR;
+   surrounding React state must remain intact.
 
 Report the exact file boundary, raw and bridged exports, mode of every selected
 unit, accepted islands or bailouts, changed files, commands run, and browser
@@ -279,6 +284,21 @@ npm run demo
 npm run demo:ecosystem
 npx rfx examples/app.tsx --graph
 ~~~
+
+Every completed benchmark run belongs in the evidence archive. `npm run bench`
+must finish by generating the run's `report.html` and rebuilding the local
+`bench/results/index.html`; this is enforced by `bench/driver/archive-run.mjs`.
+For an imported or interrupted regular run whose manifest, samples, and
+`REPORT.md` already exist, finish it with:
+
+~~~bash
+npm run bench:archive -- bench/results/<timestamp>
+~~~
+
+A/A controls remain Markdown-only but must still be indexed. The generated
+archive index and `.nojekyll` file are intentionally ignored because the Pages
+workflow rebuilds them; keep the timestamped run directory, including its
+manifest, raw samples, Markdown report, and normal-run HTML dashboard.
 
 Preserve user changes and unrelated untracked files. Do not commit dist,
 tarballs, temporary consumer copies, or downloaded Release assets unless the

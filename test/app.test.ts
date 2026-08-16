@@ -2,8 +2,23 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { build, mount, tick } from "./harness.js";
+import { h } from "../src/runtime/index.js";
 
 const source = readFileSync(join(process.cwd(), "examples/app.tsx"), "utf8");
+
+describe("DOM materialization lifecycle", () => {
+  it("clears queued nested slots when materialization throws", () => {
+    const broken = {};
+    Object.defineProperty(broken, "nodeType", {
+      get() {
+        throw new Error("broken child");
+      },
+    });
+
+    expect(() => h("div", null, [[() => "queued", broken] as any])).toThrow("broken child");
+    expect(() => h("div", null, ["next render"])).not.toThrow();
+  });
+});
 
 function setup() {
   const counts: Record<string, number> = {};

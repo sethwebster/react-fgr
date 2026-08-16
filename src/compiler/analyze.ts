@@ -137,6 +137,10 @@ export interface ModuleScope {
    * when the module has not been seen (or does not export the hook).
    */
   resolveLocalHook?: (name: string, specifier: string) => HookSignature | null;
+  /** Claims a relative component import for the same compilation pipeline. */
+  resolveLocalComponent?: (name: string, specifier: string) => boolean;
+  /** Enables the experimental accessor-backed object-spread protocol. */
+  allowHookObjectSpread?: boolean;
 }
 
 interface Ctx {
@@ -615,8 +619,20 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
       return;
     }
     // Relative imports come from this application and are compiled by the same
-    // pipeline. Bare package specifiers are foreign React code: island them.
-    if (source.startsWith(".") || source.startsWith("/")) return;
+    // pipeline. A build integration can claim the dependency automatically;
+    // without one, preserve the compiler API's historical same-pipeline
+    // assumption. Bare package specifiers are foreign React code: island them.
+    if (source.startsWith(".") || source.startsWith("/")) {
+      const exported = module.importedAs?.get(root) ?? root;
+      if (module.resolveLocalComponent && !module.resolveLocalComponent(exported, source)) {
+        ctx.bail(
+          "cross-module-component",
+          `\`${tag}\` is imported from "${source}", but that module could not be claimed by the compiler pipeline.`,
+          node,
+        );
+      }
+      return;
+    }
     view.island = true;
     ctx.warn(
       "foreign-component",
@@ -1063,7 +1079,7 @@ function declareHookIsland(
   const resultName = `_$hook${bindings.length}`;
   // With a known shape, a field the manifest calls a stable value (a setter, a
   // register function) is read once off the first result rather than tracked.
-  const roleOf = (field: string) => signature?.fields[field] ?? "accessor";
+  const roleOf = (field: string) => signature?.fields[field] ?? signature?.rest ?? "accessor";
   const call = t.callExpression(t.identifier("useReactHook"), [t.identifier(hook), ...init.arguments]);
   bindings.push({
     kind: "hook",
@@ -1263,7 +1279,7 @@ function declareHookCall(
   }
 
   const bind = (field: string, name: string) => {
-    const role = signature!.fields[field];
+    const role = signature!.fields[field] ?? signature!.rest;
     if (role === "accessor") {
       accessors.push(name);
       env.accessors.add(name);
@@ -1563,6 +1579,7 @@ function analyzeHook(
 function hookSignature(name: string, returned: t.Expression | null, env: Env, ctx: Ctx): HookSignature {
   const fields: HookSignature["fields"] = {};
   const setterOf: HookSignature["setterOf"] = {};
+  let rest: HookSignature["rest"];
 
   // A returned identifier keeps its binding's role. Any other expression that
   // reads reactive inputs is reactive itself — lowering emits it as a thunk —
@@ -1580,15 +1597,41 @@ function hookSignature(name: string, returned: t.Expression | null, env: Env, ct
   if (!returned) return { name, fields, setterOf, shape: "value" };
 
   if (returned.type === "ObjectExpression") {
+    let sawExplicitField = false;
     for (const property of returned.properties) {
+      if (property.type === "SpreadElement") {
+        if (!ctx.module.allowHookObjectSpread) {
+          ctx.bail("hook-return", "A hook must return an object with explicit fields, an array, or a value.", property);
+          continue;
+        }
+        if (property.argument.type !== "Identifier" || !env.accessors.has(property.argument.name)) {
+          ctx.bail(
+            "hook-return",
+            "A hook object spread must come from a reactive object binding so its fields can stay live.",
+            property,
+          );
+          continue;
+        }
+        if (sawExplicitField) {
+          ctx.bail(
+            "hook-return",
+            "A reactive object spread must precede explicit hook result fields; otherwise an unknown overlap could change a field's calling convention.",
+            property,
+          );
+          continue;
+        }
+        rest = "accessor";
+        continue;
+      }
       if (property.type !== "ObjectProperty") {
         ctx.bail("hook-return", "A hook must return a plain object, array, or value.", property);
         continue;
       }
+      sawExplicitField = true;
       const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
       fields[key] = roleOf(property.value as t.Expression);
     }
-    return { name, fields, setterOf, shape: "object" };
+    return { name, fields, rest, setterOf, shape: "object" };
   }
 
   if (returned.type === "ArrayExpression") {
@@ -1748,7 +1791,12 @@ function containsJSX(node: t.Node): boolean {
 
 export function analyzeModule(
   program: t.Program,
-  options: { manifests?: ManifestSet; resolveLocalHook?: ModuleScope["resolveLocalHook"] } = {},
+  options: {
+    manifests?: ManifestSet;
+    resolveLocalHook?: ModuleScope["resolveLocalHook"];
+    resolveLocalComponent?: ModuleScope["resolveLocalComponent"];
+    allowHookObjectSpread?: boolean;
+  } = {},
 ): ModuleIR {
   const diagnostics: Diagnostic[] = [];
   const survey = surveyModule(program, diagnostics);
@@ -1764,6 +1812,8 @@ export function analyzeModule(
     importedAs: survey.importedAs,
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
+    resolveLocalComponent: options.resolveLocalComponent,
+    allowHookObjectSpread: options.allowHookObjectSpread,
   };
 
   // Hooks first, twice: the second pass lets a hook consume another hook

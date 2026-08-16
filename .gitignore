@@ -4,4 +4,7 @@ dist
 .playwright-mcp
 bench/dist/
 bench/dist-demo/
+bench/results/index.html
+bench/results/.nojekyll
 graphify-out
+prototype/**/.out

@@ -61,6 +61,8 @@ describe("hook islands (unknown foreign hooks)", () => {
     await tick();
     expect(view.text).toBe("10");
     view.dispose();
+    await tick(3);
+    expect(document.querySelector("fgr-hook-islands")).toBeNull();
   });
 
   it("re-runs the foreign hook when a reactive argument changes", async () => {

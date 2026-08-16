@@ -1,0 +1,421 @@
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import puppeteer, { type Browser, type Page } from "puppeteer";
+import { createServer, type ViteDevServer } from "vite";
+import { afterEach, describe, expect, it } from "vitest";
+import { injectViteHmr } from "../src/compiler/hmr.js";
+import reactFgr from "../src/vite.js";
+
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const runtimeModule = join(repositoryRoot, "src/runtime/index.ts");
+const reactCompatModule = join(repositoryRoot, "src/runtime/react.ts");
+
+let browser: Browser | undefined;
+let server: ViteDevServer | undefined;
+let fixtureRoot: string | undefined;
+
+afterEach(async () => {
+  await browser?.close();
+  await server?.close();
+  if (fixtureRoot) await rm(fixtureRoot, { recursive: true, force: true });
+  browser = undefined;
+  server = undefined;
+  fixtureRoot = undefined;
+});
+
+describe("compiled-module HMR", () => {
+  it("keeps one React generation during a cold whole-root compatibility startup", async () => {
+    fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), "react-fgr-cold-boundary-")));
+    await mkdir(join(fixtureRoot, "src"), { recursive: true });
+    await symlink(join(repositoryRoot, "node_modules"), join(fixtureRoot, "node_modules"), "dir");
+
+    await Promise.all([
+      writeFile(join(fixtureRoot, "package.json"), JSON.stringify({ private: true, type: "module" })),
+      writeFile(
+        join(fixtureRoot, "index.html"),
+        '<link rel="icon" href="data:," /><main id="root"></main><script type="module" src="/src/main.ts"></script>',
+      ),
+      writeFile(
+        join(fixtureRoot, "src/main.ts"),
+        `
+          import { render } from ${JSON.stringify(runtimeModule)};
+          import { App } from "./App";
+          const root = document.getElementById("root");
+          if (!root) throw new Error("missing root");
+          const dispose = render(() => App({}), root);
+          if (import.meta.hot) import.meta.hot.dispose(dispose);
+        `,
+      ),
+      writeFile(
+        join(fixtureRoot, "src/App.tsx"),
+        `
+          import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+          const client = new QueryClient();
+          export function App() {
+            return <QueryClientProvider client={client}><p data-ready>ready</p></QueryClientProvider>;
+          }
+        `,
+      ),
+    ]);
+
+    server = await createServer({
+      root: fixtureRoot,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        reactFgr({
+          include: (id) => id.endsWith("/src/App.tsx"),
+          runtimeModule,
+          reactCompatModule,
+        }),
+      ],
+      optimizeDeps: { force: true },
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        fs: { allow: [fixtureRoot, repositoryRoot] },
+      },
+    });
+    await server.listen();
+
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("cold boundary fixture did not expose a TCP port");
+
+    browser = await puppeteer.launch({ headless: true });
+    const page = await browser.newPage();
+    const errors = collectErrors(page);
+    await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
+    await page.waitForSelector("[data-ready]", { timeout: 5_000 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(
+      errors.filter((error) => error.includes("Invalid hook call") || error.includes("reading 'useEffect'")),
+    ).toEqual([]);
+  }, 15_000);
+
+  it("updates a compiled leaf without refreshing its React parent or sibling", async () => {
+    fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), "react-fgr-hmr-")));
+    await mkdir(join(fixtureRoot, "src/fgr"), { recursive: true });
+    await symlink(join(repositoryRoot, "node_modules"), join(fixtureRoot, "node_modules"), "dir");
+
+    await Promise.all([
+      writeFile(join(fixtureRoot, "package.json"), JSON.stringify({ private: true, type: "module" })),
+      writeFile(
+        join(fixtureRoot, "index.html"),
+        '<link rel="icon" href="data:," /><main id="root"></main><script type="module" src="/src/main.tsx"></script>',
+      ),
+      writeFile(
+        join(fixtureRoot, "src/main.tsx"),
+        `
+          import { StrictMode } from "react";
+          import { createRoot } from "react-dom/client";
+          import { App } from "./App";
+          createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+        `,
+      ),
+      writeFile(
+        join(fixtureRoot, "src/App.tsx"),
+        `
+          import { useEffect } from "react";
+          import { bridge } from ${JSON.stringify(reactCompatModule)};
+          import { Leaf } from "./fgr/Leaf";
+          import { Other } from "./fgr/Other";
+
+          const LeafForReact = bridge(Leaf);
+          const OtherForReact = bridge(Other);
+
+          function UnrelatedSibling() {
+            window.__siblingRenders = (window.__siblingRenders ?? 0) + 1;
+            useEffect(() => {
+              window.__siblingMounts = (window.__siblingMounts ?? 0) + 1;
+            }, []);
+            return <aside data-sibling>unchanged sibling</aside>;
+          }
+
+          export function App() {
+            window.__appRenders = (window.__appRenders ?? 0) + 1;
+            return <><UnrelatedSibling /><LeafForReact /><OtherForReact /></>;
+          }
+        `,
+      ),
+      writeLeaf("version one"),
+      writeChild("child one"),
+      writeHook("hook one"),
+      writeFile(
+        join(fixtureRoot, "src/fgr/Other.tsx"),
+        `export function Other() { return <section data-other>independent compiled root</section>; }`,
+      ),
+    ]);
+
+    const fineGrainedFiles = /\/src\/fgr\/.*\.[jt]sx?$/;
+    server = await createServer({
+      root: fixtureRoot,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        reactFgr({
+          include: (id) => fineGrainedFiles.test(id),
+          runtimeModule,
+          reactCompatModule,
+        }),
+        react({ exclude: fineGrainedFiles }),
+      ],
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        fs: { allow: [fixtureRoot, repositoryRoot] },
+      },
+    });
+    await server.listen();
+
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("HMR fixture did not expose a TCP port");
+
+    browser = await puppeteer.launch({ headless: true });
+    const page = await browser.newPage();
+    const errors = collectErrors(page);
+    await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
+    try {
+      await page.waitForSelector("[data-leaf]", { timeout: 5_000 });
+    } catch (error) {
+      throw new Error(`HMR fixture did not mount: ${errors.join("\n") || String(error)}\n${await page.content()}`);
+    }
+
+    const before = await page.evaluate(() => {
+      (window as any).__otherNode = document.querySelector("[data-other]");
+      return {
+        appRenders: (window as any).__appRenders,
+        siblingRenders: (window as any).__siblingRenders,
+        siblingMounts: (window as any).__siblingMounts,
+      };
+    });
+
+    await writeLeaf("version two");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+    const after = await page.evaluate(() => ({
+      appRenders: (window as any).__appRenders,
+      siblingRenders: (window as any).__siblingRenders,
+      siblingMounts: (window as any).__siblingMounts,
+      text: document.querySelector("[data-leaf]")?.textContent,
+      leaves: document.querySelectorAll("[data-leaf]").length,
+      others: document.querySelectorAll("[data-other]").length,
+      sameOther: (window as any).__otherNode === document.querySelector("[data-other]"),
+      hosts: document.querySelectorAll("fgr-children").length,
+    }));
+
+    expect(after).toEqual({
+      ...before,
+      text: "version twochild onehook one",
+      leaves: 1,
+      others: 1,
+      sameOther: true,
+      hosts: 2,
+    });
+
+    await writeChild("child two");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+    const afterDependencyEdit = await page.evaluate(() => ({
+      appRenders: (window as any).__appRenders,
+      siblingRenders: (window as any).__siblingRenders,
+      siblingMounts: (window as any).__siblingMounts,
+      text: document.querySelector("[data-leaf]")?.textContent,
+      leaves: document.querySelectorAll("[data-leaf]").length,
+      children: document.querySelectorAll("[data-child]").length,
+      others: document.querySelectorAll("[data-other]").length,
+      sameOther: (window as any).__otherNode === document.querySelector("[data-other]"),
+      hosts: document.querySelectorAll("fgr-children").length,
+    }));
+
+    expect(afterDependencyEdit).toEqual({
+      ...before,
+      text: "version twochild twohook one",
+      leaves: 1,
+      children: 1,
+      others: 1,
+      sameOther: true,
+      hosts: 2,
+    });
+
+    await writeHook("hook two");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+    expect(
+      await page.evaluate(() => ({
+        appRenders: (window as any).__appRenders,
+        siblingRenders: (window as any).__siblingRenders,
+        siblingMounts: (window as any).__siblingMounts,
+        text: document.querySelector("[data-leaf]")?.textContent,
+        others: document.querySelectorAll("[data-other]").length,
+        sameOther: (window as any).__otherNode === document.querySelector("[data-other]"),
+        hosts: document.querySelectorAll("fgr-children").length,
+      })),
+    ).toEqual({
+      ...before,
+      text: "version twochild twohook two",
+      others: 1,
+      sameOther: true,
+      hosts: 2,
+    });
+    expect(errors).toEqual([]);
+  }, 15_000);
+
+  it("falls back to Vite propagation when no React bridge observes the export", async () => {
+    fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), "react-fgr-root-hmr-")));
+    await mkdir(join(fixtureRoot, "src/fgr"), { recursive: true });
+    await symlink(join(repositoryRoot, "node_modules"), join(fixtureRoot, "node_modules"), "dir");
+
+    await Promise.all([
+      writeFile(join(fixtureRoot, "package.json"), JSON.stringify({ private: true, type: "module" })),
+      writeFile(
+        join(fixtureRoot, "index.html"),
+        '<link rel="icon" href="data:," /><main id="root"></main><script type="module" src="/src/main.ts"></script>',
+      ),
+      writeFile(
+        join(fixtureRoot, "src/main.ts"),
+        `
+          import { render } from ${JSON.stringify(runtimeModule)};
+          import { RootLeaf } from "./fgr/RootLeaf";
+          const root = document.getElementById("root");
+          if (!root) throw new Error("missing root");
+          const dispose = render(() => RootLeaf({}), root);
+          if (import.meta.hot) import.meta.hot.dispose(dispose);
+        `,
+      ),
+      writeRootLeaf("root version one"),
+    ]);
+
+    const fineGrainedFiles = /\/src\/fgr\/.*\.[jt]sx?$/;
+    server = await createServer({
+      root: fixtureRoot,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        reactFgr({
+          include: (id) => fineGrainedFiles.test(id),
+          runtimeModule,
+          reactCompatModule,
+        }),
+      ],
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        fs: { allow: [fixtureRoot, repositoryRoot] },
+      },
+    });
+    await server.listen();
+
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("root HMR fixture did not expose a TCP port");
+
+    browser = await puppeteer.launch({ headless: true });
+    const page = await browser.newPage();
+    const errors = collectErrors(page);
+    await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
+    await page.waitForSelector("[data-root-leaf]", { timeout: 5_000 });
+
+    await writeRootLeaf("root version two");
+    await page.waitForFunction(
+      () => document.querySelector("[data-root-leaf]")?.textContent === "root version two",
+      { timeout: 5_000 },
+    );
+
+    expect(await page.$$eval("[data-root-leaf]", (nodes) => nodes.map((node) => node.textContent))).toEqual([
+      "root version two",
+    ]);
+    expect(errors).toEqual([]);
+  }, 15_000);
+
+  it("leaves mixed native and React-bailout modules for Vite to propagate", () => {
+    const code = "export function Native() {}\nexport function ReactBailout() {}";
+    expect(
+      injectViteHmr(code, {
+        moduleId: "/src/fgr/Mixed.tsx",
+        runtimeModule,
+        units: [
+          { name: "Native", mode: "native" },
+          { name: "ReactBailout", mode: "bailout" },
+        ],
+      }),
+    ).toBe(code);
+  });
+
+  it("leaves modules with non-compiled runtime exports for Vite to propagate", () => {
+    const code = 'export const label = "one";\nexport function Native() {}';
+    expect(
+      injectViteHmr(code, {
+        moduleId: "/src/fgr/MixedExports.tsx",
+        runtimeModule,
+        units: [{ name: "Native", mode: "native" }],
+      }),
+    ).toBe(code);
+  });
+
+  it("accepts compiler output that still contains TypeScript for Vite's later transform", () => {
+    const code = `
+      import type { CSSProperties } from "react";
+      export interface NativeProps { style: CSSProperties }
+      export function Native(props: NativeProps) { return props.style; }
+    `;
+    const output = injectViteHmr(code, {
+      moduleId: "/src/fgr/Typed.tsx",
+      runtimeModule,
+      units: [{ name: "Native", mode: "native" }],
+    });
+    expect(output).toContain("hotUpdateHandled");
+  });
+});
+
+async function writeLeaf(label: string): Promise<void> {
+  if (!fixtureRoot) throw new Error("HMR fixture is not initialized");
+  await writeFile(
+    join(fixtureRoot, "src/fgr/Leaf.tsx"),
+    `
+      import { Child } from "./Child";
+      import { useMessage } from "./useMessage";
+      export function Leaf() {
+        const message = useMessage();
+        return <section data-leaf>${label}<Child />{message}</section>;
+      }
+    `,
+  );
+}
+
+async function writeChild(label: string): Promise<void> {
+  if (!fixtureRoot) throw new Error("HMR fixture is not initialized");
+  await writeFile(
+    join(fixtureRoot, "src/fgr/Child.tsx"),
+    `export function Child() { return <span data-child>${label}</span>; }`,
+  );
+}
+
+async function writeRootLeaf(label: string): Promise<void> {
+  if (!fixtureRoot) throw new Error("HMR fixture is not initialized");
+  await writeFile(
+    join(fixtureRoot, "src/fgr/RootLeaf.tsx"),
+    `export function RootLeaf() { return <section data-root-leaf>${label}</section>; }`,
+  );
+}
+
+async function writeHook(label: string): Promise<void> {
+  if (!fixtureRoot) throw new Error("HMR fixture is not initialized");
+  await writeFile(
+    join(fixtureRoot, "src/fgr/useMessage.ts"),
+    `export function useMessage() { return ${JSON.stringify(label)}; }`,
+  );
+}
+
+function collectErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (error: unknown) =>
+    errors.push(error instanceof Error ? (error.stack ?? error.message) : String(error)),
+  );
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  return errors;
+}
