@@ -80,12 +80,54 @@ function applyProps(el: Element, props: Record<string, any>) {
  * cannot catch every equal-value recomputation.
  */
 export function bindProp(el: Element, key: string, value: () => unknown): void {
+  if (key === "style") {
+    bindStyle(el as HTMLElement, value);
+    return;
+  }
   let previous: any = UNSET;
   effectOwned(() => {
     const next = value();
     if (next === previous && typeof next !== "object") return;
     previous = next;
     setProp(el, key, next);
+  });
+}
+
+/**
+ * A style object is recreated by common JSX patterns even when its CSS output
+ * is unchanged. Keep the last emitted values per property so the binding can
+ * preserve mutable-object semantics without repeating identical DOM writes.
+ */
+function bindStyle(el: HTMLElement, value: () => unknown): void {
+  let previousValue: unknown = UNSET;
+  let previousProperties: Map<string, string> | null = null;
+
+  effectOwned(() => {
+    const next = value();
+    if (next && typeof next === "object") {
+      const properties = new Map<string, string>();
+      for (const name in next) {
+        properties.set(hyphenate(name), String((next as Record<string, unknown>)[name]));
+      }
+
+      if (previousProperties) {
+        for (const name of previousProperties.keys()) {
+          if (!properties.has(name)) el.style.removeProperty(name);
+        }
+      }
+      for (const [name, cssValue] of properties) {
+        if (previousProperties?.get(name) !== cssValue) el.style.setProperty(name, cssValue);
+      }
+
+      previousValue = next;
+      previousProperties = properties;
+      return;
+    }
+
+    previousProperties = null;
+    if (Object.is(next, previousValue)) return;
+    previousValue = next;
+    setProp(el, "style", next);
   });
 }
 

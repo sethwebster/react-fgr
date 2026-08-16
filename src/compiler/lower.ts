@@ -1020,18 +1020,22 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
 
 /**
  * A hook hands accessors to its caller; it must not read them on the way out.
- * `return { count }` exposes the node, where `return { total: a + b }` computes
- * a value.
+ * `return { count }` exposes the node, where `return { total: a + b }` creates
+ * an equality-cutoff node for that field.
  */
 function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Expression {
   // Mirrors the analyzer's role rule: an accessor identifier passes through
   // untouched, a function literal is a value, and any other expression that
-  // reads reactive inputs is exposed as a thunk so the caller gets an accessor.
+  // reads reactive inputs gets its own computed. The field-level equality
+  // cutoff keeps a whole-object snapshot update from waking consumers of
+  // fields whose values did not change.
   const passthrough = (value: t.Expression): t.Expression => {
     if (value.type === "Identifier") return env.accessors.has(value.name) ? value : expr(value, env);
     if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") return expr(value, env);
     const rewritten = expr(value, env);
-    return depsWithin(value, env).length ? thunk(rewritten) : rewritten;
+    return depsWithin(value, env).length
+      ? t.callExpression(e.helper("computed"), [thunk(rewritten)])
+      : rewritten;
   };
 
   if (returns.type === "ObjectExpression") {

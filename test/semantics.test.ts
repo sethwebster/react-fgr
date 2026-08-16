@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { build, mount, tick } from "./harness.js";
+import { build, measure, mount, tick } from "./harness.js";
 import { stats } from "../src/runtime/index.js";
 
 /**
@@ -166,6 +166,63 @@ describe("useSyncExternalStore", () => {
     view.dispose();
     expect(listeners.size).toBe(0);
     expect(stats.liveComputations).toBe(baselineComputations);
+  });
+
+  it("does not re-run consumers of unchanged fields from a whole-object snapshot", () => {
+    let snapshot = { phase: "idle", muted: false };
+    const listeners = new Set<() => void>();
+    (globalThis as any).snapshotStore = {
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      read: () => snapshot,
+      toggleMuted() {
+        snapshot = { ...snapshot, muted: !snapshot.muted };
+        listeners.forEach((listener) => listener());
+      },
+    };
+
+    const producer = build(`
+      function useOracle() {
+        const state = useSyncExternalStore(snapshotStore.subscribe, snapshotStore.read);
+        return { phase: state.phase, muted: state.muted };
+      }
+    `);
+    (globalThis as any).useOracle = producer.exports.useOracle;
+    const { exports, report } = build(
+      `
+      import { useOracle } from "./useOracle";
+      function Overlay() {
+        const { phase, muted } = useOracle();
+        return (
+          <div>
+            <output id="phase">{phase}</output>
+            <button onClick={() => snapshotStore.toggleMuted()}>{muted ? "SOUND OFF" : "SOUND ON"}</button>
+          </div>
+        );
+      }
+      `,
+      { manifests: { "./useOracle": producer.manifest } },
+    );
+    expect(producer.report.every((unit) => unit.mode === "native")).toBe(true);
+    expect(report.every((unit) => unit.mode === "native")).toBe(true);
+
+    const baselineComputations = stats.liveComputations;
+    const view = mount(exports.Overlay);
+    expect(view.find("#phase").textContent).toBe("idle");
+    expect(view.find("button").textContent).toBe("SOUND ON");
+
+    const { effects } = measure(() => view.click("button"));
+    expect(view.find("#phase").textContent).toBe("idle");
+    expect(view.find("button").textContent).toBe("SOUND OFF");
+    expect(effects).toBe(1);
+
+    view.dispose();
+    expect(listeners.size).toBe(0);
+    expect(stats.liveComputations).toBe(baselineComputations);
+    delete (globalThis as any).useOracle;
+    delete (globalThis as any).snapshotStore;
   });
 });
 

@@ -235,6 +235,65 @@ describe("attributes and events", () => {
     expect(code).not.toContain('bindProp(_$r, "title"');
   });
 
+  it("does not write a reactive style object when its CSS values are unchanged", () => {
+    (globalThis as any).styleForRevision = (_revision: number) => ({
+      color: "red",
+      "--accent": "gold",
+    });
+    const { exports } = build(`
+      function Box() {
+        const [revision, setRevision] = useState(0);
+        const style = styleForRevision(revision);
+        return <button style={style} onClick={() => setRevision(revision + 1)}>{revision}</button>;
+      }
+    `);
+    const view = mount(exports.Box);
+    const button = view.find("button");
+    const observer = new MutationObserver(() => {});
+    observer.observe(button, { attributes: true, attributeFilter: ["style"] });
+
+    view.click("button");
+    const records = observer.takeRecords();
+    observer.disconnect();
+
+    expect(button.textContent).toBe("1");
+    expect(button.style.color).toBe("red");
+    expect(button.style.getPropertyValue("--accent")).toBe("gold");
+    expect(records).toEqual([]);
+    view.dispose();
+    delete (globalThis as any).styleForRevision;
+  });
+
+  it("updates a reused style object and clears properties it drops", () => {
+    const sharedStyle: Record<string, string> = { color: "red", "--accent": "gold" };
+    (globalThis as any).sharedStyleForRevision = (revision: number) => {
+      if (revision > 0) {
+        sharedStyle.color = "blue";
+        delete sharedStyle["--accent"];
+      }
+      return sharedStyle;
+    };
+    const { exports } = build(`
+      function Box() {
+        const [revision, setRevision] = useState(0);
+        return (
+          <button style={sharedStyleForRevision(revision)} onClick={() => setRevision(revision + 1)}>
+            {revision}
+          </button>
+        );
+      }
+    `);
+    const view = mount(exports.Box);
+    const button = view.find("button");
+
+    view.click("button");
+
+    expect(button.style.color).toBe("blue");
+    expect(button.style.getPropertyValue("--accent")).toBe("");
+    view.dispose();
+    delete (globalThis as any).sharedStyleForRevision;
+  });
+
   it("reads event handler arguments", () => {
     const { exports } = build(`
       function Input() {
