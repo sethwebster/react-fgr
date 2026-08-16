@@ -200,6 +200,8 @@ export interface WhenView {
   deps: string[];
   consequent: View;
   alternate: View | null;
+  /** `left && right`: the falsy left operand is rendered, as React does. */
+  logical?: boolean;
 }
 
 export interface EachView {

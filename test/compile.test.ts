@@ -313,6 +313,59 @@ describe("attributes and events", () => {
     expect(view.find("p").textContent).toBe("typed");
     view.dispose();
   });
+
+  it("builds parser-normalized nesting imperatively and templates the explicit form", () => {
+    const implicit = build(`
+      function Grid() {
+        const [n, setN] = useState(1);
+        return <table><tr><td>{n}</td></tr></table>;
+      }
+    `);
+    // A template's innerHTML would gain a tbody and shift the td path.
+    expect(implicit.code).toContain('h("table"');
+    expect(implicit.code).not.toContain('template("<table');
+    const view = mount(implicit.exports.Grid);
+    expect(view.find("td").textContent).toBe("1");
+    view.dispose();
+
+    const explicit = build(`
+      function Grid() {
+        const [n, setN] = useState(1);
+        return <table><tbody><tr><td>{n}</td></tr></tbody></table>;
+      }
+    `);
+    expect(explicit.code).toContain('template("<table><tbody><tr><td>');
+    expect(explicit.code).not.toContain('h("table"');
+  });
+
+  it("builds svg subtrees imperatively so descendants keep the SVG namespace", () => {
+    const { code } = build(`
+      function Icon() {
+        return <svg viewBox="0 0 1 1"><g><path d="M0 0" /></g><foreignObject><div /></foreignObject></svg>;
+      }
+    `);
+    expect(code).toContain('svg("path"');
+    expect(code).toContain('svg("foreignObject"');
+    expect(code).toContain('template("<div>');
+  });
+
+  it("emits React event names, capture phase, and per-event handler selection", () => {
+    const { code } = build(`
+      function Buttons() {
+        const [flip, setFlip] = useState(false);
+        const a = () => setFlip(true);
+        const b = () => setFlip(false);
+        return (
+          <div onClickCapture={a}>
+            <button onDoubleClick={a} onClick={flip ? b : a}>x</button>
+          </div>
+        );
+      }
+    `);
+    expect(code).toContain('addEventListener("click", a, true)');
+    expect(code).toContain('delegate(_$n0, "dblclick", a)');
+    expect(code).toContain('delegate(_$n0, "click", (..._$args) => (readSource(flip) ? b : a)?.(..._$args))');
+  });
 });
 
 describe("conditionals", () => {

@@ -145,6 +145,8 @@ export interface ModuleScope {
 
 interface Ctx {
   env: Env;
+  /** Namespace of the element currently being analyzed; SVG's `foreignObject` reverts to HTML. */
+  namespace: "html" | "svg";
   diagnostics: Diagnostic[];
   hooks: Map<string, HookSignature>;
   module: ModuleScope;
@@ -173,6 +175,7 @@ function makeCtx(
   };
   return {
     env,
+    namespace: "html",
     diagnostics,
     hooks,
     module,
@@ -421,12 +424,14 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   }
 
   if (expression.type === "LogicalExpression" && expression.operator === "&&") {
+    // React renders the left operand when it is falsy: `0 && <ul />` shows "0".
     return {
       kind: "when",
       test: expression.left,
       deps: reactiveDeps(expression.left, env),
       consequent: analyzeChildExpression(expression.right, ctx, env),
       alternate: null,
+      logical: true,
     };
   }
 
@@ -565,8 +570,12 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
 
   const tag = jsxName(node.openingElement.name);
   const component = isComponentTag(tag);
+  const namespace = tag === "svg" ? "svg" : ctx.namespace;
+  const outer = ctx.namespace;
+  ctx.namespace = tag === "foreignObject" ? "html" : namespace;
   const { props } = analyzeProps(node.openingElement.attributes, ctx, env, component);
   const children = analyzeChildren(node.children, ctx, env);
+  ctx.namespace = outer;
 
   if (component) {
     const nameNode = node.openingElement.name;
@@ -590,7 +599,7 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
   return {
     kind: "element",
     tag,
-    namespace: tag === "svg" ? "svg" : "html",
+    namespace,
     props,
     children,
   };

@@ -24,10 +24,9 @@ import {
   writeSourceValue,
   untrack,
 } from "./signal.js";
+import { PROPERTY_PROPS, reactEventName } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
-
-const PROPERTIES = new Set(["value", "checked", "selected", "muted", "playbackRate", "srcObject"]);
 
 const UNSET = Symbol("unset");
 
@@ -67,8 +66,9 @@ function applyProps(el: Element, props: Record<string, any>) {
       applyRef(el, value);
       continue;
     }
-    if (key.length > 2 && key.startsWith("on") && key[2] === key[2].toUpperCase()) {
-      el.addEventListener(key.slice(2).toLowerCase(), value);
+    const event = reactEventName(key);
+    if (event) {
+      el.addEventListener(event.type, value, event.capture);
       continue;
     }
     if (typeof value === "function") bindProp(el, key, value);
@@ -137,7 +137,8 @@ function bindStyle(el: HTMLElement, value: () => unknown): void {
  * Bubbling events are delegated to one document-level listener per type —
  * the same strategy React uses at its root. A 1k-row list costs 0 listener
  * registrations instead of 2k. The synthetic walk honours stopPropagation
- * via cancelBubble.
+ * via cancelBubble, and presents each handler's own element as
+ * `currentTarget`, as React's synthetic event does.
  */
 const DELEGATED = new Set<string>();
 
@@ -147,13 +148,20 @@ export function delegate(el: Element, event: string, handler: unknown): void {
   DELEGATED.add(event);
   document.addEventListener(event, (e) => {
     let node = e.target as any;
-    while (node) {
-      const handlerAt = node[`$$${e.type}`];
-      if (handlerAt) {
-        handlerAt(e);
-        if (e.cancelBubble) return;
+    let current: Element | null = null;
+    Object.defineProperty(e, "currentTarget", { configurable: true, get: () => current });
+    try {
+      while (node) {
+        const handlerAt = node[`$$${e.type}`];
+        if (handlerAt) {
+          current = node;
+          handlerAt(e);
+          if (e.cancelBubble) return;
+        }
+        node = node.parentNode;
       }
-      node = node.parentNode;
+    } finally {
+      delete (e as any).currentTarget;
     }
   });
 }
@@ -256,7 +264,7 @@ function setProp(el: Element, key: string, value: any) {
     el.setAttribute("class", value == null || value === false ? "" : String(value));
     return;
   }
-  if (PROPERTIES.has(key)) {
+  if (PROPERTY_PROPS.has(key)) {
     if ((el as any)[key] !== value) (el as any)[key] = value;
     return;
   }
@@ -582,6 +590,22 @@ export function selectorSource<T>(selected: Source<T>): (key: T) => boolean {
 export function when(cond: Accessor<any>, whenTrue: () => Child, whenFalse?: () => Child): Accessor<Child> {
   const test = computed(() => !!cond());
   return () => (test() ? untrack(whenTrue) : whenFalse ? untrack(whenFalse) : null);
+}
+
+/**
+ * `left && <Right />`: React renders the left operand itself when it is
+ * falsy, so `0 && <ul />` shows "0" and `"" && <ul />` shows nothing. The
+ * branch is keyed on truthiness; a renderable falsy value passes through.
+ */
+export function and(cond: Accessor<any>, whenTrue: () => Child): Accessor<Child> {
+  const test = computed(() => {
+    const value = cond();
+    return value ? true : typeof value === "number" ? value : null;
+  });
+  return () => {
+    const value = test();
+    return value === true ? untrack(whenTrue) : value;
+  };
 }
 
 /** Reactive multi-way branch keyed by a discriminant. */
