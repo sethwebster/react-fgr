@@ -18,6 +18,7 @@ import { insert, JSX_PROP, registerIslandMount } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
+  commitEffects,
   createRoot,
   effectOwned,
   getContext,
@@ -326,7 +327,10 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
             setContext(REACT_HOST, hostApi);
             const produced = untrack(() => accessor());
             if (containsDescriptor(produced)) setComposed(toReactNode(produced, owner));
-            else insert(container, produced as any);
+            else {
+              insert(container, produced as any);
+              commitEffects();
+            }
           });
           return d;
         });
@@ -339,6 +343,7 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
       // Disposing tears down the graph; clear its imperative DOM before the
       // replay mounts a fresh compiled subtree into the same container.
       container.replaceChildren();
+      commitEffects();
     };
   }, []);
 

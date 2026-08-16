@@ -330,8 +330,10 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
   const body = blockOf(expr(effect.body as t.Node, inner) as t.BlockStatement | t.Expression);
   body.body.unshift(...prelude);
   const fn = t.arrowFunctionExpression([], body, effect.async);
-  const helper = effect.timing === "mount" ? "onMount" : "effectOwned";
-  return t.expressionStatement(t.callExpression(e.helper(helper), [fn]));
+  const helper = `${effect.phase}Effect`;
+  return t.expressionStatement(
+    t.callExpression(e.helper(helper), [fn, t.booleanLiteral(effect.timing === "tracked")]),
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -1006,6 +1008,20 @@ function untracked(statements: t.Statement[], e: Emitter): t.BlockStatement {
   ]);
 }
 
+/** Each compiled component owns one lifecycle scope; custom hooks share it. */
+function componentScope(statements: t.Statement[], e: Emitter): t.BlockStatement {
+  return t.blockStatement([
+    t.returnStatement(
+      t.callExpression(e.helper("scope"), [
+        t.arrowFunctionExpression(
+          [],
+          t.callExpression(e.helper("untrack"), [t.arrowFunctionExpression([], t.blockStatement(statements))]),
+        ),
+      ]),
+    ),
+  ]);
+}
+
 export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression {
   const env = newEnv();
   const statements = emitPropBindings(ir, env, e);
@@ -1014,7 +1030,7 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
   return t.functionExpression(
     t.identifier(ir.name),
     [t.identifier(ir.propsName)],
-    untracked(statements, e),
+    componentScope(statements, e),
   );
 }
 

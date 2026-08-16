@@ -69,6 +69,44 @@ describe("reactive core", () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it("flushes more than 100,000 independent effects without mistaking volume for a cycle", () => {
+    const source = signal(0);
+    let runs = 0;
+    let dispose = () => {};
+
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      for (let index = 0; index < 100_001; index++) {
+        effect(() => {
+          source();
+          runs++;
+        });
+      }
+    });
+
+    try {
+      expect(runs).toBe(100_001);
+      expect(() => source.set(1)).not.toThrow();
+      expect(runs).toBe(200_002);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("stops an effect that keeps re-enqueueing itself", () => {
+    const source = signal(0);
+    const dispose = effect(() => {
+      const value = source();
+      if (value > 0) source.set(value + 1);
+    });
+
+    try {
+      expect(() => source.set(1)).toThrow("effect flush did not converge");
+    } finally {
+      dispose();
+    }
+  });
+
   it("untracks reads that should not create dependencies", () => {
     const tracked = signal(1);
     const hidden = signal(1);

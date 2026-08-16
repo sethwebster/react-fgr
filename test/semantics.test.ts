@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { build, measure, mount, tick } from "./harness.js";
-import { stats } from "../src/runtime/index.js";
+import { holdFlush, stats } from "../src/runtime/index.js";
 
 /**
  * React's semantics implemented natively on the graph — no React involved.
@@ -227,6 +227,96 @@ describe("useSyncExternalStore", () => {
 });
 
 describe("useTransition and useDeferredValue", () => {
+  it("invokes a Transition Action immediately while staging its state commit", async () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+
+    const { exports } = build(`
+      function Search() {
+        const [slow, setSlow] = useState("idle");
+        const [urgent, setUrgent] = useState("idle");
+        const [isPending, startTransition] = useTransition();
+        const run = () => {
+          startTransition(() => {
+            record("action");
+            setSlow("slow");
+          });
+          record("after");
+          setUrgent("urgent");
+        };
+        return <button onClick={run}>{urgent}:{slow}:{isPending ? "pending" : "settled"}</button>;
+      }
+    `);
+
+    const view = mount(exports.Search);
+    view.click("button");
+    expect(seen).toEqual(["action", "after"]);
+    expect(view.text).toBe("urgent:idle:pending");
+
+    await tick();
+    expect(view.text).toBe("urgent:slow:settled");
+    view.dispose();
+  });
+
+  it("keeps a React 19 transition pending until its async Action settles", async () => {
+    let release!: () => void;
+    (globalThis as any).transitionGate = new Promise<void>((resolve) => (release = resolve));
+
+    const { exports } = build(`
+      function Search() {
+        const [result, setResult] = useState("idle");
+        const [isPending, startTransition] = useTransition();
+        const run = () => startTransition(async () => {
+          await transitionGate;
+          setResult("done");
+        });
+        return <button onClick={run}>{isPending ? "pending" : result}</button>;
+      }
+    `);
+
+    const view = mount(exports.Search);
+    view.click("button");
+    expect(view.text).toBe("pending");
+    await tick();
+    expect(view.text).toBe("pending");
+
+    release();
+    await tick();
+    expect(view.text).toBe("done");
+    view.dispose();
+  });
+
+  it("keeps pending true until every overlapping async Action settles", async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    (globalThis as any).firstTransitionGate = new Promise<void>((resolve) => (releaseFirst = resolve));
+    (globalThis as any).secondTransitionGate = new Promise<void>((resolve) => (releaseSecond = resolve));
+
+    const { exports } = build(`
+      function Search() {
+        const [isPending, startTransition] = useTransition();
+        const run = () => {
+          startTransition(async () => { await firstTransitionGate; });
+          startTransition(async () => { await secondTransitionGate; });
+        };
+        return <button onClick={run}>{isPending ? "pending" : "settled"}</button>;
+      }
+    `);
+
+    const view = mount(exports.Search);
+    view.click("button");
+    expect(view.text).toBe("pending");
+
+    releaseFirst();
+    await tick();
+    expect(view.text).toBe("pending");
+
+    releaseSecond();
+    await tick();
+    expect(view.text).toBe("settled");
+    view.dispose();
+  });
+
   it("flags pending and applies the update after the transition", async () => {
     const { exports } = build(`
       function Search() {
@@ -310,6 +400,284 @@ describe("useId and useImperativeHandle", () => {
 });
 
 describe("Suspense", () => {
+  it("keeps revealed content visible when a deferred value re-suspends it", async () => {
+    let resolve!: (value: string) => void;
+    (globalThis as any).initialThenable = {
+      __fgr_status: "fulfilled",
+      __fgr_value: "one",
+      then() {},
+    };
+    (globalThis as any).nextThenable = new Promise<string>((done) => (resolve = done));
+
+    const { exports } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        return <p id="data">{value}</p>;
+      }
+
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        const deferredRequest = useDeferredValue(request);
+        return (
+          <div>
+            <button onClick={() => setRequest(nextThenable)}>next</button>
+            <Suspense fallback={<p id="wait">loading</p>}>
+              <Data request={deferredRequest} />
+            </Suspense>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    view.click("button");
+    expect(view.find("#data").textContent).toBe("one");
+
+    await tick();
+    expect(view.container.querySelector("#wait")).toBeNull();
+    expect(view.find("#data").textContent).toBe("one");
+
+    resolve("two");
+    await tick();
+    expect(view.find("#data").textContent).toBe("two");
+    view.dispose();
+  });
+
+  it("keeps revealed content visible when a Transition re-suspends it", async () => {
+    let resolve!: (value: string) => void;
+    (globalThis as any).initialThenable = {
+      __fgr_status: "fulfilled",
+      __fgr_value: "one",
+      then() {},
+    };
+    (globalThis as any).nextThenable = new Promise<string>((done) => (resolve = done));
+
+    const { exports } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        return <p id="data">{value}</p>;
+      }
+
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        const [isPending, startTransition] = useTransition();
+        return (
+          <div>
+            <button onClick={() => startTransition(() => setRequest(nextThenable))}>
+              {isPending ? "pending" : "next"}
+            </button>
+            <Suspense fallback={<p id="wait">loading</p>}>
+              <Data request={request} />
+            </Suspense>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    view.click("button");
+    expect(view.find("#data").textContent).toBe("one");
+    expect(view.find("button").textContent).toBe("pending");
+    await tick();
+    expect(view.container.querySelector("#wait")).toBeNull();
+    expect(view.find("#data").textContent).toBe("one");
+    expect(view.find("button").textContent).toBe("pending");
+
+    resolve("two");
+    await tick();
+    expect(view.find("#data").textContent).toBe("two");
+    expect(view.find("button").textContent).toBe("next");
+    view.dispose();
+  });
+
+  it("preserves Transition identity while an external renderer holds the flush", async () => {
+    let resolve!: (value: string) => void;
+    (globalThis as any).initialThenable = {
+      __fgr_status: "fulfilled",
+      __fgr_value: "one",
+      then() {},
+    };
+    (globalThis as any).nextThenable = new Promise<string>((done) => (resolve = done));
+
+    const { exports } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        return <p id="data">{value}</p>;
+      }
+
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        const [isPending, startTransition] = useTransition();
+        return (
+          <div>
+            <button onClick={() => startTransition(() => setRequest(nextThenable))}>
+              {isPending ? "pending" : "next"}
+            </button>
+            <Suspense fallback={<p id="wait">loading</p>}>
+              <Data request={request} />
+            </Suspense>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    const releaseFlush = holdFlush();
+    view.click("button");
+    await tick();
+    releaseFlush();
+
+    expect(view.container.querySelector("#wait")).toBeNull();
+    expect(view.find("#data").textContent).toBe("one");
+    expect(view.find("button").textContent).toBe("pending");
+
+    resolve("two");
+    await tick();
+    expect(view.find("#data").textContent).toBe("two");
+    expect(view.find("button").textContent).toBe("next");
+    view.dispose();
+  });
+
+  it("lets an urgent update override held Transition work", async () => {
+    let resolveTransition!: (value: string) => void;
+    let resolveUrgent!: (value: string) => void;
+    (globalThis as any).initialThenable = {
+      __fgr_status: "fulfilled",
+      __fgr_value: "one",
+      then() {},
+    };
+    (globalThis as any).transitionThenable = new Promise<string>((done) => (resolveTransition = done));
+    (globalThis as any).urgentThenable = new Promise<string>((done) => (resolveUrgent = done));
+
+    const { exports } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        return <p id="data">{value}</p>;
+      }
+
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        const [, startTransition] = useTransition();
+        return (
+          <div>
+            <button id="transition" onClick={() => startTransition(() => setRequest(transitionThenable))}>
+              transition
+            </button>
+            <button id="urgent" onClick={() => setRequest(urgentThenable)}>urgent</button>
+            <Suspense fallback={<p id="wait">loading</p>}>
+              <Data request={request} />
+            </Suspense>
+          </div>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    const releaseFlush = holdFlush();
+    view.click("#transition");
+    await tick();
+    view.click("#urgent");
+    releaseFlush();
+
+    expect(view.container.querySelector("#data")).toBeNull();
+    expect(view.find("#wait").textContent).toBe("loading");
+
+    resolveUrgent("urgent");
+    resolveTransition("transition");
+    await tick();
+    expect(view.find("#data").textContent).toBe("urgent");
+    view.dispose();
+  });
+
+  it("re-suspends and retries when a derived use() reads a new promise after mount", async () => {
+    let resolve!: (value: string) => void;
+    (globalThis as any).initialThenable = {
+      __fgr_status: "fulfilled",
+      __fgr_value: "one",
+      then() {},
+    };
+    (globalThis as any).nextThenable = new Promise<string>((done) => (resolve = done));
+
+    const { exports, report } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        return <p id="data">{value}</p>;
+      }
+
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        return (
+          <Suspense fallback={<p id="wait">loading</p>}>
+            <div>
+              <button onClick={() => setRequest(nextThenable)}>next</button>
+              <Data request={request} />
+            </div>
+          </Suspense>
+        );
+      }
+    `);
+
+    expect(report.every((unit) => unit.mode === "native")).toBe(true);
+    const view = mount(exports.App);
+    expect(view.find("#data").textContent).toBe("one");
+
+    view.click("button");
+    expect(view.container.querySelector("#data")).toBeNull();
+    expect(view.find("#wait").textContent).toBe("loading");
+
+    resolve("two");
+    await tick();
+    expect(view.container.querySelector("#wait")).toBeNull();
+    expect(view.find("#data").textContent).toBe("two");
+    view.dispose();
+  });
+
+  it("cleans up and recreates layout effects when revealed content hides and returns", async () => {
+    const seen: string[] = [];
+    let resolve!: (value: string) => void;
+    (globalThis as any).record = (value: string) => seen.push(value);
+    (globalThis as any).initialThenable = {
+      __fgr_status: "fulfilled",
+      __fgr_value: "one",
+      then() {},
+    };
+    (globalThis as any).nextThenable = new Promise<string>((done) => (resolve = done));
+
+    const { exports } = build(`
+      function Data({ request }) {
+        const value = use(request);
+        useLayoutEffect(() => {
+          record("setup:" + value);
+          return () => record("cleanup:" + value);
+        }, []);
+        return <p id="data">{value}</p>;
+      }
+
+      function App() {
+        const [request, setRequest] = useState(initialThenable);
+        return (
+          <Suspense fallback={<p id="wait">loading</p>}>
+            <button onClick={() => setRequest(nextThenable)}>next</button>
+            <Data request={request} />
+          </Suspense>
+        );
+      }
+    `);
+
+    const view = mount(exports.App);
+    expect(seen).toEqual(["setup:one"]);
+
+    view.click("button");
+    expect(view.find("#wait").textContent).toBe("loading");
+    expect(seen).toEqual(["setup:one", "cleanup:one"]);
+
+    resolve("two");
+    await tick();
+    expect(view.find("#data").textContent).toBe("two");
+    expect(seen).toEqual(["setup:one", "cleanup:one", "setup:two"]);
+    view.dispose();
+  });
+
   it("shows the fallback until use() resolves, then the content", async () => {
     let resolve!: (value: string) => void;
     (globalThis as any).pending = new Promise<string>((r) => (resolve = r));

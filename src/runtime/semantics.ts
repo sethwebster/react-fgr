@@ -17,16 +17,20 @@
 
 import {
   type Accessor,
+  afterFlush,
   batch,
   computed,
   effectOwned,
   getContext,
+  isTransitionCommit,
   onCleanup,
   readSource,
   scope,
   setCatcher,
   setContext,
   source,
+  stageWrites,
+  trackTransitionThenable,
   untrack,
   writeSource,
   writeSourceValue,
@@ -83,15 +87,65 @@ export function useSyncExternalStore<T>(
   return () => readSource(value);
 }
 
-export function useTransition(): [Accessor<boolean>, (fn: () => void) => void] {
+export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLike<void>) => void] {
   const pending = source(false);
-  const startTransition = (fn: () => void) => {
-    writeSourceValue(pending, true);
+  let active = 0;
+  const startTransition = (fn: () => void | PromiseLike<void>) => {
+    if (active++ === 0) writeSourceValue(pending, true);
+    const finish = () => {
+      active--;
+      if (active === 0) writeSourceValue(pending, false);
+    };
+    let action: {
+      result: void | PromiseLike<void>;
+      commit: (trackThenable?: (thenable: PromiseLike<unknown>) => void) => boolean;
+    };
+    try {
+      action = stageWrites(() => batch(fn));
+    } catch (error) {
+      finish();
+      throw error;
+    }
     queueMicrotask(() => {
+      // One hold represents the Action itself; Suspense thenables and a
+      // renderer-delayed commit retain the Transition until they settle.
+      let waits = 1;
+      let complete = false;
+      const suspended = new WeakSet<object>();
+      const release = () => {
+        if (complete || --waits !== 0) return;
+        complete = true;
+        finish();
+      };
+      const retain = (thenable: PromiseLike<unknown>) => {
+        if (suspended.has(thenable as object)) return;
+        suspended.add(thenable as object);
+        waits++;
+        thenable.then(release, release);
+      };
       try {
-        batch(fn);
-      } finally {
-        writeSourceValue(pending, false);
+        if (!action.commit(retain)) {
+          waits++;
+          afterFlush(release);
+        }
+      } catch (error) {
+        complete = true;
+        finish();
+        queueMicrotask(() => {
+          throw error;
+        });
+        return;
+      }
+      const result = action.result;
+      if (isThenable(result)) {
+        result.then(release, (error) => {
+          release();
+          queueMicrotask(() => {
+            throw error;
+          });
+        });
+      } else {
+        release();
       }
     });
   };
@@ -102,7 +156,8 @@ export function useDeferredValue<T>(input: Accessor<T>): Accessor<T> {
   const deferred = source(untrack(input));
   effectOwned(() => {
     const next = input();
-    queueMicrotask(() => writeSourceValue(deferred, next));
+    const staged = stageWrites(() => writeSourceValue(deferred, next));
+    queueMicrotask(staged.commit);
   });
   return () => readSource(deferred);
 }
@@ -217,10 +272,23 @@ export function Suspense(props: SuspenseProps): Child {
   const pendingCount = source(0);
   const attempt = source(0);
   const seen = new WeakSet<object>();
+  let preservedPending = 0;
+  let revealed = false;
 
   const register = (thenable: PromiseLike<unknown>) => {
     if (seen.has(thenable as object)) return;
     seen.add(thenable as object);
+    const transition = isTransitionCommit();
+    if (revealed && transition) {
+      preservedPending++;
+      const settlePreserved = () => {
+        preservedPending--;
+        if (preservedPending === 0) writeSource(attempt, (generation) => generation + 1);
+      };
+      thenable.then(settlePreserved, settlePreserved);
+      trackTransitionThenable(thenable);
+      return;
+    }
     writeSource(pendingCount, (count) => count + 1);
     const settle = () =>
       writeSource(pendingCount, (count) => {
@@ -228,6 +296,7 @@ export function Suspense(props: SuspenseProps): Child {
         return count - 1;
       });
     thenable.then(settle, settle);
+    if (transition) trackTransitionThenable(thenable);
   };
 
   const fallback = () => {
@@ -246,7 +315,9 @@ export function Suspense(props: SuspenseProps): Child {
             register(thrown);
             return true;
           });
-          return props.children();
+          const content = props.children();
+          if (readSource(pendingCount) === 0) revealed = true;
+          return content;
         });
       } catch (thrown) {
         if (isThenable(thrown)) {

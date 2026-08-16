@@ -132,6 +132,32 @@ describe("React parent, fine-grained child", () => {
     container.remove();
   });
 
+  it("commits compiled layout effects inside a React bridge", async () => {
+    const seen: boolean[] = [];
+    (globalThis as any).record = (value: boolean) => seen.push(value);
+    const { exports } = build(`
+      function Leaf() {
+        const element = useRef(null);
+        useLayoutEffect(() => record(!!element.current), []);
+        return <span id="effect-leaf" ref={element}>leaf</span>;
+      }
+    `);
+    const { createRoot } = await import("react-dom/client");
+    const React = await import("react");
+    const BridgedLeaf = bridge(exports.Leaf);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    root.render(React.createElement(BridgedLeaf));
+    await tick();
+
+    expect(container.querySelector("#effect-leaf")).not.toBeNull();
+    expect(seen).toEqual([true]);
+    root.unmount();
+    container.remove();
+  });
+
   it("does not leave a speculative mount behind in React Strict Mode", async () => {
     const { exports } = build(`
       function Leaf() {

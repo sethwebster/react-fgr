@@ -505,6 +505,207 @@ describe("lists", () => {
 });
 
 describe("effects", () => {
+  it("runs layout effects after the component DOM and refs commit", () => {
+    const seen: Array<string | null> = [];
+    (globalThis as any).record = (value: Element | null) => seen.push(value?.tagName ?? null);
+
+    const { exports, report } = build(`
+      function App() {
+        const element = useRef(null);
+        useLayoutEffect(() => record(element.current), []);
+        return <section ref={element}>ready</section>;
+      }
+    `);
+
+    expect(report.every((unit) => unit.mode === "native")).toBe(true);
+    const view = mount(exports.App);
+    expect(seen).toEqual(["SECTION"]);
+    view.dispose();
+  });
+
+  it("commits insertion, layout, and passive effects in React tree order", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+
+    const { exports } = build(`
+      function Child() {
+        const element = useRef(null);
+        useInsertionEffect(() => record("child:insertion:" + !!element.current), []);
+        useLayoutEffect(() => record("child:layout:" + !!element.current), []);
+        useEffect(() => record("child:passive:" + !!element.current), []);
+        return <span ref={element}>child</span>;
+      }
+
+      function App() {
+        const element = useRef(null);
+        useInsertionEffect(() => record("parent:insertion:" + !!element.current), []);
+        useLayoutEffect(() => record("parent:layout:" + !!element.current), []);
+        useEffect(() => record("parent:passive:" + !!element.current), []);
+        return <main ref={element}><Child /></main>;
+      }
+    `);
+
+    const view = mount(exports.App);
+    expect(seen).toEqual([
+      "child:insertion:false",
+      "parent:insertion:false",
+      "child:layout:true",
+      "parent:layout:true",
+      "child:passive:true",
+      "parent:passive:true",
+    ]);
+    view.dispose();
+  });
+
+  it("runs every passive cleanup before any next setup", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+
+    const { exports } = build(`
+      function Child({ value }) {
+        useEffect(() => {
+          record("child:setup:" + value);
+          return () => record("child:cleanup:" + value);
+        }, [value]);
+        return <span>{value}</span>;
+      }
+
+      function App() {
+        const [value, setValue] = useState(0);
+        useEffect(() => {
+          record("parent:setup:" + value);
+          return () => record("parent:cleanup:" + value);
+        }, [value]);
+        return <button onClick={() => setValue(value + 1)}><Child value={value} /></button>;
+      }
+    `);
+
+    const view = mount(exports.App);
+    expect(seen).toEqual(["child:setup:0", "parent:setup:0"]);
+    seen.length = 0;
+
+    view.click("button");
+    expect(seen).toEqual([
+      "child:cleanup:0",
+      "parent:cleanup:0",
+      "child:setup:1",
+      "parent:setup:1",
+    ]);
+    view.dispose();
+  });
+
+  it("runs layout cleanup before removal and passive cleanup after removal", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+
+    const { exports } = build(`
+      function Child() {
+        const element = useRef(null);
+        useLayoutEffect(() => () => {
+          record("layout:" + !!element.current + ":" + element.current.isConnected);
+        }, []);
+        useEffect(() => () => {
+          record("passive:" + !!element.current + ":" + element.current?.isConnected);
+        }, []);
+        return <span id="child" ref={element}>child</span>;
+      }
+
+      function App() {
+        const [visible, setVisible] = useState(true);
+        return <button onClick={() => setVisible(false)}>{visible && <Child />}</button>;
+      }
+    `);
+
+    const view = mount(exports.App);
+    view.click("button");
+    expect(seen).toEqual(["layout:true:true", "passive:false:undefined"]);
+    view.dispose();
+  });
+
+  it("runs deletion cleanups from parent to child within each effect phase", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+
+    const { exports } = build(`
+      function Child() {
+        useLayoutEffect(() => () => record("child:layout"), []);
+        useEffect(() => () => record("child:passive"), []);
+        return <span>child</span>;
+      }
+
+      function Branch() {
+        useLayoutEffect(() => () => record("parent:layout"), []);
+        useEffect(() => () => record("parent:passive"), []);
+        return <section><Child /></section>;
+      }
+
+      function App() {
+        const [visible, setVisible] = useState(true);
+        return <button onClick={() => setVisible(false)}>{visible && <Branch />}</button>;
+      }
+    `);
+
+    const view = mount(exports.App);
+    view.click("button");
+    expect(seen).toEqual([
+      "parent:layout",
+      "child:layout",
+      "parent:passive",
+      "child:passive",
+    ]);
+    view.dispose();
+  });
+
+  it("skips all child work when the same batch removes its subtree", () => {
+    const seen: string[] = [];
+    (globalThis as any).derive = (label: string, value: number) => {
+      seen.push(`derive:${label}:${value}`);
+      return value + 1;
+    };
+    (globalThis as any).record = (value: string) => seen.push(value);
+
+    const { exports, report } = build(`
+      function Child({ value }) {
+        const first = derive("first", value);
+        const second = derive("second", first);
+        const result = derive("third", second);
+        useEffect(() => {
+          record("effect:" + result);
+          return () => record("cleanup:" + result);
+        }, [result]);
+        return <p id="child">{result}</p>;
+      }
+
+      function App() {
+        const [visible, setVisible] = useState(true);
+        const [value, setValue] = useState(0);
+        const remove = () => {
+          setValue(value + 1);
+          setVisible(false);
+        };
+        return <button onClick={remove}>{visible && <Child value={value} />}</button>;
+      }
+    `);
+
+    expect(report.every((unit) => unit.mode === "native")).toBe(true);
+    const view = mount(exports.App);
+    const removedChild = view.find("#child");
+    expect(seen).toEqual([
+      "derive:first:0",
+      "derive:second:1",
+      "derive:third:2",
+      "effect:3",
+    ]);
+
+    seen.length = 0;
+    view.click("button");
+
+    expect(view.container.querySelector("#child")).toBeNull();
+    expect(removedChild.textContent).toBe("3");
+    expect(seen).toEqual(["cleanup:3"]);
+    view.dispose();
+  });
+
   it("infers dependencies and re-runs on change", () => {
     const seen: string[] = [];
     (globalThis as any).record = (value: string) => seen.push(value);
@@ -517,7 +718,7 @@ describe("effects", () => {
         return <button onClick={() => setCount(count + 1)}>go</button>;
       }
     `);
-    expect(code).toContain("effectOwned(");
+    expect(code).toContain("passiveEffect(");
     const view = mount(exports.Title);
     expect(seen).toEqual(["count:0"]);
     view.click("button");

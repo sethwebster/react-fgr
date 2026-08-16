@@ -107,6 +107,8 @@ export interface RawBinding {
 export interface EffectIR {
   /** `mount` when the developer wrote `[]`; `tracked` when dependencies are inferred. */
   timing: "mount" | "tracked";
+  /** React commit phase in which this Effect runs. */
+  phase: "insertion" | "layout" | "passive";
   body: t.BlockStatement | t.Expression;
   params: t.Identifier[];
   async: boolean;

@@ -12,6 +12,8 @@ import {
   Source,
   batch,
   computed,
+  commitEffects,
+  commitRef,
   createRoot,
   effectOwned,
   getOwner,
@@ -62,7 +64,7 @@ function applyProps(el: Element, props: Record<string, any>) {
     const value = props[key];
     if (key === "children" || key === "key") continue;
     if (key === "ref") {
-      if (typeof value === "function") value(el);
+      applyRef(el, value);
       continue;
     }
     if (key.length > 2 && key.startsWith("on") && key[2] === key[2].toUpperCase()) {
@@ -207,8 +209,20 @@ export function applyProp(el: Element, key: string, value: unknown): void {
 
 /** Ref attachment: callback refs and box refs both work. */
 export function applyRef(el: Element, ref: unknown): void {
-  if (typeof ref === "function") ref(el);
-  else if (ref && typeof ref === "object") (ref as { current: unknown }).current = el;
+  if (typeof ref === "function") {
+    commitRef(() => {
+      const cleanup = ref(el);
+      if (typeof cleanup === "function") onCleanup(cleanup);
+      else onCleanup(() => ref(null));
+    });
+  } else if (ref && typeof ref === "object") {
+    commitRef(() => {
+      (ref as { current: unknown }).current = el;
+      onCleanup(() => {
+        (ref as { current: unknown }).current = null;
+      });
+    });
+  }
 }
 
 /**
@@ -648,9 +662,11 @@ function createSourceRow<T>(
 export function render(component: () => Child, container: Element): () => void {
   return createRoot((dispose) => {
     insert(container, component);
+    commitEffects();
     return () => {
       dispose();
       container.textContent = "";
+      commitEffects();
     };
   });
 }

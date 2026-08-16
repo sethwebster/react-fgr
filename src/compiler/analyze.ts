@@ -1379,6 +1379,7 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
 
   return {
     timing,
+    phase: name === "useInsertionEffect" ? "insertion" : name === "useLayoutEffect" ? "layout" : "passive",
     body: fn.body as t.BlockStatement | t.Expression,
     params: [],
     async: !!fn.async,
@@ -1403,6 +1404,7 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
   const timing = deps && deps.type === "ArrayExpression" && deps.elements.length === 0 ? "mount" : "tracked";
   return {
     timing,
+    phase: "layout",
     body,
     params: [],
     async: false,
