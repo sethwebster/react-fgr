@@ -27,6 +27,75 @@ afterEach(async () => {
 });
 
 describe("compiled-module HMR", () => {
+  it("keeps one React generation during a cold whole-root compatibility startup", async () => {
+    fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), "react-fgr-cold-boundary-")));
+    await mkdir(join(fixtureRoot, "src"), { recursive: true });
+    await symlink(join(repositoryRoot, "node_modules"), join(fixtureRoot, "node_modules"), "dir");
+
+    await Promise.all([
+      writeFile(join(fixtureRoot, "package.json"), JSON.stringify({ private: true, type: "module" })),
+      writeFile(
+        join(fixtureRoot, "index.html"),
+        '<link rel="icon" href="data:," /><main id="root"></main><script type="module" src="/src/main.ts"></script>',
+      ),
+      writeFile(
+        join(fixtureRoot, "src/main.ts"),
+        `
+          import { render } from ${JSON.stringify(runtimeModule)};
+          import { App } from "./App";
+          const root = document.getElementById("root");
+          if (!root) throw new Error("missing root");
+          const dispose = render(() => App({}), root);
+          if (import.meta.hot) import.meta.hot.dispose(dispose);
+        `,
+      ),
+      writeFile(
+        join(fixtureRoot, "src/App.tsx"),
+        `
+          import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+          const client = new QueryClient();
+          export function App() {
+            return <QueryClientProvider client={client}><p data-ready>ready</p></QueryClientProvider>;
+          }
+        `,
+      ),
+    ]);
+
+    server = await createServer({
+      root: fixtureRoot,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        reactFgr({
+          include: (id) => id.endsWith("/src/App.tsx"),
+          runtimeModule,
+          reactCompatModule,
+        }),
+      ],
+      optimizeDeps: { force: true },
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        fs: { allow: [fixtureRoot, repositoryRoot] },
+      },
+    });
+    await server.listen();
+
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("cold boundary fixture did not expose a TCP port");
+
+    browser = await puppeteer.launch({ headless: true });
+    const page = await browser.newPage();
+    const errors = collectErrors(page);
+    await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
+    await page.waitForSelector("[data-ready]", { timeout: 5_000 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(
+      errors.filter((error) => error.includes("Invalid hook call") || error.includes("reading 'useEffect'")),
+    ).toEqual([]);
+  }, 15_000);
+
   it("updates a compiled leaf without refreshing its React parent or sibling", async () => {
     fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), "react-fgr-hmr-")));
     await mkdir(join(fixtureRoot, "src/fgr"), { recursive: true });

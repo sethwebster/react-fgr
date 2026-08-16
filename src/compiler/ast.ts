@@ -228,6 +228,10 @@ export function freeIdentifiers(root: t.Node, propsName?: string): FreeIdentifie
 
 export interface RewriteEnv {
   isAccessor(name: string): boolean;
+  /** Compiler-created compact sources are read/written through shared helpers. */
+  isSource?(name: string): boolean;
+  /** Component inputs accept either accessor functions or compact sources. */
+  isInput?(name: string): boolean;
   /** Maps a setter name to the signal identifier it writes. */
   setterTarget(name: string): string | null;
   /** When set, reads are replaced by these locals instead of accessor calls. */
@@ -242,7 +246,15 @@ export interface RewriteEnv {
 
 /** Deep-clones `node` and rewrites reactive reads/writes into runtime form. */
 export function rewrite<T extends t.Node>(node: T, env: RewriteEnv): T {
-  let result = t.cloneNode(node, true, false) as T;
+  return rewriteNode(node, env, true);
+}
+
+function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean): T {
+  // Lowering emits no source map. Dropping source locations from the one
+  // required deep clone prevents every emitted expression retaining duplicate
+  // position objects; recursive setter arguments are already inside that clone
+  // and are therefore rewritten in place.
+  let result = (clone ? t.cloneNode(node, true, true) : node) as T;
   walk(result, {
     enter(current, parent, key, replace, scope) {
       // `{ count }` must become `{ count: count() }`, not stay shorthand.
@@ -263,15 +275,25 @@ export function rewrite<T extends t.Node>(node: T, env: RewriteEnv): T {
       ) {
         if (env.isHandlerProp?.(current.property.name)) return false;
         const snapshot = env.propSnapshots?.get(current.property.name);
-        replace(snapshot ? t.identifier(snapshot) : t.callExpression(current as t.Expression, []));
+        replace(
+          snapshot
+            ? t.identifier(snapshot)
+            : t.callExpression(t.identifier("readInput"), [current as t.Expression]),
+        );
         return false;
       }
 
       if (current.type === "CallExpression" && current.callee.type === "Identifier" && !scope.has(current.callee.name)) {
         const target = env.setterTarget(current.callee.name);
         if (target) {
-          const args = current.arguments.map((arg) => rewrite(arg as t.Node, env)) as t.CallExpression["arguments"];
-          replace(t.callExpression(t.memberExpression(t.identifier(target), t.identifier("set")), args));
+          const args = current.arguments.map((arg) =>
+            rewriteNode(arg as t.Node, env, false),
+          ) as t.CallExpression["arguments"];
+          replace(
+            env.isSource?.(target)
+              ? t.callExpression(t.identifier("writeSource"), [t.identifier(target), ...args])
+              : t.callExpression(t.memberExpression(t.identifier(target), t.identifier("set")), args),
+          );
           return false;
         }
       }
@@ -282,7 +304,14 @@ export function rewrite<T extends t.Node>(node: T, env: RewriteEnv): T {
 
       const target = env.setterTarget(current.name);
       if (target) {
-        replace(t.memberExpression(t.identifier(target), t.identifier("set")));
+        replace(
+          env.isSource?.(target)
+            ? t.arrowFunctionExpression(
+                [t.identifier("_$next")],
+                t.callExpression(t.identifier("writeSource"), [t.identifier(target), t.identifier("_$next")]),
+              )
+            : t.memberExpression(t.identifier(target), t.identifier("set")),
+        );
         return false;
       }
 
@@ -299,7 +328,15 @@ export function rewrite<T extends t.Node>(node: T, env: RewriteEnv): T {
       }
 
       const snapshot = env.snapshots?.get(current.name);
-      replace(snapshot ? t.identifier(snapshot) : t.callExpression(t.identifier(current.name), []));
+      replace(
+        snapshot
+          ? t.identifier(snapshot)
+          : env.isSource?.(current.name)
+            ? t.callExpression(t.identifier("readSource"), [t.identifier(current.name)])
+            : env.isInput?.(current.name)
+              ? t.callExpression(t.identifier("readInput"), [t.identifier(current.name)])
+            : t.callExpression(t.identifier(current.name), []),
+      );
       return false;
     },
   }, (next) => {

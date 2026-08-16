@@ -54,6 +54,9 @@ export interface CompileResult {
   manifest: PackageManifest;
 }
 
+/** Build-facing output that releases Babel-backed IR after code generation. */
+export type LeanCompileResult = Omit<CompileResult, "ir">;
+
 export function parseModule(source: string, filename = "input.tsx"): t.File {
   return parse(source, {
     sourceType: "module",
@@ -90,6 +93,16 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 
   const { code } = generate(t.file(program), { jsescOption: { minimal: true }, retainLines: false });
   return { code, diagnostics, ir, report, manifest: manifestOf(ir) };
+}
+
+/**
+ * Compile for transforms that need code/diagnostics/manifests but never inspect
+ * the analysis graph. Keeping this separate preserves the rich public API for
+ * tooling while allowing watch/build callers to release the largest object.
+ */
+export function compileLean(source: string, options: CompileOptions = {}): LeanCompileResult {
+  const { ir: _ir, ...result } = compile(source, options);
+  return result;
 }
 
 /** Manifest entries for the hooks a module compiled natively. */

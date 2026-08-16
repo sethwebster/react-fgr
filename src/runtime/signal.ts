@@ -19,86 +19,357 @@ const CHECK = 1;
 const DIRTY = 2;
 const DISPOSED = 3;
 
-interface Node<T = unknown> {
+const SOURCE = 0;
+const EFFECT = 1;
+const COMPUTED = 2;
+const OWNER = 3;
+
+const NO_OWNER_SLOT = -2;
+const INLINE_OWNER_SLOT = -1;
+const INLINE_OBSERVER_SLOT = -1;
+
+type Comparator<T> = (a: T, b: T) => boolean;
+const ALWAYS_UNEQUAL = () => false;
+
+interface SourceNode<T = unknown> {
+  kind: typeof SOURCE;
   value: T;
-  fn: (() => T) | null;
-  state: number;
-  isEffect: boolean;
-  sources: Set<Node> | null;
-  observers: Set<Node> | null;
-  cleanups: Array<() => void> | null;
-  owner: Node | null;
-  children: Node[] | null;
-  equals: (a: any, b: any) => boolean;
-  /** Dynamic scope entries (context) visible to this node's subtree. */
-  contexts: Map<symbol, unknown> | null;
-  /** Boundary handler for values thrown by effects in this subtree. */
-  catcher: ((value: unknown) => boolean) | null;
-  name?: string;
+  observer: ComputationNode | null;
+  observers: ComputationNode[] | null;
+  equals?: Comparator<any>;
 }
 
-let listener: Node | null = null;
-let owner: Node | null = null;
+/** Compiler/runtime ABI: a source record with no callable-method wrapper. */
+export type Source<T> = SourceNode<T>;
+export type Input<T> = Accessor<T> | Source<T>;
+
+/** Pairs of [source, reciprocal observer slot], kept packed. */
+type DependencyArray = Array<ReactiveSource | number>;
+
+interface ComputationBase {
+  fn: (() => unknown) | null;
+  state: number;
+  source: ReactiveSource | null;
+  sourceSlot: number;
+  sources: DependencyArray | null;
+  owner: OwnerNode | null;
+  ownerSlot: number;
+  owned: OwnedState | null;
+}
+
+interface EffectNode extends ComputationBase {
+  kind: typeof EFFECT;
+}
+
+interface ComputedNode<T = unknown> extends ComputationBase {
+  kind: typeof COMPUTED;
+  value: T;
+  observer: ComputationNode | null;
+  observers: ComputationNode[] | null;
+  equals?: Comparator<any>;
+}
+
+interface ScopeNode {
+  kind: typeof OWNER;
+  state: number;
+  owner: OwnerNode | null;
+  ownerSlot: number;
+  owned: OwnedState | null;
+}
+
+type ReactiveSource<T = unknown> = SourceNode<T> | ComputedNode<T>;
+type ComputationNode = EffectNode | ComputedNode;
+type OwnerNode = ScopeNode | ComputationNode;
+type Cleanup = () => void;
+
+/**
+ * Owner-only payload. Most sources and DOM sink effects never allocate one.
+ * The first child and cleanup stay inline; arrays appear only on promotion.
+ */
+interface OwnedState {
+  child: OwnerNode | null;
+  children: Array<OwnerNode | null> | null;
+  childHoles: number;
+  cleanup: Cleanup | Cleanup[] | null;
+  contexts: Map<symbol, unknown> | null;
+  catcher: ((value: unknown) => boolean) | null;
+}
+
+let listener: ComputationNode | null = null;
+let owner: OwnerNode | null = null;
 let batchDepth = 0;
-let pendingEffects: Node[] = [];
+const pendingEffects: EffectNode[] = [];
 
-/** Instrumentation: counts every computed/effect body execution. Tests use this. */
-export const stats = { computations: 0, effects: 0, writes: 0 };
+/** Execution counts and deterministic live-graph census used by tests/benchmarks. */
+export const stats = {
+  computations: 0,
+  effects: 0,
+  writes: 0,
+  ownedLinks: 0,
+  edges: 0,
+  edgeArrays: 0,
+  ownerArrays: 0,
+  cleanups: 0,
+  cleanupArrays: 0,
+  liveOwners: 0,
+  liveComputations: 0,
+};
 
-function makeNode<T>(value: T, fn: (() => T) | null, isEffect: boolean): Node<T> {
-  return {
+function optionComparator<T>(
+  options?: { equals?: false | Comparator<T> },
+): Comparator<T> | undefined {
+  if (!options || options.equals === undefined) return undefined;
+  return options.equals === false ? (ALWAYS_UNEQUAL as Comparator<T>) : options.equals;
+}
+
+function makeSource<T>(
+  value: T,
+  options?: { equals?: false | Comparator<T> },
+): SourceNode<T> {
+  const node: SourceNode<T> = {
+    kind: SOURCE,
     value,
-    fn,
-    state: fn ? DIRTY : CLEAN,
-    isEffect,
-    sources: null,
+    observer: null,
     observers: null,
-    cleanups: null,
+  };
+  const equals = optionComparator(options);
+  if (equals) node.equals = equals;
+  return node;
+}
+
+function makeEffect(fn: () => unknown): EffectNode {
+  stats.liveOwners++;
+  stats.liveComputations++;
+  return {
+    kind: EFFECT,
+    fn,
+    state: DIRTY,
+    source: null,
+    sourceSlot: INLINE_OBSERVER_SLOT,
+    sources: null,
     owner,
-    children: null,
-    equals: Object.is,
-    contexts: null,
-    catcher: null,
+    ownerSlot: NO_OWNER_SLOT,
+    owned: null,
   };
 }
 
-function adopt(node: Node) {
-  if (!node.owner) return;
-  (node.owner.children ||= []).push(node);
+function makeComputed<T>(
+  fn: () => T,
+  options?: { equals?: false | Comparator<T> },
+): ComputedNode<T> {
+  stats.liveOwners++;
+  stats.liveComputations++;
+  const node: ComputedNode<T> = {
+    kind: COMPUTED,
+    value: undefined as T,
+    fn,
+    state: DIRTY,
+    source: null,
+    sourceSlot: INLINE_OBSERVER_SLOT,
+    sources: null,
+    observer: null,
+    observers: null,
+    owner,
+    ownerSlot: NO_OWNER_SLOT,
+    owned: null,
+  };
+  const equals = optionComparator(options);
+  if (equals) node.equals = equals;
+  return node;
+}
+
+function makeScope(): ScopeNode {
+  stats.liveOwners++;
+  return {
+    kind: OWNER,
+    state: CLEAN,
+    owner,
+    ownerSlot: NO_OWNER_SLOT,
+    owned: null,
+  };
+}
+
+function ensureOwned(node: OwnerNode): OwnedState {
+  return (node.owned ||= {
+    child: null,
+    children: null,
+    childHoles: 0,
+    cleanup: null,
+    contexts: null,
+    catcher: null,
+  });
+}
+
+function maybeReleaseOwned(node: OwnerNode): void {
+  const state = node.owned;
+  if (
+    state &&
+    !state.child &&
+    !state.children &&
+    !state.cleanup &&
+    !state.contexts &&
+    !state.catcher
+  ) {
+    node.owned = null;
+  }
+}
+
+function adopt(node: OwnerNode): void {
+  const parent = node.owner;
+  if (!parent) return;
+  const state = ensureOwned(parent);
+  if (state.children) {
+    node.ownerSlot = state.children.length;
+    state.children.push(node);
+  } else if (state.child) {
+    const first = state.child;
+    state.child = null;
+    state.children = [first, node];
+    first.ownerSlot = 0;
+    node.ownerSlot = 1;
+    stats.ownerArrays++;
+  } else {
+    state.child = node;
+    node.ownerSlot = INLINE_OWNER_SLOT;
+  }
+  stats.ownedLinks++;
+}
+
+/** Removes one ownership edge while preserving eventual sibling cleanup order. */
+function unlinkOwner(node: OwnerNode): void {
+  const parent = node.owner;
+  if (!parent) return;
+  node.owner = null;
+  const slot = node.ownerSlot;
+  node.ownerSlot = NO_OWNER_SLOT;
+  const state = parent.owned;
+  if (!state) return;
+
+  if (slot === INLINE_OWNER_SLOT) {
+    if (state.child !== node) return;
+    state.child = null;
+    stats.ownedLinks--;
+    maybeReleaseOwned(parent);
+    return;
+  }
+
+  const children = state.children;
+  if (slot < 0 || !children || children[slot] !== node) return;
+  children[slot] = null;
+  state.childHoles++;
+  stats.ownedLinks--;
+
+  const live = children.length - state.childHoles;
+  if (live === 0) {
+    state.children = null;
+    state.childHoles = 0;
+    stats.ownerArrays--;
+    maybeReleaseOwned(parent);
+    return;
+  }
+  if (live === 1) {
+    const remaining = children.find((child): child is OwnerNode => child !== null)!;
+    state.child = remaining;
+    state.children = null;
+    state.childHoles = 0;
+    remaining.ownerSlot = INLINE_OWNER_SLOT;
+    stats.ownerArrays--;
+    return;
+  }
+  if (state.childHoles * 2 >= children.length) {
+    const compact: OwnerNode[] = [];
+    for (const child of children) {
+      if (!child) continue;
+      child.ownerSlot = compact.length;
+      compact.push(child);
+    }
+    state.children = compact;
+    state.childHoles = 0;
+  }
+}
+
+function addCleanup(node: OwnerNode, cleanup: Cleanup): void {
+  const state = ensureOwned(node);
+  const current = state.cleanup;
+  if (!current) {
+    state.cleanup = cleanup;
+  } else if (typeof current === "function") {
+    state.cleanup = [current, cleanup];
+    stats.cleanupArrays++;
+  } else {
+    current.push(cleanup);
+  }
+  stats.cleanups++;
 }
 
 /* ------------------------------------------------------------------ */
 /* Primitives                                                          */
 /* ------------------------------------------------------------------ */
 
-export function signal<T>(initial: T, options?: { equals?: false | ((a: T, b: T) => boolean) }): Signal<T> {
-  const node = makeNode(initial, null, false);
-  if (options && options.equals !== undefined) {
-    node.equals = options.equals === false ? () => false : options.equals;
-  }
+export function signal<T>(
+  initial: T,
+  options?: { equals?: false | Comparator<T> },
+): Signal<T> {
+  const node = source(initial, options);
   const read = (() => readNode(node)) as Signal<T>;
-  read.set = (next) => {
-    const value = typeof next === "function" ? (next as (p: T) => T)(node.value) : next;
-    writeNode(node, value);
-  };
+  read.set = (next) => writeSource(node, next);
   read.peek = () => node.value;
   return read;
 }
 
-export function computed<T>(fn: () => T, options?: { equals?: false | ((a: T, b: T) => boolean) }): Accessor<T> {
-  const node = makeNode(undefined as T, fn, false);
-  if (options && options.equals !== undefined) {
-    node.equals = options.equals === false ? () => false : options.equals;
-  }
+/** Creates the compact source record used by generated code and runtime internals. */
+export function source<T>(
+  initial: T,
+  options?: { equals?: false | Comparator<T> },
+): Source<T> {
+  return makeSource(initial, options);
+}
+
+/** Tracks and reads a compact source. */
+export function readSource<T>(node: Source<T>): T {
+  return readNode(node);
+}
+
+/** Reads either a public accessor or a compact source at a component seam. */
+export function readInput<T>(input: Input<T>): T {
+  return typeof input === "function" ? input() : readNode(input);
+}
+
+/** React useState-compatible write, including functional updates. */
+export function writeSource<T>(node: Source<T>, next: T | ((previous: T) => T)): void {
+  const value = typeof next === "function" ? (next as (previous: T) => T)(node.value) : next;
+  writeNode(node, value);
+}
+
+/** Raw write for function-valued internal items where updater syntax is not intended. */
+export function writeSourceValue<T>(node: Source<T>, value: T): void {
+  writeNode(node, value);
+}
+
+export function computed<T>(
+  fn: () => T,
+  options?: { equals?: false | Comparator<T> },
+): Accessor<T> {
+  const node = makeComputed(fn, options);
   adopt(node);
   return () => readNode(node);
 }
 
 export function effect(fn: () => unknown): () => void {
-  const node = makeNode(undefined as unknown, fn, true);
+  const node = startEffect(fn);
+  return () => disposeNode(node, true);
+}
+
+function startEffect(fn: () => unknown): EffectNode {
+  const node = makeEffect(fn);
   adopt(node);
   updateNode(node);
-  return () => disposeNode(node, true);
+  return node;
+}
+
+/** Owner-disposed effect for generated/internal call sites that ignore a disposer. */
+export function effectOwned(fn: () => unknown): void {
+  startEffect(fn);
 }
 
 export function batch<T>(fn: () => T): T {
@@ -113,31 +384,31 @@ export function batch<T>(fn: () => T): T {
 }
 
 export function untrack<T>(fn: () => T): T {
-  const prev = listener;
+  const previous = listener;
   listener = null;
   try {
     return fn();
   } finally {
-    listener = prev;
+    listener = previous;
   }
 }
 
-export function onCleanup(fn: () => void): void {
-  if (owner) (owner.cleanups ||= []).push(fn);
+export function onCleanup(fn: Cleanup): void {
+  if (owner) addCleanup(owner, fn);
 }
 
 export function createRoot<T>(fn: (dispose: () => void) => T): T {
-  const node = makeNode(undefined as unknown, null, false);
+  const node = makeScope();
   adopt(node);
-  const prevOwner = owner;
-  const prevListener = listener;
+  const previousOwner = owner;
+  const previousListener = listener;
   owner = node;
   listener = null;
   try {
     return fn(() => disposeNode(node, true));
   } finally {
-    owner = prevOwner;
-    listener = prevListener;
+    owner = previousOwner;
+    listener = previousListener;
   }
 }
 
@@ -146,87 +417,309 @@ export function getOwner(): unknown {
 }
 
 /**
- * Runs `fn` under a fresh owner node parented to the current owner. The node is
- * disposed with its parent, and carries the dynamic scope (context entries,
- * boundary catchers) for everything created inside.
+ * Runs fn under a fresh owner node parented to the current owner. The node is
+ * disposed with its parent and carries dynamic context/catcher state.
  */
 export function scope<T>(fn: () => T): T {
-  const node = makeNode(undefined as unknown, null, false);
+  const node = makeScope();
   adopt(node);
-  const prevOwner = owner;
+  const previousOwner = owner;
   owner = node;
   try {
     return fn();
   } finally {
-    owner = prevOwner;
+    owner = previousOwner;
   }
 }
 
 /** Sets a context entry on the current owner; visible to the subtree. */
 export function setContext(key: symbol, value: unknown): void {
   if (!owner) return;
-  (owner.contexts ||= new Map()).set(key, value);
+  (ensureOwned(owner).contexts ||= new Map()).set(key, value);
 }
 
 /** Reads the nearest context entry up the owner chain. */
 export function getContext(key: symbol): unknown {
   for (let node = owner; node; node = node.owner) {
-    if (node.contexts?.has(key)) return node.contexts.get(key);
+    const contexts = node.owned?.contexts;
+    if (contexts?.has(key)) return contexts.get(key);
   }
   return undefined;
 }
 
-/**
- * Registers a boundary on the current owner. When an effect in this subtree
- * throws, the value is offered up the owner chain; a catcher returning true
- * absorbs it (Suspense takes thenables, error boundaries take errors).
- */
+/** Registers a thrown-value boundary on the current owner. */
 export function setCatcher(fn: (value: unknown) => boolean): void {
-  if (owner) owner.catcher = fn;
+  if (owner) ensureOwned(owner).catcher = fn;
 }
 
-function routeCaught(node: Node, value: unknown): boolean {
-  for (let current: Node | null = node; current; current = current.owner) {
-    if (current.catcher && current.catcher(value)) return true;
+function routeCaught(node: OwnerNode, value: unknown): boolean {
+  for (let current: OwnerNode | null = node; current; current = current.owner) {
+    const catcher = current.owned?.catcher;
+    if (catcher && catcher(value)) return true;
   }
   return false;
 }
 
-export function runWithOwner<T>(o: unknown, fn: () => T): T {
-  const prevOwner = owner;
-  const prevListener = listener;
-  owner = o as Node | null;
+export function runWithOwner<T>(target: unknown, fn: () => T): T {
+  const previousOwner = owner;
+  const previousListener = listener;
+  owner = target as OwnerNode | null;
   listener = null;
   try {
     return fn();
   } finally {
-    owner = prevOwner;
-    listener = prevListener;
+    owner = previousOwner;
+    listener = previousListener;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Compact graph edges                                                 */
+/* ------------------------------------------------------------------ */
+
+function updateDependencySlot(
+  observer: ComputationNode,
+  source: ReactiveSource,
+  slot: number,
+): void {
+  if (observer.source === source) {
+    observer.sourceSlot = slot;
+    return;
+  }
+  const dependencies = observer.sources;
+  if (!dependencies) return;
+  for (let index = 0; index < dependencies.length; index += 2) {
+    if (dependencies[index] === source) {
+      dependencies[index + 1] = slot;
+      return;
+    }
+  }
+}
+
+function attachObserver(source: ReactiveSource, observer: ComputationNode): number {
+  const observers = source.observers;
+  if (observers) {
+    const slot = observers.length;
+    observers.push(observer);
+    return slot;
+  }
+  if (!source.observer) {
+    source.observer = observer;
+    return INLINE_OBSERVER_SLOT;
+  }
+
+  const first = source.observer;
+  source.observer = null;
+  source.observers = [first, observer];
+  stats.edgeArrays++;
+  updateDependencySlot(first, source, 0);
+  return 1;
+}
+
+function detachObserver(
+  source: ReactiveSource,
+  observer: ComputationNode,
+  requestedSlot: number,
+): boolean {
+  if (requestedSlot === INLINE_OBSERVER_SLOT) {
+    if (source.observer !== observer) return false;
+    source.observer = null;
+    stats.edges--;
+    return true;
+  }
+
+  const observers = source.observers;
+  if (!observers) return false;
+  let slot = requestedSlot;
+  if (observers[slot] !== observer) slot = observers.indexOf(observer);
+  if (slot < 0) return false;
+
+  const moved = observers.pop()!;
+  if (slot < observers.length) {
+    observers[slot] = moved;
+    updateDependencySlot(moved, source, slot);
+  }
+  if (observers.length === 1) {
+    const remaining = observers[0];
+    source.observer = remaining;
+    source.observers = null;
+    updateDependencySlot(remaining, source, INLINE_OBSERVER_SLOT);
+    stats.edgeArrays--;
+  } else if (observers.length === 0) {
+    source.observers = null;
+    stats.edgeArrays--;
+  }
+  stats.edges--;
+  return true;
+}
+
+function hasDependency(observer: ComputationNode, source: ReactiveSource): boolean {
+  if (observer.source === source) return true;
+  const dependencies = observer.sources;
+  if (!dependencies) return false;
+  for (let index = 0; index < dependencies.length; index += 2) {
+    if (dependencies[index] === source) return true;
+  }
+  return false;
+}
+
+function trackSource(observer: ComputationNode, source: ReactiveSource): void {
+  if (hasDependency(observer, source)) return;
+  const slot = attachObserver(source, observer);
+  const dependencies = observer.sources;
+  if (dependencies) {
+    dependencies.push(source, slot);
+  } else if (!observer.source) {
+    observer.source = source;
+    observer.sourceSlot = slot;
+  } else {
+    observer.sources = [observer.source, observer.sourceSlot, source, slot];
+    observer.source = null;
+    observer.sourceSlot = INLINE_OBSERVER_SLOT;
+    stats.edgeArrays++;
+  }
+  stats.edges++;
+}
+
+/**
+ * Disconnects all current inputs. A promoted dependency array is retained
+ * across a multi-source rerun and filled again, avoiding update-time churn.
+ */
+function clearSources(node: ComputationNode, final: boolean): void {
+  const dependencies = node.sources;
+  if (dependencies) {
+    for (let index = 0; index < dependencies.length; index += 2) {
+      detachObserver(
+        dependencies[index] as ReactiveSource,
+        node,
+        dependencies[index + 1] as number,
+      );
+    }
+    if (final) {
+      node.sources = null;
+      stats.edgeArrays--;
+    } else {
+      dependencies.length = 0;
+    }
+    return;
+  }
+  if (node.source) {
+    detachObserver(node.source, node, node.sourceSlot);
+    node.source = null;
+    node.sourceSlot = INLINE_OBSERVER_SLOT;
+  }
+}
+
+/** Demotes a rerun that settled at zero/one input and releases high-water storage. */
+function normalizeSources(node: ComputationNode): void {
+  const dependencies = node.sources;
+  if (!dependencies) return;
+  if (dependencies.length === 2) {
+    node.source = dependencies[0] as ReactiveSource;
+    node.sourceSlot = dependencies[1] as number;
+    node.sources = null;
+    stats.edgeArrays--;
+  } else if (dependencies.length === 0) {
+    node.sources = null;
+    stats.edgeArrays--;
+  }
+}
+
+/** Removes a finalized computed source from one observer without touching the source again. */
+function removeDependencyOnly(observer: ComputationNode, source: ReactiveSource): boolean {
+  if (observer.source === source) {
+    observer.source = null;
+    observer.sourceSlot = INLINE_OBSERVER_SLOT;
+    return true;
+  }
+  const dependencies = observer.sources;
+  if (!dependencies) return false;
+  for (let index = 0; index < dependencies.length; index += 2) {
+    if (dependencies[index] !== source) continue;
+    const last = dependencies.length - 2;
+    if (index !== last) {
+      dependencies[index] = dependencies[last];
+      dependencies[index + 1] = dependencies[last + 1];
+    }
+    dependencies.length = last;
+    if (dependencies.length === 2) {
+      observer.source = dependencies[0] as ReactiveSource;
+      observer.sourceSlot = dependencies[1] as number;
+      observer.sources = null;
+      stats.edgeArrays--;
+    } else if (dependencies.length === 0) {
+      observer.sources = null;
+      stats.edgeArrays--;
+    }
+    return true;
+  }
+  return false;
+}
+
+function clearObservers(source: ReactiveSource): void {
+  const single = source.observer;
+  const observers = source.observers;
+  source.observer = null;
+  source.observers = null;
+  if (observers) stats.edgeArrays--;
+
+  if (single) {
+    if (removeDependencyOnly(single, source)) stats.edges--;
+    return;
+  }
+  if (!observers) return;
+  for (const observer of observers) {
+    if (removeDependencyOnly(observer, source)) stats.edges--;
+  }
+}
+
+function forEachSource(node: ComputationNode, visit: (source: ReactiveSource) => void): void {
+  if (node.source) {
+    visit(node.source);
+    return;
+  }
+  const dependencies = node.sources;
+  if (!dependencies) return;
+  for (let index = 0; index < dependencies.length; index += 2) {
+    visit(dependencies[index] as ReactiveSource);
+  }
+}
+
+function forEachObserver(source: ReactiveSource, visit: (observer: ComputationNode) => void): void {
+  if (source.observer) {
+    visit(source.observer);
+    return;
+  }
+  const observers = source.observers;
+  if (!observers) return;
+  for (let index = 0; index < observers.length; index++) visit(observers[index]);
 }
 
 /* ------------------------------------------------------------------ */
 /* Graph mechanics                                                     */
 /* ------------------------------------------------------------------ */
 
-function readNode<T>(node: Node<T>): T {
-  if (node.state === DISPOSED) return node.value;
-  if (node.fn) updateIfNecessary(node);
-  if (listener) {
-    (listener.sources ||= new Set()).add(node);
-    (node.observers ||= new Set()).add(listener);
+function isEqual<T>(node: ReactiveSource<T>, previous: T, next: T): boolean {
+  return node.equals ? node.equals(previous, next) : Object.is(previous, next);
+}
+
+function readNode<T>(node: ReactiveSource<T>): T {
+  if (node.kind === COMPUTED) {
+    if (node.state === DISPOSED) return node.value;
+    updateIfNecessary(node);
   }
+  if (listener) trackSource(listener, node);
   return node.value;
 }
 
-function writeNode<T>(node: Node<T>, value: T) {
-  if (node.equals(node.value, value)) return;
+function writeNode<T>(node: ReactiveSource<T>, value: T): void {
+  if (isEqual(node, node.value, value)) return;
   stats.writes++;
   node.value = value;
-  if (node.observers) {
+  if (node.observer || node.observers) {
     batchDepth++;
     try {
-      for (const observer of node.observers) markStale(observer, DIRTY);
+      forEachObserver(node, (observer) => markStale(observer, DIRTY));
     } finally {
       batchDepth--;
     }
@@ -234,93 +727,135 @@ function writeNode<T>(node: Node<T>, value: T) {
   }
 }
 
-function markStale(node: Node, state: number) {
-  if (node.state === DISPOSED) return;
-  if (node.state >= state) return;
+function markStale(node: ComputationNode, state: number): void {
+  if (node.state === DISPOSED || node.state >= state) return;
   const wasClean = node.state === CLEAN;
   node.state = state;
-  if (node.isEffect) {
+  if (node.kind === EFFECT) {
     if (wasClean) pendingEffects.push(node);
     return;
   }
-  if (wasClean && node.observers) {
-    for (const observer of node.observers) markStale(observer, CHECK);
+  if (wasClean && (node.observer || node.observers)) {
+    forEachObserver(node, (observer) => markStale(observer, CHECK));
   }
 }
 
-function updateIfNecessary(node: Node) {
+function updateIfNecessary(node: ComputationNode): void {
   if (node.state === CLEAN || node.state === DISPOSED) return;
-  if (node.state === CHECK && node.sources) {
-    for (const source of node.sources) {
-      if (source.fn) updateIfNecessary(source as Node);
-      // A source's update may have promoted us to DIRTY.
-      if ((node.state as number) === DIRTY) break;
-    }
+  if (node.state === CHECK) {
+    forEachSource(node, (source) => {
+      if (node.state === DIRTY) return;
+      if (source.kind === COMPUTED) updateIfNecessary(source);
+    });
   }
   if (node.state === DIRTY) updateNode(node);
   else node.state = CLEAN;
 }
 
-function updateNode(node: Node) {
+function updateNode(node: ComputationNode): void {
   if (node.state === DISPOSED) return;
   disposeNode(node, false);
 
-  const prevListener = listener;
-  const prevOwner = owner;
+  const previousListener = listener;
+  const previousOwner = owner;
   listener = node;
   owner = node;
   node.state = CLEAN;
 
   try {
-    if (node.isEffect) stats.effects++;
+    if (node.kind === EFFECT) stats.effects++;
     else stats.computations++;
     const next = node.fn!();
-    if (node.isEffect) {
-      if (typeof next === "function") (node.cleanups ||= []).push(next as () => void);
-    } else if (!node.equals(node.value, next)) {
+    if (node.kind === EFFECT) {
+      if (typeof next === "function") addCleanup(node, next as Cleanup);
+    } else if (!isEqual(node, node.value, next)) {
       node.value = next;
-      if (node.observers) for (const observer of node.observers) markStale(observer, DIRTY);
+      if (node.observer || node.observers) {
+        forEachObserver(node, (observer) => markStale(observer, DIRTY));
+      }
     }
   } catch (thrown) {
-    // Effects are execution roots: nothing above them on the stack will catch.
-    // Offer the value to the nearest boundary; computeds rethrow to their reader.
-    if (!node.isEffect || !routeCaught(node, thrown)) throw thrown;
+    // Effects are execution roots: values thrown by computeds propagate to the
+    // reader, while effect failures are offered to the nearest boundary.
+    if (node.kind !== EFFECT || !routeCaught(node, thrown)) throw thrown;
   } finally {
-    listener = prevListener;
-    owner = prevOwner;
+    normalizeSources(node);
+    listener = previousListener;
+    owner = previousOwner;
   }
 }
 
-/** Tears down a node's children, cleanups and source links. `final` also unlinks observers. */
-function disposeNode(node: Node, final: boolean) {
-  if (node.children) {
-    for (const child of node.children) disposeNode(child, true);
-    node.children = null;
+function disposeOwned(node: OwnerNode, final: boolean): void {
+  const state = node.owned;
+  if (!state) return;
+
+  const child = state.child;
+  const children = state.children;
+  state.child = null;
+  state.children = null;
+  state.childHoles = 0;
+  if (children) stats.ownerArrays--;
+
+  const disposeChild = (owned: OwnerNode) => {
+    owned.owner = null;
+    owned.ownerSlot = NO_OWNER_SLOT;
+    stats.ownedLinks--;
+    disposeNode(owned, true);
+  };
+  if (child) disposeChild(child);
+  else if (children) {
+    for (const owned of children) if (owned) disposeChild(owned);
   }
-  if (node.cleanups) {
-    const cleanups = node.cleanups;
-    node.cleanups = null;
-    for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]();
-  }
-  if (node.sources) {
-    for (const source of node.sources) source.observers?.delete(node);
-    node.sources.clear();
-  }
-  if (final) {
-    if (node.observers) {
-      for (const observer of node.observers) observer.sources?.delete(node);
-      node.observers = null;
+
+  const cleanup = state.cleanup;
+  state.cleanup = null;
+  if (cleanup) {
+    if (typeof cleanup === "function") {
+      stats.cleanups--;
+      cleanup();
+    } else {
+      stats.cleanups -= cleanup.length;
+      stats.cleanupArrays--;
+      for (let index = cleanup.length - 1; index >= 0; index--) cleanup[index]();
     }
+  }
+
+  if (final) {
+    state.contexts = null;
+    state.catcher = null;
+    node.owned = null;
+  } else {
+    maybeReleaseOwned(node);
+  }
+}
+
+/** Tears down owned work and graph edges. Final disposal also unlinks observers. */
+function disposeNode(node: OwnerNode, final: boolean): void {
+  if (final && node.state === DISPOSED) return;
+  if (final) unlinkOwner(node);
+  disposeOwned(node, final);
+
+  if (node.kind === EFFECT || node.kind === COMPUTED) {
+    clearSources(node, final);
+    if (final && node.kind === COMPUTED) clearObservers(node);
+    if (final) {
+      node.state = DISPOSED;
+      node.fn = null;
+      stats.liveComputations--;
+      stats.liveOwners--;
+    }
+    return;
+  }
+
+  if (final) {
     node.state = DISPOSED;
-    node.fn = null;
+    stats.liveOwners--;
   }
 }
 
 /**
  * Runs before each effect flush. The React compatibility layer registers one
- * that lets React commit pending synchronous work first, so a hook island
- * woken by the same external notification publishes *before* our effects
- * observe — two readers of one store never disagree within a flush.
+ * that lets React commit pending synchronous work before native consumers run.
  */
 let beforeFlush: (() => void) | null = null;
 let flushing = false;
@@ -329,12 +864,6 @@ export function setBeforeFlush(fn: (() => void) | null): void {
   beforeFlush = fn;
 }
 
-/**
- * Holds effect flushing while an external renderer (React) is mid-commit:
- * writes made during its render publish immediately, but our effects observe
- * only once the whole commit has landed — every hook island in that commit
- * agrees before any consumer runs. Releasing the last hold flushes.
- */
 let holds = 0;
 
 /** True while an external renderer holds effect flushing (mid-commit). */
@@ -353,27 +882,26 @@ export function holdFlush(): () => void {
   };
 }
 
-function flush() {
-  if (batchDepth > 0 || flushing || holds > 0) return;
-  if (beforeFlush && pendingEffects.length) {
-    flushing = true;
-    try {
-      beforeFlush();
-    } finally {
-      flushing = false;
-    }
-  }
-  // Effects may schedule further effects; drain until stable.
-  let guard = 0;
-  while (pendingEffects.length) {
-    if (++guard > 1e5) throw new Error("react-fgr: effect flush did not converge (cyclic write?)");
-    const queue = pendingEffects;
-    pendingEffects = [];
+function flush(): void {
+  if (batchDepth > 0 || flushing || holds > 0 || pendingEffects.length === 0) return;
+  flushing = true;
+  let index = 0;
+  try {
+    if (beforeFlush) beforeFlush();
     batchDepth++;
     try {
-      for (const node of queue) if (node.state !== DISPOSED) updateIfNecessary(node);
+      while (index < pendingEffects.length) {
+        if (index >= 1e5) {
+          throw new Error("react-fgr: effect flush did not converge (cyclic write?)");
+        }
+        const node = pendingEffects[index++];
+        if (node.state !== DISPOSED) updateIfNecessary(node);
+      }
     } finally {
       batchDepth--;
     }
+  } finally {
+    pendingEffects.length = 0;
+    flushing = false;
   }
 }

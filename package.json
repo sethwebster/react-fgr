@@ -24,6 +24,7 @@
     "prepublishOnly": "node -e \"console.error('npm registry publishing is disabled; create a GitHub Release instead.'); process.exit(1)\"",
     "bench": "node bench/driver/run.mjs",
     "bench:demo": "node bench/driver/demo.mjs",
+    "bench:pages": "node bench/driver/pages-index.mjs",
     "demo:ecosystem": "vite examples/ecosystem --config examples/ecosystem/vite.config.ts"
   },
   "dependencies": {

@@ -9,7 +9,9 @@ import { median, quantile, opComparisons } from "./stats.mjs";
 
 const dir = resolve(process.argv[2] ?? "");
 const man = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
-const { buildMeta, gate, timed, memory } = JSON.parse(readFileSync(join(dir, "samples.json"), "utf8"));
+const { buildMeta, gate, timed, memory, allocation = {} } = JSON.parse(
+  readFileSync(join(dir, "samples.json"), "utf8"),
+);
 
 const OPS = Object.keys(timed);
 // Canonical series order — also the palette slot order, so orange (slot 2) and
@@ -179,10 +181,27 @@ function mutationsTable() {
   return `<table><thead><tr><th>step</th>${TARGETS.map((t) => `<th>${LABEL[t]}</th>`).join("")}</tr></thead><tbody>${rows}</tbody><caption>childList / attributes / characterData mutation records per step</caption></table>`;
 }
 
+function allocationTable() {
+  const rows = Object.entries(allocation).flatMap(([op, byTarget]) =>
+    TARGETS.map((target) => {
+      const samples = byTarget[target];
+      return `<tr><td>${op}</td><td>${LABEL[target]}</td><td>${fmt(median(samples.map((sample) => sample.sampledBytes)) / 1024)} KB</td><td>${fmt(median(samples.map((sample) => sample.gc.minorMs)), 2)} ms</td><td>${fmt(median(samples.map((sample) => sample.gc.majorMs)), 2)} ms</td></tr>`;
+    }),
+  );
+  if (!rows.length) return "";
+  return `<table><thead><tr><th>op</th><th>target</th><th>sampled allocation</th><th>minor GC</th><th>major GC</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+}
+
 /* ---------------- page ---------------- */
 
 const brotli = Object.fromEntries(TARGETS.map((t) => [t, buildMeta.targets[t].jsBrotliBytes / 1024]));
-const heap = Object.fromEntries(TARGETS.map((t) => [t, median(memory[t]) / 2 ** 20]));
+const heap = Object.fromEntries(
+  TARGETS.map((t) => [
+    t,
+    median((memory[t].states?.create1k ?? memory[t]).map((sample) => (typeof sample === "number" ? sample : sample.usedSize))) /
+      2 ** 20,
+  ]),
+);
 const sizeRatio = brotli.react / brotli.fgr;
 const gateOk = gate.ok;
 
@@ -282,8 +301,14 @@ ${targetBars(brotli, "KB", "App JS size per target")}
 </div>
 
 <div class="card"><h2>JS heap after create-1k + forced GC</h2>
+<p class="note">Median fresh-page retained heap. Raw samples also include empty/create-10k/clear/unmount states, all CDP heap fields, DOM counters, browser RSS, and 20-cycle turnover.</p>
 ${targetBars(heap, "MB", "Heap per target")}
 </div>
+
+${Object.keys(allocation).length ? `<div class="card"><h2>Sampled allocation and GC</h2>
+<p class="note">Median of three fresh-page allocation-sampling passes per operation. GC durations come from the matching V8 trace window.</p>
+${allocationTable()}
+</div>` : ""}
 
 <div class="card"><h2>Deviations from PLAN.md in this run</h2>
 <ul class="dev">

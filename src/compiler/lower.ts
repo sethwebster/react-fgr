@@ -76,6 +76,10 @@ class Emitter {
 /** Lowering-time mirror of the analyzer's environment. */
 interface LEnv {
   accessors: Set<string>;
+  /** Reactive bindings represented by compact source records, not functions. */
+  sources: Set<string>;
+  /** Component prop locals that may be an accessor or compact source. */
+  inputs: Set<string>;
   setters: Map<string, string>;
   propsName?: string;
   snapshots?: Map<string, string>;
@@ -87,19 +91,27 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), setters: new Map(), propsName };
+  return { accessors: new Set(), sources: new Set(), inputs: new Set(), setters: new Map(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const accessors = new Set(env.accessors);
+  const sources = new Set(env.sources);
+  const inputs = new Set(env.inputs);
   for (const name of add) accessors.add(name);
-  for (const name of remove) accessors.delete(name);
-  return { ...env, accessors };
+  for (const name of remove) {
+    accessors.delete(name);
+    sources.delete(name);
+    inputs.delete(name);
+  }
+  return { ...env, accessors, sources, inputs };
 }
 
 function rewriteEnv(env: LEnv): RewriteEnv {
   return {
     isAccessor: (name) => env.accessors.has(name),
+    isSource: (name) => env.sources.has(name),
+    isInput: (name) => env.inputs.has(name),
     setterTarget: (name) => env.setters.get(name) ?? null,
     propsName: env.propsName,
     snapshots: env.snapshots,
@@ -137,7 +149,12 @@ function isAccessorExpression(value: t.Expression, env: LEnv): boolean {
   if (value.type === "ArrowFunctionExpression" && value.params.length === 0) return true;
   if (value.type === "Identifier") return env.accessors.has(value.name);
   if (value.type === "CallExpression" && value.callee.type === "Identifier") {
-    return value.callee.name === "when" || value.callee.name === "each" || value.callee.name === "match";
+    return (
+      value.callee.name === "when" ||
+      value.callee.name === "each" ||
+      value.callee.name === "eachSource" ||
+      value.callee.name === "match"
+    );
   }
   return false;
 }
@@ -166,7 +183,14 @@ function snapshotPrelude(env: LEnv, snapshots: string[], propSnapshots: string[]
     snapMap.set(name, local);
     prelude.push(
       t.variableDeclaration("const", [
-        t.variableDeclarator(t.identifier(local), t.callExpression(t.identifier(name), [])),
+        t.variableDeclarator(
+          t.identifier(local),
+          env.sources.has(name)
+            ? t.callExpression(t.identifier("readSource"), [t.identifier(name)])
+            : env.inputs.has(name)
+              ? t.callExpression(t.identifier("readInput"), [t.identifier(name)])
+            : t.callExpression(t.identifier(name), []),
+        ),
       ]),
     );
   }
@@ -224,14 +248,22 @@ function emitImperative(
 /* Bindings                                                            */
 /* ------------------------------------------------------------------ */
 
-function emitBinding(binding: Binding, env: LEnv, e: Emitter): t.Statement[] {
+function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   switch (binding.kind) {
     case "signal": {
       const init = binding.init ? expr(binding.init, env) : t.identifier("undefined");
       const statement = t.variableDeclaration("const", [
-        t.variableDeclarator(t.identifier(binding.name), t.callExpression(e.helper("signal"), [init])),
+        t.variableDeclarator(
+          t.identifier(binding.name),
+          t.callExpression(e.helper(compactSources ? "source" : "signal"), [init]),
+        ),
       ]);
       env.accessors.add(binding.name);
+      if (compactSources) {
+        env.sources.add(binding.name);
+        e.helper("readSource");
+        if (binding.setter) e.helper("writeSource");
+      }
       if (binding.setter) env.setters.set(binding.setter, binding.name);
       return [statement];
     }
@@ -298,7 +330,7 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
   const body = blockOf(expr(effect.body as t.Node, inner) as t.BlockStatement | t.Expression);
   body.body.unshift(...prelude);
   const fn = t.arrowFunctionExpression([], body, effect.async);
-  const helper = effect.timing === "mount" ? "onMount" : "effect";
+  const helper = effect.timing === "mount" ? "onMount" : "effectOwned";
   return t.expressionStatement(t.callExpression(e.helper(helper), [fn]));
 }
 
@@ -338,7 +370,14 @@ type TplOp =
   | { kind: "set"; path: number[]; name: string; value: t.Expression }
   | { kind: "event"; path: number[]; event: string; handler: t.Expression }
   | { kind: "ref"; path: number[]; value: t.Expression }
-  | { kind: "insert"; path: number[]; value: t.Expression; soleChild?: boolean };
+  | {
+      kind: "insert";
+      path: number[];
+      value: t.Expression;
+      soleChild?: boolean;
+      bind?: boolean;
+      deps?: string[];
+    };
 
 /** Fragments are transparent for child-shape decisions. */
 function flattenChildren(children: View[]): View[] {
@@ -347,6 +386,11 @@ function flattenChildren(children: View[]): View[] {
 
 function isMarkerChild(view: View): boolean {
   return view.kind !== "text" && view.kind !== "element";
+}
+
+/** Exact static dependency vector available for safe scalar-sink fusion. */
+function scalarSinkDeps(view: View): string[] | undefined {
+  return view.kind === "dynamic" && view.reactive && view.deps.length ? [...view.deps].sort() : undefined;
 }
 
 interface TplPlan {
@@ -430,7 +474,15 @@ function serializeElement(
   // appends at the end, and the text fast-path binds the sole text node.
   const flat = flattenChildren(view.children);
   if (flat.length === 1 && isMarkerChild(flat[0])) {
-    plan.ops.push({ kind: "insert", path, value: emitView(flat[0], env, e), soleChild: true });
+    const value = emitView(flat[0], env, e);
+    plan.ops.push({
+      kind: "insert",
+      path,
+      value,
+      soleChild: true,
+      bind: isAccessorExpression(value, env),
+      deps: scalarSinkDeps(flat[0]),
+    });
     plan.html.push(`</${view.tag}>`);
     return true;
   }
@@ -457,7 +509,14 @@ function serializeElement(
         default: {
           // Dynamic content anchors to a comment marker baked into the shape.
           plan.html.push("<!---->");
-          plan.ops.push({ kind: "insert", path: [...path, index], value: emitView(child, env, e) });
+          const value = emitView(child, env, e);
+          plan.ops.push({
+            kind: "insert",
+            path: [...path, index],
+            value,
+            bind: isAccessorExpression(value, env),
+            deps: scalarSinkDeps(child),
+          });
           index++;
           lastWasText = false;
         }
@@ -486,31 +545,107 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
     const cached = locals.get(key);
     if (cached) return cached;
     const parent = nodeRef(path.slice(0, -1));
+    const childIndex = path[path.length - 1];
+    let expression: t.Expression | null = null;
+    let expressionIndex = 0;
+
+    // Reuse the nearest already-pinned previous sibling when possible. DOM
+    // childNodes is a live NodeList, so retaining `parent.childNodes[index]`
+    // paths on every mounted instance also retains collection wrappers. Static
+    // template shape makes firstChild/nextSibling traversal sufficient.
+    for (let index = childIndex - 1; index >= 0; index--) {
+      const sibling = locals.get([...path.slice(0, -1), index].join("."));
+      if (!sibling) continue;
+      expression = t.memberExpression(sibling, t.identifier("nextSibling"));
+      expressionIndex = index + 1;
+      break;
+    }
+    if (!expression) {
+      expression = t.memberExpression(parent, t.identifier("firstChild"));
+      expressionIndex = 0;
+    }
+    while (expressionIndex < childIndex) {
+      expression = t.memberExpression(expression, t.identifier("nextSibling"));
+      expressionIndex++;
+    }
+
     const id = t.identifier(`_$n${locals.size}`);
     statements.push(
       t.variableDeclaration("const", [
-        t.variableDeclarator(
-          id,
-          t.memberExpression(
-            t.memberExpression(parent, t.identifier("childNodes")),
-            t.numericLiteral(path[path.length - 1]),
-            true,
-          ),
-        ),
+        t.variableDeclarator(id, expression),
       ]),
     );
     locals.set(key, id);
     return id;
   };
 
-  // Resolve every node reference before any op runs: an insert shifts
-  // childNodes indices, so later paths must be pinned to the pristine clone.
+  // Resolve every node reference before any op runs: an insert shifts sibling
+  // positions, so later paths must be pinned to the pristine clone.
   for (const op of plan.ops) {
     nodeRef(op.path);
     if (op.kind === "insert" && !op.soleChild) nodeRef(op.path.slice(0, -1));
   }
 
-  for (const op of plan.ops) {
+  type InsertOp = Extract<TplOp, { kind: "insert" }>;
+  const candidates = new Map<string, Array<{ index: number; op: InsertOp }>>();
+  for (let index = 0; index < plan.ops.length; index++) {
+    const op = plan.ops[index];
+    if (op.kind !== "insert" || !op.bind || !op.deps?.length) continue;
+    const key = op.deps.join("\u0000");
+    const group = candidates.get(key) || [];
+    group.push({ index, op });
+    candidates.set(key, group);
+  }
+  const fusedAt = new Map<number, InsertOp[]>();
+  const fusedRest = new Set<number>();
+  for (const group of candidates.values()) {
+    if (group.length < 2) continue;
+    fusedAt.set(group[0].index, group.map((entry) => entry.op));
+    for (let index = 1; index < group.length; index++) fusedRest.add(group[index].index);
+  }
+
+  let fusedSlot = 0;
+  for (let opIndex = 0; opIndex < plan.ops.length; opIndex++) {
+    const op = plan.ops[opIndex];
+    const fused = fusedAt.get(opIndex);
+    if (fused) {
+      const currents = fused.map(() => t.identifier(`_$s${fusedSlot++}`));
+      statements.push(
+        t.variableDeclaration(
+          "let",
+          currents.map((current) => t.variableDeclarator(current, t.nullLiteral())),
+        ),
+      );
+      const updates = fused.map((sink, index) => {
+        const parent = sink.soleChild ? nodeRef(sink.path) : nodeRef(sink.path.slice(0, -1));
+        const next =
+          sink.value.type === "ArrowFunctionExpression" &&
+          sink.value.params.length === 0 &&
+          sink.value.body.type !== "BlockStatement"
+            ? sink.value.body
+            : t.callExpression(sink.value, []);
+        const args: t.Expression[] = [
+          parent,
+          currents[index],
+          next,
+        ];
+        if (!sink.soleChild) args.push(nodeRef(sink.path));
+        return t.expressionStatement(
+          t.assignmentExpression(
+            "=",
+            currents[index],
+            t.callExpression(e.helper("updateChild"), args),
+          ),
+        );
+      });
+      statements.push(
+        t.expressionStatement(
+          t.callExpression(e.helper("effectOwned"), [t.arrowFunctionExpression([], t.blockStatement(updates))]),
+        ),
+      );
+      continue;
+    }
+    if (fusedRest.has(opIndex)) continue;
     switch (op.kind) {
       case "bind":
         statements.push(
@@ -550,14 +685,18 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
       case "insert": {
         if (op.soleChild) {
           statements.push(
-            t.expressionStatement(t.callExpression(e.helper("insert"), [nodeRef(op.path), op.value])),
+            t.expressionStatement(
+              t.callExpression(e.helper(op.bind ? "bindText" : "insert"), [nodeRef(op.path), op.value]),
+            ),
           );
           break;
         }
         const marker = nodeRef(op.path);
         const parent = nodeRef(op.path.slice(0, -1));
         statements.push(
-          t.expressionStatement(t.callExpression(e.helper("insert"), [parent, op.value, marker])),
+          t.expressionStatement(
+            t.callExpression(e.helper(op.bind ? "bindText" : "insert"), [parent, op.value, marker]),
+          ),
         );
         break;
       }
@@ -637,7 +776,7 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
 }
 
-function emitProp(prop: PropIR, env: LEnv, e: Emitter): t.ObjectProperty {
+function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false): t.ObjectProperty {
   let value: t.Expression;
   if (prop.jsxView) {
     // A JSX-valued prop is a view, not data: wrapped so a React island can
@@ -657,6 +796,14 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter): t.ObjectProperty {
     const selectorId = match ? env.selectors!.get(match.source) : undefined;
     if (match && selectorId) {
       value = thunk(t.callExpression(selectorId, [expr(match.key, env)]));
+    } else if (
+      prop.value.type === "Identifier" &&
+      compactInput &&
+      (env.sources.has(prop.value.name) || env.inputs.has(prop.value.name))
+    ) {
+      // Native component inputs use readInput(), so an already-reactive source
+      // can cross directly instead of being wrapped in one accessor closure.
+      value = t.identifier(prop.value.name);
     } else {
       const rewritten = accessor(expr(prop.value, env), env);
       value = prop.cutoff ? t.callExpression(e.helper("computed"), [rewritten]) : rewritten;
@@ -696,9 +843,9 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     }
 
     case "component": {
-      const props = view.props.map((prop) => emitProp(prop, env, e));
       const name = view.target.type === "Identifier" ? view.target.name : null;
       const isIsland = view.island || (name && e.bailouts.has(name));
+      const props = view.props.map((prop) => emitProp(prop, env, e, !isIsland && !view.runtime));
 
       if (view.children.length) {
         const children = emitChildren(view.children, env, e);
@@ -763,6 +910,9 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       const keyBody = view.key ? expr(view.key, keyEnv) : t.identifier(indexName);
       const rowEnv = fork(env, [itemName, indexName]);
       rowEnv.rowScope = new Set([itemName, indexName]);
+      rowEnv.sources.add(itemName);
+      if (view.index) rowEnv.sources.add(indexName);
+      e.helper("readSource");
 
       // Hoist one selector per shared signal compared against a row key, so a
       // shared-value change wakes O(changed) rows instead of recomputing all.
@@ -775,13 +925,18 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
           rowEnv.selectors.set(source, id);
           selectorDecls.push(
             t.variableDeclaration("const", [
-              t.variableDeclarator(id, t.callExpression(e.helper("selector"), [t.identifier(source)])),
+              t.variableDeclarator(
+                id,
+                t.callExpression(e.helper(env.sources.has(source) ? "selectorSource" : "selector"), [
+                  t.identifier(source),
+                ]),
+              ),
             ]),
           );
         }
       }
 
-      const call = t.callExpression(e.helper("each"), [
+      const call = t.callExpression(e.helper("eachSource"), [
         accessor(expr(view.list, env), env),
         t.arrowFunctionExpression(keyParams, keyBody),
         t.arrowFunctionExpression(params, emitView(view.body, rowEnv, e)),
@@ -802,6 +957,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[] {
   if (ir.destructured === null) {
     env.propsName = ir.propsName;
+    e.helper("readInput");
     return [];
   }
   const statements: t.Statement[] = [];
@@ -820,15 +976,19 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
           )
         : t.callExpression(e.helper("prop"), [access, thunk(fallback)]);
     statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), value)]));
-    if (!handler) env.accessors.add(name);
+    if (!handler) {
+      env.accessors.add(name);
+      env.inputs.add(name);
+      e.helper("readInput");
+    }
   }
   return statements;
 }
 
 /** Bindings and effects must be emitted before the tail, so the env is complete when it runs. */
-function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter): t.Statement[] {
+function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   const statements: t.Statement[] = [];
-  for (const binding of ir.bindings) statements.push(...emitBinding(binding, env, e));
+  for (const binding of ir.bindings) statements.push(...emitBinding(binding, env, e, compactSources));
   for (const effect of ir.effects) statements.push(emitEffect(effect, env, e));
   return statements;
 }
@@ -849,7 +1009,7 @@ function untracked(statements: t.Statement[], e: Emitter): t.BlockStatement {
 export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression {
   const env = newEnv();
   const statements = emitPropBindings(ir, env, e);
-  statements.push(...emitSetup(ir, env, e));
+  statements.push(...emitSetup(ir, env, e, true));
   if (ir.view) statements.push(t.returnStatement(emitView(ir.view, env, e)));
   return t.functionExpression(
     t.identifier(ir.name),
@@ -903,7 +1063,7 @@ function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Express
 export function emitHook(ir: HookIR, e: Emitter): t.FunctionExpression {
   const env = newEnv();
   for (const name of ir.destructured ?? []) env.accessors.add(name);
-  const statements = emitSetup(ir, env, e);
+  const statements = emitSetup(ir, env, e, false);
   if (ir.returns) statements.push(t.returnStatement(emitHookReturn(ir.returns, env, e)));
   const params = (ir.destructured ?? []).map((name) => t.identifier(name));
   return t.functionExpression(t.identifier(ir.name), params, untracked(statements, e));

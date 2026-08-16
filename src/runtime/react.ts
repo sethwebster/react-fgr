@@ -19,18 +19,21 @@ import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
   createRoot,
-  effect,
+  effectOwned,
   getContext,
   getOwner,
   onCleanup,
   runWithOwner,
+  readSource,
   scope,
   holdFlush,
   isFlushHeld,
   setBeforeFlush,
   setContext,
-  signal,
+  source,
   untrack,
+  writeSourceValue,
+  type Source,
 } from "./signal.js";
 
 const isHandler = (name: string) => name.length > 2 && name.startsWith("on") && name[2] === name[2].toUpperCase();
@@ -214,7 +217,7 @@ export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
     if (current) queueMicrotask(() => current.unmount());
   });
 
-  effect(() => {
+  effectOwned(() => {
     const element = toReactElement(descriptor, owner);
     root ||= createReactRoot(container);
     root.render(element);
@@ -252,7 +255,7 @@ function PortalIsland({ descriptor, owner, target }: { descriptor: IslandDescrip
   React.useEffect(() => {
     let first = true;
     const dispose = createRoot((d) => {
-      effect(() => {
+      effectOwned(() => {
         // Touch every accessor prop so this effect tracks them.
         for (const key in descriptor.props) {
           const v = descriptor.props[key];
@@ -373,7 +376,7 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
   return function Bridged(props: P) {
     const hotRevision = React.useSyncExternalStore(subscribe, getHotRevision, getHotRevision);
     const state = React.useRef<{
-      signals: Map<string, ReturnType<typeof signal<any>>>;
+      signals: Map<string, Source<any>>;
       handlers: Map<string, { current: any; stable: (...args: any[]) => any }>;
       childHost: HTMLElement;
       bridged: Record<string, any> | null;
@@ -396,10 +399,10 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     }
     for (const key in props) {
       if (isHandler(key) || key === "children") continue;
-      if (!current.signals.has(key)) current.signals.set(key, signal(props[key]));
+      if (!current.signals.has(key)) current.signals.set(key, source(props[key]));
     }
     React.useEffect(() => {
-      for (const [key, source] of current.signals) source.set(() => (props as any)[key]);
+      for (const [key, propSource] of current.signals) writeSourceValue(propSource, (props as any)[key]);
     });
 
     if (!current.bridged) {
@@ -451,20 +454,22 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
   // Every React render of the host is a new version, even when the hook hands
   // back the same object identity (react-table's instance, a form-state
   // proxy) — mutable results must still notify readers. `equals: false`.
-  const result = signal<T>(undefined as T, { equals: false });
+  const resultSource = source<T>(undefined as T, { equals: false });
+  const result = () => readSource(resultSource);
   const host = getContext(REACT_HOST) as ReactHost | undefined;
 
   // Arguments are read live; the hook itself re-runs inside React on change.
   const resolvedArgs = () => args.map((arg) => (typeof arg === "function" && arg.length === 0 ? arg() : arg));
-  const publish = (value: unknown) => result.set(() => value as T);
+  const publish = (value: unknown) => writeSourceValue(resultSource, value as T);
 
   if (host) {
     // Inside a React tree: render as a child of it, so context flows. The
     // host runs our setup in a passive effect, outside React's render, so the
     // mount can be flushed synchronously and the first value is available
     // before setup continues. Argument changes re-render just this host.
-    const argsSignal = signal<any[]>(untrack(resolvedArgs));
-    effect(() => argsSignal.set(resolvedArgs()));
+    const argsSource = source<any[]>(untrack(resolvedArgs));
+    const argsSignal = () => readSource(argsSource);
+    effectOwned(() => writeSourceValue(argsSource, resolvedArgs()));
     // Flushed synchronously when React permits, so the hook's first value
     // exists before setup continues. When React is mid-render it schedules
     // instead; optional field reads and stable-field forwarders cover that
@@ -481,8 +486,9 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
   // single React component — and consumers of two of them never see one
   // ahead of the other. The first render is flushed synchronously so the
   // hook's initial result exists by the time setup returns.
-  const argsSignal = signal<any[]>(untrack(resolvedArgs));
-  effect(() => argsSignal.set(resolvedArgs()));
+  const argsSource = source<any[]>(untrack(resolvedArgs));
+  const argsSignal = () => readSource(argsSource);
+  effectOwned(() => writeSourceValue(argsSource, resolvedArgs()));
   const unmount = sharedRoot().mount(
     React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish }),
   );
@@ -506,6 +512,7 @@ function sharedRoot(): SharedRoot {
 
   let entries: Nested[] = [];
   let nextKey = 0;
+  let revision = 0;
   let setEntries: React.Dispatch<React.SetStateAction<Nested[]>> | null = null;
 
   function HookRoot() {
@@ -519,6 +526,7 @@ function sharedRoot(): SharedRoot {
   }
 
   const mount: Mount = (element) => {
+    revision++;
     const key = nextKey++;
     entries = [...entries, { key, element }];
     // Synchronous so the hook's first result exists before setup continues.
@@ -526,10 +534,23 @@ function sharedRoot(): SharedRoot {
     // and gives compiled setup its value immediately. React only refuses this
     // from inside its own render, which a top-level mount never is.
     untrack(() => flushWhenAllowed(() => (setEntries ? setEntries(entries) : root.render(React.createElement(HookRoot)))));
+    let mounted = true;
     return () => {
+      if (!mounted) return;
+      mounted = false;
       entries = entries.filter((entry) => entry.key !== key);
-      const set = setEntries;
-      if (set) queueMicrotask(() => set(entries));
+      const token = ++revision;
+      queueMicrotask(() => {
+        if (token !== revision) return;
+        if (entries.length) {
+          setEntries?.(entries);
+          return;
+        }
+        root.unmount();
+        container.remove();
+        setEntries = null;
+        if (shared?.mount === mount) shared = null;
+      });
     };
   };
 
@@ -551,7 +572,7 @@ function HostedHook({ hook, args, publish }: HostedHookProps) {
       // Subscribe by creating a fine-grained effect on the args signal.
       let first = true;
       const dispose = createRoot((d) => {
-        effect(() => {
+        effectOwned(() => {
           args();
           if (first) first = false;
           else onChange();

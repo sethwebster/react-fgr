@@ -19,14 +19,17 @@ import {
   type Accessor,
   batch,
   computed,
-  effect,
+  effectOwned,
   getContext,
   onCleanup,
+  readSource,
   scope,
   setCatcher,
   setContext,
-  signal,
+  source,
   untrack,
+  writeSource,
+  writeSourceValue,
 } from "./signal.js";
 import { type Child, insert } from "./dom.js";
 
@@ -63,47 +66,45 @@ export function useReducer<S, A>(
   initialArg: S,
   init?: (arg: S) => S,
 ): [Accessor<S>, (action: A) => void] {
-  const state = signal(init ? init(initialArg) : initialArg);
-  const dispatch = (action: A) => state.set((previous) => reducer(previous, action));
-  return [state, dispatch];
+  const state = source(init ? init(initialArg) : initialArg);
+  const dispatch = (action: A) => writeSource(state, (previous) => reducer(previous, action));
+  return [() => readSource(state), dispatch];
 }
 
 export function useSyncExternalStore<T>(
   subscribe: (onChange: () => void) => () => void,
   getSnapshot: () => T,
 ): Accessor<T> {
-  const value = signal(getSnapshot());
-  effect(() =>
-    untrack(() => {
-      const unsubscribe = subscribe(() => value.set(() => getSnapshot()));
-      onCleanup(unsubscribe);
-    }),
-  );
-  return value;
+  const value = source(getSnapshot());
+  scope(() => {
+    const unsubscribe = untrack(() => subscribe(() => writeSourceValue(value, getSnapshot())));
+    onCleanup(unsubscribe);
+  });
+  return () => readSource(value);
 }
 
 export function useTransition(): [Accessor<boolean>, (fn: () => void) => void] {
-  const pending = signal(false);
+  const pending = source(false);
   const startTransition = (fn: () => void) => {
-    pending.set(true);
+    writeSourceValue(pending, true);
     queueMicrotask(() => {
       try {
         batch(fn);
       } finally {
-        pending.set(false);
+        writeSourceValue(pending, false);
       }
     });
   };
-  return [pending, startTransition];
+  return [() => readSource(pending), startTransition];
 }
 
-export function useDeferredValue<T>(source: Accessor<T>): Accessor<T> {
-  const deferred = signal(untrack(source));
-  effect(() => {
-    const next = source();
-    queueMicrotask(() => deferred.set(() => next));
+export function useDeferredValue<T>(input: Accessor<T>): Accessor<T> {
+  const deferred = source(untrack(input));
+  effectOwned(() => {
+    const next = input();
+    queueMicrotask(() => writeSourceValue(deferred, next));
   });
-  return deferred;
+  return () => readSource(deferred);
 }
 
 let idCounter = 0;
@@ -213,17 +214,17 @@ interface SuspenseProps {
  * sibling-state preservation.
  */
 export function Suspense(props: SuspenseProps): Child {
-  const pendingCount = signal(0);
-  const attempt = signal(0);
+  const pendingCount = source(0);
+  const attempt = source(0);
   const seen = new WeakSet<object>();
 
   const register = (thenable: PromiseLike<unknown>) => {
     if (seen.has(thenable as object)) return;
     seen.add(thenable as object);
-    pendingCount.set((count) => count + 1);
+    writeSource(pendingCount, (count) => count + 1);
     const settle = () =>
-      pendingCount.set((count) => {
-        if (count === 1) attempt.set((generation) => generation + 1);
+      writeSource(pendingCount, (count) => {
+        if (count === 1) writeSource(attempt, (generation) => generation + 1);
         return count - 1;
       });
     thenable.then(settle, settle);
@@ -235,8 +236,8 @@ export function Suspense(props: SuspenseProps): Child {
   };
 
   return () => {
-    attempt();
-    if (pendingCount() > 0) return fallback();
+    readSource(attempt);
+    if (readSource(pendingCount) > 0) return fallback();
     return untrack(() => {
       try {
         return scope(() => {
@@ -287,11 +288,11 @@ interface ErrorBoundaryProps {
  * owner chain). Thenables pass through to Suspense.
  */
 export function ErrorBoundary(props: ErrorBoundaryProps): Child {
-  const failure = signal<{ error: unknown } | null>(null);
+  const failure = source<{ error: unknown } | null>(null);
 
   const caught = (error: unknown) => {
     untrack(() => props.onError?.(error));
-    failure.set({ error });
+    writeSourceValue(failure, { error });
   };
 
   const fallback = () => {
@@ -300,7 +301,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): Child {
   };
 
   return () => {
-    if (failure()) return fallback();
+    if (readSource(failure)) return fallback();
     return untrack(() => {
       try {
         return scope(() => {
@@ -340,4 +341,3 @@ export function Portal(props: PortalProps): Child {
 export function memo<T>(component: T): T {
   return component;
 }
-

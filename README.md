@@ -561,6 +561,11 @@ drags React in, which is the real cost of keeping a component on React.
 
 ## Performance
 
+Browse the committed interactive dashboards and their raw inputs in the
+[benchmark report archive](https://sethwebster.github.io/react-fgr/). The
+archive is regenerated and deployed by GitHub Pages whenever benchmark results
+land on `main`.
+
 Measured by `bench/` — a js-framework-benchmark-style keyed-rows app compiled
 from identical React source through three toolchains (fgr, React 19, React 19 +
 React Compiler), correctness-gated so every target produces byte-identical

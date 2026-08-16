@@ -9,15 +9,17 @@
 
 import {
   Accessor,
-  Signal,
+  Source,
   batch,
   computed,
   createRoot,
-  effect,
+  effectOwned,
   getOwner,
   onCleanup,
   runWithOwner,
-  signal,
+  source,
+  readSource,
+  writeSourceValue,
   untrack,
 } from "./signal.js";
 
@@ -42,10 +44,15 @@ export function svg(tag: string, props?: Record<string, any> | null, children?: 
 function build(el: Element, props?: Record<string, any> | null, children?: Child[]): Element {
   if (props) applyProps(el, props);
   if (children) {
-    for (const child of children) {
-      for (const node of materialize(child)) el.appendChild(node);
+    try {
+      for (const child of children) {
+        for (const node of materialize(child)) el.appendChild(node);
+      }
+      drain();
+    } catch (error) {
+      pendingSlots.length = 0;
+      throw error;
     }
-    drain();
   }
   return el;
 }
@@ -74,7 +81,7 @@ function applyProps(el: Element, props: Record<string, any>) {
  */
 export function bindProp(el: Element, key: string, value: () => unknown): void {
   let previous: any = UNSET;
-  effect(() => {
+  effectOwned(() => {
     const next = value();
     if (next === previous && typeof next !== "object") return;
     previous = next;
@@ -257,16 +264,21 @@ function materialize(value: Child, out: Node[] = []): Node[] {
 }
 
 function drain() {
-  let guard = 0;
-  while (pendingSlots.length) {
-    if (++guard > 1e4) throw new Error("react-fgr: nested slot resolution did not converge");
-    const queue = pendingSlots;
-    pendingSlots = [];
-    for (const slot of queue) {
-      const parent = slot.marker.parentNode as Element | null;
-      if (!parent) throw new Error("react-fgr: a reactive slot was materialized outside any parent");
-      runWithOwner(slot.owner, () => insert(parent, slot.fn, slot.marker));
+  try {
+    let guard = 0;
+    while (pendingSlots.length) {
+      if (++guard > 1e4) throw new Error("react-fgr: nested slot resolution did not converge");
+      const queue = pendingSlots;
+      pendingSlots = [];
+      for (const slot of queue) {
+        const parent = slot.marker.parentNode as Element | null;
+        if (!parent) throw new Error("react-fgr: a reactive slot was materialized outside any parent");
+        runWithOwner(slot.owner, () => insert(parent, slot.fn, slot.marker));
+      }
     }
+  } catch (error) {
+    pendingSlots.length = 0;
+    throw error;
   }
 }
 
@@ -294,7 +306,7 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
     current = [];
   });
 
-  effect(() => {
+  effectOwned(() => {
     const next = (value as () => Child)();
     if ((typeof next === "string" || typeof next === "number") && current.length === 1 && current[0].nodeType === 3) {
       const text = textOf(next);
@@ -304,6 +316,44 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
     current = reconcile(parent, current, materialize(next), marker);
     drain();
   });
+}
+
+/**
+ * Compiler-owned dynamic child slot. The surrounding static template owns
+ * structural teardown, so the common scalar case retains one Text reference
+ * and no node array or removal cleanup. If the value becomes structural, the
+ * slot promotes to the general reconciler without changing semantics.
+ */
+export function bindText(parent: Element, value: () => Child, marker?: Comment): void {
+  let current: Node | Node[] | null = null;
+
+  effectOwned(() => {
+    current = updateChild(parent, current, value(), marker);
+  });
+}
+
+/** Shared scalar-first slot update used by compiler-fused sink effects. */
+export function updateChild(
+  parent: Element,
+  current: Node | Node[] | null,
+  next: Child,
+  marker?: Comment,
+): Node | Node[] | null {
+  if ((typeof next === "string" || typeof next === "number") && next !== "") {
+    const text = textOf(next);
+    if (current && !Array.isArray(current) && current.nodeType === 3) {
+      if ((current as Text).data !== text) (current as Text).data = text;
+      return current;
+    }
+    const textNode = document.createTextNode(text);
+    reconcile(parent, current ? (Array.isArray(current) ? current : [current]) : [], [textNode], marker);
+    return textNode;
+  }
+
+  const nextNodes = materialize(next);
+  reconcile(parent, current ? (Array.isArray(current) ? current : [current]) : [], nextNodes, marker);
+  drain();
+  return nextNodes.length === 0 ? null : nextNodes.length === 1 ? nextNodes[0] : nextNodes;
 }
 
 function reconcile(parent: Element, current: Node[], next: Node[], marker?: Comment): Node[] {
@@ -366,20 +416,22 @@ function reconcile(parent: Element, current: Node[], next: Node[], marker?: Comm
  * subscribers of A and B wake — not every row that ever asked. The compiler
  * emits this for `rowKey === sharedSignal` props in keyed lists.
  */
-export function selector<T>(source: Accessor<T>): (key: T) => boolean {
+function createSelector<T>(readSelected: Accessor<T>): (key: T) => boolean {
   interface Entry {
-    flag: Signal<boolean>;
+    flag: Source<boolean>;
     uses: number;
   }
   const entries = new Map<T, Entry>();
-  let currentKey = untrack(source);
+  let currentKey = untrack(readSelected);
 
-  effect(() => {
-    const nextKey = source();
+  effectOwned(() => {
+    const nextKey = readSelected();
     if (nextKey === currentKey) return;
     batch(() => {
-      entries.get(currentKey)?.flag.set(false);
-      entries.get(nextKey)?.flag.set(true);
+      const previous = entries.get(currentKey);
+      const next = entries.get(nextKey);
+      if (previous) writeSourceValue(previous.flag, false);
+      if (next) writeSourceValue(next.flag, true);
       currentKey = nextKey;
     });
   });
@@ -387,7 +439,7 @@ export function selector<T>(source: Accessor<T>): (key: T) => boolean {
   return (key: T) => {
     let entry = entries.get(key);
     if (!entry) {
-      entry = { flag: signal(key === currentKey), uses: 0 };
+      entry = { flag: source(key === currentKey), uses: 0 };
       entries.set(key, entry);
     }
     entry.uses++;
@@ -395,8 +447,17 @@ export function selector<T>(source: Accessor<T>): (key: T) => boolean {
     onCleanup(() => {
       if (--owned.uses === 0) entries.delete(key);
     });
-    return entry.flag();
+    return readSource(entry.flag);
   };
+}
+
+export function selector<T>(selected: Accessor<T>): (key: T) => boolean {
+  return createSelector(selected);
+}
+
+/** Selector variant for the compiler's compact state-source ABI. */
+export function selectorSource<T>(selected: Source<T>): (key: T) => boolean {
+  return createSelector(() => readSource(selected));
 }
 
 /* ------------------------------------------------------------------ */
@@ -418,11 +479,43 @@ export function match(key: Accessor<any>, cases: Record<string, () => Child>, fa
   };
 }
 
-interface Row<T> {
-  item: ReturnType<typeof signal<T>>;
-  index: ReturnType<typeof signal<number>> | null;
-  nodes: Node[];
+interface RowRange {
+  first: Node;
+  last: Node;
+}
+
+type RowNodes = Node | RowRange | null;
+
+interface SourceRow<T> {
+  item: Source<T>;
+  index: Source<number> | null;
+  nodes: RowNodes;
   dispose: () => void;
+}
+
+function forEachRowNode(nodes: RowNodes, visit: (node: Node) => void): void {
+  if (!nodes) return;
+  if ((nodes as Node).nodeType) {
+    visit(nodes as Node);
+    return;
+  }
+  const range = nodes as RowRange;
+  let node: Node | null = range.first;
+  while (node) {
+    const next: Node | null = node === range.last ? null : node.nextSibling;
+    visit(node);
+    if (node === range.last) return;
+    if (!next) throw new Error("react-fgr: keyed row range became discontinuous");
+    node = next;
+  }
+}
+
+function packRowNodes(nodes: Node[]): RowNodes {
+  if (nodes.length === 0) return null;
+  if (nodes.length === 1) return nodes[0];
+  const fragment = document.createDocumentFragment();
+  for (const node of nodes) fragment.appendChild(node);
+  return { first: nodes[0], last: nodes[nodes.length - 1] };
 }
 
 /**
@@ -435,16 +528,28 @@ export function each<T>(
   keyOf: (item: T, index: number) => unknown,
   render: (item: Accessor<T>, index: Accessor<number>) => Child,
 ): Accessor<Child> {
-  let rows = new Map<unknown, Row<T>>();
+  if (render.length >= 2) {
+    return eachSource(list, keyOf, (item, index) => render(() => readSource(item), () => readSource(index)));
+  }
+  return eachSource(list, keyOf, (item) => render(() => readSource(item), () => 0));
+}
+
+/** Keyed collection using compact source records for compiler-owned row state. */
+export function eachSource<T>(
+  list: Accessor<T[] | null | undefined>,
+  keyOf: (item: T, index: number) => unknown,
+  render: (item: Source<T>, index: Source<number>) => Child,
+): Accessor<Child> {
+  let rows = new Map<unknown, SourceRow<T>>();
   // Rows outlive the effect that reads the list, so they are owned by the scope
   // that created the collection. Otherwise re-reading the list would dispose
   // every surviving row's bindings before it got a chance to update.
   const owner = getOwner();
   onCleanup(() => {
     for (const row of rows.values()) {
-      for (const node of row.nodes) {
+      forEachRowNode(row.nodes, (node) => {
         if (node.isConnected) (node as ChildNode).parentNode?.removeChild(node as ChildNode);
-      }
+      });
       row.dispose();
     }
     rows.clear();
@@ -453,7 +558,7 @@ export function each<T>(
   return () =>
     batch(() => {
       const items = list() || [];
-      const nextRows = new Map<unknown, Row<T>>();
+      const nextRows = new Map<unknown, SourceRow<T>>();
       const out: Node[] = [];
 
       for (let i = 0; i < items.length; i++) {
@@ -463,17 +568,17 @@ export function each<T>(
         let row = rows.get(key);
         if (row) {
           rows.delete(key);
-          row.item.set(() => item);
-          row.index?.set(i);
+          writeSourceValue(row.item, item);
+          if (row.index) writeSourceValue(row.index, i);
         } else {
-          row = runWithOwner(owner, () => createRow(item, i, render));
+          row = runWithOwner(owner, () => createSourceRow(item, i, render));
         }
         nextRows.set(key, row);
-        for (const node of row.nodes) out.push(node);
+        forEachRowNode(row.nodes, (node) => out.push(node));
       }
 
       for (const row of rows.values()) {
-        for (const node of row.nodes) (node as ChildNode).parentNode?.removeChild(node as ChildNode);
+        forEachRowNode(row.nodes, (node) => (node as ChildNode).parentNode?.removeChild(node as ChildNode));
         row.dispose();
       }
       rows = nextRows;
@@ -481,13 +586,16 @@ export function each<T>(
     });
 }
 
-function createRow<T>(item: T, index: number, render: (i: Accessor<T>, n: Accessor<number>) => Child): Row<T> {
+function createSourceRow<T>(
+  item: T,
+  index: number,
+  render: (item: Source<T>, index: Source<number>) => Child,
+): SourceRow<T> {
   return createRoot((dispose) => {
-    const itemSignal = signal(item);
-    // A render that never reads the index costs no index signal.
-    const indexSignal = render.length >= 2 ? signal(index) : null;
-    const nodes = materialize(render(itemSignal, indexSignal ?? (() => index)));
-    return { item: itemSignal, index: indexSignal, nodes, dispose };
+    const itemSource = source(item);
+    const indexSource = render.length >= 2 ? source(index) : null;
+    const nodes = packRowNodes(materialize(render(itemSource, indexSource as Source<number>)));
+    return { item: itemSource, index: indexSource, nodes, dispose };
   });
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { build, mount, tick } from "./harness.js";
+import { stats } from "../src/runtime/index.js";
 
 /**
  * React's semantics implemented natively on the graph — no React involved.
@@ -155,12 +156,16 @@ describe("useSyncExternalStore", () => {
       }
     `);
     expect(report[0].mode).toBe("native");
+    const baselineComputations = stats.liveComputations;
     const view = mount(exports.Price);
+    // One render slot and one text sink; subscribing itself needs no zero-source effect.
+    expect(stats.liveComputations).toBe(baselineComputations + 2);
     expect(view.text).toBe("2");
     (globalThis as any).store.write(21);
     expect(view.text).toBe("42");
     view.dispose();
     expect(listeners.size).toBe(0);
+    expect(stats.liveComputations).toBe(baselineComputations);
   });
 });
 

@@ -10,10 +10,13 @@
  */
 
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, resolve as resolvePath } from "node:path";
+import type { ConfigEnv, UserConfig } from "vite";
 import {
   analyzeModule,
   compile,
+  compileLean,
   createSiblingResolver,
   describeGraph,
   manifestOf,
@@ -113,6 +116,26 @@ export default function reactFgr(options: PluginOptions = {}) {
     name: "react-fgr",
     enforce: "pre" as const,
 
+    config(config: UserConfig, env: ConfigEnv): UserConfig | undefined {
+      if (env.command !== "serve") return undefined;
+
+      // A whole-root compiled app may not import react-dom until the compiler
+      // creates its first compatibility island. If Vite discovers react-dom
+      // after pre-bundling a React library, the reload can briefly combine two
+      // optimized React generations and produce an invalid-hook-call error.
+      // Seed the optional boundary only when its peers are actually installed,
+      // preserving React-free native projects and explicit user exclusions.
+      const root = resolvePath(process.cwd(), config.root ?? ".");
+      const fromRoot = createRequire(resolvePath(root, "package.json"));
+      const excluded = new Set(config.optimizeDeps?.exclude ?? []);
+      const included = new Set(config.optimizeDeps?.include ?? []);
+      const boundaryDependencies = ["react", "react-dom", "react-dom/client"].filter(
+        (specifier) => !excluded.has(specifier) && canResolve(fromRoot, specifier),
+      );
+      const missing = boundaryDependencies.filter((specifier) => !included.has(specifier));
+      return missing.length ? { optimizeDeps: { include: missing } } : undefined;
+    },
+
     configResolved(config: { command: string }) {
       devServer = config.command === "serve";
     },
@@ -139,7 +162,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         return { code: linked.code, map: null };
       }
 
-      const result = compile(code, {
+      const compileOptions = {
         filename,
         runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
         reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
@@ -147,17 +170,20 @@ export default function reactFgr(options: PluginOptions = {}) {
         resolveLocalHook: siblings.forImporter(filename),
         resolveLocalComponent: transparent ? claimComponent(filename) : undefined,
         allowHookObjectSpread: transparent,
-      });
+      };
+      const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
       siblings.register(filename, result.manifest);
 
       for (const diagnostic of result.diagnostics) this.warn(format(diagnostic, filename));
 
-      if (options.logGraph) console.log(`\n${filename}\n${describeGraph(result.ir)}\n`);
+      if (options.logGraph && "ir" in result) {
+        console.log(`\n${filename}\n${describeGraph((result as ReturnType<typeof compile>).ir)}\n`);
+      }
 
       const output = devServer
         ? injectViteHmr(result.code, {
             moduleId: filename,
-            runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
+            runtimeModule: compileOptions.runtimeModule,
             units: result.report,
           })
         : result.code;
@@ -169,6 +195,15 @@ export default function reactFgr(options: PluginOptions = {}) {
       if (options.onManifest) options.onManifest(Object.fromEntries(siblings.registry));
     },
   };
+}
+
+function canResolve(requireFromRoot: NodeJS.Require, specifier: string): boolean {
+  try {
+    requireFromRoot.resolve(specifier);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function format(diagnostic: Diagnostic, filename: string): string {
