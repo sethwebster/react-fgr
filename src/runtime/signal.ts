@@ -106,6 +106,12 @@ type ComputationNode = EffectNode | ComputedNode;
 type OwnerNode = ScopeNode | ComputationNode;
 type Cleanup = () => void;
 
+/** One event handler's React render snapshot: fixed reads, writes held until it returns. */
+interface EventFrame {
+  reads: Map<ReactiveSource, unknown>;
+  writes: Map<SourceNode<any>, unknown>;
+}
+
 /**
  * Owner-only payload. Most sources and DOM sink effects never allocate one.
  * The first child and cleanup stay inline; arrays appear only on promotion.
@@ -123,6 +129,12 @@ let listener: ComputationNode | null = null;
 let owner: OwnerNode | null = null;
 let batchDepth = 0;
 let stagedWrites: Map<SourceNode<any>, unknown> | null = null;
+/**
+ * The event frame currently executing. Reads inside a frame resolve once and
+ * stay fixed; writes stage until the frame ends, so a handler and every local
+ * function it calls share one React render snapshot.
+ */
+let frame: EventFrame | null = null;
 let transitionCommitDepth = 0;
 let transitionThenableTracker: TransitionThenableTracker | null = null;
 const pendingEffects: EffectNode[] = [];
@@ -394,9 +406,15 @@ export function readInput<T>(input: Input<T> | T): T {
 
 /** React useState-compatible write, including functional updates. */
 export function writeSource<T>(node: Source<T>, next: T | ((previous: T) => T)): void {
-  const previous = stagedWrites?.has(node) ? (stagedWrites.get(node) as T) : node.value;
-  const value = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
+  const value = typeof next === "function" ? (next as (previous: T) => T)(pendingValue(node)) : next;
   writeNode(node, value);
+}
+
+/** The value a functional setter composes against: staged writes first, then the committed value. */
+function pendingValue<T>(node: SourceNode<T>): T {
+  if (stagedWrites !== null && stagedWrites.has(node)) return stagedWrites.get(node) as T;
+  if (frame !== null && frame.writes.has(node)) return frame.writes.get(node) as T;
+  return node.value;
 }
 
 /** Raw write for function-valued internal items where updater syntax is not intended. */
@@ -441,6 +459,49 @@ export function stageWrites<T>(
       return !hasPendingWork();
     },
   };
+}
+
+/**
+ * Runs an event handler as one React render snapshot: reads resolve once per
+ * frame and writes commit together when the handler returns, so
+ * `increment(); increment()` sees the same state twice and applies once.
+ * Nested inside an active frame or a Transition Action it is a passthrough.
+ */
+export function runEvent<T>(fn: () => T): T {
+  if (frame !== null || stagedWrites !== null) return fn();
+  return openFrame(new Map(), fn);
+}
+
+/**
+ * Binds a callback scheduled from a frame (`setTimeout`, `.then`) to that
+ * frame's reads, so it later sees the values its React closure would have
+ * captured. Its own writes form a new frame. Outside a frame the callback is
+ * returned as is.
+ */
+export function bindFrame<T>(fn: T): T {
+  const captured = frame;
+  if (captured === null || typeof fn !== "function") return fn;
+  const reads = captured.reads;
+  const target = fn as unknown as (...args: unknown[]) => unknown;
+  return function (this: unknown, ...args: unknown[]) {
+    if (frame !== null || stagedWrites !== null) return target.apply(this, args);
+    return openFrame(reads, () => target.apply(this, args));
+  } as T;
+}
+
+function openFrame<T>(reads: Map<ReactiveSource, unknown>, fn: () => T): T {
+  const writes = new Map<SourceNode<any>, unknown>();
+  frame = { reads, writes };
+  try {
+    return fn();
+  } finally {
+    frame = null;
+    if (writes.size) {
+      batch(() => {
+        for (const [node, value] of writes) writeNode(node, value);
+      });
+    }
+  }
 }
 
 /** True while a staged Transition is committing and its reactive work flushes. */
@@ -984,6 +1045,7 @@ function isEqual<T>(node: ReactiveSource<T>, previous: T, next: T): boolean {
 }
 
 function readNode<T>(node: ReactiveSource<T>): T {
+  if (frame !== null) return readFramed(node);
   if (node.kind === COMPUTED) {
     if (node.state === DISPOSED) return node.value;
     updateIfNecessary(node);
@@ -992,11 +1054,33 @@ function readNode<T>(node: ReactiveSource<T>): T {
   return node.value;
 }
 
+/**
+ * A read inside an event frame: the first read of a node fixes its value for
+ * the frame and for every callback bound to it. Reads made while a computation
+ * is running (listener set) stay live so the graph never caches a stale value.
+ */
+function readFramed<T>(node: ReactiveSource<T>): T {
+  const reads = frame!.reads;
+  if (listener === null && reads.has(node)) return reads.get(node) as T;
+  const active = frame;
+  frame = null;
+  let value: T;
+  try {
+    value = readNode(node);
+  } finally {
+    frame = active;
+  }
+  if (listener === null) reads.set(node, value);
+  return value;
+}
+
 function writeNode<T>(node: ReactiveSource<T>, value: T): void {
-  if (stagedWrites && node.kind === SOURCE) {
-    const previous = stagedWrites.has(node) ? (stagedWrites.get(node) as T) : node.value;
-    if (!isEqual(node, previous, value)) stagedWrites.set(node, value);
-    return;
+  if (node.kind === SOURCE) {
+    const staged = stagedWrites !== null ? stagedWrites : frame !== null ? frame.writes : null;
+    if (staged !== null) {
+      if (!isEqual(node, pendingValue(node), value)) staged.set(node, value);
+      return;
+    }
   }
   if (isEqual(node, node.value, value)) return;
   stats.writes++;

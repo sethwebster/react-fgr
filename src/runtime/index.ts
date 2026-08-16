@@ -14,6 +14,8 @@ export {
   commitEffects,
   commitRef,
   batch,
+  runEvent,
+  bindFrame,
   untrack,
   onCleanup,
   createRoot,
