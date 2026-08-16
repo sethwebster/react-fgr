@@ -10,6 +10,7 @@
 import { parse } from "@babel/parser";
 import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
+import { identifierNames, uniqueName } from "./ast.js";
 
 // @babel/generator ships CJS; the default export lands one level deep under ESM.
 const generate = (generatorExports as unknown as { default?: typeof generatorExports }).default ?? generatorExports;
@@ -114,27 +115,4 @@ function directJsxTags(program: t.Program): Set<string> {
   };
   visit(program);
   return tags;
-}
-
-function identifierNames(program: t.Program): Set<string> {
-  const names = new Set<string>();
-  const visit = (node: t.Node | null | undefined) => {
-    if (!node) return;
-    if (node.type === "Identifier") names.add(node.name);
-    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || []) {
-      const child = (node as any)[key];
-      if (Array.isArray(child)) child.forEach(visit);
-      else visit(child);
-    }
-  };
-  visit(program);
-  return names;
-}
-
-function uniqueName(preferred: string, occupied: Set<string>): string {
-  let name = preferred;
-  let suffix = 0;
-  while (occupied.has(name)) name = `${preferred}_${++suffix}`;
-  occupied.add(name);
-  return name;
 }

@@ -295,3 +295,27 @@ describe("differential: useActionState", () => {
     expect(results.react).toEqual({ trace: ["action:0+boom", "state:0|pending", "caught:boom"], failed: "failed" });
   });
 });
+
+const NAMESPACED = `
+  function App() {
+    const [count, setCount] = React.useState(0);
+    const doubled = React.useMemo(() => count * 2, [count]);
+    React.useEffect(() => { record("effect:" + count); }, [count]);
+    return <button id="inc" onClick={() => setCount(count + 1)}>{count}/{doubled}</button>;
+  }
+`;
+
+describe("differential: React namespace hooks", () => {
+  it("resolves React.useState / React.useEffect / React.useMemo through the namespace binding", async () => {
+    const results = await differential(NAMESPACED, async (engine, trace) => {
+      const mount = { trace: trace.take(), text: engine.text };
+      await engine.click("#inc");
+      return { mount, after: { trace: trace.take(), text: engine.text } };
+    });
+    expect(results.fgr).toEqual(results.react);
+    expect(results.react).toEqual({
+      mount: { trace: ["effect:0"], text: "0/0" },
+      after: { trace: ["effect:1"], text: "1/2" },
+    });
+  });
+});

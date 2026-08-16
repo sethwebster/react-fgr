@@ -7,7 +7,7 @@ import type { ManifestSet, ModuleManifest, PackageManifest } from "./manifest.js
 import type { ComponentIR, Diagnostic, HookSignature, Mode, ModuleIR, View } from "./ir.js";
 
 export * from "./ir.js";
-export { analyzeModule } from "./analyze.js";
+export { analyzeModule, nameAnonymousDefaults } from "./analyze.js";
 export {
   BUILTIN_MANIFESTS,
   createSiblingResolver,
@@ -228,6 +228,9 @@ function describeUnit(unit: ComponentIR, view: View | null): string[] {
         break;
       case "ref":
         lines.push(`  ref         ${binding.name}`);
+        break;
+      case "stable":
+        lines.push(`  stable      ${binding.name}`);
         break;
       case "hook":
         lines.push(`  hook        ${binding.hook} -> ${binding.accessors.join(", ") || "(no reactive fields)"}`);

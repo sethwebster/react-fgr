@@ -8,8 +8,9 @@
  */
 
 import * as t from "@babel/types";
-import { rewrite, type RewriteEnv } from "./ast.js";
-import { isHandlerProp } from "./analyze.js";
+import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
+import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, type ReactScope } from "./analyze.js";
+import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
 import { PROPERTY_PROPS, parserFostersText, parserRestructures, reactEventName } from "../shared/dom-tables.js";
 import type {
@@ -31,44 +32,88 @@ export interface LowerOptions {
   reactCompatModule: string;
 }
 
+/**
+ * Allocates every name the emitted module introduces — runtime helpers,
+ * hoisted templates, bridges, and the temporaries inside compiled bodies —
+ * against the identifiers the source already occupies, so generated code
+ * never captures or shadows a user binding.
+ */
 class Emitter {
-  used = new Set<string>();
+  /** Runtime helper -> local name (aliased when the source occupies the helper's name). */
+  helpers = new Map<string, string>();
   /** Helpers from the React compatibility entry, kept apart so an app with no
    *  bailouts never imports React. */
-  usedCompat = new Set<string>();
+  compatHelpers = new Map<string, string>();
   /** Components that bailed out, and so are React components at their call sites. */
   bailouts = new Set<string>();
   /** Compiled components referenced from React code, and the bridge hoisted for each. */
   bridges = new Map<string, string>();
+  /** Static HTML -> hoisted template identifier, shared across call sites. */
+  templates = new Map<string, string>();
+  private locals = new Map<string, string>();
+
+  constructor(private occupied: Set<string>) {}
+
+  /** A module-unique name: `prefix`, or `prefix_N` when the source uses it. */
+  fresh(prefix: string): string {
+    return uniqueName(prefix, this.occupied);
+  }
+
+  /**
+   * A body-local temporary. Stable per prefix, so nested compiled scopes reuse
+   * the same spelling (each declares its own), and never a name the source
+   * or an earlier allocation holds.
+   */
+  local(prefix: string): string {
+    let name = this.locals.get(prefix);
+    if (!name) {
+      name = this.fresh(prefix);
+      this.locals.set(prefix, name);
+    }
+    return name;
+  }
+
+  /** True when the runtime import will bind this local name. */
+  bindsHelper(local: string): boolean {
+    for (const name of this.helpers.values()) if (name === local) return true;
+    for (const name of this.compatHelpers.values()) if (name === local) return true;
+    return false;
+  }
+
+  private bind(table: Map<string, string>, name: string): t.Identifier {
+    let local = table.get(name);
+    if (!local) {
+      local = this.occupied.has(name) ? this.fresh(`_$${name}`) : name;
+      this.occupied.add(local);
+      table.set(name, local);
+    }
+    return t.identifier(local);
+  }
 
   helper(name: string): t.Identifier {
-    this.used.add(name);
-    return t.identifier(name);
+    return this.bind(this.helpers, name);
   }
 
   compatHelper(name: string): t.Identifier {
-    this.usedCompat.add(name);
-    return t.identifier(name);
+    return this.bind(this.compatHelpers, name);
   }
 
   requireBridge = (name: string): string => {
-    const local = `_$bridge_${name}`;
-    if (!this.bridges.has(name)) {
+    let local = this.bridges.get(name);
+    if (!local) {
+      local = this.fresh(`_$bridge_${name}`);
       this.bridges.set(name, local);
-      this.usedCompat.add("bridge");
+      this.compatHelper("bridge");
     }
     return local;
   };
 
-  /** Static HTML -> hoisted template identifier, shared across call sites. */
-  templates = new Map<string, string>();
-
   template(html: string): t.Identifier {
     let name = this.templates.get(html);
     if (!name) {
-      name = `_$tmpl${this.templates.size}`;
+      name = this.fresh(`_$tmpl${this.templates.size}`);
       this.templates.set(html, name);
-      this.used.add("template");
+      this.helper("template");
     }
     return t.identifier(name);
   }
@@ -108,8 +153,10 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   return { ...env, accessors, sources, inputs };
 }
 
-function rewriteEnv(env: LEnv): RewriteEnv {
+function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
   return {
+    helper: (name) => e.helper(name),
+    local: (prefix) => e.local(prefix),
     isAccessor: (name) => env.accessors.has(name),
     isSource: (name) => env.sources.has(name),
     isInput: (name) => env.inputs.has(name),
@@ -121,8 +168,8 @@ function rewriteEnv(env: LEnv): RewriteEnv {
   };
 }
 
-function expr<T extends t.Node>(node: T, env: LEnv): T {
-  return rewrite(node, rewriteEnv(env));
+function expr<T extends t.Node>(node: T, env: LEnv, e: Emitter): T {
+  return rewrite(node, rewriteEnv(env, e));
 }
 
 function thunk(body: t.Expression): t.ArrowFunctionExpression {
@@ -164,15 +211,18 @@ function isAccessorExpression(value: t.Expression, env: LEnv): boolean {
 /* Snapshots                                                           */
 /* ------------------------------------------------------------------ */
 
-const snapName = (name: string) => `_$${name}`;
-const propSnapName = (name: string) => `_$p_${name}`;
 
 /**
  * React freezes props and state for the duration of a render, and every handler
  * or effect body closes over that frozen view. Reproducing that means reading
  * each reactive value once, on entry, rather than at the point of use.
  */
-function snapshotPrelude(env: LEnv, snapshots: string[], propSnapshots: string[]): { prelude: t.Statement[]; env: LEnv } {
+function snapshotPrelude(
+  env: LEnv,
+  snapshots: string[],
+  propSnapshots: string[],
+  e: Emitter,
+): { prelude: t.Statement[]; env: LEnv } {
   if (!snapshots.length && !propSnapshots.length) return { prelude: [], env };
 
   const prelude: t.Statement[] = [];
@@ -180,23 +230,23 @@ function snapshotPrelude(env: LEnv, snapshots: string[], propSnapshots: string[]
   const propMap = new Map<string, string>();
 
   for (const name of snapshots) {
-    const local = snapName(name);
+    const local = e.local(`_$${name}`);
     snapMap.set(name, local);
     prelude.push(
       t.variableDeclaration("const", [
         t.variableDeclarator(
           t.identifier(local),
           env.sources.has(name)
-            ? t.callExpression(t.identifier("readSource"), [t.identifier(name)])
+            ? t.callExpression(e.helper("readSource"), [t.identifier(name)])
             : env.inputs.has(name)
-              ? t.callExpression(t.identifier("readInput"), [t.identifier(name)])
+              ? t.callExpression(e.helper("readInput"), [t.identifier(name)])
             : t.callExpression(t.identifier(name), []),
         ),
       ]),
     );
   }
   for (const name of propSnapshots) {
-    const local = propSnapName(name);
+    const local = e.local(`_$p_${name}`);
     propMap.set(name, local);
     prelude.push(
       t.variableDeclaration("const", [
@@ -228,8 +278,8 @@ function emitImperative(
   env: LEnv,
   e: Emitter,
 ): t.ArrowFunctionExpression | t.FunctionExpression {
-  const { prelude, env: inner } = snapshotPrelude(env, snapshots, propSnapshots);
-  const rewritten = rewrite(fn as t.Node, { ...rewriteEnv(inner), bindDeferred: () => e.helper("bindFrame") }) as typeof fn;
+  const { prelude, env: inner } = snapshotPrelude(env, snapshots, propSnapshots, e);
+  const rewritten = rewrite(fn as t.Node, { ...rewriteEnv(inner, e), bindDeferred: () => e.helper("bindFrame") }) as typeof fn;
   const original = blockOf(rewritten.body as t.BlockStatement | t.Expression);
 
   // The prelude runs inside the frame so its reads seed the frame's snapshot.
@@ -253,7 +303,8 @@ function emitImperative(
 function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   switch (binding.kind) {
     case "signal": {
-      const init = binding.init ? expr(binding.init, env) : t.identifier("undefined");
+      let init = binding.init ? expr(binding.init, env, e) : t.identifier("undefined");
+      if (binding.resolve) init = t.callExpression(e.helper("initialState"), [init]);
       const statement = t.variableDeclaration("const", [
         t.variableDeclarator(
           t.identifier(binding.name),
@@ -271,7 +322,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "derived": {
-      const body = binding.block ? expr(binding.block, env) : expr(binding.expr, env);
+      const body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
       const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
       const value = binding.memoized ? t.callExpression(e.helper("computed"), [fn]) : fn;
       env.accessors.add(binding.name);
@@ -279,7 +330,17 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "const":
-      return [expr(binding.declaration, env)];
+      return [expr(binding.declaration, env, e)];
+
+    case "stable":
+      return [
+        t.variableDeclaration("const", [
+          t.variableDeclarator(
+            t.identifier(binding.name),
+            t.callExpression(e.helper("stableField"), [thunk(expr(binding.access, env, e))]),
+          ),
+        ]),
+      ];
 
     case "function": {
       const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
@@ -287,7 +348,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "ref": {
-      const init = binding.init ? expr(binding.init, env) : t.identifier("undefined");
+      const init = binding.init ? expr(binding.init, env, e) : t.identifier("undefined");
       return [
         t.variableDeclaration("const", [
           t.variableDeclarator(t.identifier(binding.name), t.callExpression(e.helper("ref"), [init])),
@@ -306,7 +367,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         // "hook raw, everything after it as accessors".
         const policyAt = (index: number) => spec.args[index] ?? spec.args[spec.args.length - 1] ?? "raw";
         const args = binding.call.arguments.map((arg, index) => {
-          const rewritten = expr(arg as t.Expression, env);
+          const rewritten = expr(arg as t.Expression, env, e);
           return policyAt(index) === "accessor" ? accessor(rewritten, env) : rewritten;
         });
         // The hook island lives in the React compatibility entry: only a
@@ -315,7 +376,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         call = t.callExpression(helper, args);
       } else {
         // Custom hook parameters are accessors, exactly like component props.
-        const args = binding.call.arguments.map((arg) => thunk(expr(arg as t.Expression, env)));
+        const args = binding.call.arguments.map((arg) => thunk(expr(arg as t.Expression, env, e)));
         call = t.callExpression(t.identifier(binding.hook), args);
       }
       for (const name of binding.accessors) env.accessors.add(name);
@@ -323,13 +384,18 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "raw":
-      return [expr(binding.statement, env)];
+      return [expr(binding.statement, env, e)];
   }
 }
 
 function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
-  const { prelude, env: inner } = snapshotPrelude(env, effect.snapshots, effect.propSnapshots);
-  const body = blockOf(expr(effect.body as t.Node, inner) as t.BlockStatement | t.Expression);
+  const { prelude, env: inner } = snapshotPrelude(env, effect.snapshots, effect.propSnapshots, e);
+  const call = effect.helper ? (effect.body as t.CallExpression) : null;
+  const body = blockOf(
+    call
+      ? t.callExpression(e.helper(effect.helper!), call.arguments.map((arg) => expr(arg as t.Expression, inner, e)))
+      : (expr(effect.body as t.Node, inner, e) as t.BlockStatement | t.Expression),
+  );
   body.body.unshift(...prelude);
   const fn = t.arrowFunctionExpression([], body, effect.async);
   const helper = `${effect.phase}Effect`;
@@ -437,9 +503,9 @@ function emitHandler(prop: PropIR, env: LEnv, e: Emitter): t.Expression {
   if (prop.value.type === "ArrowFunctionExpression" || prop.value.type === "FunctionExpression") {
     return emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e);
   }
-  const selection = expr(prop.value, env);
+  const selection = expr(prop.value, env, e);
   if (prop.value.type === "Identifier" || !prop.deps.length) return selection;
-  const args = t.identifier("_$args");
+  const args = t.identifier(e.local("_$args"));
   return t.arrowFunctionExpression(
     [t.restElement(args)],
     t.optionalCallExpression(selection, [t.spreadElement(args)], true),
@@ -462,7 +528,7 @@ function serializeElement(
       continue;
     }
     if (prop.name === "ref") {
-      plan.ops.push({ kind: "ref", path, value: expr(prop.value, env) });
+      plan.ops.push({ kind: "ref", path, value: expr(prop.value, env, e) });
       continue;
     }
     if (prop.handler) {
@@ -473,12 +539,12 @@ function serializeElement(
       }
     }
     if (prop.dynamic) {
-      plan.ops.push({ kind: "bind", path, name: prop.name, value: accessor(expr(prop.value, env), env) });
+      plan.ops.push({ kind: "bind", path, name: prop.name, value: accessor(expr(prop.value, env, e), env) });
       continue;
     }
     const literal = staticAttrText(prop.value);
     if (literal === null || PROPERTY_PROPS.has(prop.name) || prop.name === "style") {
-      plan.ops.push({ kind: "set", path, name: prop.name, value: expr(prop.value, env) });
+      plan.ops.push({ kind: "set", path, name: prop.name, value: expr(prop.value, env, e) });
       continue;
     }
     if (literal === undefined) continue;
@@ -555,7 +621,7 @@ function serializeElement(
 function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
   const statements: t.Statement[] = [];
   const locals = new Map<string, t.Identifier>();
-  const root = t.identifier("_$r");
+  const root = t.identifier(e.local("_$r"));
   statements.push(
     t.variableDeclaration("const", [t.variableDeclarator(root, t.callExpression(e.template(plan.html.join("")), []))]),
   );
@@ -590,7 +656,7 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
       expressionIndex++;
     }
 
-    const id = t.identifier(`_$n${locals.size}`);
+    const id = t.identifier(e.local(`_$n${locals.size}`));
     statements.push(
       t.variableDeclaration("const", [
         t.variableDeclarator(id, expression),
@@ -641,7 +707,7 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
     const op = plan.ops[opIndex];
     const fused = fusedAt.get(opIndex);
     if (fused) {
-      const currents = fused.map(() => t.identifier(`_$s${fusedSlot++}`));
+      const currents = fused.map(() => t.identifier(e.local(`_$s${fusedSlot++}`)));
       statements.push(
         t.variableDeclaration(
           "let",
@@ -836,7 +902,7 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false): t.
     const match = env.selectors ? matchSelectorProp(prop, env) : null;
     const selectorId = match ? env.selectors!.get(match.source) : undefined;
     if (match && selectorId) {
-      value = thunk(t.callExpression(selectorId, [expr(match.key, env)]));
+      value = thunk(t.callExpression(selectorId, [expr(match.key, env, e)]));
     } else if (
       prop.value.type === "Identifier" &&
       compactInput &&
@@ -846,11 +912,11 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false): t.
       // can cross directly instead of being wrapped in one accessor closure.
       value = t.identifier(prop.value.name);
     } else {
-      const rewritten = accessor(expr(prop.value, env), env);
+      const rewritten = accessor(expr(prop.value, env, e), env);
       value = prop.cutoff ? t.callExpression(e.helper("computed"), [rewritten]) : rewritten;
     }
   } else {
-    value = expr(prop.value, env);
+    value = expr(prop.value, env, e);
   }
   return t.objectProperty(propKey(prop.name), value);
 }
@@ -865,7 +931,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       return t.stringLiteral(view.value);
 
     case "dynamic": {
-      const value = expr(view.expr, env);
+      const value = expr(view.expr, env, e);
       return view.reactive ? accessor(value, env) : value;
     }
 
@@ -911,13 +977,13 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       if (isIsland) {
         return t.callExpression(e.compatHelper("island"), [view.target, t.objectExpression(props)]);
       }
-      const target = view.runtime && name ? e.helper(name) : view.target;
+      const target = view.runtime ? e.helper(view.runtime) : view.target;
       return t.callExpression(target, [t.objectExpression(props)]);
     }
 
     case "when": {
       const args: t.Expression[] = [
-        accessor(expr(view.test, env), env),
+        accessor(expr(view.test, env, e), env),
         thunk(emitView(view.consequent, env, e)),
       ];
       if (view.alternate) args.push(thunk(emitView(view.alternate, env, e)));
@@ -927,10 +993,10 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "provider": {
       const children = emitChildren(view.children, env, e);
       const value = view.valueDeps.length
-        ? accessor(expr(view.value, env), env)
-        : expr(view.value, env);
+        ? accessor(expr(view.value, env, e), env)
+        : expr(view.value, env, e);
       return t.callExpression(e.helper("provideContext"), [
-        expr(view.context, env),
+        expr(view.context, env, e),
         value,
         thunk(children.length === 1 ? children[0] : t.arrayExpression(children)),
       ]);
@@ -938,7 +1004,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 
     case "each": {
       const itemName = (view.item as t.Identifier).name;
-      const indexName = view.index ? view.index.name : "_$i";
+      const indexName = view.index ? view.index.name : e.local("_$i");
       // The key callback always receives (item, index); the render arrow's
       // arity tells the runtime whether the row needs an index signal at all.
       const keyParams = [t.identifier(itemName), t.identifier(indexName)];
@@ -948,7 +1014,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 
       // The key runs against raw values; the body runs against accessors.
       const keyEnv = fork(env, [], [itemName, indexName]);
-      const keyBody = view.key ? expr(view.key, keyEnv) : t.identifier(indexName);
+      const keyBody = view.key ? expr(view.key, keyEnv, e) : t.identifier(indexName);
       const rowEnv = fork(env, [itemName, indexName]);
       rowEnv.rowScope = new Set([itemName, indexName]);
       rowEnv.sources.add(itemName);
@@ -962,7 +1028,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       if (selectorSources.length) {
         rowEnv.selectors = new Map();
         for (const source of selectorSources) {
-          const id = t.identifier(`_$sel_${source}`);
+          const id = t.identifier(e.local(`_$sel_${source}`));
           rowEnv.selectors.set(source, id);
           selectorDecls.push(
             t.variableDeclaration("const", [
@@ -978,7 +1044,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       }
 
       const call = t.callExpression(e.helper("eachSource"), [
-        accessor(expr(view.list, env), env),
+        accessor(expr(view.list, env, e), env),
         t.arrowFunctionExpression(keyParams, keyBody),
         t.arrowFunctionExpression(params, emitView(view.body, rowEnv, e)),
       ]);
@@ -1086,9 +1152,9 @@ function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Express
   // cutoff keeps a whole-object snapshot update from waking consumers of
   // fields whose values did not change.
   const passthrough = (value: t.Expression): t.Expression => {
-    if (value.type === "Identifier") return env.accessors.has(value.name) ? value : expr(value, env);
-    if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") return expr(value, env);
-    const rewritten = expr(value, env);
+    if (value.type === "Identifier") return env.accessors.has(value.name) ? value : expr(value, env, e);
+    if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") return expr(value, env, e);
+    const rewritten = expr(value, env, e);
     return depsWithin(value, env).length
       ? t.callExpression(e.helper("computed"), [thunk(rewritten)])
       : rewritten;
@@ -1134,7 +1200,8 @@ export function emitHook(ir: HookIR, e: Emitter): t.FunctionExpression {
 /* ------------------------------------------------------------------ */
 
 export function lowerModule(program: t.Program, module: ModuleIR, options: LowerOptions): t.Program {
-  const e = new Emitter();
+  const scope = reactScopeOf(program);
+  const e = new Emitter(module.names);
   const compiled = new Map<string, t.FunctionExpression>();
 
   // Which side of the boundary each component ends up on has to be known before
@@ -1163,7 +1230,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     const ctx: CompatContext = {
       compiled: lowered,
       requireBridge: e.requireBridge,
-      moduleLocals: topLevelNames(program),
+      reactExportOf: (name) => reactExportOf(name, scope),
     };
     for (const statement of program.body) {
       if (declaresAny(statement, reactSide)) transformNode(statement, ctx);
@@ -1219,10 +1286,10 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   }
 
   // Semantics the runtime provides natively. A free reference to one of these
-  // (bare or previously imported from React) resolves to the runtime, not to
-  // React: `createContext`, `use`, `lazy` and friends carry their contract
-  // with them.
-  resolveRuntimeGlobals(program, e);
+  // (bare, or bound to React by import or namespace) resolves to the runtime,
+  // not to React: `createContext`, `use`, `lazy` and friends carry their
+  // contract with them.
+  resolveRuntimeGlobals(program, e, scope, reactSide);
 
   // A bridge is created once per compiled component that React renders, so its
   // identity is stable and React never remounts the subtree.
@@ -1231,52 +1298,54 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
       t.variableDeclaration("const", [
         t.variableDeclarator(
           t.identifier(local),
-          t.callExpression(t.identifier("bridge"), [t.identifier(component)]),
+          t.callExpression(e.compatHelper("bridge"), [t.identifier(component)]),
         ),
       ]),
     );
   }
 
   const needsReact = reactSide.size > 0;
-  pruneReactImports(program, needsReact);
+  pruneReactImports(program, e);
 
   // Hoisted templates go directly under the imports: one parse per shape.
   if (e.templates.size) {
     const declarations = [...e.templates].map(([html, name]) =>
       t.variableDeclaration("const", [
-        t.variableDeclarator(
-          t.identifier(name),
-          t.callExpression(t.identifier("template"), [t.stringLiteral(html)]),
-        ),
+        t.variableDeclarator(t.identifier(name), t.callExpression(e.helper("template"), [t.stringLiteral(html)])),
       ]),
     );
     program.body.unshift(...declarations);
   }
 
-  const destructure = (names: string[], source: t.Expression) =>
-    t.variableDeclaration("const", [
-      t.variableDeclarator(
-        t.objectPattern(names.map((name) => t.objectProperty(t.identifier(name), t.identifier(name), false, true))),
-        source,
-      ),
-    ]);
+  const bindings = (table: Map<string, string>) => [...table].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
   if (options.inject) {
-    const names = [...new Set([...e.used, ...e.usedCompat, ...(needsReact ? ["React"] : [])])].sort();
-    if (names.length) program.body.unshift(destructure(names, t.identifier("__rt")));
+    const entries = [...bindings(e.helpers), ...bindings(e.compatHelpers), ...(needsReact ? [["React", "React"]] : [])];
+    if (entries.length) {
+      program.body.unshift(
+        t.variableDeclaration("const", [
+          t.variableDeclarator(
+            t.objectPattern(
+              entries.map(([name, local]) => t.objectProperty(t.identifier(name), t.identifier(local), false, name === local)),
+            ),
+            t.identifier("__rt"),
+          ),
+        ]),
+      );
+    }
   } else {
-    if (e.usedCompat.size) {
+    if (e.compatHelpers.size) {
       program.body.unshift(
         t.importDeclaration(
-          [...e.usedCompat].sort().map((name) => t.importSpecifier(t.identifier(name), t.identifier(name))),
+          bindings(e.compatHelpers).map(([name, local]) => t.importSpecifier(t.identifier(local), t.identifier(name))),
           t.stringLiteral(options.reactCompatModule),
         ),
       );
     }
-    if (e.used.size) {
+    if (e.helpers.size) {
       program.body.unshift(
         t.importDeclaration(
-          [...e.used].sort().map((name) => t.importSpecifier(t.identifier(name), t.identifier(name))),
+          bindings(e.helpers).map(([name, local]) => t.importSpecifier(t.identifier(local), t.identifier(name))),
           t.stringLiteral(options.runtimeModule),
         ),
       );
@@ -1291,107 +1360,71 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   return program;
 }
 
-/**
- * Names the runtime provides as module-level globals. When emitted code (or
- * surviving source) references one and nothing local declares it, it is
- * imported from the runtime — including when the source originally imported it
- * from React: the semantic replacement travels with the name.
- */
-const RUNTIME_GLOBALS = new Set([
-  "use",
-  "lazy",
-  "memo",
-  "createContext",
-  "provideContext",
-  "useContext",
-  "useReducer",
-  "useSyncExternalStore",
-  "useTransition",
-  "useOptimistic",
-  "useActionState",
-  "useDeferredValue",
-  "useId",
-  "useImperativeHandle",
-  "Suspense",
-  "ErrorBoundary",
-  "Portal",
-  "stableField",
-  "initialState",
-]);
-
-/** React named exports whose semantics the runtime replaces; their react-import specifiers are dead. */
-const REPLACED_REACT_EXPORTS = new Set([
-  ...RUNTIME_GLOBALS,
-  "useState",
-  "useEffect",
-  "useLayoutEffect",
-  "useInsertionEffect",
-  "useMemo",
-  "useCallback",
-  "useRef",
-  "useEffectEvent",
-  "forwardRef",
-]);
-
-function topLevelNames(program: t.Program): Set<string> {
+/** Free (unshadowed) value references anywhere outside import declarations, JSX tag roots included. */
+function freeReferences(program: t.Program): Set<string> {
   const names = new Set<string>();
   for (const statement of program.body) {
-    const node =
-      statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
-        ? (statement.declaration as t.Statement | null)
-        : statement;
-    if (!node) continue;
-    if ((node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && node.id) names.add(node.id.name);
-    else if (node.type === "VariableDeclaration") {
-      for (const declarator of node.declarations) {
-        if (declarator.id.type === "Identifier") names.add(declarator.id.name);
-      }
-    }
+    if (statement.type === "ImportDeclaration") continue;
+    walk(statement, {
+      enter(node, parent, key, _replace, scope) {
+        if (node.type === "JSXIdentifier" && parent?.type !== "JSXAttribute" && !scope.has(node.name)) {
+          names.add(node.name);
+        }
+        if (node.type === "Identifier" && isReferencePosition(node, parent, key) && !scope.has(node.name)) {
+          names.add(node.name);
+        }
+      },
+    });
   }
   return names;
-}
-
-/** Loose reference scan: every identifier name outside import declarations. */
-function referencedNames(program: t.Program): Set<string> {
-  const names = new Set<string>();
-  const visit = (node: t.Node | null | undefined) => {
-    if (!node || node.type === "ImportDeclaration") return;
-    if (node.type === "Identifier") names.add(node.name);
-    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || []) {
-      const child = (node as any)[key];
-      if (Array.isArray(child)) child.forEach(visit);
-      else visit(child);
-    }
-  };
-  for (const statement of program.body) visit(statement);
-  return names;
-}
-
-function resolveRuntimeGlobals(program: t.Program, e: Emitter) {
-  const declared = topLevelNames(program);
-  const referenced = referencedNames(program);
-  for (const name of RUNTIME_GLOBALS) {
-    if (referenced.has(name) && !declared.has(name)) e.used.add(name);
-  }
 }
 
 /**
- * Drops react/react-dom import specifiers whose semantics moved to the runtime,
- * and whole react imports once nothing references them. A module with React
- * units keeps (or gains) the React namespace import instead.
+ * Rewrites every free reference to a runtime-provided React construct —
+ * bare, through its react import (`createContext as cc`), or through a React
+ * namespace (`React.createContext`) — into the runtime helper. React-side
+ * units are left alone: there the same names mean React.
  */
-function pruneReactImports(program: t.Program, needsReact: boolean) {
-  program.body = program.body.filter((statement) => {
-    if (statement.type !== "ImportDeclaration") return true;
-    const source = statement.source.value;
-    if (source !== "react" && source !== "react-dom" && source !== "react-dom/client") return true;
-
-    statement.specifiers = statement.specifiers.filter((specifier) => {
-      if (specifier.type === "ImportSpecifier" && REPLACED_REACT_EXPORTS.has(specifier.local.name)) return false;
-      return true;
+function resolveRuntimeGlobals(program: t.Program, e: Emitter, scope: ReactScope, reactSide: Set<string>) {
+  const runtimeHelper = (api: string | null): t.Identifier | null =>
+    api && REACT_API[api]?.provider === "runtime" ? e.helper(api) : null;
+  for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration" || declaresAny(statement, reactSide)) continue;
+    walk(statement, {
+      enter(node, parent, key, replace, chain) {
+        if (node.type === "MemberExpression" && node.object.type === "Identifier" && !chain.has(node.object.name)) {
+          const helper = runtimeHelper(reactExportOfExpression(node, scope));
+          if (helper) {
+            replace(helper);
+            return false;
+          }
+          return;
+        }
+        if (node.type !== "Identifier" || !isReferencePosition(node, parent, key) || chain.has(node.name)) return;
+        const helper = runtimeHelper(reactExportOf(node.name, scope));
+        if (helper) {
+          replace(helper);
+          return false;
+        }
+      },
     });
+  }
+}
 
-    if (!needsReact) return false;
+const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
+
+/**
+ * Drops react/react-dom import bindings nothing references after lowering,
+ * and those the runtime import now binds under the same name. Whatever a
+ * React-side unit still reads (an aliased hook, `Component`) stays.
+ */
+function pruneReactImports(program: t.Program, e: Emitter) {
+  const referenced = freeReferences(program);
+  program.body = program.body.filter((statement) => {
+    if (statement.type !== "ImportDeclaration" || !REACT_SOURCES.has(statement.source.value)) return true;
+    statement.specifiers = statement.specifiers.filter(
+      (specifier) => referenced.has(specifier.local.name) && !e.bindsHelper(specifier.local.name),
+    );
     return statement.specifiers.length > 0;
   });
 }

@@ -29,6 +29,7 @@ export type Binding =
   | SignalBinding
   | DerivedBinding
   | ConstBinding
+  | StableBinding
   | FunctionBinding
   | RefBinding
   | HookBinding
@@ -40,6 +41,22 @@ export interface SignalBinding {
   name: string;
   setter: string | null;
   init: t.Expression | null;
+  /**
+   * True when `init` is not a literal: React calls a function-valued
+   * initializer once, so the runtime resolves the value at setup.
+   */
+  resolve?: boolean;
+}
+
+/**
+ * A stable field of a hook-island result (a dispatch, a register function):
+ * a forwarder that resolves `access` on first use, since the island publishes
+ * one commit after setup.
+ */
+export interface StableBinding {
+  kind: "stable";
+  name: string;
+  access: t.Expression;
 }
 
 /** A value computed from reactive inputs. Emitted as a plain thunk or a memo. */
@@ -110,6 +127,8 @@ export interface EffectIR {
   /** React commit phase in which this Effect runs. */
   phase: "insertion" | "layout" | "passive";
   body: t.BlockStatement | t.Expression;
+  /** When set, `body` is a call to this runtime helper; lowering binds the callee. */
+  helper?: string;
   params: t.Identifier[];
   async: boolean;
   snapshots: string[];
@@ -172,8 +191,8 @@ export interface ComponentView {
   target: t.Expression;
   props: PropIR[];
   children: View[];
-  /** The target is a runtime-provided component (Suspense, ErrorBoundary, Portal). */
-  runtime?: boolean;
+  /** The runtime-provided component the target resolves to (Suspense, ErrorBoundary, Portal). */
+  runtime?: string;
   /** The target is a React component (foreign import or class); mount as an island. */
   island?: boolean;
 }
@@ -274,5 +293,7 @@ export interface ModuleIR {
   hooks: HookIR[];
   /** Local class components (kept on React, mounted as islands). */
   classComponents: string[];
+  /** Every identifier the source occupies plus the names analysis synthesised; lowering allocates against it. */
+  names: Set<string>;
   diagnostics: Diagnostic[];
 }
