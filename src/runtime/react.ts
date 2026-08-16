@@ -406,49 +406,24 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
 
   return function Bridged(props: P) {
     const hotRevision = React.useSyncExternalStore(subscribe, getHotRevision, getHotRevision);
-    const state = React.useRef<{
-      signals: Map<string, Source<any>>;
-      handlers: Map<string, { current: any; stable: (...args: any[]) => any }>;
-      childHost: HTMLElement;
-      bridged: Record<string, any> | null;
-    } | null>(null);
-    if (!state.current) {
-      state.current = { signals: new Map(), handlers: new Map(), childHost: host("fgr-slot"), bridged: null };
-    }
+    const state = React.useRef<BridgeState<P> | null>(null);
+    if (!state.current) state.current = createBridgeState<P>(props);
     const current = state.current;
+    // The latest React props, read by handler forwarders and by any prop the
+    // compiled child first touches after mount.
+    current.latest = props;
 
-    // Handlers keep a stable identity across React renders; the compiled child
-    // holds one function forever and always calls the latest implementation.
-    for (const key in props) {
-      if (!isHandler(key)) continue;
-      let entry = current.handlers.get(key);
-      if (!entry) {
-        entry = { current: props[key], stable: (...args: any[]) => entry!.current?.(...args) };
-        current.handlers.set(key, entry);
-      }
-      entry.current = props[key];
-    }
-    for (const key in props) {
-      if (isHandler(key) || key === "children") continue;
-      if (!current.signals.has(key)) current.signals.set(key, source(props[key]));
-    }
+    // Every prop the child has read so far is a source; the commit writes the
+    // new value (or `undefined` for a prop the parent stopped passing).
     React.useEffect(() => {
       for (const [key, propSource] of current.signals) writeSourceValue(propSource, (props as any)[key]);
     });
 
-    if (!current.bridged) {
-      const bridged: Record<string, any> = {};
-      for (const [key, source] of current.signals) bridged[key] = source;
-      for (const [key, entry] of current.handlers) bridged[key] = entry.stable;
-      if (props.children !== undefined) bridged.children = () => current.childHost;
-      current.bridged = bridged;
-    }
-    const bridged = current.bridged;
     const owner = React.useMemo(() => getOwner(), []);
     const accessor = React.useMemo(
       () => () => {
         setHotRoot(Compiled);
-        return untrack(() => Compiled(bridged));
+        return untrack(() => Compiled(current.bridged));
       },
       [],
     );
@@ -461,6 +436,50 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       props.children !== undefined ? createPortal(props.children, current.childHost) : null,
     );
   };
+}
+
+interface BridgeState<P> {
+  latest: P;
+  /** One source per prop the compiled child has read; created on first read. */
+  signals: Map<string, Source<any>>;
+  childHost: HTMLElement;
+  /** The props object handed to the compiled component. */
+  bridged: Record<string, any>;
+}
+
+/**
+ * The bridged props object populates itself lazily: a compiled child reads a
+ * prop through `readInput(props.x)` (or destructures it at setup), and the
+ * first read of each key creates its source, so a prop the parent adds after
+ * mount is still reactive from the moment the child asks for it. Handlers are
+ * stable forwarders to the latest React prop, so a handler the parent removes
+ * becomes a no-op and one it replaces calls the new implementation. Children
+ * are a portal host the React parent fills.
+ */
+function createBridgeState<P extends Record<string, any>>(props: P): BridgeState<P> {
+  const state: BridgeState<P> = { latest: props, signals: new Map(), childHost: host("fgr-slot"), bridged: {} };
+  const handlers = new Map<string, (...args: any[]) => any>();
+  state.bridged = new Proxy(Object.create(null) as Record<string, any>, {
+    get(_target, key) {
+      if (typeof key !== "string") return undefined;
+      if (key === "children") return () => state.childHost;
+      if (isHandler(key)) {
+        let forwarder = handlers.get(key);
+        if (!forwarder) {
+          forwarder = (...args: any[]) => (state.latest as any)[key]?.(...args);
+          handlers.set(key, forwarder);
+        }
+        return forwarder;
+      }
+      let propSource = state.signals.get(key);
+      if (!propSource) {
+        propSource = source((state.latest as any)[key]);
+        state.signals.set(key, propSource);
+      }
+      return propSource;
+    },
+  });
+  return state;
 }
 
 /* ------------------------------------------------------------------ */

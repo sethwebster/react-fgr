@@ -829,6 +829,9 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false): t.
   }
   if (prop.handler) {
     value = emitHandler(prop, env, e);
+    // A function-valued prop is data to the child, read through readInput():
+    // it crosses as an accessor yielding the function itself.
+    if (prop.functionValue) value = thunk(value);
   } else if (prop.dynamic) {
     const match = env.selectors ? matchSelectorProp(prop, env) : null;
     const selectorId = match ? env.selectors!.get(match.source) : undefined;
@@ -999,11 +1002,12 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
     return [];
   }
   const statements: t.Statement[] = [];
-  for (const name of ir.destructured) {
-    const access = t.memberExpression(t.identifier(ir.propsName), t.identifier(name));
+  for (const { key, local: name } of ir.destructured) {
+    const property = propKey(key);
+    const access = t.memberExpression(t.identifier(ir.propsName), property, property.type === "StringLiteral");
     const fallback = ir.defaults[name];
     // Handler props stay plain functions on both sides of the boundary.
-    const handler = isHandlerProp(name);
+    const handler = isHandlerProp(key);
     const value = !fallback
       ? (access as t.Expression)
       : handler
@@ -1118,10 +1122,10 @@ function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Express
 
 export function emitHook(ir: HookIR, e: Emitter): t.FunctionExpression {
   const env = newEnv();
-  for (const name of ir.destructured ?? []) env.accessors.add(name);
+  for (const { local } of ir.destructured ?? []) env.accessors.add(local);
   const statements = emitSetup(ir, env, e, false);
   if (ir.returns) statements.push(t.returnStatement(emitHookReturn(ir.returns, env, e)));
-  const params = (ir.destructured ?? []).map((name) => t.identifier(name));
+  const params = (ir.destructured ?? []).map(({ local }) => t.identifier(local));
   return t.functionExpression(t.identifier(ir.name), params, untracked(statements, e));
 }
 

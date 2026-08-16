@@ -19,7 +19,7 @@ import {
   compileLean,
   createSiblingResolver,
   describeGraph,
-  manifestOf,
+  moduleManifestOf,
   parseModule,
   type ManifestSet,
   type PackageManifest,
@@ -76,11 +76,21 @@ export default function reactFgr(options: PluginOptions = {}) {
     return null;
   };
 
-  const claimComponent = (importer: string) => (_name: string, specifier: string): boolean => {
+  /**
+   * A relative component import is answered with the sibling's compiled mode
+   * (analyzed on demand), so a parent calls a bailout through the React
+   * boundary instead of as a compiled function. A sibling this plugin does not
+   * compile is React code and resolves as a bailout; under transparent
+   * integration it is claimed into the pipeline instead.
+   */
+  const resolveComponent = (importer: string) => (name: string, specifier: string) => {
     const target = resolveLocal(importer, specifier);
-    if (!target) return false;
-    claimed.add(target);
-    return true;
+    if (!target) return null;
+    if (!isCompiled(target)) {
+      if (!transparent) return "bailout" as const;
+      claimed.add(target);
+    }
+    return siblings.componentsFor(importer)(name, specifier);
   };
 
   const siblings = createSiblingResolver({
@@ -102,14 +112,18 @@ export default function reactFgr(options: PluginOptions = {}) {
       }
     },
     resolvePath: (importer, specifier) => resolvePath(dirname(importer), specifier),
-    analyze: (source, path, resolveLocalHook) =>
-      manifestOf(
-        analyzeModule(parseModule(source, path).program, {
+    analyze: (source, path, resolvers) => {
+      const program = parseModule(source, path).program;
+      return moduleManifestOf(
+        program,
+        analyzeModule(program, {
           manifests: options.manifests,
-          resolveLocalHook,
+          resolveLocalHook: resolvers.hooks,
+          resolveLocalComponent: resolveComponent(path),
           allowHookObjectSpread: transparent,
         }),
-      ),
+      );
+    },
   });
 
   return {
@@ -168,11 +182,11 @@ export default function reactFgr(options: PluginOptions = {}) {
         reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
         manifests: options.manifests,
         resolveLocalHook: siblings.forImporter(filename),
-        resolveLocalComponent: transparent ? claimComponent(filename) : undefined,
+        resolveLocalComponent: resolveComponent(filename),
         allowHookObjectSpread: transparent,
       };
       const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
-      siblings.register(filename, result.manifest);
+      siblings.register(filename, { hooks: result.manifest, components: result.componentModes });
 
       // Fatal diagnostics mean the emitted module cannot execute; everything
       // else is a per-component outcome that still runs (natively or on React).
@@ -196,7 +210,9 @@ export default function reactFgr(options: PluginOptions = {}) {
     },
 
     buildEnd() {
-      if (options.onManifest) options.onManifest(Object.fromEntries(siblings.registry));
+      if (options.onManifest) {
+        options.onManifest(Object.fromEntries([...siblings.registry].map(([path, manifest]) => [path, manifest.hooks])));
+      }
     },
   };
 }
