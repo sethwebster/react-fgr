@@ -12,6 +12,7 @@ import { runGate } from "./gate.mjs";
 import { OPS } from "./ops.mjs";
 import { runTimed, runMemory, runAllocation } from "./bench.mjs";
 import { median, quantile, opComparisons } from "./stats.mjs";
+import { archiveRun } from "./archive-run.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const args = process.argv.slice(2);
@@ -269,6 +270,7 @@ try {
         "",
       ].join("\n"),
     );
+    archiveRun(outDir);
     console.error(`[bench] A/A: ${verdict}`);
     console.error(`[bench] wrote ${outDir}`);
     console.log(join(outDir, "REPORT.md"));
@@ -296,6 +298,7 @@ try {
     writeFileSync(join(outDir, "manifest.json"), JSON.stringify(man, null, 2));
     writeFileSync(join(outDir, "samples.json"), JSON.stringify({ buildMeta, gate, timed, memory, allocation }, null, 2));
     writeFileSync(join(outDir, "REPORT.md"), reportMarkdown({ man, buildMeta, gate, timed, memory, allocation }));
+    archiveRun(outDir);
     console.error(`[bench] wrote ${outDir}`);
     console.log(join(outDir, "REPORT.md"));
   }

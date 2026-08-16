@@ -564,7 +564,9 @@ drags React in, which is the real cost of keeping a component on React.
 Browse the committed interactive dashboards and their raw inputs in the
 [benchmark report archive](https://sethwebster.github.io/react-fgr/). The
 archive is regenerated and deployed by GitHub Pages whenever benchmark results
-land on `main`.
+land on `main`. A successful `npm run bench` also generates that run's HTML
+dashboard and refreshes the local archive automatically; use
+`npm run bench:archive -- bench/results/<timestamp>` to finish an imported run.
 
 Measured by `bench/` — a js-framework-benchmark-style keyed-rows app compiled
 from identical React source through three toolchains (fgr, React 19, React 19 +

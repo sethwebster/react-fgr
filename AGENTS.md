@@ -285,6 +285,21 @@ npm run demo:ecosystem
 npx rfx examples/app.tsx --graph
 ~~~
 
+Every completed benchmark run belongs in the evidence archive. `npm run bench`
+must finish by generating the run's `report.html` and rebuilding the local
+`bench/results/index.html`; this is enforced by `bench/driver/archive-run.mjs`.
+For an imported or interrupted regular run whose manifest, samples, and
+`REPORT.md` already exist, finish it with:
+
+~~~bash
+npm run bench:archive -- bench/results/<timestamp>
+~~~
+
+A/A controls remain Markdown-only but must still be indexed. The generated
+archive index and `.nojekyll` file are intentionally ignored because the Pages
+workflow rebuilds them; keep the timestamped run directory, including its
+manifest, raw samples, Markdown report, and normal-run HTML dashboard.
+
 Preserve user changes and unrelated untracked files. Do not commit dist,
 tarballs, temporary consumer copies, or downloaded Release assets unless the
 user explicitly asks.
