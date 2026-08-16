@@ -45,9 +45,10 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 143 tests: core, compiler, semantics, external hooks, example app, React boundary
+npm test            # 181 tests: core, compiler, semantics, external hooks, example app, React boundary
 npm run demo        # the example app in a browser, with live component-call counts
 npm run demo:ecosystem  # zustand + TanStack Query + react-router + RHF in one app
+npm run bench:demo  # switchable browser stress lab with live framework telemetry
 npx rfx examples/app.tsx --graph
 ```
 
@@ -299,6 +300,9 @@ compatibility runtime automatically.
 - The Vite transform currently emits no source map.
 - The public runtime has a client DOM renderer, but no SSR or hydration entry
   point yet.
+- Transitions stage their state commit, preserve revealed Suspense content, and
+  track React 19 async Actions, but an individual fine-grained commit is still
+  synchronous rather than Fiber-style time-sliced and interruptible.
 - A React island can produce a `flushSync` warning in development when a foreign
   library is already rendering. The update completes on React's schedule, and
   production builds do not log the warning.
@@ -437,10 +441,10 @@ one is implemented natively on the graph:
 | `useReducer` | a signal folded by the transition function |
 | `createContext` / `Provider` / `useContext` | dynamic scoping over the owner tree; the value crosses as an accessor, so consumers update fine-grained |
 | `useSyncExternalStore` | a subscription writing a signal |
-| `useTransition` / `useDeferredValue` | deferred batched writes and a trailing signal |
+| `useTransition` / `useDeferredValue` | staged Transition commits, React 19 async-Action pending lifetimes, and a trailing signal |
 | `useId` | a counter — components run once |
-| `useImperativeHandle` | an effect assigning the handle, cleared on dispose |
-| `Suspense` / `use()` / `lazy` | the boundary owns evaluation: a thrown thenable is caught at the boundary's own call or routed up the owner chain from a nested effect |
+| `useImperativeHandle` | a layout-phase handle assignment, cleared on dispose |
+| `Suspense` / `use()` / `lazy` | the boundary owns evaluation, including later suspensions routed from nested computations; urgent updates show the fallback while Transitions retain revealed content |
 | `ErrorBoundary` | try/catch at the boundary plus error routing up the owner chain |
 | `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained |
 | `memo` | the identity — there are no re-renders to skip |
@@ -450,6 +454,15 @@ as React batches. Class components and `forwardRef` units are React's execution
 model by nature; the compiler transforms their JSX, rewrites their React API
 references, and mounts them as islands automatically — legacy code keeps working
 without edits.
+
+Structural work is owner-ordered. When one batch updates a child and removes its
+ancestor, the ancestor disposes the branch before any queued child derivation,
+Effect, or DOM sink can run. Commit work is phase-ordered: insertion Effects run
+after DOM attachment but before refs, refs attach before layout Effects, and
+passive Effects follow layout Effects. Mount and update setups follow React's
+current child-to-parent behavior; deletion cleanup is parent-to-child, with
+layout cleanup before DOM removal and passive cleanup after it. On a passive
+update, every old cleanup completes before any new setup begins.
 
 One knowing divergence: when a Suspense boundary resolves, its content is
 re-created rather than resumed, so sibling state inside the boundary resets
@@ -567,6 +580,27 @@ archive is regenerated and deployed by GitHub Pages whenever benchmark results
 land on `main`. A successful `npm run bench` also generates that run's HTML
 dashboard and refreshes the local archive automatically; use
 `npm run bench:archive -- bench/results/<timestamp>` to finish an imported run.
+
+To watch the workload rather than run the controlled suite, start the live lab:
+
+```bash
+npm run bench:demo
+```
+
+Open the printed URL, then switch between React on FGR, React 19, React Compiler,
+and the SolidJS reference arm. The live workload is a dense market grid with
+quote, bid/ask, spread, volume, range, velocity, and signal columns. It remains
+idle until the stress test starts, then the lab can drive market churn, full
+immutable-snapshot replacement, fan-out sweeps, or mount/teardown cycles at 1k,
+10k, and 50k rows, optionally under controllable main-thread pressure. It exposes Long Animation Frame
+blocking where supported, rolling frame health, heap, DOM writes, component
+calls, raw action history, quantiles, and an ECDF. An all-framework mode
+randomizes target order within each block. A decision view ranks only matching
+operations, states the observed p95 leader and absolute gaps in plain language,
+and leaves the raw telemetry in a collapsible evidence panel. These live numbers
+are intentionally exploratory—there is one implementation per engine—so publishable comparisons
+still come from `npm run bench`, which uses the correctness gate, CDP traces,
+interleaved sampling, and statistical analysis described below.
 
 Measured by `bench/` — a js-framework-benchmark-style keyed-rows app compiled
 from identical React source through three toolchains (fgr, React 19, React 19 +
