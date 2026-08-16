@@ -11,12 +11,13 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { transformSync } from "esbuild";
 import { compile } from "../../src/compiler/index.js";
+import { bridge } from "../../src/runtime/react.js";
 import { build, mount, tick } from "../harness.js";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
 export interface Engine {
-  readonly name: "react" | "fgr";
+  readonly name: "react" | "fgr" | "bridge";
   readonly html: string;
   readonly text: string;
   find(selector: string): HTMLElement;
@@ -57,7 +58,22 @@ function normalizeHtml(html: string): string {
   return html.replace(/<!--[\s\S]*?-->/g, "");
 }
 
-export async function runReact(source: string, root = "App", props: Record<string, unknown> = {}): Promise<Engine> {
+export interface ReactOptions {
+  /** Wrap the root in `<React.StrictMode>`. */
+  strict?: boolean;
+  /**
+   * Component names to replace with `bridge(compiled)` — the React tree then
+   * hosts compiled subtrees at those seams. The engine reports as "bridge".
+   */
+  bridged?: string[];
+}
+
+export async function runReact(
+  source: string,
+  root = "App",
+  props: Record<string, unknown> = {},
+  options: ReactOptions = {},
+): Promise<Engine> {
   const { code } = transformSync(source, {
     loader: "jsx",
     jsx: "transform",
@@ -65,8 +81,25 @@ export async function runReact(source: string, root = "App", props: Record<strin
     jsxFragment: "React.Fragment",
   });
   const names = fixtureNames(source);
-  const factory = new Function("React", `${REACT_PREAMBLE}\n${code}\nreturn { ${names.join(", ")} };`);
-  const exports = factory(React) as Record<string, React.ComponentType<any>>;
+  const bridged = options.bridged ?? [];
+  // Function declarations are mutable bindings: rebinding after the fixture
+  // body makes every reference inside the fixture resolve to the bridge.
+  const rebind = bridged.map((name) => `${name} = __bridged[${JSON.stringify(name)}];`).join("\n");
+  const factory = new Function(
+    "React",
+    "__bridged",
+    `${REACT_PREAMBLE}\n${code}\n${rebind}\nreturn { ${names.join(", ")} };`,
+  );
+  let bridgedComponents: Record<string, React.ComponentType<any>> = {};
+  if (bridged.length) {
+    const compiled = build(source);
+    for (const name of bridged) {
+      const unit = compiled.report.find((u) => u.name === name);
+      if (!unit || unit.mode !== "native") throw new Error(`bridge: ${name} is not a native compiled component`);
+      bridgedComponents[name] = bridge(compiled.exports[name]);
+    }
+  }
+  const exports = factory(React, bridgedComponents) as Record<string, React.ComponentType<any>>;
   const container = document.createElement("div");
   document.body.appendChild(container);
   let reactRoot: Root | null = createRoot(container);
@@ -75,8 +108,9 @@ export async function runReact(source: string, root = "App", props: Record<strin
       await tick();
     });
   };
+  const element = React.createElement(exports[root], props);
   await React.act(async () => {
-    reactRoot!.render(React.createElement(exports[root], props));
+    reactRoot!.render(options.strict ? React.createElement(React.StrictMode, null, element) : element);
   });
   await settle();
   const find = (selector: string) => {
@@ -85,7 +119,7 @@ export async function runReact(source: string, root = "App", props: Record<strin
     return el as HTMLElement;
   };
   return {
-    name: "react",
+    name: bridged.length ? "bridge" : "react",
     get html() {
       return normalizeHtml(container.innerHTML);
     },
@@ -181,19 +215,21 @@ export function recorder(): { trace: string[]; take(): string[] } {
 export async function differential<T>(
   source: string,
   scenario: (engine: Engine, trace: { take(): string[] }) => Promise<T>,
-  options: { globals?: () => Record<string, unknown>; root?: string } = {},
-): Promise<{ react: T; fgr: T }> {
-  const run = async (engineFactory: typeof runReact) => {
+  options: { globals?: () => Record<string, unknown>; root?: string; strict?: boolean; bridged?: string[] } = {},
+): Promise<{ react: T; fgr: T; bridge?: T }> {
+  const run = async (engineFactory: () => Promise<Engine>) => {
     const rec = recorder();
     if (options.globals) Object.assign(globalThis, options.globals());
-    const engine = await engineFactory(source, options.root);
+    const engine = await engineFactory();
     try {
       return await scenario(engine, rec);
     } finally {
       await engine.unmount();
     }
   };
-  const react = await run(runReact);
-  const fgr = await run(runFgr);
-  return { react, fgr };
+  const react = await run(() => runReact(source, options.root, {}, { strict: options.strict }));
+  const fgr = await run(() => runFgr(source, options.root));
+  if (!options.bridged?.length) return { react, fgr };
+  const bridged = await run(() => runReact(source, options.root, {}, { strict: options.strict, bridged: options.bridged }));
+  return { react, fgr, bridge: bridged };
 }

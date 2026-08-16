@@ -488,6 +488,11 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
 - a hidden Suspense subtree defers its structural updates until reveal, as
   React does; a top-level node inserted into hidden content while it is hidden
   (only possible through a Suspense retry) appears immediately;
+- across the React bridge seam, compiled subtrees mount from a microtask after
+  the React commit that created their hosts: on mount, the React parent's
+  layout and passive Effects precede the compiled children's, and Strict Mode
+  does not double-invoke compiled Effects; update, deletion, remount, and root
+  unmount match React's order (`test/differential/bridge.test.ts`);
 - fixtures must be render-count-agnostic: React re-runs a no-dependency Effect
   and re-attaches an inline ref callback on every parent render; there are no
   re-renders here.

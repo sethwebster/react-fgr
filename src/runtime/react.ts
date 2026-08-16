@@ -301,6 +301,26 @@ type Nested = { key: number; element: React.ReactElement };
  * first legal moment. The cost is one microtask (sub-frame, before paint);
  * the gain is single-pass setup with no undefined hook results.
  */
+/**
+ * Every bridge host that commits in one React commit mounts in one held flush,
+ * so sibling compiled subtrees go through insertion → refs/layout → passive
+ * together, as one tree would, instead of each committing on its own.
+ */
+let pendingMounts: Array<() => void> = [];
+function scheduleMount(mount: () => void): void {
+  pendingMounts.push(mount);
+  if (pendingMounts.length > 1) return;
+  queueMicrotask(() => {
+    const mounts = pendingMounts;
+    pendingMounts = [];
+    // A batch, not a hold: a hold would read as "React is mid-commit" and
+    // stop hook islands from rendering their first value synchronously.
+    batch(() => {
+      for (const run of mounts) run();
+    });
+  });
+}
+
 function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner: unknown }) {
   const ref = React.useRef<HTMLElement | null>(null);
   const [nested, setNested] = React.useState<Nested[]>([]);
@@ -320,7 +340,7 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
 
     let dispose = () => {};
     let cancelled = false;
-    queueMicrotask(() => {
+    scheduleMount(() => {
       if (cancelled) return;
       runWithOwner(owner, () => {
         dispose = createRoot((d) => {
@@ -342,11 +362,14 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
       // React Strict Mode replays layout effects without removing this host.
       // Disposing tears down the graph; clear its imperative DOM before the
       // replay mounts a fresh compiled subtree into the same container.
+      // Layout cleanup runs now, inside React's layout phase; deferred passive
+      // cleanup lands after React's own passive cleanup, as in one React tree.
+      const release = holdFlush();
       batch(() => {
         dispose();
         container.replaceChildren();
       });
-      commitEffects();
+      queueMicrotask(release);
     };
   }, []);
 
