@@ -8,6 +8,39 @@ export const PROPERTY_PROPS: ReadonlySet<string> = new Set([
   "value", "checked", "selected", "muted", "playbackRate", "srcObject",
 ]);
 
+/**
+ * Attributes whose value is a URL the browser may navigate or execute. React
+ * blocks a `javascript:` payload in each of them; compiled output has to do the
+ * same, or source that was safe under React becomes an injection point after
+ * compilation.
+ */
+export const URL_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "src", "href", "action", "formAction", "formaction", "xlinkHref", "xlink:href",
+]);
+
+/** React's own detection, including the control characters and entities browsers tolerate. */
+const JAVASCRIPT_PROTOCOL =
+  /^[\u0000-\u001F ]*j[\r\n\t]*a[\r\n\t]*v[\r\n\t]*a[\r\n\t]*s[\r\n\t]*c[\r\n\t]*r[\r\n\t]*i[\r\n\t]*p[\r\n\t]*t[\r\n\t]*:/i;
+
+/** What a blocked URL becomes: inert, and it says who blocked it. */
+export const BLOCKED_URL =
+  "javascript:throw new Error('react-fgr has blocked a javascript: URL as a security precaution.')";
+
+/** The value to write for `name`, with a script-bearing URL neutralized. */
+export function sanitizeUrlAttribute(name: string, value: string): string {
+  return URL_ATTRIBUTES.has(name) && JAVASCRIPT_PROTOCOL.test(value) ? BLOCKED_URL : value;
+}
+
+/**
+ * A name that looks like an event handler but is not one this compiler routes
+ * (`onclick`, `OnClick`, `ONCLICK`). React refuses to write these as
+ * attributes — writing them would turn a string prop into executable script —
+ * and so does this. Real handlers are matched by `reactEventName` first.
+ */
+export function isEventAttributeName(name: string): boolean {
+  return name.length > 2 && (name[0] === "o" || name[0] === "O") && (name[1] === "n" || name[1] === "N");
+}
+
 /** Elements that never have children, in markup or in a serialized tree. */
 export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",

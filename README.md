@@ -307,18 +307,6 @@ compatibility runtime automatically.
 
 ### Current integration limits
 
-> [!WARNING]
-> **Open security finding (High).** Compiled output does not reproduce two of
-> React's DOM protections: a `javascript:` URL in `href`/`src` is written
-> through instead of blocked, and a lowercase or mis-cased handler name
-> (`onclick`, `OnClick`) with a string value becomes a live inline event
-> attribute instead of being dropped. Component code that is safe under React 19
-> can become DOM-XSS-prone once compiled, and the same sinks feed
-> `react-fgr/server` output. Do not pass untrusted values into URL or `on*`
-> props until this is fixed. See
-> [`reviews/security/2026-08-17-security-review.md`](./reviews/security/2026-08-17-security-review.md)
-> (RFX-SEC-001).
-
 - The supported build integration is Vite.
 - The Vite transform currently emits no source map.
 - The runtime renders on the client and, since `react-fgr/server`, to HTML on
@@ -477,6 +465,7 @@ one is implemented natively on the graph:
 | `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained |
 | `<form action={fn}>` / `formAction` | the submit is intercepted, the action runs as an Action with the form's `FormData`, and the form resets when it settles |
 | `memo` | the identity — there are no re-renders to skip |
+| URL and handler-name protections | a `javascript:` URL in `src`/`href`/`action`/`formAction`/`xlink:href` is neutralized, and an attribute that looks like a handler but is not one (`onclick`, `ONCLICK`) is dropped with a diagnostic instead of becoming inline script — on the client, in static templates, and in server output |
 
 Handlers are batched: effects observe only the final state of an event, exactly
 as React batches. `forwardRef` is unwrapped to the plain component React 19

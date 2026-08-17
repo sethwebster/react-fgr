@@ -24,7 +24,7 @@ import {
   writeSourceValue,
   untrack,
 } from "./signal.js";
-import { PROPERTY_PROPS, reactEventName } from "../shared/dom-tables.js";
+import { PROPERTY_PROPS, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -281,6 +281,9 @@ export function template(html: string): () => Element {
 }
 
 function setProp(el: Element, key: string, value: any) {
+  // A name that looks like a handler but was not routed as one would become an
+  // inline script attribute; React drops these and so do we.
+  if (isEventAttributeName(key) && !reactEventName(key)) return;
   if (key === "style") {
     if (value && typeof value === "object") {
       const style = (el as HTMLElement).style;
@@ -300,7 +303,7 @@ function setProp(el: Element, key: string, value: any) {
   }
   if (value == null || value === false) el.removeAttribute(key);
   else if (value === true) el.setAttribute(key, "");
-  else el.setAttribute(key, String(value));
+  else el.setAttribute(key, sanitizeUrlAttribute(key, String(value)));
 }
 
 function hyphenate(name: string) {

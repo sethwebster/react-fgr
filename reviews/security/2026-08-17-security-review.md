@@ -1,5 +1,13 @@
 # Security review
 
+> **RFX-SEC-001 is fixed** (2026-08-17, after this review was written).
+> `javascript:` URLs in `src`/`href`/`action`/`formAction`/`xlink:href` are
+> neutralized and handler-shaped attribute names are dropped with a
+> `miscased-handler` diagnostic — in static templates, dynamic bindings and
+> `react-fgr/server` output — with parity against React 19.2.8 asserted in
+> `test/differential/injection.test.ts`. RFX-SEC-002 through RFX-SEC-006 remain
+> open. The finding text below is the assessment as written, unrevised.
+
 > Revalidation of `reviews/security/2026-08-14-security-review.md`, current as
 > of 2026-08-17 (`e3f4bc1`). This is an audit report, not a claim that the
 > package is vulnerability-free. No application behavior was changed as part of

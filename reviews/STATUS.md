@@ -27,6 +27,7 @@ is right and this file is stale; fix it.
 | Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T06-33-12-716Z` |
 | Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
+| React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |
 
 ## Partial — works, with a stated limit
 
@@ -34,6 +35,11 @@ is right and this file is stale; fix it.
   rebuilds the page rather than adopting the markup. Useful for SEO and first
   paint; not yet a complete SSR story. Streaming is absent, and a React island
   is refused with a diagnostic rather than rendered.
+- **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
+  development-toolchain advisories, the publicly exported `template()` raw-HTML
+  sink (which generated code needs, so it cannot simply be withdrawn), benchmark
+  report escaping, a shell-assembled metadata command, and incomplete CI
+  guardrails. All are Medium or Low and none is in the shipped runtime path.
 - **Compiled packages** are all-or-nothing per package: one export the compiler
   cannot take blocks the compiled build for the whole package, because context
   cannot cross the bridge seam. There is no version check between the calling
@@ -63,13 +69,6 @@ is right and this file is stale; fix it.
   `componentDidMount`/`WillUnmount` subset is mechanical; `shouldComponentUpdate`
   returning false and the `UNSAFE_*` render-phase lifecycles are refusals, not
   translations.
-
-## Divergences from React that are *not* deliberate
-
-`javascript:` URLs and mis-cased `on*` string props reach the DOM, where React
-blocks them (RFX-SEC-001 above). This is a defect, not a design choice, and it
-is the one entry in this document that should not survive the next working
-session.
 
 ## Known divergences from React (deliberate, documented in the README)
 
@@ -105,23 +104,16 @@ direction repeated, so it is worth a look rather than a shrug.
 
 ## Risks
 
-1. **Open High-severity security finding (RFX-SEC-001).** Compiled output drops
-   two of React's DOM protections — `javascript:` URLs are written through, and
-   mis-cased `on*` props with string values become inline event attributes —
-   and `react-fgr/server` serializes the same sinks. Verified against React
-   19.2.8, which blocks both. Until it is fixed, nothing here should take
-   untrusted input into URL or handler props. See
-   `reviews/security/2026-08-17-security-review.md`.
-2. **Artifact ABI.** A published compiled build encodes today's calling
+1. **Artifact ABI.** A published compiled build encodes today's calling
    convention. Nothing checks that the compiler consuming it agrees. Cheapest
    fix while no artifacts exist in the wild: a convention version in the
    manifest and a hard refusal on mismatch.
-3. **The bundle win is a threshold, not a gradient.** React ships the moment one
+2. **The bundle win is a threshold, not a gradient.** React ships the moment one
    dependency islands, so nine compiled dependencies and one holdout still pay
    the full React cost. This is the strongest argument for `compile-deps`.
-4. **Bundle trend.** See the table. Each remaining semantic feature adds runtime;
+3. **Bundle trend.** See the table. Each remaining semantic feature adds runtime;
    the 9× headline is not automatically durable.
-5. **Tooling gap.** React DevTools cannot see compiled components, since they are
+4. **Tooling gap.** React DevTools cannot see compiled components, since they are
    not React fibers. No replacement exists.
 
 ## Repository hygiene

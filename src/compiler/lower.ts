@@ -12,7 +12,7 @@ import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from 
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
-import { PROPERTY_PROPS, VOID_ELEMENTS, parserFostersText, parserRestructures, reactEventName } from "../shared/dom-tables.js";
+import { PROPERTY_PROPS, VOID_ELEMENTS, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -559,8 +559,16 @@ function serializeElement(
       continue;
     }
     if (literal === undefined) continue;
+    // A literal baked into the template never passes the runtime's guards, so
+    // the same two rules apply here: a handler-shaped name is not written at
+    // all, and a script-bearing URL is neutralized.
+    if (isEventAttributeName(prop.name) && !reactEventName(prop.name)) continue;
     const attr = ATTRIBUTE_NAMES[prop.name] ?? prop.name;
-    plan.html.push(literal === true ? ` ${attr}=""` : ` ${attr}="${escapeAttr(literal)}"`);
+    if (literal === true) {
+      plan.html.push(` ${attr}=""`);
+      continue;
+    }
+    plan.html.push(` ${attr}="${escapeAttr(sanitizeUrlAttribute(prop.name, literal))}"`);
   }
 
   plan.html.push(">");

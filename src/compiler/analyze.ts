@@ -9,6 +9,7 @@ import * as t from "@babel/types";
 import { defersWork, freeIdentifiers, identifierNames, patternNames, uniqueName } from "./ast.js";
 import { resolveExternalHook, type ManifestSet } from "./manifest.js";
 import { REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
+import { isEventAttributeName, reactEventName } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -433,6 +434,16 @@ function analyzeProps(
       continue;
     }
     const name = jsxName(attribute.name);
+    if (!isComponent && isEventAttributeName(name) && !reactEventName(name)) {
+      // React refuses to write these, because a string value would become an
+      // inline script attribute. Say so rather than dropping it in silence.
+      ctx.warn(
+        "miscased-handler",
+        `\`${name}\` is not a React event handler. React events use the camelCase naming convention, for example \`onClick\`; React drops anything else that starts with "on", and so does this compiler, because a string value would become an inline script attribute.`,
+        attribute,
+      );
+      continue;
+    }
     let value: t.Expression;
     if (attribute.value == null) {
       value = t.booleanLiteral(true);
