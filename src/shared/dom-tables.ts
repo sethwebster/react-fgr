@@ -8,6 +8,11 @@ export const PROPERTY_PROPS: ReadonlySet<string> = new Set([
   "value", "checked", "selected", "muted", "playbackRate", "srcObject",
 ]);
 
+/** Elements that never have children, in markup or in a serialized tree. */
+export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+]);
+
 /** React handler names whose DOM event type is not the lowercased suffix. */
 const EVENT_TYPES: Record<string, string> = {
   DoubleClick: "dblclick",

@@ -32,6 +32,7 @@ import {
   isDisposed,
   isTransitionCommit,
   onCleanup,
+  ownerPath,
   readSource,
   retryNode,
   revealOwner,
@@ -47,7 +48,7 @@ import {
   writeSource,
   writeSourceValue,
 } from "./signal.js";
-import { type Child, hostSlot, insert, registerFormAction, setNodeHidden } from "./dom.js";
+import { type Child, comment, hostSlot, insert, registerFormAction, setNodeHidden } from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -329,11 +330,21 @@ export function useDeferredValue<T>(input: Accessor<T>): Accessor<T> {
   return () => readSource(deferred);
 }
 
-let idCounter = 0;
+/** Second and later `useId` calls in one component, keyed by its owner. */
+const idCounts = new WeakMap<object, number>();
+const ROOTLESS = {};
 
-/** Components run once, so a stable id is just a counter at setup. */
+/**
+ * A component's position in the owner tree, not a global counter: the same
+ * component gets the same id however the rest of the application mounted, as
+ * React's tree-path ids do. Components run once, so the position is fixed at
+ * setup; several calls in one component differ by a local suffix.
+ */
 export function useId(): string {
-  return `:fgr${(idCounter++).toString(36)}:`;
+  const key = (getOwner() as object | null) ?? ROOTLESS;
+  const local = idCounts.get(key) ?? 0;
+  idCounts.set(key, local + 1);
+  return `:fgr${ownerPath()}${local ? `_${local.toString(36)}` : ""}:`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -528,11 +539,11 @@ interface SuspenseProps {
  */
 export function Suspense(props: SuspenseProps): Child {
   return hostSlot((parent, end) => {
-    const contentStart = document.createComment("");
-    const contentEnd = document.createComment("");
+    const contentStart = comment();
+    const contentEnd = comment();
     const owned = [contentStart, contentEnd];
     if (!end) {
-      end = document.createComment("");
+      end = comment();
       owned.push(end);
       parent.appendChild(end);
     }

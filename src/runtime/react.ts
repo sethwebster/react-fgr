@@ -30,6 +30,7 @@ import {
   scope,
   holdFlush,
   isFlushHeld,
+  isServerRendering,
   setBeforeFlush,
   setContext,
   source,
@@ -213,6 +214,13 @@ export function island(Component: React.ElementType, props: Record<string, any>)
  * stays free of React.
  */
 export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
+  if (isServerRendering()) {
+    const name = typeof descriptor.Component === "function" ? descriptor.Component.name || "a component" : String(descriptor.Component);
+    throw new Error(
+      `react-fgr: \`${name}\` is a React island, and islands do not render on the server yet. ` +
+        "Keep the server-rendered tree compiled, or render this subtree on the client.",
+    );
+  }
   const container = host("fgr-island");
   let root: Root | null = null;
   const owner = getOwner();

@@ -12,7 +12,7 @@ import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from 
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
-import { PROPERTY_PROPS, parserFostersText, parserRestructures, reactEventName } from "../shared/dom-tables.js";
+import { PROPERTY_PROPS, VOID_ELEMENTS, parserFostersText, parserRestructures, reactEventName } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -411,10 +411,6 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
 /* ------------------------------------------------------------------ */
 /* Template compilation                                                */
 /* ------------------------------------------------------------------ */
-
-const VOID_ELEMENTS = new Set([
-  "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
-]);
 
 const ATTRIBUTE_NAMES: Record<string, string> = { className: "class", htmlFor: "for" };
 

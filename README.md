@@ -501,6 +501,29 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   and re-attaches an inline ref callback on every parent render; there are no
   re-renders here.
 
+## Server rendering
+
+`react-fgr/server` renders compiled components to HTML without a DOM:
+
+```ts
+import { renderToString } from "react-fgr/server";
+const html = renderToString(() => App({}));
+```
+
+The same compiled code runs; only the document changes. `server-dom.ts` is an
+object-tree implementation of the slice of the DOM the runtime uses (clone a
+parsed template, walk it, insert nodes, set attributes and text), so there is no
+second renderer to keep in step and no jsdom in the dependency list. Setup runs
+exactly as in the browser — signals, conditionals, lists, context, Suspense
+fallbacks — and nothing is committed: Effects, layout Effects and refs never
+run, as in React's server renderer. `test/differential/server.test.ts` asserts
+the markup against `react-dom/server` for elements, state, conditionals, keyed
+lists, form controls, context, style objects, SVG and escaping.
+
+Not yet: hydration, streaming, and React islands — an island needs
+`react-dom/server`, so it is refused with a diagnostic rather than silently
+dropped. See `reviews/plans/2026-08-16-rsc-ssr-followup.md` for the rest.
+
 ## Third-party libraries
 
 A dependency's relationship to the compiler depends on what it exports, and

@@ -376,6 +376,35 @@ describe("useId and useImperativeHandle", () => {
     view.dispose();
   });
 
+  it("derives ids from tree position, so an unrelated mount does not shift them", () => {
+    const { exports } = build(`
+      function Field() {
+        const id = useId();
+        const second = useId();
+        return <p id={id} data-second={second}>field</p>;
+      }
+      function Form() {
+        return <form><Field /></form>;
+      }
+      function Other() {
+        return <div><Field /></div>;
+      }
+    `);
+    const first = mount(exports.Form);
+    const id = first.find("p").id;
+    const second = first.find("p").getAttribute("data-second");
+    expect(second).not.toBe(id);
+    first.dispose();
+
+    // A different tree mounts in between; the same position still yields the same id.
+    const noise = mount(exports.Other);
+    noise.dispose();
+    const again = mount(exports.Form);
+    expect(again.find("p").id).toBe(id);
+    expect(again.find("p").getAttribute("data-second")).toBe(second);
+    again.dispose();
+  });
+
   it("exposes an imperative api on a passed ref", () => {
     const { exports, report } = build(`
       function Field({ handle }) {
