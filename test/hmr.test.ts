@@ -84,7 +84,9 @@ describe("compiled-module HMR", () => {
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("cold boundary fixture did not expose a TCP port");
 
-    browser = await puppeteer.launch({ headless: true });
+    // --no-sandbox: CI runners disable the unprivileged user namespaces Chrome's
+    // sandbox needs. The pages here are fixtures this suite generates.
+    browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
     const page = await browser.newPage();
     const errors = collectErrors(page);
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
@@ -174,7 +176,7 @@ describe("compiled-module HMR", () => {
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("HMR fixture did not expose a TCP port");
 
-    browser = await puppeteer.launch({ headless: true });
+    browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
     const page = await browser.newPage();
     const errors = collectErrors(page);
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
@@ -312,7 +314,7 @@ describe("compiled-module HMR", () => {
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("root HMR fixture did not expose a TCP port");
 
-    browser = await puppeteer.launch({ headless: true });
+    browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
     const page = await browser.newPage();
     const errors = collectErrors(page);
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
