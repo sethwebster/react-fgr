@@ -376,15 +376,24 @@ export function useContext<T>(context: Context<T>): Accessor<T> {
 /* ------------------------------------------------------------------ */
 
 export function useImperativeHandle<T>(
-  ref: { current: T | null } | null | undefined,
+  ref: RefTarget<T> | null | undefined,
   create: () => T,
 ): void {
   if (!ref) return;
-  ref.current = create();
+  const handle = create();
+  if (typeof ref === "function") {
+    const cleanup = ref(handle);
+    onCleanup(() => (typeof cleanup === "function" ? cleanup() : ref(null)));
+    return;
+  }
+  ref.current = handle;
   onCleanup(() => {
     ref.current = null;
   });
 }
+
+/** What a `ref` prop may hold: React 19 accepts a box or a callback with an optional cleanup. */
+type RefTarget<T> = { current: T | null } | ((handle: T | null) => void | (() => void));
 
 /* ------------------------------------------------------------------ */
 /* Suspense: the boundary owns evaluation                              */

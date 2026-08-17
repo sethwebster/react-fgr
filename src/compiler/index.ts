@@ -132,7 +132,7 @@ export function manifestOf(ir: ModuleIR): PackageManifest {
 export function componentModesOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
   const local = new Map<string, Mode>([
     ...ir.components.map((component) => [component.name, component.mode] as const),
-    // Class components and forwardRef units are React code: islanded like a bailout.
+    // Class components are React code: islanded like a bailout.
     ...ir.classComponents.map((name) => [name, "bailout"] as const),
   ]);
   const modes: Record<string, Mode> = {};

@@ -1220,7 +1220,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     compiled.set(component.name, emitComponent(component, e));
   }
 
-  // Bailed-out components, class components and forwardRef units keep React's
+  // Bailed-out components and class components keep React's
   // execution model: their JSX becomes `React.createElement`, bare React API
   // references become `React.*`, and references to compiled components are
   // bridged. Only those declarations are touched; everything else is about to

@@ -1379,3 +1379,37 @@ describe("anonymous default exports", () => {
     }
   });
 });
+
+describe("forwardRef", () => {
+  it("compiles the wrapped function natively, merging ref into props", () => {
+    for (const source of [
+      `const Field = forwardRef((props, ref) => <input ref={ref} name={props.name} />);
+       export default function App() { return <Field name="who" />; }`,
+      `const Field = forwardRef(({ name }, ref) => <input ref={ref} name={name} />);
+       export default function App() { return <Field name="who" />; }`,
+      `const Field = memo(forwardRef(function Field(props, ref) { return <input ref={ref} name={props.name} />; }));
+       export default function App() { return <Field name="who" />; }`,
+    ]) {
+      const { exports, report, diagnostics } = build(source);
+      expect(report.every((unit) => unit.mode === "native")).toBe(true);
+      expect(diagnostics.map((d) => d.code)).not.toContain("forwardref-island");
+      const view = mount(exports.App);
+      expect(view.find("input").getAttribute("name")).toBe("who");
+      view.dispose();
+    }
+  });
+
+  it("reports the compiled unit to importers, so a sibling module calls it directly", () => {
+    const source = `export const Field = forwardRef((props, ref) => <input ref={ref} />);`;
+    expect(compileModule(source).componentModes).toEqual({ Field: "native" });
+  });
+
+  it("keeps a ref parameter that is not an identifier on React", () => {
+    const { report, diagnostics } = build(`
+      const Field = forwardRef((props, { current }) => <input data-x={current} name={props.name} />);
+      export default function App() { return <Field name="who" />; }
+    `);
+    expect(report.find((unit) => unit.name === "App")?.mode).toBe("native");
+    expect(diagnostics.map((d) => d.code)).toContain("forwardref-island");
+  });
+});

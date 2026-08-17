@@ -227,7 +227,7 @@ class Env {
 export interface ModuleScope extends ReactScope {
   /** Function components compiled in this module. */
   locals: Set<string>;
-  /** Local class components and forwardRef units — React code, mounted as islands. */
+  /** Local class components — React code, mounted as islands. */
   reactUnits: Set<string>;
   /** Every identifier the source occupies plus every name analysis synthesises; `fresh` allocates against it. */
   names: Set<string>;
@@ -1829,7 +1829,7 @@ interface Candidate {
 
 interface ModuleSurvey {
   candidates: Candidate[];
-  /** Class components and forwardRef units: React code, kept as islands. */
+  /** Class components (and forwardRef units the unwrap pass could not reach): React code, kept as islands. */
   reactUnits: string[];
   /** `const X = lazy(...)`: compiled-convention components from the runtime. */
   lazyComponents: string[];
@@ -1901,7 +1901,7 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
           diagnostics.push({
             severity: "info",
             code: "forwardref-island",
-            message: `\`${declarator.id.name}\` uses forwardRef; it stays on React and mounts as an island. React 19 ref-as-prop compiles natively.`,
+            message: `\`${declarator.id.name}\` uses forwardRef with a ref parameter that is not a plain identifier; it stays on React and mounts as an island.`,
             component: declarator.id.name,
             line: declarator.loc?.start.line,
           });
@@ -1911,6 +1911,72 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
   }
 
   return { candidates, reactUnits, lazyComponents };
+}
+
+/**
+ * Rewrites `forwardRef((props, ref) => ...)` into the plain component React 19
+ * already accepts — ref is a prop — so the unit compiles natively instead of
+ * islanding:
+ *
+ *     const X = forwardRef(({ a }, ref) => ...)   ->  const X = ({ a, ref }) => ...
+ *     const X = forwardRef((props, ref) => ...)   ->  const X = (props) => { const ref = props.ref; ... }
+ *
+ * Runs before the survey (analyzeModule calls it), so the unit is seen as an
+ * ordinary component. A ref parameter that is a pattern, or a wrapped value
+ * that is not a function literal, is left alone and still islands.
+ */
+export function unwrapForwardRefs(program: t.Program, scope: ReactScope): void {
+  type Fn = t.ArrowFunctionExpression | t.FunctionExpression;
+  const unwrap = (call: t.CallExpression): Fn | null => {
+    const inner = call.arguments[0];
+    if (!inner || (inner.type !== "ArrowFunctionExpression" && inner.type !== "FunctionExpression")) return null;
+    const [props, ref] = inner.params;
+    if (inner.params.length < 2) return inner;
+    if (ref.type !== "Identifier") return null;
+    if (props.type === "ObjectPattern") {
+      if (props.properties.some((p) => p.type === "ObjectProperty" && p.key.type === "Identifier" && p.key.name === "ref")) return null;
+      const rest = props.properties.findIndex((p) => p.type === "RestElement");
+      const property = t.objectProperty(t.identifier("ref"), ref, false, ref.name === "ref");
+      props.properties.splice(rest === -1 ? props.properties.length : rest, 0, property);
+    } else if (props.type === "Identifier") {
+      const binding = t.variableDeclaration("const", [
+        t.variableDeclarator(ref, t.memberExpression(t.cloneNode(props), t.identifier("ref"))),
+      ]);
+      inner.body =
+        inner.body.type === "BlockStatement"
+          ? t.blockStatement([binding, ...inner.body.body], inner.body.directives)
+          : t.blockStatement([binding, t.returnStatement(inner.body)]);
+    } else return null;
+    inner.params = [props];
+    return inner;
+  };
+
+  const rewrite = (init: t.Expression): Fn | null => {
+    if (init.type !== "CallExpression") return null;
+    const target = reactExportOfExpression(init.callee, scope);
+    // memo(forwardRef(fn)): rewrite in place and leave memo for the survey.
+    if (target === "memo") {
+      const argument = init.arguments[0];
+      const inner = argument && argument.type === "CallExpression" ? rewrite(argument) : null;
+      if (inner) init.arguments[0] = inner;
+      return null;
+    }
+    if (target !== "forwardRef") return null;
+    return unwrap(init);
+  };
+
+  for (const statement of program.body) {
+    const node =
+      statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
+        ? (statement.declaration as t.Statement | null)
+        : statement;
+    if (node?.type !== "VariableDeclaration") continue;
+    for (const declarator of node.declarations) {
+      if (declarator.id.type !== "Identifier" || !declarator.init) continue;
+      const rewritten = rewrite(declarator.init);
+      if (rewritten) declarator.init = rewritten;
+    }
+  }
 }
 
 /**
@@ -1989,6 +2055,7 @@ export function analyzeModule(
   nameAnonymousDefaults(program);
   const diagnostics: Diagnostic[] = [];
   const scope = reactScopeOf(program);
+  unwrapForwardRefs(program, scope);
   const survey = surveyModule(program, scope, diagnostics);
   const signatures = new Map<string, HookSignature>();
   // A react import the runtime replaces under the same name (`useContext`,

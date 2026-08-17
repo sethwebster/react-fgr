@@ -220,9 +220,8 @@ object with explicit properties, an array, or a single value; object spread in a
 hook return produces a `hook-return` bailout. Preserve behavior when expanding a
 spread into explicit fields.
 
-Components imported from bare npm packages, local class components, and
-`forwardRef` units stay on React through automatic islands. Unknown third-party
-hooks use hook islands. Those paths preserve behavior but retain React's runtime
+Components imported from bare npm packages and local class components stay on
+React through automatic islands. Unknown third-party hooks use hook islands. Those paths preserve behavior but retain React's runtime
 and update costs inside the boundary.
 
 ### Verify the boundary
@@ -254,8 +253,7 @@ one, so component-local compiled state is reset. React state outside the bridge
 is preserved. This is HMR, not React Fast Refresh state preservation.
 
 For correctness, a module is not self-accepted when it also exposes a bailout,
-class component, `forwardRef` unit, re-export, or other non-compiled runtime
-value. Vite propagates those mixed-module updates normally so an importer never
+class component, re-export, or other non-compiled runtime value. Vite propagates those mixed-module updates normally so an importer never
 retains a stale export. Split the compiled component into a dependency-closed
 module if leaf-local HMR is important.
 
@@ -425,7 +423,7 @@ the rest of the file.
 The compiler refuses rather than guesses — in both directions. A capitalized tag
 must resolve to something whose execution model is known: a compiled component,
 a runtime-provided one, a relative import (compiled by the same pipeline), a
-declared React unit (class component, `forwardRef`), or a bare package import
+declared React unit (a class component), or a bare package import
 (islanded, with a warning). Anything else is a compile error, not a runtime
 crash. JSX in arbitrary expression positions, render props, spread props,
 unknown hooks and reassignable reactive bindings all produce diagnostics naming
@@ -446,17 +444,19 @@ one is implemented natively on the graph:
 | `useActionState` | a serialized Action queue: dispatches run in order from the previous result, pending covers the queue, and the final state publishes when the Actions settle; failures reach the component's error boundary |
 | `useEffectEvent` | an untracked function reading live state; the Effect that calls it never re-subscribes to it |
 | `useId` | a counter — components run once |
-| `useImperativeHandle` | a layout-phase handle assignment, cleared on dispose |
+| `useImperativeHandle` | a layout-phase handle assignment — box or callback ref — cleared on dispose |
+| `forwardRef` | unwrapped: the inner function compiles natively with `ref` read from props |
 | `Suspense` / `use()` / `lazy` | the boundary owns its DOM range and evaluation; after reveal, an urgent suspension hides content in place (React's `display: none`), disconnects layout Effects and refs, keeps state and passive Effects, and retries only the sink that suspended; Transitions retain revealed content |
 | `ErrorBoundary` | a persistent catcher scope owning its DOM range: setup, Effect, cleanup, ref, and Action failures in the subtree route to it, including failures raised while the subtree is being deleted |
 | `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained |
 | `memo` | the identity — there are no re-renders to skip |
 
 Handlers are batched: effects observe only the final state of an event, exactly
-as React batches. Class components and `forwardRef` units are React's execution
-model by nature; the compiler transforms their JSX, rewrites their React API
-references, and mounts them as islands automatically — legacy code keeps working
-without edits.
+as React batches. `forwardRef` is unwrapped to the plain component React 19
+already accepts — ref is a prop — so those units compile natively. Class
+components are React's execution model by nature; the compiler transforms their
+JSX, rewrites their React API references, and mounts them as islands
+automatically — legacy code keeps working without edits.
 
 Structural work is owner-ordered. When one batch updates a child and removes its
 ancestor, the ancestor disposes the branch before any queued child derivation,
@@ -707,5 +707,4 @@ lists, event handlers, dynamic attributes, fragments, and SVG — bare or throug
 the `React.` namespace.
 
 React itself is needed for exactly two things, both auto-islanded: local class
-components / `forwardRef` units, and components imported from uncompiled npm
-packages. An application with neither never ships React.
+components, and components imported from uncompiled npm packages. An application with neither never ships React.
