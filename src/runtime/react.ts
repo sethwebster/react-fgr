@@ -35,9 +35,18 @@ import {
   setContext,
   source,
   untrack,
+  visibleContexts,
   writeSourceValue,
   type Source,
 } from "./signal.js";
+import {
+  type Context,
+  type ContextEntry,
+  isContextEntry,
+  reactContextValues,
+  REACT_CONTEXT_SEAM,
+  type ReactContextSeam,
+} from "./semantics.js";
 
 const isHandler = (name: string) => name.length > 2 && name.startsWith("on") && name[2] === name[2].toUpperCase();
 
@@ -89,6 +98,104 @@ interface ReactHost {
   mount: Mount;
 }
 
+/* ------------------------------------------------------------------ */
+/* Context across the seam                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The compiled providers standing above `owner`. Collected untracked: which
+ * providers are in scope is structural, and a change there rebuilds the island
+ * anyway. Their *values* are read later, by whichever computation is building
+ * the element, so a context update re-renders the island like a prop update.
+ */
+function compiledContexts(owner?: unknown): ContextEntry[] {
+  const collect = () => visibleContexts(REACT_CONTEXT_SEAM);
+  return (owner === undefined ? collect() : (runWithOwner(owner, collect) as unknown[])).filter(isContextEntry);
+}
+
+/**
+ * Re-provides compiled contexts to React. A context object *is* a React context
+ * object, so this is React's own provider — an islanded component below reads it
+ * with plain `useContext`, and so does any library the island renders.
+ */
+function withContexts(
+  element: React.ReactNode,
+  entries: ContextEntry[],
+  values: unknown[] = entries.map((entry) => entry.value()),
+): React.ReactNode {
+  let node = element;
+  entries.forEach((entry, i) => {
+    node = React.createElement(entry.context as any, { value: values[i] }, node);
+  });
+  return node;
+}
+
+/**
+ * The other direction: React's providers, made readable by compiled code.
+ *
+ * Two mechanisms, because they answer two different questions.
+ *
+ * `capture` is *seeding*, and it is what makes the first read right. React
+ * exposes a context's value only while it is rendering, and a compiled subtree
+ * sets up in a microtask after the commit — so the seam takes the reading during
+ * render and the first read of each context takes it from that recording.
+ *
+ * `taps` are *liveness* thereafter. React wakes a fiber on a context change only
+ * if that fiber consumed the context; the host consumes none, and the children
+ * element handed to it may be referentially unchanged, so React would rightly
+ * skip it. For each context the compiled subtree asks for, the host therefore
+ * renders a real consumer whose only job is to publish the new value. A
+ * component per context rather than a hook per context, because the set grows as
+ * the subtree mounts and React's hook order may not.
+ *
+ * Each source has exactly one writer once its tap exists, so the two mechanisms
+ * cannot disagree: the seed answers "what is it now", the tap answers "what is
+ * it now that it changed".
+ */
+interface ContextSeam {
+  seam: ReactContextSeam;
+  /** Records React's view of every context. Call during a React render. */
+  capture: () => void;
+  /** The contexts the compiled subtree has asked for, in request order. */
+  taps: () => Context<unknown>[];
+  publish: (context: Context<unknown>, value: unknown) => void;
+}
+
+function contextSeam(onRequest: () => void): ContextSeam {
+  const sources = new Map<symbol, Source<unknown>>();
+  const requested: Context<unknown>[] = [];
+  let latest = new Map<symbol, unknown>();
+  return {
+    seam: {
+      read<T>(context: Context<T>): Accessor<T> {
+        let value = sources.get(context.id);
+        if (!value) {
+          value = source<unknown>(latest.has(context.id) ? latest.get(context.id) : context.defaultValue);
+          sources.set(context.id, value);
+          requested.push(context as Context<unknown>);
+          onRequest();
+        }
+        return () => readSource(value) as T;
+      },
+    },
+    capture() {
+      latest = reactContextValues();
+    },
+    taps: () => requested,
+    publish(context, value) {
+      const target = sources.get(context.id);
+      if (target) writeSourceValue(target, value);
+    },
+  };
+}
+
+/** A real React consumer, so React wakes the seam when this context changes. */
+function ContextTap({ context, publish }: { context: Context<unknown>; publish: ContextSeam["publish"] }) {
+  useCommitHold();
+  publish(context, React.useContext(context as unknown as React.Context<unknown>));
+  return null;
+}
+
 /** A layout-transparent host, so the seam does not change how anything renders. */
 function host(tag: string): HTMLElement {
   const element = document.createElement(tag);
@@ -118,6 +225,14 @@ interface IslandDescriptor {
   [REACT_ISLAND]: true;
   Component: React.ElementType;
   props: Record<string, any>;
+  /**
+   * Where in the owner tree the descriptor was created — which is where its
+   * compiled context providers are. A provider's scope is open only while its
+   * children are being *produced*; by the time the descriptor is mounted it has
+   * closed, so the owner has to travel with the descriptor rather than be read
+   * at the mount point.
+   */
+  owner: unknown;
 }
 
 function isIslandDescriptor(value: unknown): value is IslandDescriptor {
@@ -204,7 +319,7 @@ function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.Rea
  * React root. Both cases go through the same descriptor.
  */
 export function island(Component: React.ElementType, props: Record<string, any>): IslandDescriptor {
-  return { [REACT_ISLAND]: true, Component, props };
+  return { [REACT_ISLAND]: true, Component, props, owner: getOwner() };
 }
 
 /**
@@ -223,7 +338,7 @@ export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
   }
   const container = host("fgr-island");
   let root: Root | null = null;
-  const owner = getOwner();
+  const owner = descriptor.owner;
 
   onCleanup(() => {
     // React forbids unmounting while it is rendering; defer past the current turn.
@@ -232,8 +347,11 @@ export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
     if (current) queueMicrotask(() => current.unmount());
   });
 
+  const entries = compiledContexts(owner);
   effectOwned(() => {
-    const element = toReactElement(descriptor, owner);
+    // Provider values are read inside this effect, so a compiled context change
+    // re-renders the island exactly as a changed prop does.
+    const element = withContexts(toReactElement(descriptor, owner), entries);
     root ||= createReactRoot(container);
     root.render(element);
   });
@@ -252,19 +370,37 @@ registerIslandMount((value) => {
   const hostApi = getContext(REACT_HOST) as ReactHost | undefined;
   if (!hostApi) return mountIsland(value);
   const placeholder = host("fgr-island");
-  const owner = getOwner();
+  const owner = value.owner;
   let unmount = () => {};
   // Reactive props re-render just this portal.
   // A foreign component's DOM has no synchronous readers on our side, so a
   // normal (scheduled) mount is enough — no flushSync needed here.
-  const element = React.createElement(PortalIsland, { descriptor: value, owner, target: placeholder });
+  const element = React.createElement(PortalIsland, {
+    descriptor: value,
+    owner,
+    target: placeholder,
+    // Providers between the host React tree and this position: the portal
+    // renders inside the host's tree, so only React's view above the host
+    // arrives on its own. Compiled providers below the host are re-provided.
+    entries: compiledContexts(owner),
+  });
   unmount = hostApi.mount(element);
   onCleanup(() => unmount());
   return placeholder;
 });
 
 /** Renders a foreign descriptor into a DOM placeholder, inside the host's React tree. */
-function PortalIsland({ descriptor, owner, target }: { descriptor: IslandDescriptor; owner: unknown; target: HTMLElement }) {
+function PortalIsland({
+  descriptor,
+  owner,
+  target,
+  entries,
+}: {
+  descriptor: IslandDescriptor;
+  owner: unknown;
+  target: HTMLElement;
+  entries: ContextEntry[];
+}) {
   // Re-render on reactive prop change: subscribe through a signal-backed store.
   const [, bump] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
@@ -276,6 +412,8 @@ function PortalIsland({ descriptor, owner, target }: { descriptor: IslandDescrip
           const v = descriptor.props[key];
           if (typeof v === "function" && !isHandler(key) && key !== "children" && !(v as any)[JSX_PROP]) v();
         }
+        // And every context value, so a provider change re-renders this too.
+        for (const entry of entries) entry.value();
         if (first) first = false;
         else bump();
       });
@@ -283,7 +421,7 @@ function PortalIsland({ descriptor, owner, target }: { descriptor: IslandDescrip
     });
     return dispose;
   }, []);
-  return createPortal(toReactElement(descriptor, owner), target);
+  return createPortal(withContexts(toReactElement(descriptor, owner), entries), target);
 }
 
 /**
@@ -339,6 +477,18 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
   const [nested, setNested] = React.useState<Nested[]>([]);
   const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
   const nextKey = React.useRef(0);
+  const [, requested] = React.useReducer((n: number) => n + 1, 0);
+  const seam = React.useRef<ContextSeam | null>(null);
+  // A context asked for by the compiled subtree needs a tap rendering for it,
+  // and the asking happens after this host has committed.
+  seam.current ||= contextSeam(requested);
+
+  // React's context values exist only while React is rendering, and the
+  // compiled subtree below sets up after the commit — so take the reading here
+  // and hold our own flush until React has committed, exactly as a hook island
+  // publishing during render does.
+  useCommitHold();
+  seam.current.capture();
 
   React.useLayoutEffect(() => {
     const container = ref.current;
@@ -359,6 +509,7 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
         dispose = createRoot((d) => {
           scope(() => {
             setContext(REACT_HOST, hostApi);
+            setContext(REACT_CONTEXT_SEAM, seam.current!.seam);
             // One tracked evaluation per change: a conditional in island
             // children must re-render when its condition changes, exactly as
             // it would under a compiled parent. Children that resolve to
@@ -371,7 +522,9 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
                 const produced = accessor();
                 if (!composedChildren && containsDescriptor(produced)) composedChildren = true;
                 if (!composedChildren) return produced as any;
-                setComposed(toReactNode(produced, owner));
+                // Compiled providers standing between this seam and here are
+                // re-provided; those above it React already has.
+                setComposed(withContexts(toReactNode(produced, owner), compiledContexts()));
                 return null;
               }),
             );
@@ -401,6 +554,9 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
     React.Fragment,
     null,
     composed ?? React.createElement("fgr-children", { ref, style: { display: "contents" } }),
+    ...seam.current.taps().map((context, i) =>
+      React.createElement(ContextTap, { key: `ctx${i}`, context, publish: seam.current!.publish }),
+    ),
     ...nested.map((entry) => React.createElement(React.Fragment, { key: entry.key }, entry.element)),
   );
 }
@@ -536,19 +692,27 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
   const resolvedArgs = () => args.map((arg) => (typeof arg === "function" && arg.length === 0 ? arg() : arg));
   const publish = (value: unknown) => writeSourceValue(resultSource, value as T);
 
+  // Compiled providers standing over this call are re-provided around the hook,
+  // so a foreign hook that reads one of them sees the value its compiled caller
+  // is standing in. They travel with the arguments: one signal, so a context
+  // change and an argument change are one re-render, not two.
+  const entries = compiledContexts();
+  const readFrame = (): HookFrame => ({ args: resolvedArgs(), contexts: entries.map((entry) => entry.value()) });
+  const frameSource = source<HookFrame>(untrack(readFrame));
+  const frame = () => readSource(frameSource);
+  effectOwned(() => writeSourceValue(frameSource, readFrame()));
+  const element = React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, frame, entries, publish });
+
   if (host) {
     // Inside a React tree: render as a child of it, so context flows. The
     // host runs our setup in a passive effect, outside React's render, so the
     // mount can be flushed synchronously and the first value is available
-    // before setup continues. Argument changes re-render just this host.
-    const argsSource = source<any[]>(untrack(resolvedArgs));
-    const argsSignal = () => readSource(argsSource);
-    effectOwned(() => writeSourceValue(argsSource, resolvedArgs()));
+    // before setup continues.
+    //
     // Flushed synchronously when React permits, so the hook's first value
     // exists before setup continues. When React is mid-render it schedules
     // instead; optional field reads and stable-field forwarders cover that
     // one-commit gap without any caller-visible hole.
-    const element = React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish });
     let unmount = () => {};
     untrack(() => flushWhenAllowed(() => { unmount = host.mount(element); }));
     onCleanup(() => unmount());
@@ -560,12 +724,7 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
   // single React component — and consumers of two of them never see one
   // ahead of the other. The first render is flushed synchronously so the
   // hook's initial result exists by the time setup returns.
-  const argsSource = source<any[]>(untrack(resolvedArgs));
-  const argsSignal = () => readSource(argsSource);
-  effectOwned(() => writeSourceValue(argsSource, resolvedArgs()));
-  const unmount = sharedRoot().mount(
-    React.createElement(HostedHook as React.FC<HostedHookProps>, { hook, args: argsSignal, publish }),
-  );
+  const unmount = sharedRoot().mount(element);
   onCleanup(unmount);
   return result;
 }
@@ -632,22 +791,28 @@ function sharedRoot(): SharedRoot {
   return shared;
 }
 
+/** One render's worth of input to a hook island: its arguments and its contexts. */
+interface HookFrame {
+  args: any[];
+  contexts: unknown[];
+}
+
 interface HostedHookProps {
   hook: (...args: any[]) => unknown;
-  args: Accessor<any[]>;
+  frame: Accessor<HookFrame>;
+  entries: ContextEntry[];
   publish: (value: unknown) => void;
 }
 
-/** A hook host living inside a foreign React tree; subscribes to its own args signal. */
-function HostedHook({ hook, args, publish }: HostedHookProps) {
-  useCommitHold();
+/** A hook host living inside a foreign React tree; subscribes to its own frame signal. */
+function HostedHook({ hook, frame, entries, publish }: HostedHookProps): React.ReactNode {
   const current = React.useSyncExternalStore(
     (onChange) => {
-      // Subscribe by creating a fine-grained effect on the args signal.
+      // Subscribe by creating a fine-grained effect on the frame signal.
       let first = true;
       const dispose = createRoot((d) => {
         effectOwned(() => {
-          args();
+          frame();
           if (first) first = false;
           else onChange();
         });
@@ -655,9 +820,26 @@ function HostedHook({ hook, args, publish }: HostedHookProps) {
       });
       return dispose;
     },
-    () => args(),
+    () => frame(),
   );
-  const value = hook(...current);
+  // The hook runs one component deeper so the providers stand above it, which
+  // is the only position from which React lets it read them.
+  return withContexts(
+    React.createElement(HookCall, { hook, args: current.args, publish }),
+    entries,
+    current.contexts,
+  );
+}
+
+/**
+ * The hook itself, one component below the providers. The commit hold belongs
+ * here rather than on the host above: a store that wakes the hook re-renders
+ * *this* component alone, and it is that render which publishes — a hold taken
+ * by an ancestor that did not re-render would not be in force.
+ */
+function HookCall({ hook, args, publish }: { hook: (...args: any[]) => unknown; args: any[]; publish: (value: unknown) => void }) {
+  useCommitHold();
+  const value = hook(...args);
   // Published during render, not commit: the fine-grained consumers that read
   // this result run *before* React's commit (they were set up during the
   // parent's render), so waiting for a layout effect would leave the first
@@ -666,12 +848,6 @@ function HostedHook({ hook, args, publish }: HostedHookProps) {
   // render publishes the same value twice, which the equality check absorbs.
   publish(value);
   return null;
-}
-
-interface HookHostProps {
-  hook: (...args: any[]) => unknown;
-  args: any[];
-  publish: (value: unknown) => void;
 }
 
 /**
@@ -688,13 +864,4 @@ function useCommitHold() {
     release.current?.();
     release.current = null;
   });
-}
-
-function HookHost({ hook, args, publish }: HookHostProps) {
-  useCommitHold();
-  const value = hook(...args);
-  // Publish during commit, not render: React may render more than once per
-  // update (StrictMode, suspense retries) and only committed values count.
-  React.useLayoutEffect(() => publish(value));
-  return null;
 }

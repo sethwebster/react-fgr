@@ -1,0 +1,28 @@
+{
+  "timestamp": "2026-08-17T18:08:18.867Z",
+  "commit": "9a8593f8139d04c50d329392146eaa42cd1adca4",
+  "dirty": true,
+  "os": "26.5.2",
+  "cpu": "Apple M5 Max",
+  "cores": 18,
+  "memGB": 128,
+  "node": "v24.14.0",
+  "browser": "Chrome/152.0.7977.42",
+  "headless": "new",
+  "cpuThrottle": 1,
+  "samples": 25,
+  "warmupDiscarded": 1,
+  "allowGateFailure": false,
+  "versions": {
+    "react": "19.2.8",
+    "solid-js": "1.9.14",
+    "react-dom": "19.2.8",
+    "vite": "6.4.3",
+    "@vitejs/plugin-react": "4.7.0",
+    "babel-plugin-react-compiler": "1.0.0",
+    "puppeteer": "25.7.0"
+  },
+  "notes": [
+    "This run's timings were taken on a loaded machine (load average 21 on 18 cores; unrelated user applications). The correctness gate, bundle sizes and mutation counts are unaffected, but the timing arm is not a clean measurement and must not be compared against another run — see the drift note in reviews/STATUS.md. The paired A/A control and a within-run A/B were used to draw conclusions instead."
+  ]
+}

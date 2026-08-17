@@ -159,13 +159,37 @@ export async function runReact(
   };
 }
 
-export async function runFgr(source: string, root = "App", props: Record<string, unknown> = {}): Promise<Engine> {
+export interface FgrOptions {
+  /**
+   * Units this fixture is expected to compile as React islands, by name. A
+   * fixture is otherwise required to be fully native, so an accidental bailout
+   * cannot pass as a working differential; naming them asserts the seam sits
+   * where the test says it does.
+   */
+  islands?: string[];
+}
+
+export async function runFgr(
+  source: string,
+  root = "App",
+  props: Record<string, unknown> = {},
+  options: FgrOptions = {},
+): Promise<Engine> {
   const { exports, report } = build(source);
-  const foreign = report.filter((unit) => unit.mode !== "native");
+  const expected = new Set(options.islands ?? []);
+  const foreign = report.filter((unit) => unit.mode !== "native" && !expected.has(unit.name));
   if (foreign.length) {
     throw new Error(`fgr: fixture is not fully native: ${foreign.map((u) => `${u.name}:${u.mode}`).join(", ")}`);
   }
+  const native = [...expected].filter((name) => report.find((unit) => unit.name === name)?.mode === "native");
+  if (native.length) {
+    throw new Error(`fgr: expected ${native.join(", ")} to island, but they compiled natively`);
+  }
   const view = mount(exports[root], props);
+  // An island mounts through a React root, which renders asynchronously — so a
+  // fixture with one is not on screen when `mount` returns. The React engine
+  // settles after its own initial render for the same reason.
+  if (expected.size) await tick();
   let unmounted = false;
   return {
     name: "fgr",
@@ -221,7 +245,13 @@ export function recorder(): { trace: string[]; take(): string[] } {
 export async function differential<T>(
   source: string,
   scenario: (engine: Engine, trace: { take(): string[] }) => Promise<T>,
-  options: { globals?: () => Record<string, unknown>; root?: string; strict?: boolean; bridged?: string[] } = {},
+  options: {
+    globals?: () => Record<string, unknown>;
+    root?: string;
+    strict?: boolean;
+    bridged?: string[];
+    islands?: string[];
+  } = {},
 ): Promise<{ react: T; fgr: T; bridge?: T }> {
   const run = async (engineFactory: () => Promise<Engine>) => {
     const rec = recorder();
@@ -234,7 +264,7 @@ export async function differential<T>(
     }
   };
   const react = await run(() => runReact(source, options.root, {}, { strict: options.strict }));
-  const fgr = await run(() => runFgr(source, options.root));
+  const fgr = await run(() => runFgr(source, options.root, {}, { islands: options.islands }));
   if (!options.bridged?.length) return { react, fgr };
   const bridged = await run(() => runReact(source, options.root, {}, { strict: options.strict, bridged: options.bridged }));
   return { react, fgr, bridge: bridged };

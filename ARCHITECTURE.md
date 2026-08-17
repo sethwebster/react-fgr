@@ -307,6 +307,17 @@ providers, routers, compound components, and libraries that inspect `children`.
 Compiled content inside that tree uses portals and the nearest React host rather
 than starting context-severing roots.
 
+Context crosses the boundary in both directions, because a context object here
+*is* a React context object — it carries React's own shape, so uncompiled code
+consumes it with plain `useContext` and provides it with plain JSX. Going out,
+the providers standing over an island are re-applied as React providers around
+it. Coming in, the seam records React's values during its render — the only
+moment React exposes them — and renders one consumer per context the compiled
+subtree asks for, since React wakes a fiber on a context change only if that
+fiber actually read it. Whichever provider is nearer wins, on either side. This
+is what lets a package ship a partial compiled build: an export that had to
+island still agrees with its compiled siblings about a shared provider.
+
 External hooks have an explicit policy:
 
 - Hooks compiled by this compiler expose generated shape manifests and run
@@ -424,7 +435,7 @@ required graph and DOM operations, and tree shaking retains only the helpers the
 program uses. There is no generalized Fiber/reconciler or compatibility layer in
 this build. The bundle has grown as React's semantics were implemented — 2.8 KB
 brotli on 2026-08-14, 5.9 KB on 2026-08-16 — and `reviews/STATUS.md` tracks the
-series, because hydration and native context will add to it.
+series, because hydration will add to it.
 
 Memory is now a win against React and a loss against Solid: FGR holds about 28
 percent less heap per row than React at 10k rows, and about 12 percent more than

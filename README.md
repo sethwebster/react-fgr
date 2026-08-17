@@ -668,6 +668,13 @@ compiled subtree keeps updating fine-grained even though its React parent
 re-renders wholesale. Children cross in both directions, via a portal on the way
 down.
 
+Context crosses too, in both directions and live. A context created here is also
+a React context, so a bailed-out component reads it with `useContext` and
+provides it with `<Ctx.Provider>` exactly as it always did, while compiled code
+reads the same object through the owner tree. Wherever a provider and its
+consumer end up on opposite sides of the seam, the nearer provider wins — the
+same rule React applies within one tree.
+
 The demo carries one class component. Its counter climbs on every prop change
 while its fine-grained neighbours stay at one call:
 

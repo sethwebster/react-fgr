@@ -14,7 +14,9 @@ export function archiveRun(runDirectory) {
   const resultsDir = dirname(runDir);
   const manifest = JSON.parse(readFileSync(join(runDir, "manifest.json"), "utf8"));
 
-  if (manifest.mode !== "aa") {
+  // The `aa` and `ab` controls have two arms and no gate/memory/allocation
+  // passes, so the four-target dashboard does not apply; `ab` writes its own.
+  if (manifest.mode !== "aa" && manifest.mode !== "ab") {
     execFileSync(process.execPath, [join(driverDir, "report-html.mjs"), runDir], {
       stdio: "inherit",
     });

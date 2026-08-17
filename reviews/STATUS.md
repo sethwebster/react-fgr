@@ -31,6 +31,7 @@ is right and this file is stale; fix it.
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
 | Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
 | React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |
+| Context crosses the React seam both ways: a compiled provider reaches a React island, a React provider reaches a compiled subtree, the nearest provider wins either way, and a package may mix compiled and islanded exports around one context | `test/differential/context-seam.test.ts`, `test/package-manifest.test.ts` |
 
 ## Partial — works, with a stated limit
 
@@ -43,9 +44,10 @@ is right and this file is stale; fix it.
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark
   report escaping, a shell-assembled metadata command, and incomplete CI
   guardrails. All are Medium or Low and none is in the shipped runtime path.
-- **Compiled packages** are all-or-nothing per package: one export the compiler
-  cannot take blocks the compiled build for the whole package, because context
-  cannot cross the bridge seam.
+- **Compiled packages** may now be partial — an export the compiler cannot take
+  islands on its own, and still agrees with its compiled siblings about a shared
+  context. What is not yet built is the tooling to produce such a build for a
+  package that ships no `react-fgr` entry of its own (`rfx compile-deps`, WP-C).
 - **Legacy React** runs, it does not compile. A class component islands itself —
   its compiled children still run fine-grained, so the blast radius is one
   component, not the subtree.
@@ -61,8 +63,6 @@ is right and this file is stale; fix it.
   `reviews/plans/2026-08-16-rsc-ssr-followup.md`. Hydration is the gate for the
   Next.js world and needs compiler-emitted markers plus a claiming mode through
   `insert`; it is the largest single item on this list.
-- Native context across a package boundary (WP-D of the ecosystem plan). Until
-  it exists, the all-or-nothing package rule above cannot be relaxed.
 - `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
   side, for packages that never ship a compiled build.
 - Class-component compilation —
@@ -99,9 +99,21 @@ and fixed in `d2412bf`).
 **Interaction speed** is a tie on small operations and a win where React
 re-checks work it does not need to: selecting a row in a 10k list runs at 0.53×
 React's time, updating every tenth row at 0.88×, swap and append ~0.85-0.89×.
-One caveat: `partial-update-10k` came in 2-3% slower than the previous baseline
-in both runs of the 2026-08-17 branch — inside the machine's noise band, but the
-direction repeated, so it is worth a look rather than a shrug.
+
+**Compare within a run, never between two.** Measured on 2026-08-17: across two
+runs on the same machine, the *React* arm — whose code did not change — drifted
+by −41% to +16% per operation. Anything smaller than that observed between runs
+is drift, not signal. Two earlier notes fell into exactly this trap and are
+withdrawn: the `partial-update-10k` "2-3% slower, direction repeated, worth a
+look" caveat (the within-run A/B puts it at 0.997), and a pair of fgr-vs-solid
+verdicts that appeared to flip.
+
+The harness has both controls needed to do this properly. `run.mjs --aa` runs
+one build against itself, so any significant result is a harness artifact — it
+passes even under machine load, which is what makes within-run comparisons
+trustworthy. `ab.mjs` runs two builds of the runtime as arms of a single run,
+rotating them per sample; that is the measurement that answers "did this change
+cost anything", and it is the one to run before claiming no regression.
 
 ## Risks
 

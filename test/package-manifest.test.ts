@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import reactFgr from "../src/vite.js";
 import { COMPILED_ABI } from "../src/compiler/index.js";
 import { isFatal } from "../src/compiler/diagnostics.js";
-import { build, buildWithModules, compileModule, mount } from "./harness.js";
+import { build, buildWithModules, compileModule, mount, tick } from "./harness.js";
 
 /**
  * A package that ships a react-fgr build declares it in a manifest: hook
@@ -203,5 +203,53 @@ describe("vite: react-fgr export condition", () => {
     );
     expect(result?.code).toMatch(/island\(Button/);
     expect(ctx.warnings.some((w) => w.includes("[foreign-component]"))).toBe(true);
+  });
+});
+
+/**
+ * The rule this lifts: a package used to be all-or-nothing, because one export
+ * the compiler could not take would sever the context its other exports share —
+ * a consumer would see the compiled half and the islanded half disagree about
+ * the same provider. Context now crosses the seam, so a package may ship a
+ * partial compiled build and the two halves still agree.
+ */
+describe("a package whose exports are partly compiled and partly islanded", () => {
+  const THEMED_LIBRARY = `
+    import { createContext, useContext } from "react";
+    const Theme = createContext("none");
+    export function ThemeProvider({ theme, children }) {
+      return <Theme.Provider value={theme}>{children}</Theme.Provider>;
+    }
+    export function Themed() {
+      return <span id="compiled">{useContext(Theme)}</span>;
+    }
+    export function Legacy({ ...rest }) {
+      return <span id="islanded" {...rest}>{useContext(Theme)}</span>;
+    }
+  `;
+
+  it("shares one context between its compiled and its islanded half", async () => {
+    const library = build(THEMED_LIBRARY);
+    const modes = compileModule(THEMED_LIBRARY).componentModes;
+    // The package genuinely is mixed: one export the compiler declined.
+    expect(modes).toEqual({ ThemeProvider: "native", Themed: "native", Legacy: "bailout" });
+
+    const { code, exports } = await buildWithModules(
+      `import { ThemeProvider, Themed, Legacy } from "ui-kit";
+       export function App() {
+         return <ThemeProvider theme="dark"><Themed /><Legacy /></ThemeProvider>;
+       }`,
+      { "ui-kit": library.exports },
+      { manifests: { "ui-kit": { hooks: library.manifest, components: modes } } },
+    );
+    // The consumer calls the compiled exports directly and islands only Legacy.
+    expect(code).toContain("island(Legacy");
+    expect(code).not.toContain("island(Themed");
+
+    const view = mount(exports.App);
+    await tick();
+    expect(view.find("#compiled").textContent).toBe("dark");
+    expect(view.find("#islanded").textContent).toBe("dark");
+    view.dispose();
   });
 });

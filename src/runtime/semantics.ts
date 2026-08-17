@@ -26,11 +26,11 @@ import {
   createRoot,
   disposeOwner,
   effectOwned,
-  getContext,
   getOwner,
   hideOwner,
   isDisposed,
   isTransitionCommit,
+  nearestContext,
   onCleanup,
   ownerPath,
   readSource,
@@ -48,7 +48,7 @@ import {
   writeSource,
   writeSourceValue,
 } from "./signal.js";
-import { type Child, applyProp, comment, hostSlot, insert, setNodeHidden } from "./dom.js";
+import { type Child, applyProp, comment, hostSlot, insert, ownSlots, setNodeHidden } from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -351,18 +351,91 @@ export function useId(): string {
 /* Context: dynamic scoping over the owner tree                        */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A context is two things at once, and it has to be: compiled code reads it
+ * through the owner tree by `id`, while a component the compiler could not take
+ * reads the very same object with React's own `useContext` and renders it as
+ * `<Ctx.Provider>` or (React 19) `<Ctx>`. So the object carries React's context
+ * shape verbatim — `$$typeof`, `_currentValue`, `Provider`, `Consumer`. Without
+ * it, one package cannot mix compiled and islanded exports around a shared
+ * context: the islanded half sees `undefined` where the compiled half sees the
+ * value, and a provider written in the islanded half is an invalid element type.
+ *
+ * These are React's field names, not ours; they are the interface a context
+ * object presents to `react-dom`, which reads `_currentValue` directly.
+ */
+const REACT_CONTEXT_TYPE = Symbol.for("react.context");
+const REACT_CONSUMER_TYPE = Symbol.for("react.consumer");
+
 export interface Context<T> {
   id: symbol;
   defaultValue: T;
   Provider: unknown;
+  Consumer: unknown;
+  $$typeof: symbol;
+  _currentValue: T;
+  _currentValue2: T;
+  _threadCount: number;
 }
+
+/**
+ * Every context ever created, so the React seam can snapshot React's view of
+ * all of them at the one moment that view exists — inside a React render.
+ * Contexts are module-scope singletons, so this holds a bounded set.
+ */
+const allContexts: Array<Context<any>> = [];
 
 export function createContext<T>(defaultValue?: T): Context<T> {
   // Provider carries the context so `<Ctx.Provider>` resolves; the compiler
-  // lowers that JSX to provideContext(Ctx, ...) directly.
-  const context = { id: Symbol("context"), defaultValue: defaultValue as T, Provider: null as unknown };
+  // lowers that JSX to provideContext(Ctx, ...) directly. React 19 renders the
+  // context object itself as a provider, which `Provider === context` satisfies.
+  const context: Context<T> = {
+    $$typeof: REACT_CONTEXT_TYPE,
+    id: Symbol("context"),
+    defaultValue: defaultValue as T,
+    _currentValue: defaultValue as T,
+    _currentValue2: defaultValue as T,
+    _threadCount: 0,
+    Provider: null as unknown,
+    Consumer: null as unknown,
+  };
   context.Provider = context;
+  context.Consumer = { $$typeof: REACT_CONSUMER_TYPE, _context: context };
+  allContexts.push(context);
   return context;
+}
+
+/** An owner-tree context entry: the value, and the context it belongs to. */
+export interface ContextEntry {
+  context: Context<unknown>;
+  value: Accessor<unknown>;
+}
+
+export function isContextEntry(value: unknown): value is ContextEntry {
+  return !!value && (value as ContextEntry).context?.$$typeof === REACT_CONTEXT_TYPE;
+}
+
+/**
+ * React's value for every context, read at the point this is called. Only
+ * meaningful during a React render, which is the only time `_currentValue`
+ * holds the value React would hand a consumer at that position — the seam
+ * calls it there and replays the result into the compiled subtree.
+ */
+export function reactContextValues(): Map<symbol, unknown> {
+  const values = new Map<symbol, unknown>();
+  for (const context of allContexts) values.set(context.id, context._currentValue);
+  return values;
+}
+
+/**
+ * Set by the React compatibility layer on the scope where a compiled subtree
+ * enters a React tree. A consumer finding this before it finds a compiled
+ * provider is being asked from inside React, so React's providers own the value.
+ */
+export const REACT_CONTEXT_SEAM = Symbol("react-context-seam");
+
+export interface ReactContextSeam {
+  read<T>(context: Context<T>): Accessor<T>;
 }
 
 /**
@@ -372,14 +445,30 @@ export function createContext<T>(defaultValue?: T): Context<T> {
  */
 export function provideContext<T>(context: Context<T>, value: Accessor<T> | T, children: () => Child): Child {
   return scope(() => {
-    setContext(context.id, typeof value === "function" ? value : () => value);
-    return children();
+    const entry: ContextEntry = {
+      context: context as Context<unknown>,
+      value: (typeof value === "function" ? value : () => value) as Accessor<unknown>,
+    };
+    setContext(context.id, entry);
+    // Children that are reactive slots run after this scope has closed, so they
+    // are tagged with it. Without that, a provider forwarding its own `children`
+    // prop — `<Ctx.Provider>{children}</Ctx.Provider>`, the shape every
+    // package's Provider component has — would provide to nobody.
+    return ownSlots(children(), getOwner());
   });
 }
 
+/**
+ * Whichever is nearer wins: a compiled provider above the consumer, or the
+ * React tree the consumer is running inside. Both are entries on the owner
+ * chain, so one walk decides it — and a compiled provider nested inside React
+ * children still takes precedence over the React providers further out.
+ */
 export function useContext<T>(context: Context<T>): Accessor<T> {
-  const found = getContext(context.id) as Accessor<T> | undefined;
-  return found ?? (() => context.defaultValue);
+  const found = nearestContext([context.id, REACT_CONTEXT_SEAM]);
+  if (!found) return () => context.defaultValue;
+  if (found.key === context.id) return (found.value as ContextEntry).value as Accessor<T>;
+  return (found.value as ReactContextSeam).read(context);
 }
 
 /* ------------------------------------------------------------------ */

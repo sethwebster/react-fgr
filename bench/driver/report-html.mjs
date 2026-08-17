@@ -317,6 +317,7 @@ ${man.cpuThrottle === 1 ? "<li>This page is the native-CPU pass; see the 4×-thr
 <li>Startup metrics and 10k-row variants deferred; headless (new) Chrome, not headed.</li>
 <li>Single-day run; the plan's two-day stability check has not been performed.</li>
 ${hasSolid ? "<li>The Solid arm is an idiomatic Solid port, not the shared React source; it passes the same equivalence gate but sits outside the identical-source control.</li>" : ""}
+${(man.notes ?? []).map((note) => `<li>${esc(note)}</li>`).join("\n")}
 </ul></div>
 
 <footer>Raw samples: samples.json · environment: manifest.json · methodology: bench/PLAN.md · regenerate: node bench/driver/report-html.mjs &lt;resultsDir&gt;</footer>
