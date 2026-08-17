@@ -60,10 +60,11 @@ Diagnostics on real libraries will refuse the same short list every time:
   all-or-nothing rule, since the rule exists because context cannot cross the
   bridge seam.
 
-Unresolved from WP-B: a published artifact encodes today's calling convention
-and nothing checks that the consuming compiler agrees. A convention version in
-the manifest, refused hard on mismatch, is cheap now and expensive once
-artifacts exist in the wild.
+Resolved from WP-B (2026-08-17): the manifest carries an `abi`, `rfx build`
+stamps it, and a consumer refuses a mismatch with a fatal diagnostic at both
+call sites — a component listed `native` and a hook resolved as `compiled`. An
+absent `abi` is the first convention, which is what pre-versioning manifests
+factually are.
 - Validation target: Motion hooks (`useMotionValue`, `useTransform`) compile
   natively; `motion.div` via hand-written condition entry over motion-dom;
   see `2026-08-17-animation-libs-followup.md`.

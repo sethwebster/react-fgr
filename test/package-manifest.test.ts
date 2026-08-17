@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import reactFgr from "../src/vite.js";
+import { COMPILED_ABI } from "../src/compiler/index.js";
+import { isFatal } from "../src/compiler/diagnostics.js";
 import { build, buildWithModules, compileModule, mount } from "./harness.js";
 
 /**
@@ -71,6 +73,49 @@ describe("package manifests", () => {
     const view = mount(exports.App);
     expect(view.text).toBe("hi");
     view.dispose();
+  });
+
+  it("refuses a package built for a different calling convention", async () => {
+    const library = build(LIBRARY);
+    const modes = compileModule(LIBRARY).componentModes;
+    const { report, diagnostics } = await buildWithModules(
+      CONSUMER,
+      { "ui-kit": library.exports },
+      { manifests: { "ui-kit": { abi: 2, hooks: library.manifest, components: modes } } },
+    );
+    // Fatal, not a downgrade to islanding: calling with the wrong convention
+    // would corrupt arguments rather than fail.
+    const refusal = diagnostics.find((d) => d.code === "manifest-abi");
+    expect(refusal?.message).toMatch(/convention 2, and this compiler speaks 1/);
+    expect(isFatal(refusal!)).toBe(true);
+    expect(report.find((unit) => unit.name === "App")?.mode).toBe("bailout");
+  });
+
+  it("refuses a compiled hook from a package built for a different convention", async () => {
+    const library = build(LIBRARY);
+    const { diagnostics } = await buildWithModules(
+      `import { useCounter } from "ui-kit";
+       export function App() { const { value } = useCounter(1); return <p>{value}</p>; }`,
+      { "ui-kit": library.exports },
+      { manifests: { "ui-kit": { abi: 99, hooks: library.manifest } } },
+    );
+    expect(diagnostics.map((d) => d.code)).toContain("manifest-abi");
+  });
+
+  it("treats a manifest written before versioning as the first convention", async () => {
+    const library = build(LIBRARY);
+    const modes = compileModule(LIBRARY).componentModes;
+    const { code, diagnostics } = await buildWithModules(
+      CONSUMER,
+      { "ui-kit": library.exports },
+      { manifests: { "ui-kit": { hooks: library.manifest, components: modes } } },
+    );
+    expect(diagnostics.map((d) => d.code)).not.toContain("manifest-abi");
+    expect(code).not.toContain("island(");
+  });
+
+  it("stamps the convention into every manifest it emits", () => {
+    expect(COMPILED_ABI).toBe(1);
   });
 
   it("islands an export the manifest lists as a bailout", async () => {

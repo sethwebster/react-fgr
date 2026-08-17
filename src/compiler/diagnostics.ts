@@ -10,7 +10,7 @@
 import type { Diagnostic } from "./ir.js";
 
 /** Codes whose emitted output cannot execute. */
-export const FATAL_CODES: ReadonlySet<string> = new Set(["unknown-component"]);
+export const FATAL_CODES: ReadonlySet<string> = new Set(["unknown-component", "manifest-abi"]);
 
 export const isFatal = (diagnostic: Diagnostic): boolean => FATAL_CODES.has(diagnostic.code);
 

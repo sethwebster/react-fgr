@@ -597,6 +597,13 @@ tsc/bundler step runs after it) and writes `manifest.json` describing the entry
 module's exports, following re-export barrels. `--strict` fails the build when
 any unit stays on React, so a library can gate the compiled artifact in CI.
 
+The manifest carries an `abi`: the calling convention the artifact was compiled
+against — accessor props, hook field roles, the component call shape. A consumer
+whose compiler speaks a different one refuses the package with a fatal
+diagnostic rather than calling it with arguments it cannot understand, which
+would corrupt silently instead of failing. A manifest with no `abi` is the first
+convention, which is what every manifest written before this field existed is.
+
 The consumer changes nothing: the Vite plugin adds `react-fgr` to
 `resolve.conditions` and reads the `react-fgr` field of every installed
 dependency, so a package that ships a compiled build is called directly and one

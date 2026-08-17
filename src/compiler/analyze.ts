@@ -7,7 +7,7 @@
 
 import * as t from "@babel/types";
 import { defersWork, freeIdentifiers, identifierNames, patternNames, uniqueName } from "./ast.js";
-import { resolveExternalHook, type ManifestSet } from "./manifest.js";
+import { abiMismatch, resolveExternalHook, type ManifestSet } from "./manifest.js";
 import { REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
 import { isEventAttributeName, reactEventName } from "../shared/dom-tables.js";
 import type {
@@ -806,7 +806,11 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
     // export: `native` means it was built by this compiler and is called
     // directly. Anything else is React code and islands.
     const exportName = ctx.module.importedAs.get(root) ?? root;
-    if (ctx.module.manifests?.[source]?.components?.[exportName] === "native") return;
+    if (ctx.module.manifests?.[source]?.components?.[exportName] === "native") {
+      const mismatch = abiMismatch(source, ctx.module.manifests[source]);
+      if (mismatch) ctx.bail("manifest-abi", mismatch, node);
+      return;
+    }
     view.island = true;
     ctx.warn(
       "foreign-component",
@@ -1424,6 +1428,12 @@ function declareHookCall(
       const exportName = ctx.module.importedAs.get(hook) ?? hook;
       const external = resolveExternalHook(exportName, source, ctx.module.manifests);
       if (external && external.runtime === "compiled") {
+        // Called directly, so the package has to speak this compiler's convention.
+        const mismatch = abiMismatch(source, ctx.module.manifests?.[source]);
+        if (mismatch) {
+          ctx.bail("manifest-abi", mismatch, declarator);
+          return;
+        }
         signature = external.signature;
       } else if (external) {
         // A genuine React hook with a known shape: it must run inside a hook
