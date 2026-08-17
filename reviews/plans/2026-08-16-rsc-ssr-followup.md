@@ -34,3 +34,13 @@ Plan (dependency order):
    actions into useTransition/useActionState (already plain async fns);
    `<form action>` progressive enhancement (open item from WP-6).
 6. Contract: hook islands (useReactHook) client-only in v1.
+
+Follow-ups noticed while landing 1-2:
+
+- `useId` is unique per position, so two roots mounted from the same component
+  at the same position produce the same id. React scopes ids per root; if that
+  matters, give each root an index and prefix the path with it.
+- The compiled runtime writes attribute names as the DOM stores them
+  (`readonly`), react-dom keeps the JSX spelling (`readOnly`). Harmless for
+  hydration against our own output; noted so the difference is not mistaken for
+  a bug when comparing markup with React's.
