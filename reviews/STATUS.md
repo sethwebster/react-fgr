@@ -13,9 +13,11 @@ is right and this file is stale; fix it.
 
 | Capability | Evidence |
 | --- | --- |
-| React semantics on the fine-grained graph: state, effects and their phases, context, refs, `useReducer`, `useMemo`/`useCallback`, `useSyncExternalStore`, `useId`, `useImperativeHandle` | `test/semantics.test.ts`, `test/differential/hooks.test.ts` |
+| State, context, refs, `useReducer`, `useMemo`/`useCallback`, `useSyncExternalStore`, `useId`, `useImperativeHandle` | `test/semantics.test.ts`, `test/compile.test.ts` |
+| Effect phases and commit ordering: insertion → refs → layout → passive, on mount, update, deletion and remount | `test/differential/lifecycle.test.ts` |
+| Lazy `useState` initializers, `useEffectEvent`, and the `React.` namespace forms | `test/differential/hooks.test.ts` |
 | Suspense, `use()`, `lazy`, error boundaries, portals, `memo` | `test/semantics.test.ts`, `test/differential/async.test.ts`, `test/differential/boundary.test.ts` |
-| Transitions, `useOptimistic`, `useActionState`, React 19 async Actions | `test/transition.test.ts`, `test/differential/async.test.ts` |
+| Transitions, `useOptimistic`, `useActionState`, React 19 async Actions | `test/transition.test.ts`, `test/differential/hooks.test.ts`, `test/differential/async.test.ts` |
 | Ordering guarantees under deletion and re-entrancy (the "zombie child" class of bug) | `test/differential/zombie.test.ts`, `test/differential/lifecycle.test.ts` |
 | `forwardRef` compiles natively — ref as a prop, callback refs, imperative handles, `memo(forwardRef(…))` | `test/differential/forward-ref.test.ts`, `test/compile.test.ts` |
 | `<form action={fn}>` / `formAction` as Actions: FormData, Transition-shaped writes, error-boundary routing, reset on settle | `test/semantics.test.ts` (form Actions) |
