@@ -21,8 +21,10 @@ Build matrix (targets):
 | `react` | Vite + `@vitejs/plugin-react`, React 19 | primary baseline: modern idiomatic React, no compiler |
 | `react-memo` | same + `babel-plugin-react-compiler` | tertiary comparison: React + auto-memoization |
 
-No Solid target for now — comparisons are React-family only: React (no
-compiler) vs React (compiler) vs React-on-FGR.
+A fourth `solid` target was added on 2026-08-15: an idiomatic SolidJS port of
+the same application, held to the same DOM-equivalence gate. It is not an
+identical-source arm, so it is analyzed in its own Holm family and reported
+separately from the React-family comparison.
 
 Rules:
 
@@ -232,6 +234,11 @@ bench/
 
 ## 7. Phasing
 
+Phases 1-3 are done and phase 5's memory and mechanism counters landed with the
+`keyed-rows` and `market-grid` suites; `micro`, `adversarial` as a separate
+suite, `macro`, and CI regression deltas remain future work. The suites below
+describe the intended shape, not what exists today.
+
 1. **Gate first**: build matrix + entry shims + DOM-equivalence harness on
    `macro-todo`. No timing yet. (Also immediately useful as an integration
    test for the compiler.)
@@ -245,7 +252,9 @@ bench/
 
 ## Decisions (resolved 2026-08-14)
 
-1. Targets: React-family only — no Solid for now.
+1. Targets: React family (React, React Compiler, React-on-FGR) as the
+   identical-source comparison; a SolidJS arm was added on 2026-08-15 as a
+   fine-grained reference point, reported in its own family.
 2. Adversarial losses: bench report only, not README.
 3. Pinned bench machine: this Mac.
 4. Baseline order: React (no compiler) primary, React + Compiler tertiary,

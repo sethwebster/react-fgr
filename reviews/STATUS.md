@@ -1,6 +1,7 @@
 # Status: what is defensible, what is partial, what is next
 
-Living document. Last revised 2026-08-17 (`d2412bf`).
+Living document. Last revised 2026-08-17, against `d2412bf` plus that day's
+documentation pass.
 
 **The rule for this file:** a capability is *ready* only if something in the
 repository proves it — a test, a benchmark run, or a browser pass — and the
@@ -57,10 +58,18 @@ is right and this file is stale; fix it.
   it exists, the all-or-nothing package rule above cannot be relaxed.
 - `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
   side, for packages that never ship a compiled build.
-- Class-component compilation. Design sketch exists only in conversation: the
-  `state` + `render` + `componentDidMount`/`WillUnmount` subset is mechanical;
-  `shouldComponentUpdate` returning false and the `UNSAFE_*` render-phase
-  lifecycles are refusals, not translations.
+- Class-component compilation —
+  `reviews/plans/2026-08-17-class-components.md`. The `state` + `render` +
+  `componentDidMount`/`WillUnmount` subset is mechanical; `shouldComponentUpdate`
+  returning false and the `UNSAFE_*` render-phase lifecycles are refusals, not
+  translations.
+
+## Divergences from React that are *not* deliberate
+
+`javascript:` URLs and mis-cased `on*` string props reach the DOM, where React
+blocks them (RFX-SEC-001 above). This is a defect, not a design choice, and it
+is the one entry in this document that should not survive the next working
+session.
 
 ## Known divergences from React (deliberate, documented in the README)
 
@@ -96,16 +105,23 @@ direction repeated, so it is worth a look rather than a shrug.
 
 ## Risks
 
-1. **Artifact ABI.** A published compiled build encodes today's calling
+1. **Open High-severity security finding (RFX-SEC-001).** Compiled output drops
+   two of React's DOM protections — `javascript:` URLs are written through, and
+   mis-cased `on*` props with string values become inline event attributes —
+   and `react-fgr/server` serializes the same sinks. Verified against React
+   19.2.8, which blocks both. Until it is fixed, nothing here should take
+   untrusted input into URL or handler props. See
+   `reviews/security/2026-08-17-security-review.md`.
+2. **Artifact ABI.** A published compiled build encodes today's calling
    convention. Nothing checks that the compiler consuming it agrees. Cheapest
    fix while no artifacts exist in the wild: a convention version in the
    manifest and a hard refusal on mismatch.
-2. **The bundle win is a threshold, not a gradient.** React ships the moment one
+3. **The bundle win is a threshold, not a gradient.** React ships the moment one
    dependency islands, so nine compiled dependencies and one holdout still pay
    the full React cost. This is the strongest argument for `compile-deps`.
-3. **Bundle trend.** See the table. Each remaining semantic feature adds runtime;
+4. **Bundle trend.** See the table. Each remaining semantic feature adds runtime;
    the 9× headline is not automatically durable.
-4. **Tooling gap.** React DevTools cannot see compiled components, since they are
+5. **Tooling gap.** React DevTools cannot see compiled components, since they are
    not React fibers. No replacement exists.
 
 ## Repository hygiene
@@ -113,7 +129,8 @@ direction repeated, so it is worth a look rather than a shrug.
 Historical records, kept deliberately, not live documents: everything under
 `reviews/correctness/`, `reviews/research/` (which now holds the
 memory-reduction investigation and the benchmark strategy review, moved out of
-the repository root on 2026-08-17) and `reviews/security/`, plus
+the repository root on 2026-08-17) and `reviews/security/` (latest:
+`2026-08-17-security-review.md`), plus
 `prototype/transparent-integration` — the spike behind the
 `experimentalTransparentIntegration` flag, whose VERDICT is the reason that flag
 is still experimental.

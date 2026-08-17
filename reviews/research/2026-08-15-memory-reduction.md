@@ -1,5 +1,9 @@
 # Memory reduction: implementation and validation
 
+> Historical record of the 2026-08-15 investigation. Its outcome is visible in
+> the current benchmark: heap per row is now below React's and within ~12% of
+> Solid's. [`../STATUS.md`](../STATUS.md) carries the current numbers.
+
 _Initial investigation against commit
 `19358dea0702d920e9a653b4eccba2eaf380eb62`; implementation and validation on
 2026-08-15 against the dirty worktree based on `4ecff6ac30f9`. The reproducible

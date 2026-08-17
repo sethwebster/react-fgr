@@ -24,20 +24,29 @@ function Counter() {
 }
 ```
 
-compiles to
+compiles to this — verbatim `rfx` output, not a simplification:
 
 ```js
-function Counter(props) {
-  return untrack(() => {
-    const count = signal(0);
-    const doubled = () => count() * 2;
-    return h("button", {
-      onClick: () => {
-        const _$count = count();
-        count.set(_$count + 1);
-      }
-    }, [count, " x 2 = ", doubled]);
-  });
+const _$tmpl0 = template("<button><!----> x 2 = <!----></button>");
+export function Counter(props) {
+  return scope(() => untrack(() => {
+    const count = source(0);
+    const doubled = () => readSource(count) * 2;
+    return (() => {
+      const _$r = _$tmpl0();
+      const _$n0 = _$r.firstChild;
+      const _$n1 = _$n0.nextSibling.nextSibling;
+      delegate(_$r, "click", () => {
+        return runEvent(() => {
+          const _$count = readSource(count);
+          return writeSource(count, _$count + 1);
+        });
+      });
+      bindText(_$r, () => readSource(count), _$n0);
+      bindText(_$r, doubled, _$n1);
+      return _$r;
+    })();
+  }));
 }
 ```
 
@@ -47,7 +56,7 @@ When `count` changes, `Counter` does not run again. The two text nodes update.
 
 ```bash
 npm install
-npm test            # 181 tests: core, compiler, semantics, external hooks, example app, React boundary
+npm test            # 308 tests: core, compiler, semantics, ecosystem, React-vs-FGR differentials, browser passes
 npm run demo        # the example app in a browser, with live component-call counts
 npm run demo:ecosystem  # zustand + TanStack Query + react-router + RHF in one app
 npm run bench:demo  # switchable browser stress lab with live framework telemetry
@@ -223,8 +232,9 @@ hook return produces a `hook-return` bailout. Preserve behavior when expanding a
 spread into explicit fields.
 
 Components imported from bare npm packages and local class components stay on
-React through automatic islands. Unknown third-party hooks use hook islands. Those paths preserve behavior but retain React's runtime
-and update costs inside the boundary.
+React through automatic islands. Unknown third-party hooks use hook islands.
+Those paths preserve behavior but retain React's runtime and update costs inside
+the boundary.
 
 ### Verify the boundary
 
@@ -255,9 +265,10 @@ one, so component-local compiled state is reset. React state outside the bridge
 is preserved. This is HMR, not React Fast Refresh state preservation.
 
 For correctness, a module is not self-accepted when it also exposes a bailout,
-class component, re-export, or other non-compiled runtime value. Vite propagates those mixed-module updates normally so an importer never
-retains a stale export. Split the compiled component into a dependency-closed
-module if leaf-local HMR is important.
+class component, re-export, or other non-compiled runtime value. Vite propagates
+those mixed-module updates normally so an importer never retains a stale export.
+Split the compiled component into a dependency-closed module if leaf-local HMR
+is important.
 
 ### Switch the application root later
 
@@ -295,6 +306,18 @@ Third-party React islands inside the compiled application are managed by the
 compatibility runtime automatically.
 
 ### Current integration limits
+
+> [!WARNING]
+> **Open security finding (High).** Compiled output does not reproduce two of
+> React's DOM protections: a `javascript:` URL in `href`/`src` is written
+> through instead of blocked, and a lowercase or mis-cased handler name
+> (`onclick`, `OnClick`) with a string value becomes a live inline event
+> attribute instead of being dropped. Component code that is safe under React 19
+> can become DOM-XSS-prone once compiled, and the same sinks feed
+> `react-fgr/server` output. Do not pass untrusted values into URL or `on*`
+> props until this is fixed. See
+> [`reviews/security/2026-08-17-security-review.md`](./reviews/security/2026-08-17-security-review.md)
+> (RFX-SEC-001).
 
 - The supported build integration is Vite.
 - The Vite transform currently emits no source map.
@@ -399,11 +422,11 @@ body — event handler, effect, callback — reads the reactive values it needs
 **once, on entry**, and uses those locals throughout:
 
 ```js
-const handleClick = () => {
-  const _$count = count();
+const handleClick = () => runEvent(() => {
+  const _$count = readSource(count);
   setTimeout(() => console.log(_$count), 1000);
-  count.set(_$count + 1);
-};
+  writeSource(count, _$count + 1);
+});
 ```
 
 This reproduces React exactly, including the parts people find surprising:
@@ -446,7 +469,7 @@ one is implemented natively on the graph:
 | `useOptimistic` | an urgent overlay on its source, dropped in the Transition that settles the outstanding Actions (fulfilled or rejected) |
 | `useActionState` | a serialized Action queue: dispatches run in order from the previous result, pending covers the queue, and the final state publishes when the Actions settle; failures reach the component's error boundary |
 | `useEffectEvent` | an untracked function reading live state; the Effect that calls it never re-subscribes to it |
-| `useId` | a counter — components run once |
+| `useId` | the component's position in the owner tree, so an unrelated mount does not shift it |
 | `useImperativeHandle` | a layout-phase handle assignment — box or callback ref — cleared on dispose |
 | `forwardRef` | unwrapped: the inner function compiles natively with `ref` read from props |
 | `Suspense` / `use()` / `lazy` | the boundary owns its DOM range and evaluation; after reveal, an urgent suspension hides content in place (React's `display: none`), disconnects layout Effects and refs, keeps state and passive Effects, and retries only the sink that suspended; Transitions retain revealed content |
@@ -552,8 +575,9 @@ hatch is named in every diagnostic that still refuses.
 **Manifests are generated, not written.** The compiler already recovers the
 shape of every hook it compiles and the mode every component compiled to; that
 *is* the manifest. `compile()` returns it, `rfx <file> --emit-manifest --as
-<package>` prints it, and the Vite plugin's `onManifest` hands you the merged
-manifest of a whole build:
+<package>` prints it for one file, `rfx build` writes a package's, and the Vite
+plugin's `onManifest` hands you every compiled module's hook manifest keyed by
+path:
 
 ```json
 { "counter-lib": {
@@ -587,11 +611,13 @@ any unit stays on React, so a library can gate the compiled artifact in CI.
 The consumer changes nothing: the Vite plugin adds `react-fgr` to
 `resolve.conditions` and reads the `react-fgr` field of every installed
 dependency, so a package that ships a compiled build is called directly and one
-that does not resolves to its React build and islands, exactly as before. **Inside one application, none of this is needed**: the Vite plugin
-resolves `import { useThing } from "./hooks"` automatically — a sibling module
-that has not been transformed yet is analyzed on demand, so cross-module hooks
-compile natively regardless of build order. `examples/xmod` is a two-file
-demonstration: 6 KB, no islands, no React.
+that does not resolves to its React build and islands, exactly as before.
+
+**Inside one application, none of this is needed**: the Vite plugin resolves
+`import { useThing } from "./hooks"` automatically — a sibling module that has
+not been transformed yet is analyzed on demand, so cross-module hooks compile
+natively regardless of build order. `examples/xmod` is a two-file demonstration
+that ships 15.1 KB raw / 5.0 KB brotli with no islands and no React.
 
 ## Ecosystem libraries, proven
 
@@ -655,8 +681,10 @@ component function calls since load: app 1 · stats 1 · row 4 · legacy (React)
 
 React is only imported by modules that actually contain a bailout, and only from
 a separate runtime entry — an application with no bailouts never pulls it in.
-The example app is 8 kB with the boundary unused, and 202 kB once one island
-drags React in, which is the real cost of keeping a component on React.
+Measured on the examples in this repository: `examples/xmod`, which has no
+boundary, ships 15.1 KB raw / 5.0 KB brotli; `examples/app`, whose one class
+component drags React in, ships 212.4 KB / 58.4 KB. That gap is the real cost of
+keeping a component on React.
 
 ## Performance
 
@@ -689,45 +717,61 @@ still come from `npm run bench`, which uses the correctness gate, CDP traces,
 interleaved sampling, and statistical analysis described below.
 
 Measured by `bench/` — a js-framework-benchmark-style keyed-rows app compiled
-from identical React source through three toolchains (fgr, React 19, React 19 +
-React Compiler), correctness-gated so every target produces byte-identical
-normalized DOM, timed click→paint from CDP traces, Holm-corrected, with an A/A
-harness control. On an M5 Max at 4× CPU throttle, n=25 (run
-`2026-08-14T23-50-34`), every op is significantly faster than React, and all but
-two are faster than React Compiler output:
+from identical React source through four toolchains (fgr, React 19, React 19 +
+React Compiler, and an idiomatic SolidJS port), correctness-gated so every
+target produces byte-identical normalized DOM, timed click→paint from CDP
+traces, Holm-corrected, with an A/A harness control.
+
+The standing numbers are the most recent run at native CPU speed, n=25 on an
+M5 Max (`2026-08-17T06-33-12`, `d2412bf`): six significant wins against React,
+four operations without a significant difference, zero significant losses.
 
 | op | vs React | mechanism |
 | --- | ---: | --- |
-| swap rows | **0.19×** | 4 DOM mutations vs React's 1994 (swap-aware reconcile) |
-| select row, 10k | **0.19×** | selector: O(changed) wakes, 2.5× faster than React Compiler |
-| remove row | 0.59× | no reconciliation |
-| select row, 1k | 0.72× | 1 attribute write, same as memoized React |
-| append / clear / replace / update | 0.83–0.85× | write-guarded sinks, detach-first teardown |
-| create 1k rows | 0.93× | template cloning + event delegation |
+| select row, 10k | **0.53×** | selector: O(changed) wakes |
+| append 1k | 0.83× | existing rows retained; new rows cloned from templates |
+| replace 1k | 0.85× | template cloning, no diff of the discarded tree |
+| partial update 10k | 0.88× | keyed identity and direct text sinks |
+| create 1k rows | 0.88× | template cloning + event delegation |
+| swap rows | 0.89× | 4 DOM mutations vs React's 1994 (swap-aware reconcile) |
+| select 1k, remove row, clear 1k, partial update 1k | tie | all arms sit at the compositor frame boundary |
+
+Slowing the CPU widens every gap, because the work fgr does not do is the work
+that scales: at 4× throttle (`2026-08-14T23-50-34`, an older commit) swap ran at
+0.19× and 10k selection at 0.19×, with every operation significantly faster than
+React. Throttled numbers describe low-end hardware, not this machine, so they
+are quoted as a second profile rather than the headline.
 
 The compiler earns this, not the runtime alone: comparison-shaped props become
 equality-cutoff memos, `rowKey === signal` in a keyed list becomes a hoisted
 selector, static structure becomes one `<template>` cloned per row, bubbling
 events delegate to one document listener, and handlers batch. DOM mutation
-counts match React's exactly on every step — except swap, where React moves
-1994 nodes and fgr moves 2.
+counts match React's exactly on every step — except swap, where React records
+1,994 childList mutations and fgr records 4, moving two nodes.
 
-Against **SolidJS** (idiomatic port, same gate-verified DOM contract, run
-`2026-08-15T02-36-36`): statistical dead heat on every interaction op (select,
-swap, remove, clear — swap medians identical to 0.1ms), **fgr faster on keyed
-updates** (0.92× at 1k, 0.88× at 10k — React's `key` semantics preserve row
-identity where Solid's reference-keyed `<For>` recreates changed rows; at 10k
-that makes idiomatic Solid slower than React), Solid faster on creation
-(1.07–1.15× — its array-based reactive core allocates less than our Set-based
-one, the known remaining lever). Bundle at that run: fgr 3.2 KB, Solid 4.3 KB, React
-51.6 KB brotli; fgr is 5.9 KB as of `d2412bf`, the runtime having roughly
-doubled while React's semantics were filled in (`reviews/STATUS.md` tracks the
-series). Heap: Solid 2.05 MB, React 3.20, fgr 3.36, React Compiler 3.47.
+Against **SolidJS** (an idiomatic port held to the same gate-verified DOM
+contract, so it gets its own Holm family rather than the identical-source
+control) in that same run: nine of ten operations are a statistical dead heat,
+and the one significant difference goes to fgr — **0.87× on the 10k keyed
+update**, because React's `key` semantics preserve row identity where Solid's
+reference-keyed `<For>` recreates changed rows. Creation is the standing gap in
+the other direction: nominally 1.10× and not significant here, but consistently
+positive across runs, and its cause is known — Solid's array-based reactive core
+allocates less than our Set-based one.
 
-Honest edges: at 1k rows, select sits at the compositor frame boundary for
-every fine-grained arm (fgr and Solid tie exactly; React Compiler lands ~1ms
-closer to the tick), creation trails Solid by 12–15%, and heap after create-1k
-is ~5% above plain React.
+Bundle and memory, current run: fgr 5.9 KB brotli, Solid 4.3 KB, React 51.7 KB,
+React Compiler 52.4 KB. Heap used after creating 1,000 rows: fgr 1.56 MiB, Solid
+1.36, React 2.08, React Compiler 2.35 — and at 10,000 rows fgr holds 1,234
+bytes/row against React's 1,715. `reviews/STATUS.md` tracks the bundle series;
+the runtime roughly doubled between 2026-08-14 and 2026-08-16 as React's
+semantics were filled in.
+
+Honest edges: at 1k rows every fine-grained arm sits at the compositor frame
+boundary, so four of ten operations show no difference at all; Solid still
+allocates less per row and far less per create/clear cycle (1.3 KB against our
+3.9); and one operation, `partial-update-10k`, ran 2-3% slower than the previous
+baseline in both runs of the 2026-08-17 branch — inside the machine's noise, but
+the direction repeated.
 
 ## Layout
 
@@ -766,4 +810,5 @@ lists, event handlers, dynamic attributes, fragments, and SVG — bare or throug
 the `React.` namespace.
 
 React itself is needed for exactly two things, both auto-islanded: local class
-components, and components imported from uncompiled npm packages. An application with neither never ships React.
+components, and components imported from uncompiled npm packages. An application
+with neither never ships React.

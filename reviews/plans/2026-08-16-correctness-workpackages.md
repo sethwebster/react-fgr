@@ -1,5 +1,9 @@
 # Correctness sweep work packages (planned 2026-08-16, HEAD 06b3472)
 
+> Status: complete. All six work packages landed; the closing record with each
+> validating test is in
+> [`../handoffs/2026-08-16-react-semantics.md`](../handoffs/2026-08-16-react-semantics.md).
+
 Source: planning pass over reviews/correctness/2026-08-14T201542-0400-correctness.md.
 Fixed already: 001, 014, 019 (03c02e2), 020, 024. Partial: 007 (values only), 003 (claim only).
 

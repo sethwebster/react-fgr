@@ -1,5 +1,10 @@
 # Security review
 
+> **Superseded** by [`2026-08-17-security-review.md`](./2026-08-17-security-review.md).
+> Kept as the original 2026-08-14 point-in-time assessment. Finding IDs are
+> unchanged; locations, evidence, and fix proposals in that later document are
+> current.
+
 > Point-in-time repository security assessment completed 2026-08-14. This is an
 > audit report, not a claim that the package is vulnerability-free. No application
 > behavior was changed as part of this review.

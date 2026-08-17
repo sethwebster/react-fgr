@@ -1,6 +1,6 @@
 # Architecture and performance review
 
-_Reviewed against the implementation and benchmark artifacts on 2026-08-15._
+_Reviewed against the implementation and benchmark artifacts on 2026-08-17._
 
 ## Executive summary
 
@@ -118,24 +118,26 @@ function Counter() {
 lowers conceptually to:
 
 ```js
-const shape =
+const _$tmpl0 =
   template('<button class="counter"><!----> x 2 = <!----></button>');
 
 function Counter(props) {
-  return untrack(() => {
-    const count = signal(0);
-    const doubled = () => count() * 2;
-    const button = shape();
+  return scope(() => untrack(() => {
+    const count = source(0);
+    const doubled = () => readSource(count) * 2;
+    const button = _$tmpl0();
+    const first = button.firstChild;
+    const second = first.nextSibling.nextSibling;
 
-    delegate(button, "click", () => {
-      const snapshot = count();
-      return batch(() => count.set(snapshot + 1));
-    });
+    delegate(button, "click", () => runEvent(() => {
+      const snapshot = readSource(count);
+      return writeSource(count, snapshot + 1);
+    }));
 
-    insert(button, count, firstMarker);
-    insert(button, doubled, secondMarker);
+    bindText(button, () => readSource(count), first);
+    bindText(button, doubled, second);
     return button;
-  });
+  }));
 }
 ```
 
@@ -250,11 +252,11 @@ React handlers close over the state snapshot of a particular render.
 dependency once at invocation entry and uses those locals throughout:
 
 ```js
-const handleClick = () => {
-  const snapshot = count();
+const handleClick = () => runEvent(() => {
+  const snapshot = readSource(count);
   setTimeout(() => console.log(snapshot), 1000);
-  count.set(snapshot + 1);
-};
+  writeSource(count, snapshot + 1);
+});
 ```
 
 Consequently:
@@ -273,9 +275,14 @@ context, external-store subscriptions, transitions, deferred values, IDs,
 imperative handles, Suspense, error boundaries, portals, memo, and lazy
 components ([`src/runtime/semantics.ts`](./src/runtime/semantics.ts)).
 
-This is not a claim of formal equivalence to every React internal behavior. One
-known divergence is that resolving a native Suspense boundary recreates its
-content instead of preserving sibling state as React does.
+This is not a claim of formal equivalence to every React internal behavior, but
+the divergences are enumerated rather than assumed: `test/differential/` runs
+each fixture under React 19 and under the compiled runtime and asserts identical
+Effect traces and DOM, and the README lists the deliberate differences that
+remain (synchronous commits, coalesced passive Effects, the bridge seam's mount
+ordering, and the render-count-agnostic fixture rule). Suspense is among the
+constructs held to that standard: initial suspension, reveal, and re-suspension
+after reveal all match React's trace.
 
 ## Compatibility boundaries
 
@@ -308,7 +315,8 @@ External hooks have an explicit policy:
   fields are published independently as accessors or stable values.
 - Unknown foreign hooks run in an island and publish the whole result as one
   reactive value.
-- Class components and `forwardRef` units stay on React automatically.
+- Class components stay on React automatically. `forwardRef` does not: it is
+  unwrapped to the plain component React 19 already accepts, and compiles.
 
 The bridge coordinates flush ordering so a native external-store subscriber and
 a React hook island cannot observe two versions of the same notification.
@@ -364,10 +372,11 @@ reconciliation machinery.
 
 That distinction is visible in the run:
 
-- React Compiler nearly matches FGR on 10k selection: 9.1 versus 8.8 ms.
-- It still produces 1,994 swap mutations and takes 21.6 ms, versus FGR's four
-  mutations and 15.9 ms.
-- Its benchmark bundle remains 52.3 KB Brotli, versus FGR's 3.2 KB.
+- React Compiler nearly matches FGR on 10k selection: 9.6 versus 9.7 ms.
+- It still produces 1,994 swap mutations and takes 17.6 ms, versus FGR's four
+  mutations and 16.0 ms.
+- Its benchmark bundle remains 52.4 KB Brotli, versus FGR's 5.9 KB, and it holds
+  more heap per row than plain React does.
 
 React Compiler optimizes decisions inside React's execution model. `react-fgr`
 replaces that model for native units.
@@ -379,10 +388,13 @@ fine-grained reactivity and direct DOM updates.
 
 In the latest run:
 
-- Solid is significantly faster on initial creation: 16.2 versus 19.2 ms.
-- FGR is significantly faster on the 10k immutable partial update: 86.4 versus
-  97.8 ms.
-- The remaining comparisons are not significant under the strict threshold.
+- FGR is significantly faster on the 10k immutable partial update: 80.7 versus
+  92.3 ms (0.87×).
+- Every other comparison, creation included, falls short of the strict
+  threshold; the nine remaining operations are a statistical dead heat.
+- Creation nonetheless leans Solid's way run after run (nominally 1.10× here),
+  and memory confirms why: Solid allocates 1,105 bytes/row at 10k against FGR's
+  1,234, and 1.3 KB per create/clear cycle against FGR's 3.9.
 
 The creation result exposes a real FGR cost: its Set-based dependency graph
 allocates more than Solid's leaner representation.
@@ -398,23 +410,28 @@ React-style data flow.
 
 ## Bundle size and memory
 
-For the fully native benchmark application:
+For the fully native benchmark application, on the 2026-08-17 run:
 
-| Target | Brotli bundle | Heap after create 1k + forced GC |
-| --- | ---: | ---: |
-| FGR | 3.2 KB | 3.36 MB |
-| Solid | 4.3 KB | 2.05 MB |
-| React | 51.6 KB | 3.20 MB |
-| React Compiler | 52.3 KB | 3.47 MB |
+| Target | Brotli bundle | Heap used, +1k rows | Heap used, +10k rows | Bytes/row at 10k |
+| --- | ---: | ---: | ---: | ---: |
+| FGR | 5.9 KB | 1.56 MiB | 11.77 MiB | 1,234 |
+| Solid | 4.3 KB | 1.36 MiB | 10.54 MiB | 1,105 |
+| React | 51.7 KB | 2.08 MiB | 16.36 MiB | 1,715 |
+| React Compiler | 52.4 KB | 2.35 MiB | 18.89 MiB | 1,981 |
 
 The small native bundle comes from specialization: the compiler emits the
 required graph and DOM operations, and tree shaking retains only the helpers the
 program uses. There is no generalized Fiber/reconciler or compatibility layer in
-this build.
+this build. The bundle has grown as React's semantics were implemented — 2.8 KB
+brotli on 2026-08-14, 5.9 KB on 2026-08-16 — and `reviews/STATUS.md` tracks the
+series, because hydration and native context will add to it.
 
-Memory is not currently a win. FGR is about five percent above plain React and
-well above Solid, identifying a credible next optimization target: reduce graph-
-node and Set allocation without weakening dynamic dependency tracking.
+Memory is now a win against React and a loss against Solid: FGR holds about 28
+percent less heap per row than React at 10k rows, and about 12 percent more than
+Solid. The remaining gap is graph-node and Set allocation — see
+[`reviews/research/2026-08-15-memory-reduction.md`](./reviews/research/2026-08-15-memory-reduction.md)
+for the investigation that closed the earlier deficit, and the create/clear
+turnover slope (3.9 KB/cycle against Solid's 1.3) for what is left.
 
 ## Benchmark methodology and evidence quality
 
@@ -437,8 +454,10 @@ The evidence is not yet universal or publication-grade:
 
 - The latest run has 25 samples per cell; the plan calls for at least 50 with
   automatic extension.
-- It is one native-CPU, headless-Chrome run on one M5 Max, on one day.
-- The working tree was recorded as dirty.
+- Runs are headless Chrome on two machines (an M5 Max and an M4 Pro); the
+  standing numbers come from one of them, and run-to-run variation on the same
+  machine reaches several percent, so ratios are the claim rather than
+  milliseconds.
 - Startup, 10k creation, and 10k append are not included.
 - The benchmark strongly exercises keyed-list behavior, where the architecture
   is especially effective.
@@ -458,8 +477,7 @@ static DOM. The runtime then performs only the work implied by changed data.
 
 That explains why the largest gains occur on 10,000-row selection and keyed
 updates, why swap behavior is dramatically cleaner, why the native bundle is
-small, and why initial creation and memory remain the clearest areas for
-improvement.
+small, and why initial creation remains the clearest area for improvement.
 
 The honest positioning is not "a universally faster React." It is:
 

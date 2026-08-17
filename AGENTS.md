@@ -188,8 +188,9 @@ Enable logGraph during the initial audit and inspect every selected unit:
 - An application-local foreign or unknown component usually indicates import
   ownership is wrong.
 
-Class components and forwardRef units intentionally remain React islands. Do
-not suppress diagnostics. Record every accepted compatibility path and why.
+Class components intentionally remain React islands; `forwardRef` units compile
+natively and should report `native`. Do not suppress diagnostics. Record every
+accepted compatibility path and why.
 
 ## Required verification
 
@@ -248,7 +249,9 @@ into the same DOM root.
 Stop and report the smallest reproducible boundary when:
 
 - The consumer is not Vite-based or requires SSR, hydration, streaming, or
-  React Server Components.
+  React Server Components. `react-fgr/server` can render compiled components to
+  HTML, but nothing hydrates that markup yet, so this stop condition stands for
+  any server-rendered application.
 - The private package cannot be accessed or the requested pinned release does
   not exist.
 - Component, hook, root, import, or JSX-transform ownership is ambiguous.
@@ -311,6 +314,7 @@ authorized a release.
 
 ## Sources of truth
 
+- reviews/STATUS.md: what is proven, what is partial, what is not started.
 - README.md: installation, early integration, diagnostics, and current limits.
 - src/vite.ts: transform selection and cross-module hook resolution.
 - src/runtime/react.ts: React bridges and compatibility islands.
