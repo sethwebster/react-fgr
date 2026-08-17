@@ -75,7 +75,11 @@ Remaining known divergences are listed in the README (synchronous commits,
 coalesced passive Effects, render-count-agnostic fixture requirement, the
 bridge seam contract). Remaining open items: `<form action>` wiring; runtime
 specifiers imported explicitly from `react-fgr/runtime` are still treated as
-foreign by the binding resolver; ecosystem-demo/HMR browser pass.
+foreign by the binding resolver; ecosystem-demo/HMR browser pass; animation
+library (Motion/AnimatePresence) bridge fixture — see
+`reviews/plans/2026-08-17-animation-libs-followup.md`; ecosystem compat via
+`react-fgr` export condition + forwardRef support — see
+`reviews/plans/2026-08-17-ecosystem-compat.md`.
 
 
 ## Purpose
