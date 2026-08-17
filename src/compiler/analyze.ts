@@ -783,6 +783,11 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
       if (mode === "bailout") view.island = true;
       return;
     }
+    // A package that ships a react-fgr manifest declares the mode of each
+    // export: `native` means it was built by this compiler and is called
+    // directly. Anything else is React code and islands.
+    const exportName = ctx.module.importedAs.get(root) ?? root;
+    if (ctx.module.manifests?.[source]?.components?.[exportName] === "native") return;
     view.island = true;
     ctx.warn(
       "foreign-component",
@@ -1384,7 +1389,7 @@ function declareHookCall(
       // knows the hook do we refuse.
       const local =
         ctx.module.resolveLocalHook?.(hook, source) ??
-        (ctx.module.manifests?.[source]?.[hook]
+        (ctx.module.manifests?.[source]?.hooks?.[hook]
           ? resolveExternalHook(hook, source, ctx.module.manifests)?.signature ?? null
           : null);
       if (!local) {

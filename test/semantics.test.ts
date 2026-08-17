@@ -203,7 +203,7 @@ describe("useSyncExternalStore", () => {
         );
       }
       `,
-      { manifests: { "./useOracle": producer.manifest } },
+      { manifests: { "./useOracle": { hooks: producer.manifest } } },
     );
     expect(producer.report.every((unit) => unit.mode === "native")).toBe(true);
     expect(report.every((unit) => unit.mode === "native")).toBe(true);

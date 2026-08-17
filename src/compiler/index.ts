@@ -3,7 +3,7 @@ import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
 import { analyzeModule } from "./analyze.js";
 import { lowerModule } from "./lower.js";
-import type { ManifestSet, ModuleManifest, PackageManifest } from "./manifest.js";
+import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
 import type { ComponentIR, Diagnostic, HookSignature, Mode, ModuleIR, View } from "./ir.js";
 
 export * from "./ir.js";
@@ -12,8 +12,8 @@ export {
   BUILTIN_MANIFESTS,
   createSiblingResolver,
   type LocalHookResolver,
+  type HookManifest,
   type ManifestSet,
-  type ModuleManifest,
   type PackageManifest,
   type SiblingResolver,
 } from "./manifest.js";
@@ -52,7 +52,7 @@ export interface CompileResult {
    * per package (publishable), so a downstream consumer resolves these hooks
    * natively instead of islanding them.
    */
-  manifest: PackageManifest;
+  manifest: HookManifest;
   /** Compiled mode of every component this module exports, keyed by export name. */
   componentModes: Record<string, Mode>;
 }
@@ -109,8 +109,8 @@ export function compileLean(source: string, options: CompileOptions = {}): LeanC
 }
 
 /** Manifest entries for the hooks a module compiled natively. */
-export function manifestOf(ir: ModuleIR): PackageManifest {
-  const manifest: PackageManifest = {};
+export function manifestOf(ir: ModuleIR): HookManifest {
+  const manifest: HookManifest = {};
   for (const hook of ir.hooks) {
     if (hook.mode === "bailout") continue;
     const { shape, fields, rest, setterOf } = hook.signature;
@@ -172,7 +172,7 @@ export function componentModesOf(program: t.Program, ir: ModuleIR): Record<strin
 }
 
 /** Everything a sibling module needs to link against this one. */
-export function moduleManifestOf(program: t.Program, ir: ModuleIR): ModuleManifest {
+export function moduleManifestOf(program: t.Program, ir: ModuleIR): PackageManifest {
   return { hooks: manifestOf(ir), components: componentModesOf(program, ir) };
 }
 

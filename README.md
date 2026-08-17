@@ -512,6 +512,7 @@ each kind has a defined path:
 | hooks with a **manifest** | any package shipping shape metadata | compile natively, accessors in and out | none |
 | hooks in the **built-in adapter table** | `useQuery`, `useStore`, `useForm`, `useSelector`, `useAtom`, react-use, usehooks | compile natively; info diagnostic names the adapter | none |
 | hooks with **unknown shape** | anything else from a bare package | **hook island**: runs inside a hidden React root, re-runs when its arguments change, result published as one signal | React in the bundle; the hook's own React cost |
+| packages shipping a **compiled build** | any package published with `rfx build` + the `react-fgr` export condition | components and hooks compile natively | none |
 | component libraries | MUI, Radix, react-select | auto-islanded, with a warning | React in the bundle; a pocket of React's model |
 | runtime-coupled | react-router, framer-motion, DevTools | island only; not portable in principle | same |
 
@@ -522,18 +523,44 @@ Unknown hooks stop being a compile error and become a stated cost; the escape
 hatch is named in every diagnostic that still refuses.
 
 **Manifests are generated, not written.** The compiler already recovers the
-shape of every hook it compiles; that shape *is* the manifest. `compile()`
-returns it, `rfx <file> --emit-manifest --as <package>` prints it, and the Vite
-plugin's `onManifest` hands you the merged manifest of a whole build. A library
-author writes plain React, publishes the emitted manifest, and their hooks
-compile natively in every consumer:
+shape of every hook it compiles and the mode every component compiled to; that
+*is* the manifest. `compile()` returns it, `rfx <file> --emit-manifest --as
+<package>` prints it, and the Vite plugin's `onManifest` hands you the merged
+manifest of a whole build:
 
 ```json
-{ "counter-lib": { "useCounter": { "shape": "object", "fields": { "count": "accessor", "increment": "value" } } } }
+{ "counter-lib": {
+    "hooks": { "useCounter": { "shape": "object", "fields": { "count": "accessor", "increment": "value" } } },
+    "components": { "Counter": "native" } } }
 ```
 
 Consumers pass manifests as `manifests` to the plugin, or `--manifests` to
-`rfx`. **Inside one application, none of this is needed**: the Vite plugin
+`rfx`.
+
+### Publishing a compiled build
+
+A manifest alone cannot un-island a component: the consumer needs the
+component's *compiled* code, which means the library ships one. `rfx build`
+produces it, and a standard export condition delivers it:
+
+```bash
+rfx build src --out dist/fgr --as @acme/ui --strict
+```
+
+```json
+{ "exports": { ".": { "react-fgr": "./dist/fgr/index.js", "default": "./dist/index.js" } },
+  "react-fgr": "./dist/fgr/manifest.json" }
+```
+
+`rfx build` compiles the whole tree (keeping file names, so the package's own
+tsc/bundler step runs after it) and writes `manifest.json` describing the entry
+module's exports, following re-export barrels. `--strict` fails the build when
+any unit stays on React, so a library can gate the compiled artifact in CI.
+
+The consumer changes nothing: the Vite plugin adds `react-fgr` to
+`resolve.conditions` and reads the `react-fgr` field of every installed
+dependency, so a package that ships a compiled build is called directly and one
+that does not resolves to its React build and islands, exactly as before. **Inside one application, none of this is needed**: the Vite plugin
 resolves `import { useThing } from "./hooks"` automatically — a sibling module
 that has not been transformed yet is analyzed on demand, so cross-module hooks
 compile natively regardless of build order. `examples/xmod` is a two-file

@@ -35,9 +35,21 @@ export interface ManifestEntry {
   runtime?: "compiled" | "react";
 }
 
-/** One package's declared hook shapes: export name -> signature. */
-export interface PackageManifest {
+/** Declared hook shapes: export name -> signature. */
+export interface HookManifest {
   [exportName: string]: ManifestEntry;
+}
+
+/**
+ * What one package (or one compiled module) exposes to whoever imports it:
+ * the reactive shape of its hooks, and the execution mode of its components.
+ * A component listed as `native` was built by this compiler and is called
+ * directly; anything absent or `bailout` is React code and islands.
+ */
+export interface PackageManifest {
+  hooks: HookManifest;
+  /** Compiled mode per exported component (`default` for the default export). */
+  components?: Record<string, Mode>;
 }
 
 /** Manifests keyed by package specifier. */
@@ -50,7 +62,7 @@ export type ManifestSet = Record<string, PackageManifest>;
  * Roles follow the hook's documented contract: a field that changes over
  * time is an accessor; a stable function or identity is a value.
  */
-export const BUILTIN_MANIFESTS: ManifestSet = {
+export const BUILTIN_MANIFESTS: Record<string, HookManifest> = {
   zustand: {
     // useStore(store, selector?) — the selected slice is reactive.
     useStore: { shape: "value", fields: { value: "accessor" } },
@@ -176,14 +188,14 @@ export function resolveExternalHook(
   packageSpecifier: string,
   manifests: ManifestSet | undefined,
 ): ExternalHook | null {
-  const fromUser = manifests?.[packageSpecifier]?.[name];
+  const fromUser = manifests?.[packageSpecifier]?.hooks?.[name];
   if (fromUser) return { signature: toSignature(name, fromUser), source: "manifest", runtime: fromUser.runtime ?? "compiled" };
   const fromBuiltin = BUILTIN_MANIFESTS[packageSpecifier]?.[name];
   if (fromBuiltin) return { signature: toSignature(name, fromBuiltin), source: "builtin", runtime: "react" };
   return null;
 }
 
-function toSignature(name: string, entry: PackageManifest[string]): HookSignature {
+function toSignature(name: string, entry: ManifestEntry): HookSignature {
   return { name, shape: entry.shape, fields: entry.fields, rest: entry.rest, setterOf: entry.setterOf ?? {} };
 }
 
@@ -194,13 +206,6 @@ function toSignature(name: string, entry: PackageManifest[string]): HookSignatur
 export type LocalHookResolver = (name: string, specifier: string) => HookSignature | null;
 export type LocalComponentResolver = (name: string, specifier: string) => Mode | null;
 
-/** What one compiled module exposes to its siblings. */
-export interface ModuleManifest {
-  hooks: PackageManifest;
-  /** Compiled mode per exported component (`default` for the default export). */
-  components: Record<string, Mode>;
-}
-
 const EXTENSIONS = [".tsx", ".jsx", ".ts", ".js"];
 
 export interface SiblingResolver {
@@ -208,10 +213,12 @@ export interface SiblingResolver {
   forImporter(importer: string): LocalHookResolver;
   /** A resolver bound to one importing file: answers its relative component imports. */
   componentsFor(importer: string): LocalComponentResolver;
+  /** The whole manifest of the module a specifier resolves to — for re-export barrels. */
+  moduleFor(importer: string, specifier: string): PackageManifest | null;
   /** Records a compiled module's manifest (a transform already produced it). */
-  register(path: string, manifest: ModuleManifest): void;
+  register(path: string, manifest: PackageManifest): void;
   /** Every module seen, keyed by absolute path. */
-  registry: Map<string, ModuleManifest>;
+  registry: Map<string, PackageManifest>;
 }
 
 /**
@@ -228,13 +235,13 @@ export function createSiblingResolver(deps: {
     source: string,
     path: string,
     resolvers: { hooks: LocalHookResolver; components: LocalComponentResolver },
-  ) => ModuleManifest;
+  ) => PackageManifest;
   include?: (path: string) => boolean;
 }): SiblingResolver {
-  const registry = new Map<string, ModuleManifest>();
+  const registry = new Map<string, PackageManifest>();
   const include = deps.include ?? (() => true);
 
-  const manifestFor = (path: string): ModuleManifest | null => {
+  const manifestFor = (path: string): PackageManifest | null => {
     const cached = registry.get(path);
     if (cached) return cached;
     if (!include(path)) return null;
@@ -246,14 +253,25 @@ export function createSiblingResolver(deps: {
     return manifest;
   };
 
-  const lookup = <T>(importer: string, specifier: string, pick: (manifest: ModuleManifest) => T | undefined): T | null => {
+  const candidatesOf = (importer: string, specifier: string): string[] => {
     const base = deps.resolvePath(importer, specifier);
-    const candidates = [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)];
-    for (const candidate of candidates) {
+    return [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)];
+  };
+
+  const lookup = <T>(importer: string, specifier: string, pick: (manifest: PackageManifest) => T | undefined): T | null => {
+    for (const candidate of candidatesOf(importer, specifier)) {
       const manifest = manifestFor(candidate);
       if (!manifest) continue;
       const found = pick(manifest);
       if (found !== undefined) return found;
+    }
+    return null;
+  };
+
+  const moduleFor = (importer: string, specifier: string): PackageManifest | null => {
+    for (const candidate of candidatesOf(importer, specifier)) {
+      const manifest = manifestFor(candidate);
+      if (manifest) return manifest;
     }
     return null;
   };
@@ -266,7 +284,7 @@ export function createSiblingResolver(deps: {
     };
   const componentsFor =
     (importer: string): LocalComponentResolver =>
-    (name, specifier) => lookup(importer, specifier, (manifest) => manifest.components[name]);
+    (name, specifier) => lookup(importer, specifier, (manifest) => manifest.components?.[name]);
 
-  return { forImporter, componentsFor, register: (path, manifest) => registry.set(path, manifest), registry };
+  return { forImporter, componentsFor, moduleFor, register: (path, manifest) => registry.set(path, manifest), registry };
 }

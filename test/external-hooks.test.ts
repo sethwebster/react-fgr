@@ -130,7 +130,7 @@ describe("manifests", () => {
       {
         manifests: {
           "counter-lib": {
-            useCounter: { shape: "object", fields: { count: "accessor", increment: "value" } },
+            hooks: { useCounter: { shape: "object", fields: { count: "accessor", increment: "value" } } },
           },
         },
       },
@@ -157,7 +157,7 @@ describe("manifests", () => {
           return <button onClick={increment}>{count}/{doubled}</button>;
         }
       `,
-      { manifests: { "counter-lib": { useCounter: { shape: "object", fields: { count: "accessor", increment: "value" } } } } },
+      { manifests: { "counter-lib": { hooks: { useCounter: { shape: "object", fields: { count: "accessor", increment: "value" } } } } } },
     );
     const view = mount(exports.App);
     expect(view.text).toBe("10/20");
@@ -175,7 +175,7 @@ describe("manifests", () => {
           return <p>{value}</p>;
         }
       `,
-      { manifests: { zustand: { useStore: { shape: "value", fields: { value: "accessor" } } } } },
+      { manifests: { zustand: { hooks: { useStore: { shape: "value", fields: { value: "accessor" } } } } } },
     );
     expect(diagnostics.filter((d) => d.code === "hook-adapter")).toEqual([]);
   });
@@ -284,7 +284,7 @@ describe("manifest generation", () => {
           return <button onClick={increment}>{count}/{doubled}</button>;
         }
       `,
-      { manifests: { "counter-lib": producer.manifest } },
+      { manifests: { "counter-lib": { hooks: producer.manifest } } },
     );
     expect(consumer.report[0].mode).toBe("native");
     expect(consumer.code).not.toContain("useReactHook");
