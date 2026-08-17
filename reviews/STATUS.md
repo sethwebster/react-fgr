@@ -26,9 +26,9 @@ is right and this file is stale; fix it.
 | Cross-module compilation: relative hooks and components resolve by analysis, in any transform order | `test/cross-module.test.ts` |
 | Vite plugin with HMR that updates a compiled leaf without refreshing its React parent | `test/hmr.test.ts` (real Vite + Chromium) |
 | The composite demo app works in a real browser and compiled components run once | `test/ecosystem-demo.test.ts` (real Vite + Chromium) |
-| Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T06-33-12-716Z` |
+| Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T21-20-11-078Z` (M4 Pro; paired A/A control `…T21-48-47-343Z-aa` passing, so its within-run comparisons hold) |
 | Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
-| Hydration (`react-fgr/runtime/hydrate`): server markup is adopted by identity, not rebuilt; the result matches both a fresh client render and React's, and the graph stays fine-grained afterwards | `test/differential/hydrate.test.ts` |
+| Hydration (`react-fgr/runtime/hydrate`): server markup is adopted by identity, not rebuilt; the result matches both a fresh client render and React's, and the graph stays fine-grained afterwards | `test/differential/hydrate.test.ts`; costs nothing measurable — `bench/results/2026-08-17T22-16-59-079Z-ab` |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
 | Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
 | React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |

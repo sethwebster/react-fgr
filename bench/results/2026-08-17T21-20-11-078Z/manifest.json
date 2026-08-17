@@ -1,0 +1,28 @@
+{
+  "timestamp": "2026-08-17T21:20:11.008Z",
+  "commit": "fde448081c8ba1808bf21a5496da3df954e4500b",
+  "dirty": false,
+  "os": "26.5.1",
+  "cpu": "Apple M4 Pro",
+  "cores": 14,
+  "memGB": 48,
+  "node": "v22.22.3",
+  "browser": "Chrome/152.0.7977.42",
+  "headless": "new",
+  "cpuThrottle": 1,
+  "samples": 25,
+  "warmupDiscarded": 1,
+  "allowGateFailure": false,
+  "notes": [
+    "run on dispatch worker claremont-mac-mini via tmux outside the agent sandbox, load average 12.17 on 14 cores"
+  ],
+  "versions": {
+    "react": "19.2.8",
+    "solid-js": "1.9.14",
+    "react-dom": "19.2.8",
+    "vite": "6.4.3",
+    "@vitejs/plugin-react": "4.7.0",
+    "babel-plugin-react-compiler": "1.0.0",
+    "puppeteer": "25.7.0"
+  }
+}
