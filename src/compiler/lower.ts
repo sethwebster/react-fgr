@@ -414,6 +414,16 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
 
 const ATTRIBUTE_NAMES: Record<string, string> = { className: "class", htmlFor: "for" };
 
+/**
+ * `<form action={fn}>` and `<button formAction={fn}>` name an Action, not a
+ * URL. The compiler knows both statically, so the runtime helper is linked only
+ * by an application that actually has one.
+ */
+function isFormActionProp(tag: string, name: string): boolean {
+  if (name === "action") return tag === "form";
+  return name === "formAction" && (tag === "button" || tag === "input");
+}
+
 /** Events that bubble reliably and are safe to delegate to the document. */
 const DELEGATABLE_EVENTS = new Set([
   "click", "dblclick", "mousedown", "mouseup", "input", "change",
@@ -433,6 +443,7 @@ type TplOp =
   | { kind: "set"; path: number[]; name: string; value: t.Expression }
   | { kind: "event"; path: number[]; event: string; capture: boolean; handler: t.Expression }
   | { kind: "ref"; path: number[]; value: t.Expression }
+  | { kind: "formAction"; path: number[]; name: string; value: t.Expression }
   | {
       kind: "insert";
       path: number[];
@@ -525,6 +536,10 @@ function serializeElement(
     }
     if (prop.name === "ref") {
       plan.ops.push({ kind: "ref", path, value: expr(prop.value, env, e) });
+      continue;
+    }
+    if (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null) {
+      plan.ops.push({ kind: "formAction", path, name: prop.name, value: thunk(expr(prop.value, env, e)) });
       continue;
     }
     if (prop.handler) {
@@ -772,6 +787,13 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
           ),
         );
         break;
+      case "formAction":
+        statements.push(
+          t.expressionStatement(
+            t.callExpression(e.helper("formAction"), [nodeRef(op.path), t.stringLiteral(op.name), op.value]),
+          ),
+        );
+        break;
       case "ref": {
         const statement = t.expressionStatement(
           t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value]),
@@ -953,12 +975,37 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "element": {
       const plan = planElement(view, env, e);
       if (plan) return emitTemplate(plan, env, e);
-      const props = view.props.map((prop) => emitProp(prop, env, e));
+      // The builder path cannot template this element (an svg root, a nesting
+      // the parser would restructure); Action props still bind through their
+      // own helper, not as attributes.
+      const actions = view.props.filter((prop) => isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null);
+      const props = view.props.filter((prop) => !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
       const children = emitChildren(view.children, env, e);
       const args: t.Expression[] = [t.stringLiteral(view.tag)];
       if (props.length || children.length) args.push(props.length ? t.objectExpression(props) : t.nullLiteral());
       if (children.length) args.push(t.arrayExpression(children));
-      return t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
+      const call = t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
+      if (!actions.length) return call;
+      const element = t.identifier(e.local("_$el"));
+      return t.callExpression(
+        t.arrowFunctionExpression(
+          [],
+          t.blockStatement([
+            t.variableDeclaration("const", [t.variableDeclarator(element, call)]),
+            ...actions.map((prop) =>
+              t.expressionStatement(
+                t.callExpression(e.helper("formAction"), [
+                  element,
+                  t.stringLiteral(prop.name),
+                  thunk(expr(prop.value, env, e)),
+                ]),
+              ),
+            ),
+            t.returnStatement(element),
+          ]),
+        ),
+        [],
+      );
     }
 
     case "component": {

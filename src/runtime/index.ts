@@ -83,6 +83,7 @@ export {
   createContext,
   provideContext,
   useContext,
+  formAction,
   useImperativeHandle,
   use,
   lazy,

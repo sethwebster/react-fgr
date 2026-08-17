@@ -48,7 +48,7 @@ import {
   writeSource,
   writeSourceValue,
 } from "./signal.js";
-import { type Child, comment, hostSlot, insert, registerFormAction, setNodeHidden } from "./dom.js";
+import { type Child, applyProp, comment, hostSlot, insert, setNodeHidden } from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -387,7 +387,7 @@ export function useContext<T>(context: Context<T>): Accessor<T> {
 /* ------------------------------------------------------------------ */
 
 /** The action currently bound to a form or to a submitter that overrides it. */
-const formActions = new WeakMap<Element, { action: (data: FormData) => unknown }>();
+const formActions = new WeakMap<Element, { action: unknown }>();
 const wired = new WeakSet<HTMLFormElement>();
 
 /**
@@ -397,16 +397,20 @@ const wired = new WeakSet<HTMLFormElement>();
  * form resets once the Action settles, which is what React's up-front
  * `requestFormReset` amounts to. A `formAction` on the submitter overrides the
  * form's, as the platform does.
+ *
+ * The compiler emits this call for the two prop names that mean an Action, so
+ * an application with no forms never links any of it.
  */
-function bindFormAction(el: Element, key: string, action: (data: FormData) => unknown): void {
-  const bound = formActions.get(el);
-  if (bound) {
-    // A reactive action prop rebinding: the wiring stays, the target changes.
-    bound.action = action;
-    return;
-  }
-  const entry = { action };
+export function formAction(el: Element, key: string, action: () => unknown): void {
+  const entry: { action: unknown } = { action: undefined };
   formActions.set(el, entry);
+  // A reactive action prop swaps the target; the wiring below stays put. A
+  // value that is not a function is a URL, which belongs on the element.
+  effectOwned(() => {
+    const next = action();
+    entry.action = typeof next === "function" ? next : undefined;
+    if (typeof next !== "function") applyProp(el, key === "action" ? "action" : "formaction", next);
+  });
   const [, startTransition] = useTransition();
 
   const wire = (form: HTMLFormElement | null) => {
@@ -420,15 +424,14 @@ function bindFormAction(el: Element, key: string, action: (data: FormData) => un
       const data = formData(form, submitter ?? null);
       startTransition(async () => {
         try {
-          await chosen(data);
+          await (chosen as (data: FormData) => unknown)(data);
         } finally {
           form.reset();
         }
       });
     };
     // No cleanup: the listener belongs to the element, which the compiled DOM
-    // owns. Releasing it with the binding effect would drop it the first time a
-    // reactive action prop re-binds.
+    // owns, and it outlives every rebinding of the action itself.
     form.addEventListener("submit", submit);
   };
 
@@ -454,8 +457,6 @@ function formData(form: HTMLFormElement, submitter: HTMLElement | null): FormDat
   stand.remove();
   return data;
 }
-
-registerFormAction(bindFormAction);
 
 /* ------------------------------------------------------------------ */
 /* Refs across the boundary                                            */
