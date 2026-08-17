@@ -14,7 +14,7 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, type Root } from "react-dom/client";
-import { FOREIGN_VIEW, insert, JSX_PROP, registerIslandMount } from "./dom.js";
+import { bridgeServerHtml, claimContainer, FOREIGN_VIEW, insert, JSX_PROP, registerIslandMount } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
@@ -49,6 +49,17 @@ import {
 } from "./semantics.js";
 
 const isHandler = (name: string) => name.length > 2 && name.startsWith("on") && name[2] === name[2].toUpperCase();
+
+/**
+ * True while React is rendering on a server — and on the client's hydration
+ * render, which is the same question for anything that depends on a commit
+ * having happened. `useSyncExternalStore` is the supported way to ask.
+ */
+const noSubscribe = () => () => {};
+const renderingOnClient = () => false;
+const renderingOnServer = () => true;
+const useRenderingOnServer = (): boolean =>
+  React.useSyncExternalStore(noSubscribe, renderingOnClient, renderingOnServer);
 
 /**
  * True while React is inside its own render or commit, where `flushSync` is
@@ -483,6 +494,25 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
   // and the asking happens after this host has committed.
   seam.current ||= contextSeam(requested);
 
+  /**
+   * The host is built once and returned by reference on every later render, so
+   * React bails out of reconciling it and never touches the children the
+   * compiled runtime put there. `dangerouslySetInnerHTML` is what makes that
+   * true: an element React believes owns raw HTML is one it will not diff, and
+   * hydration accepts the server's markup inside it rather than regenerating
+   * the tree. On the server the markup is the compiled subtree itself; on the
+   * client it is empty, because the DOM already holds what the server sent.
+   */
+  const host = React.useMemo(() => {
+    const html = bridgeServerHtml();
+    return React.createElement("fgr-children", {
+      ref,
+      style: { display: "contents" },
+      suppressHydrationWarning: true,
+      dangerouslySetInnerHTML: { __html: html ? html(() => accessor() as never) : "" },
+    });
+  }, []);
+
   // React's context values exist only while React is rendering, and the
   // compiled subtree below sets up after the commit — so take the reading here
   // and hold our own flush until React has committed, exactly as a hook island
@@ -517,7 +547,7 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
             // starts out composed stays composed, since its DOM container is
             // no longer in the React tree.
             let composedChildren = false;
-            batch(() =>
+            const build = () =>
               insert(container, () => {
                 const produced = accessor();
                 if (!composedChildren && containsDescriptor(produced)) composedChildren = true;
@@ -526,8 +556,16 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
                 // re-provided; those above it React already has.
                 setComposed(withContexts(toReactNode(produced, owner), compiledContexts()));
                 return null;
-              }),
-            );
+              });
+            // Markup already inside the host is what a server render of this
+            // same subtree left there, so adopt it rather than build a second
+            // copy over the top of it.
+            if (container.firstChild) {
+              const adopt = claimContainer(container);
+              batch(() => adopt(build));
+            } else {
+              batch(build);
+            }
             commitEffects();
           });
           return d;
@@ -553,7 +591,7 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
   return React.createElement(
     React.Fragment,
     null,
-    composed ?? React.createElement("fgr-children", { ref, style: { display: "contents" } }),
+    composed ?? host,
     ...seam.current.taps().map((context, i) =>
       React.createElement(ContextTap, { key: `ctx${i}`, context, publish: seam.current!.publish }),
     ),
@@ -857,9 +895,15 @@ function HookCall({ hook, args, publish }: { hook: (...args: any[]) => unknown; 
  * taken for the render and released in a layout effect after commit.
  */
 function useCommitHold() {
+  // A hold is released by a layout effect, and layout effects do not run on a
+  // server — so taking one there would leak it into every later flush in that
+  // process. React renders on the server exactly when it asks for the server
+  // snapshot, which is also the client's hydration render; skipping the hold
+  // there costs nothing, since React re-renders immediately afterwards.
+  const server = useRenderingOnServer();
   const release = React.useRef<(() => void) | null>(null);
   release.current?.();
-  release.current = holdFlush();
+  release.current = server ? null : holdFlush();
   React.useLayoutEffect(() => {
     release.current?.();
     release.current = null;

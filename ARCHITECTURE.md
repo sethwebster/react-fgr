@@ -321,6 +321,16 @@ across an anchor is split on claim. The whole mechanism sits behind registered
 hooks in a module of its own, so a client-only build carries 42 bytes of null
 checks rather than the machinery.
 
+The seam also works when React renders on a server. React never runs the layout
+effect a bridge mounts in, so inside a `renderBridged` window each bridge asks
+the server renderer for its subtree's markup and hands it to React as raw HTML.
+The client half rests on a narrow fact about React: a host element returned *by
+reference* on every render is one React bails out of reconciling, so it never
+touches the children the compiled runtime owns — while hydration still accepts
+the server's markup inside it. An empty host fails hydration outright, and a
+host whose `dangerouslySetInnerHTML` React re-applies loses node identity, which
+would dangle every reference the compiled subtree holds.
+
 Context crosses the boundary in both directions, because a context object here
 *is* a React context object — it carries React's own shape, so uncompiled code
 consumes it with plain `useContext` and provides it with plain JSX. Going out,

@@ -288,6 +288,17 @@ npm run demo:ecosystem
 npx rfx examples/app.tsx --graph
 ~~~
 
+While a benchmark is running, report progress at least every two minutes. A
+run takes 12-20 minutes and prints nothing until it finishes, so an unreported
+run is indistinguishable from a hung browser or a crashed worker. Start it
+detached with a log, poll the log, and make each update name the current
+operation and sample count — the numbers that must change — plus elapsed time
+and machine load. On a dispatch worker, set `heartbeatSeconds: 120` and require
+the same content in each heartbeat's `progress`. The full procedure, including
+how to wait on a condition that cannot already be true, is in
+`.claude/skills/bench-progress/SKILL.md`; follow it whether or not your harness
+loads skills automatically.
+
 Every completed benchmark run belongs in the evidence archive. `npm run bench`
 must finish by generating the run's `report.html` and rebuilding the local
 `bench/results/index.html`; this is enforced by `bench/driver/archive-run.mjs`.
@@ -321,3 +332,4 @@ authorized a release.
 - src/runtime/dom.ts: fine-grained DOM ownership.
 - src/compiler/analyze.ts: supported React semantics and diagnostics.
 - test/react-island.test.ts: bridge and Strict Mode regression coverage.
+- .claude/skills/bench-progress/SKILL.md: how to run and report a benchmark.

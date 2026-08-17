@@ -8,12 +8,11 @@
  * layout Effects and refs never run, which is what React's server renderer
  * guarantees too.
  *
- * Not in this pass: streaming, hydration, and React islands (a foreign
- * component needs `react-dom/server`, and is refused rather than silently
- * dropped).
+ * Not in this pass: streaming, and React islands (a foreign component needs
+ * `react-dom/server`, and is refused rather than silently dropped).
  */
 
-import { insert, setDocument } from "./dom.js";
+import { type Child, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
 import { serialize, serverDocument, serverRoot } from "./server-dom.js";
 import { batch, createRoot, setServerRendering } from "./signal.js";
 
@@ -40,3 +39,29 @@ export function renderToString(component: () => unknown): string {
     setDocument(previous);
   }
 }
+
+/**
+ * Renders a React tree that contains bridged compiled components.
+ *
+ * React's own server renderer never runs the layout effect a bridge mounts in,
+ * so without this a compiled subtree emits nothing — the gap this closes. Call
+ * React's renderer inside the callback:
+ *
+ * ```ts
+ * const html = renderBridged(() => reactRenderToString(<App />));
+ * ```
+ *
+ * Each bridge then renders its subtree's markup inline, and the client adopts
+ * it through `hydrate`. Outside this window a bridge behaves as it always has,
+ * so a client-only build is unaffected.
+ */
+export function renderBridged(render: () => string): string {
+  setBridgingOnServer(true);
+  try {
+    return render();
+  } finally {
+    setBridgingOnServer(false);
+  }
+}
+
+registerServerHtml((view: () => Child) => renderToString(view as () => unknown));

@@ -385,12 +385,53 @@ export interface Claims {
   slot(marker: Comment | undefined, run: () => void): void;
   /** Wraps a slot's effect so that only its first run adopts. */
   firstRun(run: () => void): () => void;
+  /** Runs `run` adopting the markup already inside `container`. */
+  container(container: Element, run: () => void): void;
 }
 
 let claims: Claims | null = null;
 
 export function registerClaims(hooks: Claims): void {
   claims = hooks;
+}
+
+/**
+ * How a bridged subtree adopts server markup already sitting in its host.
+ * Called only when there *is* such markup, so a build that never loaded the
+ * hydration module is a real misconfiguration rather than a case to fall back
+ * from: rebuilding over the server's DOM would work by accident and hide it.
+ */
+export function claimContainer(container: Element): (run: () => void) => void {
+  if (!claims) {
+    throw new Error(
+      "react-fgr: a bridged component was given server-rendered markup to adopt, but hydration is not loaded. " +
+        "Import `react-fgr/runtime/hydrate` in the client entry so the markup can be adopted rather than rebuilt.",
+    );
+  }
+  return (run: () => void) => claims!.container(container, run);
+}
+
+/**
+ * How a compiled subtree emits HTML when *React* is the one rendering on the
+ * server. React's server renderer never runs the layout effect a bridge mounts
+ * in, so the bridge asks for the subtree's markup directly and hands it to
+ * React as raw HTML. `react-fgr/server` registers the renderer and opens the
+ * window; a client bundle registers neither and so carries neither.
+ */
+let serverHtml: ((view: () => Child) => string) | null = null;
+let bridgingOnServer = false;
+
+export function registerServerHtml(render: (view: () => Child) => string): void {
+  serverHtml = render;
+}
+
+export function setBridgingOnServer(on: boolean): void {
+  bridgingOnServer = on;
+}
+
+/** The renderer to use for a bridged subtree, or null when not server-rendering. */
+export function bridgeServerHtml(): ((view: () => Child) => string) | null {
+  return bridgingOnServer ? serverHtml : null;
 }
 
 function materialize(value: Child, out: Node[] = []): Node[] {
