@@ -70,11 +70,19 @@ Two changes to the standard dispatch flow:
 
 Relay each heartbeat onward: the user is watching this session, not the worker's
 tmux pane. Pull progress directly when a heartbeat is late rather than waiting
-for the next one:
+for the next one — and **discover** the session name rather than assuming it.
+The agent names its own sessions; a hardcoded guess prints an empty line, which
+reads as "no news" when it actually means "I looked in the wrong place":
 
 ```bash
-ssh <worker> "tmux capture-pane -pt <run-session> -S -3 | tail -1"
+ssh <worker> 'S=$(tmux ls 2>/dev/null | grep -E "^(stage4|bench|aa|ab)" | cut -d: -f1 | head -1)
+  printf "%s | %s | %s\n" "$(date +%H:%M)" "${S:-NO SESSION}" \
+    "$(tmux capture-pane -pt $S -S -3 2>/dev/null | grep -v "^$" | tail -1)"'
 ```
+
+Print a placeholder when the lookup finds nothing, never a blank line. A
+progress command that can silently produce no output is worse than none: it
+fails in exactly the direction the reporting exists to prevent.
 
 ## Waiting correctly
 
