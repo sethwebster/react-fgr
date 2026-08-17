@@ -33,6 +33,7 @@ options
   --react-compat <specifier>   module the React compatibility boundary comes from
   --manifests <file.json>      manifests for external packages
   --strict                     exit 1 when any component bails out to React
+  --hydratable                 number slot anchors so server output can be hydrated
 
 exit status: 1 when the output cannot execute (e.g. an unresolved component)
 `;
@@ -59,8 +60,9 @@ export function main(argv: string[]): number {
     ? JSON.parse(readFileSync(options["--manifests"], "utf8"))
     : undefined;
   const strict = args.includes("--strict");
+  const hydratable = args.includes("--hydratable");
 
-  if (positional[0] === "build") return buildTree(positional[1], options, manifests, strict);
+  if (positional[0] === "build") return buildTree(positional[1], options, manifests, strict, hydratable);
 
   const file = positional[0];
   if (!file) {
@@ -73,6 +75,7 @@ export function main(argv: string[]): number {
     filename: file,
     runtimeModule: options["--runtime"] ?? "react-fgr/runtime",
     reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
+    hydratable,
     manifests,
     resolveLocalHook: siblings.forImporter(resolvePath(file)),
     resolveLocalComponent: siblings.componentsFor(resolvePath(file)),
@@ -133,7 +136,13 @@ function siblingResolver(manifests: ManifestSet | undefined): SiblingResolver {
  * next to the output: the entry module's hooks and component modes, keyed by
  * the package specifier consumers import.
  */
-function buildTree(dir: string | undefined, options: Record<string, string>, manifests: ManifestSet | undefined, strict: boolean): number {
+function buildTree(
+  dir: string | undefined,
+  options: Record<string, string>,
+  manifests: ManifestSet | undefined,
+  strict: boolean,
+  hydratable: boolean,
+): number {
   if (!dir) {
     process.stderr.write("rfx build: no source directory\n");
     return 1;
@@ -158,6 +167,7 @@ function buildTree(dir: string | undefined, options: Record<string, string>, man
       filename: file,
       runtimeModule: options["--runtime"] ?? "react-fgr/runtime",
       reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
+      hydratable,
       manifests,
       resolveLocalHook: siblings.forImporter(file),
       resolveLocalComponent: siblings.componentsFor(file),

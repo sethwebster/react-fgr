@@ -40,6 +40,12 @@ export interface CompileOptions {
   resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
   /** Enables the experimental accessor-backed object-spread protocol. */
   allowHookObjectSpread?: boolean;
+  /**
+   * Number dynamic-slot markers so server-rendered output can be hydrated
+   * rather than rebuilt. Costs a few bytes of template HTML per slot, so it is
+   * off unless the build actually renders on a server.
+   */
+  hydratable?: boolean;
 }
 
 export interface CompileResult {
@@ -83,6 +89,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
     inject: options.inject ?? false,
     reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
+    hydratable: options.hydratable ?? false,
   });
 
   const diagnostics: Diagnostic[] = [

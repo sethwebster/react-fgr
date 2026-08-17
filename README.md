@@ -309,9 +309,11 @@ compatibility runtime automatically.
 
 - The supported build integration is Vite.
 - The Vite transform currently emits no source map.
-- The runtime renders on the client and, since `react-fgr/server`, to HTML on
-  the server. There is no hydration yet, so server-rendered markup is replaced
-  rather than adopted; streaming and React islands on the server are absent.
+- The runtime renders on the client, to HTML on the server (`react-fgr/server`),
+  and adopts that HTML again on the client (`react-fgr/runtime/hydrate`).
+  Streaming and React islands on the server are absent, as is the bridge seam —
+  a compiled subtree rendered by React's own server renderer still emits no
+  HTML.
 - Transitions stage their state commit, preserve revealed Suspense content, and
   track React 19 async Actions, but an individual fine-grained commit is still
   synchronous rather than Fiber-style time-sliced and interruptible.
@@ -535,9 +537,40 @@ run, as in React's server renderer. `test/differential/server.test.ts` asserts
 the markup against `react-dom/server` for elements, state, conditionals, keyed
 lists, form controls, context, style objects, SVG and escaping.
 
-Not yet: hydration, streaming, and React islands — an island needs
-`react-dom/server`, so it is refused with a diagnostic rather than silently
-dropped. See `reviews/plans/2026-08-16-rsc-ssr-followup.md` for the rest.
+Not yet: streaming, and React islands — an island needs `react-dom/server`, so
+it is refused with a diagnostic rather than silently dropped. See
+`reviews/plans/2026-08-16-rsc-ssr-followup.md` for the rest.
+
+## Hydration
+
+`hydrate` adopts that markup instead of rebuilding it:
+
+```ts
+import { hydrate } from "react-fgr/runtime/hydrate";
+hydrate(() => App({}), document.getElementById("root"));
+```
+
+It needs the build compiled `hydratable` — `reactFgr({ hydratable: true })` in
+Vite, or `rfx --hydratable` — which numbers the anchor comment behind every
+dynamic slot. That number is what lets the client tell the server's *content*
+from the template's own markup, and a build without it is refused by name
+rather than misaligned.
+
+The mechanism follows from how compiled output is shaped. Generated code pins
+every node reference before any slot is filled, walking the pristine clone,
+because an insert would shift the positions it is about to use — so a filled
+server tree cannot be walked by that same code. Hydration therefore restores the
+shape the code expects: it claims the server's node, lifts each slot's content
+out of it, and hands back the emptied node; whatever fills that slot then claims
+the very same nodes. Nothing is created and nothing is parsed. Text that the
+HTML parser merged across an anchor is split apart on the way.
+
+Everything after that is an ordinary mount: Effects, refs and commit ordering
+run as they do on the client, event delegation attaches to the server's own
+elements, and updates stay fine-grained — reordering a keyed list moves the rows
+the server sent rather than rebuilding them. A mismatch throws, because a
+renderer that quietly rebuilds turns a server/client divergence into a page that
+merely renders slowly, which is how such bugs survive.
 
 ## Third-party libraries
 

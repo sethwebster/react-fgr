@@ -157,12 +157,17 @@ function bindStyle(el: HTMLElement, value: () => unknown): void {
  * via cancelBubble, and presents each handler's own element as
  * `currentTarget`, as React's synthetic event does.
  */
-const DELEGATED = new Set<string>();
+// Per document: a process that renders on the server and then hydrates in the
+// same realm swaps the document, and the listener installed on the first one
+// would otherwise make the second appear already covered.
+const DELEGATED = new WeakMap<object, Set<string>>();
 
 export function delegate(el: Element, event: string, handler: unknown): void {
   (el as any)[`$$${event}`] = handler;
-  if (DELEGATED.has(event)) return;
-  DELEGATED.add(event);
+  let installed = DELEGATED.get(doc);
+  if (!installed) DELEGATED.set(doc, (installed = new Set()));
+  if (installed.has(event)) return;
+  installed.add(event);
   doc.addEventListener(event, (e: Event) => {
     let node = e.target as any;
     let current: Element | null = null;
@@ -270,13 +275,20 @@ export function applyRef(el: Element, ref: unknown): void {
  */
 export function template(html: string): () => Element {
   let proto: Element | undefined;
+  // Which document parsed it: a process that renders on the server and then
+  // hydrates in the same realm swaps the document between the two, and a proto
+  // belonging to the other one would be cloned — or compared — across DOMs.
+  let parsedBy: unknown;
   return () => {
-    if (!proto) {
+    if (!proto || parsedBy !== doc) {
       const host = doc.createElement("template");
       host.innerHTML = html;
       proto = host.content.firstChild as Element;
+      parsedBy = doc;
     }
-    return proto.cloneNode(true) as Element;
+    // Hydrating, the server already built this instance: take its node and
+    // empty its slots rather than cloning a second one.
+    return claims?.active() ? claims.template(proto) : (proto.cloneNode(true) as Element);
   };
 }
 
@@ -353,6 +365,34 @@ export function ownSlots(value: Child, owner: unknown): Child {
   return value;
 }
 
+/* ------------------------------------------------------------------ */
+/* Hydration hooks                                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Adopting server-rendered markup needs to intercept exactly the points where
+ * this module would otherwise create a node. `react-fgr/runtime/hydrate`
+ * registers those interceptions; a client-only build never imports it, so it
+ * carries none of the claiming machinery — only these null checks.
+ */
+export interface Claims {
+  /** True while a slot is adopting rather than building. */
+  active(): boolean;
+  template(proto: Element): Element;
+  text(text: string): Text;
+  marker(): Comment;
+  /** Runs a slot's setup against the server content that belongs to it. */
+  slot(marker: Comment | undefined, run: () => void): void;
+  /** Wraps a slot's effect so that only its first run adopts. */
+  firstRun(run: () => void): () => void;
+}
+
+let claims: Claims | null = null;
+
+export function registerClaims(hooks: Claims): void {
+  claims = hooks;
+}
+
 function materialize(value: Child, out: Node[] = []): Node[] {
   if (value == null || value === false || value === true || value === "") return out;
   if (islandMount && typeof value === "object" && !(value as Node).nodeType && !Array.isArray(value)) {
@@ -367,7 +407,7 @@ function materialize(value: Child, out: Node[] = []): Node[] {
     return out;
   }
   if (typeof value === "function") {
-    const marker = doc.createComment("");
+    const marker = claims?.active() ? claims.marker() : doc.createComment("");
     out.push(marker);
     const tagged = (value as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
     pendingSlots.push({ marker, fn: value as () => Child, owner: tagged === undefined ? getOwner() : tagged });
@@ -377,7 +417,7 @@ function materialize(value: Child, out: Node[] = []): Node[] {
     out.push(value as Node);
     return out;
   }
-  out.push(doc.createTextNode(textOf(value)));
+  out.push(claims?.active() ? claims.text(textOf(value)) : doc.createTextNode(textOf(value)));
   return out;
 }
 
@@ -464,8 +504,12 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
     return;
   }
   if (typeof value !== "function") {
-    for (const node of materialize(value)) parent.insertBefore(node, marker ?? null);
-    drain();
+    const place = () => {
+      for (const node of materialize(value)) parent.insertBefore(node, marker ?? null);
+      drain();
+    };
+    if (claims) claims.slot(marker, place);
+    else place();
     return;
   }
 
@@ -473,12 +517,12 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
   // it: a compiled component's whole view can be a provider's children, and the
   // effect below has to be owned by that provider for the children to see it.
   const tagged = (value as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
-  if (tagged !== undefined) {
-    runWithOwner(tagged, () => insertSlot(parent, value as () => Child, marker));
-    return;
-  }
-  insertSlot(parent, value as () => Child, marker);
+  const place = () => insertSlot(parent, value as () => Child, marker);
+  const run = tagged === undefined ? place : () => runWithOwner(tagged, place);
+  if (claims) claims.slot(marker, run);
+  else run();
 }
+
 
 function insertSlot(parent: Element, value: () => Child, marker?: Comment): void {
   let current: Node[] = [];
@@ -494,16 +538,17 @@ function insertSlot(parent: Element, value: () => Child, marker?: Comment): void
     current = [];
   });
 
-  effectOwned(() => {
-    const next = (value as () => Child)();
-    if ((typeof next === "string" || typeof next === "number") && current.length === 1 && current[0].nodeType === 3) {
-      const text = textOf(next);
-      if ((current[0] as Text).data !== text) (current[0] as Text).data = text;
-      return;
-    }
-    current = reconcile(parent, current, materialize(next), marker);
-    drain();
-  });
+  const update = () => {
+      const next = (value as () => Child)();
+      if ((typeof next === "string" || typeof next === "number") && current.length === 1 && current[0].nodeType === 3) {
+        const text = textOf(next);
+        if ((current[0] as Text).data !== text) (current[0] as Text).data = text;
+        return;
+      }
+      current = reconcile(parent, current, materialize(next), marker);
+      drain();
+  };
+  effectOwned(claims ? claims.firstRun(update) : update);
 }
 
 /**
@@ -515,9 +560,12 @@ function insertSlot(parent: Element, value: () => Child, marker?: Comment): void
 export function bindText(parent: Element, value: () => Child, marker?: Comment): void {
   let current: Node | Node[] | null = null;
 
-  effectOwned(() => {
+  const update = () => {
     current = updateChild(parent, current, value(), marker);
-  });
+  };
+  const bind = () => effectOwned(claims ? claims.firstRun(update) : update);
+  if (claims) claims.slot(marker, bind);
+  else bind();
 }
 
 /** Shared scalar-first slot update used by compiler-fused sink effects. */
@@ -533,7 +581,7 @@ export function updateChild(
       if ((current as Text).data !== text) (current as Text).data = text;
       return current;
     }
-    const textNode = doc.createTextNode(text);
+    const textNode = claims?.active() ? claims.text(text) : doc.createTextNode(text);
     reconcile(parent, current ? (Array.isArray(current) ? current : [current]) : [], [textNode], marker);
     return textNode;
   }

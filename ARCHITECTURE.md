@@ -307,6 +307,20 @@ providers, routers, compound components, and libraries that inspect `children`.
 Compiled content inside that tree uses portals and the nearest React host rather
 than starting context-severing roots.
 
+Server-rendered markup is adopted rather than rebuilt
+([`src/runtime/hydrate.ts`](./src/runtime/hydrate.ts)). The constraint that
+shapes it: generated code pins every node reference *before* any slot is filled,
+walking the pristine clone, because an insert shifts the positions it is about
+to use — so a filled server tree cannot be navigated by that same code. Rather
+than emit a second navigation strategy, hydration restores the shape the code
+expects. It claims the server's element, lifts each slot's content out of it,
+and hands back the emptied node; whatever fills that slot then claims the same
+nodes. The numbered anchors a `hydratable` build emits are what make a slot's
+content distinguishable from surrounding markup, and text the parser merged
+across an anchor is split on claim. The whole mechanism sits behind registered
+hooks in a module of its own, so a client-only build carries 42 bytes of null
+checks rather than the machinery.
+
 Context crosses the boundary in both directions, because a context object here
 *is* a React context object — it carries React's own shape, so uncompiled code
 consumes it with plain `useContext` and provides it with plain JSX. Going out,

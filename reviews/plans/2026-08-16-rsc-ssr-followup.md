@@ -1,7 +1,8 @@
 # RSC / SSR follow-up (noted 2026-08-16; stages 1-2 landed 2026-08-17)
 
-Status (2026-08-17): server rendering exists (`react-fgr/server`); hydration and
-streaming do not, and RSC glue is untouched. Originally: a client DOM renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
+Status (2026-08-17): server rendering (`react-fgr/server`) and hydration
+(`react-fgr/runtime/hydrate`) exist; streaming does not, and RSC glue is
+untouched. Originally: a client DOM renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
 this; the bridge (compiled export = React component) and Suspense host-slot
 markers point the right way.
 
@@ -25,9 +26,23 @@ Plan (dependency order):
    `react-dom/server` (`test/differential/server.test.ts`). Streaming is not in
    it; a Suspense boundary renders its fallback. Islands are refused with a
    diagnostic.
-3. Hydration mode of the client runtime: template() claims existing DOM,
-   markers found by position/comment id, delegation attached, commit phases run
-   as a mount without DOM writes. Validate against React hydrateRoot.
+3. DONE (2026-08-17) Hydration — `react-fgr/runtime/hydrate`. The shape changed
+   from the sketch: generated code pins every node reference *before* any slot
+   is filled, walking the pristine clone, so a filled server tree cannot be
+   navigated by the same code. Rather than a second codegen for navigation,
+   hydration *restores* the pristine shape — `template()` claims the server's
+   node and lifts each slot's content out of it, and whatever fills that slot
+   claims the same nodes back. Slot anchors are numbered under a new
+   `hydratable` compiler option (Vite `hydratable`, `rfx --hydratable`), which
+   is what makes a slot's content distinguishable from the markup around it;
+   a build without it is refused by name rather than misaligned. Text the parser
+   merged across an anchor is split on claim. A mismatch throws.
+   `test/differential/hydrate.test.ts` asserts each fixture hydrates to the same
+   DOM a fresh client render produces *and* the same DOM React produces, that
+   every server element survives by identity, and that keyed reordering
+   afterwards moves the server's own rows.
+   The machinery is a separate module behind registered hooks, so a client-only
+   build carries none of it: +42 bytes brotli, against +889 when it was inline.
 4. Bridge server seam: server renders host with dangerouslySetInnerHTML from (2);
    client hydrates host then runs (3) inside the layout-effect mount.
 5. RSC glue: "use client" export bridging in the Vite/Next transform; server
