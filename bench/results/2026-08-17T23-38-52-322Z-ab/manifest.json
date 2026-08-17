@@ -1,0 +1,17 @@
+{
+  "timestamp": "2026-08-17T23:38:52.322Z",
+  "mode": "ab",
+  "samples": 25,
+  "commit": "6e4f04a6a5fab8756a58b400deb8d1ccf82fbd85",
+  "dirty": true,
+  "bundles": {
+    "base": {
+      "bytes": 18462,
+      "sha256": "b01a0d31d8ae872453d12ed3ce2e4ca71697c01d9693f3e3efbcd015af0cc01d"
+    },
+    "head": {
+      "bytes": 18519,
+      "sha256": "9005a567708e7218bdddd5f4330fea3cb9b0fb5827b65031fd093993bd0ddea5"
+    }
+  }
+}

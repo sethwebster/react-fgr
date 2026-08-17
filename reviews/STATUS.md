@@ -28,7 +28,7 @@ is right and this file is stale; fix it.
 | The composite demo app works in a real browser and compiled components run once | `test/ecosystem-demo.test.ts` (real Vite + Chromium) |
 | Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T21-20-11-078Z` (M4 Pro; paired A/A control `…T21-48-47-343Z-aa` passing, so its within-run comparisons hold) |
 | Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
-| A compiled subtree inside a React server render emits its markup (`renderBridged`), and the client adopts it — surviving later React re-renders above the seam | `test/differential/bridge-server.test.ts` |
+| A compiled subtree inside a React server render emits its markup (`renderBridged`), and the client adopts it — surviving later React re-renders above the seam | `test/differential/bridge-server.test.ts`; gate and A/A pass on the stage-4 commit, `bench/results/2026-08-17T22-44-41-873Z` and `…T23-13-16-977Z-aa` |
 | Hydration (`react-fgr/runtime/hydrate`): server markup is adopted by identity, not rebuilt; the result matches both a fresh client render and React's, and the graph stays fine-grained afterwards | `test/differential/hydrate.test.ts`; costs nothing measurable — `bench/results/2026-08-17T22-16-59-079Z-ab` |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
 | Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
@@ -107,6 +107,13 @@ and fixed in `d2412bf`).
 **Interaction speed** is a tie on small operations and a win where React
 re-checks work it does not need to: selecting a row in a 10k list runs at 0.53×
 React's time, updating every tenth row at 0.88×, swap and append ~0.85-0.89×.
+
+**A change that cannot regress the benchmark.** The bridge server seam adds no
+bytes to a client-only build — the keyed-rows bundle is byte-identical across
+the hydration and stage-4 commits (18519 B, sha `9005a567708e`), because the
+seam lives in the React compatibility entry that such a build never imports.
+Identical bytes settle the question more firmly than a statistical A/B could;
+`ab.mjs` in fact refuses two identical arms by design.
 
 **Compare within a run, never between two.** Measured on 2026-08-17: across two
 runs on the same machine, the *React* arm — whose code did not change — drifted
