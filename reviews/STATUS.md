@@ -1,0 +1,132 @@
+# Status: what is defensible, what is partial, what is next
+
+Living document. Last revised 2026-08-17, against `d2412bf` plus that day's
+documentation pass.
+
+**The rule for this file:** a capability is *ready* only if something in the
+repository proves it — a test, a benchmark run, or a browser pass — and the
+evidence is named on the same line. Anything else is partial or not started, no
+matter how finished it feels. When a claim here and the code disagree, the code
+is right and this file is stale; fix it.
+
+## Ready
+
+| Capability | Evidence |
+| --- | --- |
+| State, context, refs, `useReducer`, `useMemo`/`useCallback`, `useSyncExternalStore`, `useId`, `useImperativeHandle` | `test/semantics.test.ts`, `test/compile.test.ts` |
+| Effect phases and commit ordering: insertion → refs → layout → passive, on mount, update, deletion and remount | `test/differential/lifecycle.test.ts` |
+| Lazy `useState` initializers, `useEffectEvent`, and the `React.` namespace forms | `test/differential/hooks.test.ts` |
+| Suspense, `use()`, `lazy`, error boundaries, portals, `memo` | `test/semantics.test.ts`, `test/differential/async.test.ts`, `test/differential/boundary.test.ts` |
+| Transitions, `useOptimistic`, `useActionState`, React 19 async Actions | `test/transition.test.ts`, `test/differential/hooks.test.ts`, `test/differential/async.test.ts` |
+| Ordering guarantees under deletion and re-entrancy (the "zombie child" class of bug) | `test/differential/zombie.test.ts`, `test/differential/lifecycle.test.ts` |
+| `forwardRef` compiles natively — ref as a prop, callback refs, imperative handles, `memo(forwardRef(…))` | `test/differential/forward-ref.test.ts`, `test/compile.test.ts` |
+| `<form action={fn}>` / `formAction` as Actions: FormData, Transition-shaped writes, error-boundary routing, reset on settle | `test/semantics.test.ts` (form Actions) |
+| React interop both directions: React component inside compiled code (island), compiled component inside React (bridge), including reactive children and presence changes | `test/react-island.test.ts`, `test/differential/bridge.test.ts` |
+| Real ecosystem libraries end to end — zustand, jotai, valtio, Redux Toolkit, immer, TanStack Query/Table, SWR, react-hook-form, react-router, react-select, Radix, react-hot-toast, framer-motion (incl. `AnimatePresence` exit animations), react-use, usehooks-ts, react-i18next, date-fns | `test/ecosystem-*.test.ts` |
+| Cross-module compilation: relative hooks and components resolve by analysis, in any transform order | `test/cross-module.test.ts` |
+| Vite plugin with HMR that updates a compiled leaf without refreshing its React parent | `test/hmr.test.ts` (real Vite + Chromium) |
+| The composite demo app works in a real browser and compiled components run once | `test/ecosystem-demo.test.ts` (real Vite + Chromium) |
+| Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T06-33-12-716Z` |
+| Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
+| Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
+| React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |
+
+## Partial — works, with a stated limit
+
+- **Server rendering** produces HTML, but there is no hydration, so the client
+  rebuilds the page rather than adopting the markup. Useful for SEO and first
+  paint; not yet a complete SSR story. Streaming is absent, and a React island
+  is refused with a diagnostic rather than rendered.
+- **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
+  development-toolchain advisories, the publicly exported `template()` raw-HTML
+  sink (which generated code needs, so it cannot simply be withdrawn), benchmark
+  report escaping, a shell-assembled metadata command, and incomplete CI
+  guardrails. All are Medium or Low and none is in the shipped runtime path.
+- **Compiled packages** are all-or-nothing per package: one export the compiler
+  cannot take blocks the compiled build for the whole package, because context
+  cannot cross the bridge seam. There is no version check between the calling
+  convention an artifact was built with and the compiler consuming it (see
+  Risks).
+- **Legacy React** runs, it does not compile. A class component islands itself —
+  its compiled children still run fine-grained, so the blast radius is one
+  component, not the subtree.
+- **Transparent integration** (claiming relative dependencies automatically) is
+  behind `experimentalTransparentIntegration` and backed only by the spike in
+  `prototype/transparent-integration`, whose own VERDICT says the linker is not
+  production shape yet.
+- **Vite only**, and the transform emits no source map.
+
+## Not started
+
+- Hydration, streaming, RSC glue — stages 3-5 of
+  `reviews/plans/2026-08-16-rsc-ssr-followup.md`. Hydration is the gate for the
+  Next.js world and needs compiler-emitted markers plus a claiming mode through
+  `insert`; it is the largest single item on this list.
+- Native context across a package boundary (WP-D of the ecosystem plan). Until
+  it exists, the all-or-nothing package rule above cannot be relaxed.
+- `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
+  side, for packages that never ship a compiled build.
+- Class-component compilation —
+  `reviews/plans/2026-08-17-class-components.md`. The `state` + `render` +
+  `componentDidMount`/`WillUnmount` subset is mechanical; `shouldComponentUpdate`
+  returning false and the `UNSAFE_*` render-phase lifecycles are refusals, not
+  translations.
+
+## Known divergences from React (deliberate, documented in the README)
+
+Synchronous commits rather than time-sliced ones; passive Effects coalesced per
+flush (correct end state, fewer invocations); fixtures must be
+render-count-agnostic; the bridge seam's mount ordering. A `flushSync` warning
+can appear in development when a foreign library is mid-render.
+
+## Measured facts worth watching
+
+**Bundle, keyed-rows app, brotli** — the win is large and the trend is the thing
+to watch, because hydration, native context and class support all add runtime:
+
+| date | commit | fgr | React |
+| --- | --- | ---: | ---: |
+| 2026-08-14 | `a5b0bf0` | 2.8 KB | 51.6 KB |
+| 2026-08-15 | `618a187` | 3.2 KB | 51.6 KB |
+| 2026-08-15 | `4ecff6a` | 4.5 KB | 51.6 KB |
+| 2026-08-16 | `65a0fb4` | 5.6 KB | 51.7 KB |
+| 2026-08-16 | `f007fee` | 5.9 KB | 51.7 KB |
+| 2026-08-17 | `d2412bf` | 5.9 KB | 51.7 KB |
+
+The runtime roughly doubled while React semantics were filled in, and held flat
+through the 2026-08-17 work (a regression to 6.8 KB was found by the benchmark
+and fixed in `d2412bf`).
+
+**Interaction speed** is a tie on small operations and a win where React
+re-checks work it does not need to: selecting a row in a 10k list runs at 0.53×
+React's time, updating every tenth row at 0.88×, swap and append ~0.85-0.89×.
+One caveat: `partial-update-10k` came in 2-3% slower than the previous baseline
+in both runs of the 2026-08-17 branch — inside the machine's noise band, but the
+direction repeated, so it is worth a look rather than a shrug.
+
+## Risks
+
+1. **Artifact ABI.** A published compiled build encodes today's calling
+   convention. Nothing checks that the compiler consuming it agrees. Cheapest
+   fix while no artifacts exist in the wild: a convention version in the
+   manifest and a hard refusal on mismatch.
+2. **The bundle win is a threshold, not a gradient.** React ships the moment one
+   dependency islands, so nine compiled dependencies and one holdout still pay
+   the full React cost. This is the strongest argument for `compile-deps`.
+3. **Bundle trend.** See the table. Each remaining semantic feature adds runtime;
+   the 9× headline is not automatically durable.
+4. **Tooling gap.** React DevTools cannot see compiled components, since they are
+   not React fibers. No replacement exists.
+
+## Repository hygiene
+
+Historical records, kept deliberately, not live documents: everything under
+`reviews/correctness/`, `reviews/research/` (which now holds the
+memory-reduction investigation and the benchmark strategy review, moved out of
+the repository root on 2026-08-17) and `reviews/security/` (latest:
+`2026-08-17-security-review.md`), plus
+`prototype/transparent-integration` — the spike behind the
+`experimentalTransparentIntegration` flag, whose VERDICT is the reason that flag
+is still experimental.
+
+The root holds only live documents: `README.md`, `ARCHITECTURE.md`, `AGENTS.md`.

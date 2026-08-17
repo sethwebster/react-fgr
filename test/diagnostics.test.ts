@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,6 +78,44 @@ describe("diagnostic policy", () => {
     expect(main(["node", "rfx", file("bail.jsx", BAILOUT)])).toBe(0);
     expect(main(["node", "rfx", file("bail.jsx", BAILOUT), "--strict"])).toBe(1);
     expect(main(["node", "rfx", file("native.jsx", NATIVE), "--strict"])).toBe(0);
+  });
+});
+
+describe("cli: package build", () => {
+  it("compiles a source tree and emits the manifest consumers resolve against", () => {
+    silence();
+    dir = mkdtempSync(join(tmpdir(), "rfx-pkg-"));
+    const src = join(dir, "src");
+    mkdirSync(join(src, "components"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@demo/ui-kit" }));
+    writeFileSync(
+      join(src, "components", "Button.tsx"),
+      `import { useState } from "react";
+       export function Button({ label }) { const [n, setN] = useState(0); return <button onClick={() => setN(n + 1)}>{label}{n}</button>; }`,
+    );
+    writeFileSync(
+      join(src, "useCounter.ts"),
+      `import { useState } from "react";
+       export function useCounter(step) { const [value, setValue] = useState(0); return { value, bump: () => setValue(value + step) }; }`,
+    );
+    writeFileSync(join(src, "index.ts"), `export { Button } from "./components/Button";\nexport * from "./useCounter";`);
+
+    const out = join(dir, "dist", "fgr");
+    expect(main(["node", "rfx", "build", src, "--out", out, "--strict"])).toBe(0);
+    expect(readFileSync(join(out, "components", "Button.tsx"), "utf8")).toContain("react-fgr/runtime");
+    expect(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"))).toEqual({
+      "@demo/ui-kit": {
+        hooks: { useCounter: { shape: "object", fields: { value: "accessor", bump: "value" } } },
+        components: { Button: "native" },
+      },
+    });
+  });
+
+  it("reports a missing --out and an empty tree instead of writing nothing quietly", () => {
+    silence();
+    dir = mkdtempSync(join(tmpdir(), "rfx-pkg-"));
+    expect(main(["node", "rfx", "build", dir])).toBe(1);
+    expect(main(["node", "rfx", "build", dir, "--out", join(dir, "out")])).toBe(1);
   });
 });
 

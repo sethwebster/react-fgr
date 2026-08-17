@@ -14,7 +14,7 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, type Root } from "react-dom/client";
-import { insert, JSX_PROP, registerIslandMount } from "./dom.js";
+import { FOREIGN_VIEW, insert, JSX_PROP, registerIslandMount } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
@@ -30,6 +30,7 @@ import {
   scope,
   holdFlush,
   isFlushHeld,
+  isServerRendering,
   setBeforeFlush,
   setContext,
   source,
@@ -138,6 +139,11 @@ function toReactNode(value: unknown, owner: unknown): React.ReactNode {
   }
   if (typeof value === "string" || typeof value === "number") return value;
   if (typeof value === "function") {
+    // Children the compiler proved are foreign all the way down: read here, so
+    // the read is tracked by the island's own render effect and a structural
+    // change re-renders the island through React rather than swapping DOM
+    // underneath it.
+    if ((value as any)[FOREIGN_VIEW]) return toReactNode(value(), owner);
     // A thunk: compiled children or a compiled component call. It is never
     // evaluated here — the compiler already emitted all-foreign children as a
     // plain array of descriptors. A thunk means real compiled content, which
@@ -208,6 +214,13 @@ export function island(Component: React.ElementType, props: Record<string, any>)
  * stays free of React.
  */
 export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
+  if (isServerRendering()) {
+    const name = typeof descriptor.Component === "function" ? descriptor.Component.name || "a component" : String(descriptor.Component);
+    throw new Error(
+      `react-fgr: \`${name}\` is a React island, and islands do not render on the server yet. ` +
+        "Keep the server-rendered tree compiled, or render this subtree on the client.",
+    );
+  }
   const container = host("fgr-island");
   let root: Root | null = null;
   const owner = getOwner();
@@ -346,12 +359,23 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
         dispose = createRoot((d) => {
           scope(() => {
             setContext(REACT_HOST, hostApi);
-            const produced = untrack(() => accessor());
-            if (containsDescriptor(produced)) setComposed(toReactNode(produced, owner));
-            else {
-              batch(() => insert(container, produced as any));
-              commitEffects();
-            }
+            // One tracked evaluation per change: a conditional in island
+            // children must re-render when its condition changes, exactly as
+            // it would under a compiled parent. Children that resolve to
+            // foreign descriptors are composed by React instead — a slot that
+            // starts out composed stays composed, since its DOM container is
+            // no longer in the React tree.
+            let composedChildren = false;
+            batch(() =>
+              insert(container, () => {
+                const produced = accessor();
+                if (!composedChildren && containsDescriptor(produced)) composedChildren = true;
+                if (!composedChildren) return produced as any;
+                setComposed(toReactNode(produced, owner));
+                return null;
+              }),
+            );
+            commitEffects();
           });
           return d;
         });

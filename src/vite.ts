@@ -22,7 +22,7 @@ import {
   moduleManifestOf,
   parseModule,
   type ManifestSet,
-  type PackageManifest,
+  type HookManifest,
 } from "./compiler/index.js";
 import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
 import { linkReactModule } from "./compiler/react-link.js";
@@ -48,12 +48,15 @@ export interface PluginOptions {
    * Called once per build with the merged manifest of every compiled module,
    * keyed by absolute path — for writing a publishable package manifest.
    */
-  onManifest?: (manifests: Record<string, PackageManifest>) => void;
+  onManifest?: (manifests: Record<string, HookManifest>) => void;
 }
 
 export default function reactFgr(options: PluginOptions = {}) {
   const include = options.include ?? ((id: string) => /\.[jt]sx$/.test(id) && !id.includes("node_modules"));
   const transparent = options.experimentalTransparentIntegration ?? false;
+  // Application manifests, plus the ones installed packages publish through
+  // their `react-fgr` package.json field. Filled in during config resolution.
+  let manifests: ManifestSet | undefined = options.manifests;
   let devServer = false;
   const claimed = new Set<string>();
   const isSource = (id: string) => /\.[jt]sx?$/.test(id) && !id.includes("node_modules");
@@ -117,7 +120,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       return moduleManifestOf(
         program,
         analyzeModule(program, {
-          manifests: options.manifests,
+          manifests,
           resolveLocalHook: resolvers.hooks,
           resolveLocalComponent: resolveComponent(path),
           allowHookObjectSpread: transparent,
@@ -131,7 +134,13 @@ export default function reactFgr(options: PluginOptions = {}) {
     enforce: "pre" as const,
 
     config(config: UserConfig, env: ConfigEnv): UserConfig | undefined {
-      if (env.command !== "serve") return undefined;
+      const root = resolvePath(process.cwd(), config.root ?? ".");
+      // Packages that ship a compiled build expose it under this export
+      // condition; the manifest they publish lets consumers call it directly
+      // instead of islanding it.
+      manifests = { ...discoverManifests(root), ...options.manifests };
+      const conditions: UserConfig = { resolve: { conditions: ["react-fgr", ...(config.resolve?.conditions ?? [])] } };
+      if (env.command !== "serve") return conditions;
 
       // A whole-root compiled app may not import react-dom until the compiler
       // creates its first compatibility island. If Vite discovers react-dom
@@ -139,7 +148,6 @@ export default function reactFgr(options: PluginOptions = {}) {
       // optimized React generations and produce an invalid-hook-call error.
       // Seed the optional boundary only when its peers are actually installed,
       // preserving React-free native projects and explicit user exclusions.
-      const root = resolvePath(process.cwd(), config.root ?? ".");
       const fromRoot = createRequire(resolvePath(root, "package.json"));
       const excluded = new Set(config.optimizeDeps?.exclude ?? []);
       const included = new Set(config.optimizeDeps?.include ?? []);
@@ -147,7 +155,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         (specifier) => !excluded.has(specifier) && canResolve(fromRoot, specifier),
       );
       const missing = boundaryDependencies.filter((specifier) => !included.has(specifier));
-      return missing.length ? { optimizeDeps: { include: missing } } : undefined;
+      return missing.length ? { ...conditions, optimizeDeps: { include: missing } } : conditions;
     },
 
     configResolved(config: { command: string }) {
@@ -180,7 +188,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         filename,
         runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
         reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
-        manifests: options.manifests,
+        manifests,
         resolveLocalHook: siblings.forImporter(filename),
         resolveLocalComponent: resolveComponent(filename),
         allowHookObjectSpread: transparent,
@@ -217,12 +225,44 @@ export default function reactFgr(options: PluginOptions = {}) {
   };
 }
 
-function canResolve(requireFromRoot: NodeJS.Require, specifier: string): boolean {
+/**
+ * Manifests published by installed packages: a package that shipped an
+ * `rfx build` points at it with a `react-fgr` field in its package.json. The
+ * file is already keyed by package specifier, so the set merges directly.
+ */
+function discoverManifests(root: string): ManifestSet {
+  const fromRoot = createRequire(resolvePath(root, "package.json"));
+  let dependencies: string[];
   try {
-    requireFromRoot.resolve(specifier);
-    return true;
+    const pkg = JSON.parse(readFileSync(resolvePath(root, "package.json"), "utf8"));
+    dependencies = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies });
   } catch {
-    return false;
+    return {};
   }
+  const discovered: ManifestSet = {};
+  for (const name of dependencies) {
+    try {
+      // `exports` may hide package.json; the installed path answers those.
+      const manifestPath = tryResolve(fromRoot, `${name}/package.json`) ?? resolvePath(root, "node_modules", name, "package.json");
+      const declared = JSON.parse(readFileSync(manifestPath, "utf8"))["react-fgr"];
+      if (typeof declared !== "string") continue;
+      Object.assign(discovered, JSON.parse(readFileSync(resolvePath(dirname(manifestPath), declared), "utf8")));
+    } catch {
+      // A dependency that is not installed, or ships no readable manifest.
+    }
+  }
+  return discovered;
+}
+
+function tryResolve(requireFromRoot: NodeJS.Require, specifier: string): string | null {
+  try {
+    return requireFromRoot.resolve(specifier);
+  } catch {
+    return null;
+  }
+}
+
+function canResolve(requireFromRoot: NodeJS.Require, specifier: string): boolean {
+  return tryResolve(requireFromRoot, specifier) !== null;
 }
 

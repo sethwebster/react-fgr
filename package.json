@@ -10,6 +10,7 @@
   "exports": {
     ".": "./dist/index.js",
     "./runtime": "./dist/runtime/index.js",
+    "./server": "./dist/runtime/server.js",
     "./compiler": "./dist/compiler/index.js",
     "./vite": "./dist/vite.js",
     "./runtime/react": "./dist/runtime/react.js"

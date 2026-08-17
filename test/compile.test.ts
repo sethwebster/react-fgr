@@ -1379,3 +1379,60 @@ describe("anonymous default exports", () => {
     }
   });
 });
+
+describe("forwardRef", () => {
+  it("compiles the wrapped function natively, merging ref into props", () => {
+    for (const source of [
+      `const Field = forwardRef((props, ref) => <input ref={ref} name={props.name} />);
+       export default function App() { return <Field name="who" />; }`,
+      `const Field = forwardRef(({ name }, ref) => <input ref={ref} name={name} />);
+       export default function App() { return <Field name="who" />; }`,
+      `const Field = memo(forwardRef(function Field(props, ref) { return <input ref={ref} name={props.name} />; }));
+       export default function App() { return <Field name="who" />; }`,
+    ]) {
+      const { exports, report, diagnostics } = build(source);
+      expect(report.every((unit) => unit.mode === "native")).toBe(true);
+      expect(diagnostics.map((d) => d.code)).not.toContain("forwardref-island");
+      const view = mount(exports.App);
+      expect(view.find("input").getAttribute("name")).toBe("who");
+      view.dispose();
+    }
+  });
+
+  it("reports the compiled unit to importers, so a sibling module calls it directly", () => {
+    const source = `export const Field = forwardRef((props, ref) => <input ref={ref} />);`;
+    expect(compileModule(source).componentModes).toEqual({ Field: "native" });
+  });
+
+  it("keeps a ref parameter that is not an identifier on React", () => {
+    const { report, diagnostics } = build(`
+      const Field = forwardRef((props, { current }) => <input data-x={current} name={props.name} />);
+      export default function App() { return <Field name="who" />; }
+    `);
+    expect(report.find((unit) => unit.name === "App")?.mode).toBe("native");
+    expect(diagnostics.map((d) => d.code)).toContain("forwardref-island");
+  });
+});
+
+describe("runtime imports written explicitly", () => {
+  it("resolves runtime constructs imported from react-fgr/runtime and drops the dead import", () => {
+    const source = `import { Suspense, Portal, useReducer } from "react-fgr/runtime";
+      export function App() {
+        const [n, dispatch] = useReducer((s, a) => s + a, 0);
+        return <Suspense fallback={<p>wait</p>}><Portal><button onClick={() => dispatch(1)}>{n}</button></Portal></Suspense>;
+      }`;
+    const { code, report, diagnostics } = build(source);
+    expect(report).toEqual([{ name: "App", kind: "component", mode: "native" }]);
+    expect(diagnostics.map((d) => d.code)).not.toContain("foreign-component");
+    expect(code).not.toContain("island(");
+    // One binding per name: the emitted runtime import replaces the source one.
+    expect(compileModule(source).code.match(/from "react-fgr\/runtime"/g)).toHaveLength(1);
+  });
+
+  it("leaves runtime exports that are not React constructs alone", () => {
+    const source = `import { signal } from "react-fgr/runtime";
+      const count = signal(0);
+      export function App() { return <p>{count()}</p>; }`;
+    expect(compileModule(source).code).toContain('import { signal } from "react-fgr/runtime"');
+  });
+});

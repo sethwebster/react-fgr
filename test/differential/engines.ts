@@ -84,12 +84,17 @@ export async function runReact(
   const names = fixtureNames(source);
   const bridged = options.bridged ?? [];
   // Function declarations are mutable bindings: rebinding after the fixture
-  // body makes every reference inside the fixture resolve to the bridge.
+  // body makes every reference inside the fixture resolve to the bridge. A
+  // `const` unit is loosened to `let` first so the same rebinding works.
+  const rebindable = bridged.reduce(
+    (text, name) => text.replace(new RegExp(`\\bconst (${name}\\s*=)`), "let $1"),
+    code,
+  );
   const rebind = bridged.map((name) => `${name} = __bridged[${JSON.stringify(name)}];`).join("\n");
   const factory = new Function(
     "React",
     "__bridged",
-    `${REACT_PREAMBLE}\n${code}\n${rebind}\nreturn { ${names.join(", ")} };`,
+    `${REACT_PREAMBLE}\n${rebindable}\n${rebind}\nreturn { ${names.join(", ")} };`,
   );
   let bridgedComponents: Record<string, React.ComponentType<any>> = {};
   if (bridged.length) {

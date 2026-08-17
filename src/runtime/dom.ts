@@ -24,9 +24,26 @@ import {
   writeSourceValue,
   untrack,
 } from "./signal.js";
-import { PROPERTY_PROPS, reactEventName } from "../shared/dom-tables.js";
+import { PROPERTY_PROPS, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
+
+/**
+ * The document the runtime builds into. A server render swaps in an
+ * object-tree implementation, so the same compiled code produces HTML without
+ * a DOM (see `server-dom.ts`); nothing else in the runtime knows the
+ * difference.
+ */
+let doc: any = globalThis.document;
+
+export function setDocument(next: unknown): void {
+  doc = next;
+}
+
+/** An empty comment marker, from whichever document is in use. */
+export function comment(): Comment {
+  return doc.createComment("");
+}
 
 const UNSET = Symbol("unset");
 
@@ -35,11 +52,11 @@ const UNSET = Symbol("unset");
 /* ------------------------------------------------------------------ */
 
 export function h(tag: string, props?: Record<string, any> | null, children?: Child[]): Element {
-  return build(document.createElement(tag), props, children);
+  return build(doc.createElement(tag), props, children);
 }
 
 export function svg(tag: string, props?: Record<string, any> | null, children?: Child[]): Element {
-  return build(document.createElementNS("http://www.w3.org/2000/svg", tag), props, children);
+  return build(doc.createElementNS("http://www.w3.org/2000/svg", tag), props, children);
 }
 
 function build(el: Element, props?: Record<string, any> | null, children?: Child[]): Element {
@@ -146,7 +163,7 @@ export function delegate(el: Element, event: string, handler: unknown): void {
   (el as any)[`$$${event}`] = handler;
   if (DELEGATED.has(event)) return;
   DELEGATED.add(event);
-  document.addEventListener(event, (e) => {
+  doc.addEventListener(event, (e: Event) => {
     let node = e.target as any;
     let current: Element | null = null;
     Object.defineProperty(e, "currentTarget", { configurable: true, get: () => current });
@@ -175,6 +192,19 @@ export const JSX_PROP = Symbol("jsx-prop");
 
 export function jsxProp(view: () => unknown): () => unknown {
   (view as any)[JSX_PROP] = true;
+  return view;
+}
+
+/**
+ * Marks children whose every branch is a foreign component, so a React island
+ * reads them inside its own render instead of hosting them in a compiled slot.
+ * Structural changes then travel through React, which is what a library that
+ * animates its children's removal (AnimatePresence) needs to see.
+ */
+export const FOREIGN_VIEW = Symbol("foreign-view");
+
+export function foreignChildren(view: () => unknown): () => unknown {
+  (view as any)[FOREIGN_VIEW] = true;
   return view;
 }
 
@@ -242,7 +272,7 @@ export function template(html: string): () => Element {
   let proto: Element | undefined;
   return () => {
     if (!proto) {
-      const host = document.createElement("template");
+      const host = doc.createElement("template");
       host.innerHTML = html;
       proto = host.content.firstChild as Element;
     }
@@ -251,6 +281,9 @@ export function template(html: string): () => Element {
 }
 
 function setProp(el: Element, key: string, value: any) {
+  // A name that looks like a handler but was not routed as one would become an
+  // inline script attribute; React drops these and so do we.
+  if (isEventAttributeName(key) && !reactEventName(key)) return;
   if (key === "style") {
     if (value && typeof value === "object") {
       const style = (el as HTMLElement).style;
@@ -270,7 +303,7 @@ function setProp(el: Element, key: string, value: any) {
   }
   if (value == null || value === false) el.removeAttribute(key);
   else if (value === true) el.setAttribute(key, "");
-  else el.setAttribute(key, String(value));
+  else el.setAttribute(key, sanitizeUrlAttribute(key, String(value)));
 }
 
 function hyphenate(name: string) {
@@ -314,7 +347,7 @@ function materialize(value: Child, out: Node[] = []): Node[] {
     return out;
   }
   if (typeof value === "function") {
-    const marker = document.createComment("");
+    const marker = doc.createComment("");
     out.push(marker);
     pendingSlots.push({ marker, fn: value as () => Child, owner: getOwner() });
     return out;
@@ -323,7 +356,7 @@ function materialize(value: Child, out: Node[] = []): Node[] {
     out.push(value as Node);
     return out;
   }
-  out.push(document.createTextNode(textOf(value)));
+  out.push(doc.createTextNode(textOf(value)));
   return out;
 }
 
@@ -467,7 +500,7 @@ export function updateChild(
       if ((current as Text).data !== text) (current as Text).data = text;
       return current;
     }
-    const textNode = document.createTextNode(text);
+    const textNode = doc.createTextNode(text);
     reconcile(parent, current ? (Array.isArray(current) ? current : [current]) : [], [textNode], marker);
     return textNode;
   }
@@ -483,7 +516,7 @@ function reconcile(parent: Element, current: Node[], next: Node[], marker?: Comm
 
   // First fill of a slot: one fragment insertion instead of n insertBefore calls.
   if (!current.length && next.length > 1) {
-    const fragment = document.createDocumentFragment();
+    const fragment = doc.createDocumentFragment();
     for (const node of next) fragment.appendChild(node);
     parent.insertBefore(fragment, endRef);
     return next;
@@ -651,7 +684,7 @@ function forEachRowNode(nodes: RowNodes, visit: (node: Node) => void): void {
 function packRowNodes(nodes: Node[]): RowNodes {
   if (nodes.length === 0) return null;
   if (nodes.length === 1) return nodes[0];
-  const fragment = document.createDocumentFragment();
+  const fragment = doc.createDocumentFragment();
   for (const node of nodes) fragment.appendChild(node);
   return { first: nodes[0], last: nodes[nodes.length - 1] };
 }

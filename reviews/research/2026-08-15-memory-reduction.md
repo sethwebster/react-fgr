@@ -1,10 +1,14 @@
 # Memory reduction: implementation and validation
 
+> Historical record of the 2026-08-15 investigation. Its outcome is visible in
+> the current benchmark: heap per row is now below React's and within ~12% of
+> Solid's. [`../STATUS.md`](../STATUS.md) carries the current numbers.
+
 _Initial investigation against commit
 `19358dea0702d920e9a653b4eccba2eaf380eb62`; implementation and validation on
 2026-08-15 against the dirty worktree based on `4ecff6ac30f9`. The reproducible
 browser evidence is in
-[`bench/results/2026-08-15T20-41-41-583Z`](./bench/results/2026-08-15T20-41-41-583Z)._
+[`bench/results/2026-08-15T20-41-41-583Z`](../../bench/results/2026-08-15T20-41-41-583Z)._
 
 ## Outcome
 
@@ -153,11 +157,11 @@ The immediate target was zero retained growth after teardown and no per-row
 
 This review covers:
 
-- the native reactive runtime in [`src/runtime/signal.ts`](./src/runtime/signal.ts);
+- the native reactive runtime in [`src/runtime/signal.ts`](../../src/runtime/signal.ts);
 - DOM templates, slots, selectors, and keyed rows in
-  [`src/runtime/dom.ts`](./src/runtime/dom.ts);
-- native React semantics in [`src/runtime/semantics.ts`](./src/runtime/semantics.ts);
-- the optional React boundary in [`src/runtime/react.ts`](./src/runtime/react.ts);
+  [`src/runtime/dom.ts`](../../src/runtime/dom.ts);
+- native React semantics in [`src/runtime/semantics.ts`](../../src/runtime/semantics.ts);
+- the optional React boundary in [`src/runtime/react.ts`](../../src/runtime/react.ts);
 - compiler analysis and lowering; and
 - the benchmark's memory protocol.
 
@@ -284,14 +288,14 @@ through the most general runtime representation.
 ### 1. Correct ownership disposal
 
 `adopt()` appends every computation, scope, and root to
-`node.owner.children` ([`signal.ts:65`](./src/runtime/signal.ts#L65)). Final
+`node.owner.children` ([`signal.ts:65`](../../src/runtime/signal.ts#L65)). Final
 disposal recursively clears a node's children, cleanups, sources, observers,
 function, and state, but it never removes that node from its parent's array and
-never clears `node.owner` ([`signal.ts:294`](./src/runtime/signal.ts#L294)).
+never clears `node.owner` ([`signal.ts:294`](../../src/runtime/signal.ts#L294)).
 
 That is exactly the keyed-row leak. `each()` creates every row root under the
 collection's long-lived owner and calls `row.dispose()` when the key disappears
-([`dom.ts:438`](./src/runtime/dom.ts#L438)). The disposed root becomes small, but
+([`dom.ts:438`](../../src/runtime/dom.ts#L438)). The disposed root becomes small, but
 the application root still holds it forever.
 
 The fix should satisfy all of these conditions:
@@ -325,7 +329,7 @@ The compiler resolves template paths with:
 parent.childNodes[index]
 ```
 
-at [`lower.ts:483`](./src/compiler/lower.ts#L483). Browsers cache the live
+at [`lower.ts:483`](../../src/compiler/lower.ts#L483). Browsers cache the live
 `NodeList` returned by `childNodes` on the parent. The generated `Row` contains
 five such accesses but touches three distinct parents, producing exactly three
 live collections per instance.
@@ -344,7 +348,7 @@ size as a guard; a helper or hybrid traversal may be better than a long repeated
 ### 3. A compact internal signal ABI
 
 The public `Signal<T>` is one callable object with `.set` and `.peek` methods
-([`signal.ts:10`](./src/runtime/signal.ts#L10)). Creating one signal allocates a
+([`signal.ts:10`](../../src/runtime/signal.ts#L10)). Creating one signal allocates a
 wide node plus three closures, and adding the two method properties appears to
 create one `PropertyArray`. There are two such signals per benchmark row. No
 production code in this repository uses `.peek`.
@@ -375,7 +379,7 @@ value · fn · state · isEffect · sources · observers · cleanups · owner
 children · equals · contexts · catcher · optional name
 ```
 
-([`signal.ts:22`](./src/runtime/signal.ts#L22)). Sources do not need functions,
+([`signal.ts:22`](../../src/runtime/signal.ts#L22)). Sources do not need functions,
 state, child lists, cleanups, contexts, or catchers. Owners do not need a value,
 comparator, observers, or sources. Effects do not need a comparator or an
 observer collection. Yet every instance reserves all fields.
@@ -396,7 +400,7 @@ and boundary payloads should remain lazy and owner-only.
 ### 5. Compact dynamic edges
 
 Each tracked read performs two `Set.add` calls
-([`signal.ts:212`](./src/runtime/signal.ts#L212)). Sets are convenient because
+([`signal.ts:212`](../../src/runtime/signal.ts#L212)). Sets are convenient because
 they deduplicate arbitrary read order and make deletion simple, but the common
 case here is one source per sink. Paying for five hash-backed collections per
 row is disproportionate.
@@ -424,7 +428,7 @@ whose dynamic subscriber set once grew much larger than its steady state.
 `insert(parent, accessor)` is a fully general child reconciler. Even when the
 compiler knows a position is scalar text, it retains a `Node[]`, an owner
 cleanup closure, an effect, and general materialization/reconciliation state
-([`dom.ts:277`](./src/runtime/dom.ts#L277)). The benchmark has two such slots per
+([`dom.ts:277`](../../src/runtime/dom.ts#L277)). The benchmark has two such slots per
 row.
 
 Add a compiler-only `bindText(textNodeOrParent, accessor)` path that retains one
@@ -466,7 +470,7 @@ The keyed equality specialization can be fused too. If `item.id === selected`
 feeds only a class sink, the selector can map the old and new key directly to
 their row instances and update those two sinks. It does not need one public
 boolean signal, `{ flag, uses }` entry, cleanup closure, and observer set per
-row ([`dom.ts:369`](./src/runtime/dom.ts#L369)).
+row ([`dom.ts:369`](../../src/runtime/dom.ts#L369)).
 
 This optimization should be gated to rows whose dependencies and effects are
 fully understood. Nested dynamic branches, custom hooks, opaque calls, portals,
@@ -477,13 +481,13 @@ semantics remain intact across async work.
 ### 8. Keyed-list and materialization storage
 
 The current row always stores `nodes: Node[]`, even though the benchmark row has
-one root node ([`dom.ts:421`](./src/runtime/dom.ts#L421)). Use `Node | Node[]`, or
+one root node ([`dom.ts:421`](../../src/runtime/dom.ts#L421)). Use `Node | Node[]`, or
 a `{ first, last }` range for multi-node rows. A range permits moves and removal
 by walking siblings without retaining an array of every node.
 
 Every list update also allocates a new `Map`, a new output array, and one updater
 closure per surviving row (`row.item.set(() => item)`) at
-[`dom.ts:453`](./src/runtime/dom.ts#L453). These are mostly peak/GC costs rather
+[`dom.ts:453`](../../src/runtime/dom.ts#L453). These are mostly peak/GC costs rather
 than post-GC retained heap. Opportunities include:
 
 - raw internal writes with an unchanged-item fast path;
@@ -503,7 +507,7 @@ Several lower-volume changes become worthwhile after the structural work:
 - Store the first cleanup or owned child inline, promoting only when needed.
 - Implement mount-only effects without a permanent zero-source effect node.
   `onMount()` currently creates a full effect solely to run untracked setup and
-  hold its cleanup ([`runtime/index.ts:65`](./src/runtime/index.ts#L65)).
+  hold its cleanup ([`runtime/index.ts:65`](../../src/runtime/index.ts#L65)).
 - Add an internal effect constructor that returns no disposer when generated
   code ignores it; the current `effect()` always allocates a disposer closure.
   This lowers allocation pressure, not retained post-GC heap.
@@ -563,7 +567,7 @@ This entry point is tree-shaken out of a fully native application, so its
 memory must be measured separately and must not make the native node layout
 heavier.
 
-Opportunities in [`src/runtime/react.ts`](./src/runtime/react.ts) include:
+Opportunities in [`src/runtime/react.ts`](../../src/runtime/react.ts) include:
 
 - `bridge()` keeps `signals` and `handlers` maps for every prop key ever seen and
   constructs `bridged` only once. Dynamic spread keys can therefore remain
@@ -599,7 +603,7 @@ The concrete opportunities are:
 
 - `rewrite()` deep-clones every emitted expression with source locations, then
   recursively clones setter arguments again
-  ([`ast.ts:243`](./src/compiler/ast.ts#L243)). Rewrite the first clone in place,
+  ([`ast.ts:243`](../../src/compiler/ast.ts#L243)). Rewrite the first clone in place,
   avoid the second argument clone, and clone without locations because the Vite
   integration currently emits no source map.
 - `CompileResult.ir` keeps original Babel nodes for bailout/reporting after code
@@ -607,7 +611,7 @@ The concrete opportunities are:
   only code, diagnostics, report, and manifest. Preserve the rich API for
   inspection tooling.
 - Hooks are fully analyzed twice so later declarations resolve
-  ([`analyze.ts:1769`](./src/compiler/analyze.ts#L1769)). Use a lightweight
+  ([`analyze.ts:1769`](../../src/compiler/analyze.ts#L1769)). Use a lightweight
   signature prepass or iterate only unresolved signatures instead of allocating
   and discarding the first full IR.
 - `freeIdentifiers`, reactivity checks, snapshot discovery, memoization checks,
@@ -716,7 +720,7 @@ peak pressure, and correctness separately.
 
 Use medians, distributions, and confidence intervals with interleaved target
 order. The current five sequential pages and one median in
-[`bench/driver/bench.mjs`](./bench/driver/bench.mjs) are a useful smoke test, not
+[`bench/driver/bench.mjs`](../../bench/driver/bench.mjs) are a useful smoke test, not
 a regression decision.
 
 ## What not to optimize first

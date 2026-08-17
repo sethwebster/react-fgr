@@ -589,7 +589,23 @@ function isHiddenOwner(node: OwnerNode | null): boolean {
   return false;
 }
 
+/**
+ * Server rendering builds the tree and stops: React's server renderer runs no
+ * Effects and attaches no refs, and neither does this one. Structural work
+ * (the computations that produce the markup) still runs.
+ */
+let serverRendering = false;
+
+export function setServerRendering(on: boolean): void {
+  serverRendering = on;
+}
+
+export function isServerRendering(): boolean {
+  return serverRendering;
+}
+
 function commitEffect(fn: () => unknown, phase: EffectPhase, tracked: boolean): void {
+  if (serverRendering) return;
   const node = makeEffect(tracked ? fn : () => untrack(fn), phase);
   adopt(node);
   // Created inside a hidden subtree: connects when the boundary reveals.
@@ -763,6 +779,21 @@ export function scope<T>(fn: () => T): T {
   } finally {
     owner = previousOwner;
   }
+}
+
+/**
+ * The current owner's position in the owner tree, root first. Two runs that
+ * build the same tree produce the same path however the rest of the app
+ * mounted, which is what stable ids (and, later, hydration) need — a global
+ * counter shifts as soon as an unrelated subtree mounts first.
+ */
+export function ownerPath(): string {
+  const parts: string[] = [];
+  for (let node = owner; node; node = node.owner) {
+    if (node.ownerSlot === NO_OWNER_SLOT) continue;
+    parts.push((node.ownerSlot === INLINE_OWNER_SLOT ? 0 : node.ownerSlot).toString(36));
+  }
+  return parts.reverse().join("-");
 }
 
 /** Sets a context entry on the current owner; visible to the subtree. */

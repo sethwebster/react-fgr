@@ -1,5 +1,8 @@
 # Benchmarking strategy review
 
+> Historical record of the 2026-08-14 review. Findings it raised were fixed and
+> confirmed in [`../../bench/AUDIT.md`](../../bench/AUDIT.md).
+
 Date: 2026-08-14  
 Scope: the benchmark plan, keyed-rows application, build/gate/timing/statistics/reporting code, and all committed results under `bench/results/`.
 

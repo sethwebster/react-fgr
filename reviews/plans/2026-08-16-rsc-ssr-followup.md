@@ -1,7 +1,7 @@
-# RSC / SSR follow-up (noted 2026-08-16, not started)
+# RSC / SSR follow-up (noted 2026-08-16; stages 1-2 landed 2026-08-17)
 
-Status: react-fgr has a client DOM renderer only — no SSR, hydration, or streaming
-entry point. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
+Status (2026-08-17): server rendering exists (`react-fgr/server`); hydration and
+streaming do not, and RSC glue is untouched. Originally: a client DOM renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
 this; the bridge (compiled export = React component) and Suspense host-slot
 markers point the right way.
 
@@ -11,12 +11,20 @@ subtrees emit no HTML (flash, no SEO/streamed HTML). Server Components stay
 React's; we never compile them.
 
 Plan (dependency order):
-1. `useId` → deterministic tree-path ids (cheap; everything depends on it) and
-   `useSyncExternalStore` getServerSnapshot.
-2. String renderer for compiled output: server runtime mode where template()
-   returns strings, insert/bindText concatenate, sinks evaluate once, Effects/refs
-   no-op; Suspense streams fallback + chunk using the host-slot markers.
-   Validate differentially against react-dom/server renderToString.
+1. DONE (2026-08-17) `useId` → deterministic tree-path ids: the id is the
+   owner's position in the owner tree, so an unrelated mount no longer shifts
+   it. `useSyncExternalStore`'s `getServerSnapshot` is deliberately still
+   missing — there is nothing to feed it until a store can be read during a
+   server render, and an ignored parameter would be a lie.
+2. DONE (2026-08-17) String renderer — `react-fgr/server`. The shape changed
+   from the sketch: compiled output *navigates* what `template()` returns
+   (`firstChild`/`nextSibling`), so strings cannot back it. Instead
+   `server-dom.ts` implements the ~20-call slice of the DOM the runtime uses
+   over plain objects, `setDocument` swaps it in, and `setServerRendering`
+   makes commit-phase Effects and refs no-ops. Validated differentially against
+   `react-dom/server` (`test/differential/server.test.ts`). Streaming is not in
+   it; a Suspense boundary renders its fallback. Islands are refused with a
+   diagnostic.
 3. Hydration mode of the client runtime: template() claims existing DOM,
    markers found by position/comment id, delegation attached, commit phases run
    as a mount without DOM writes. Validate against React hydrateRoot.
@@ -26,3 +34,13 @@ Plan (dependency order):
    actions into useTransition/useActionState (already plain async fns);
    `<form action>` progressive enhancement (open item from WP-6).
 6. Contract: hook islands (useReactHook) client-only in v1.
+
+Follow-ups noticed while landing 1-2:
+
+- `useId` is unique per position, so two roots mounted from the same component
+  at the same position produce the same id. React scopes ids per root; if that
+  matters, give each root an index and prefix the path with it.
+- The compiled runtime writes attribute names as the DOM stores them
+  (`readonly`), react-dom keeps the JSX spelling (`readOnly`). Harmless for
+  hydration against our own output; noted so the difference is not mistaken for
+  a bug when comparing markup with React's.

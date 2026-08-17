@@ -9,10 +9,10 @@
 
 import * as t from "@babel/types";
 import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
-import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, type ReactScope } from "./analyze.js";
+import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
-import { PROPERTY_PROPS, parserFostersText, parserRestructures, reactEventName } from "../shared/dom-tables.js";
+import { PROPERTY_PROPS, VOID_ELEMENTS, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -412,11 +412,17 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
 /* Template compilation                                                */
 /* ------------------------------------------------------------------ */
 
-const VOID_ELEMENTS = new Set([
-  "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
-]);
-
 const ATTRIBUTE_NAMES: Record<string, string> = { className: "class", htmlFor: "for" };
+
+/**
+ * `<form action={fn}>` and `<button formAction={fn}>` name an Action, not a
+ * URL. The compiler knows both statically, so the runtime helper is linked only
+ * by an application that actually has one.
+ */
+function isFormActionProp(tag: string, name: string): boolean {
+  if (name === "action") return tag === "form";
+  return name === "formAction" && (tag === "button" || tag === "input");
+}
 
 /** Events that bubble reliably and are safe to delegate to the document. */
 const DELEGATABLE_EVENTS = new Set([
@@ -437,6 +443,7 @@ type TplOp =
   | { kind: "set"; path: number[]; name: string; value: t.Expression }
   | { kind: "event"; path: number[]; event: string; capture: boolean; handler: t.Expression }
   | { kind: "ref"; path: number[]; value: t.Expression }
+  | { kind: "formAction"; path: number[]; name: string; value: t.Expression }
   | {
       kind: "insert";
       path: number[];
@@ -531,6 +538,10 @@ function serializeElement(
       plan.ops.push({ kind: "ref", path, value: expr(prop.value, env, e) });
       continue;
     }
+    if (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null) {
+      plan.ops.push({ kind: "formAction", path, name: prop.name, value: thunk(expr(prop.value, env, e)) });
+      continue;
+    }
     if (prop.handler) {
       const event = reactEventName(prop.name);
       if (event) {
@@ -548,8 +559,16 @@ function serializeElement(
       continue;
     }
     if (literal === undefined) continue;
+    // A literal baked into the template never passes the runtime's guards, so
+    // the same two rules apply here: a handler-shaped name is not written at
+    // all, and a script-bearing URL is neutralized.
+    if (isEventAttributeName(prop.name) && !reactEventName(prop.name)) continue;
     const attr = ATTRIBUTE_NAMES[prop.name] ?? prop.name;
-    plan.html.push(literal === true ? ` ${attr}=""` : ` ${attr}="${escapeAttr(literal)}"`);
+    if (literal === true) {
+      plan.html.push(` ${attr}=""`);
+      continue;
+    }
+    plan.html.push(` ${attr}="${escapeAttr(sanitizeUrlAttribute(prop.name, literal))}"`);
   }
 
   plan.html.push(">");
@@ -776,6 +795,13 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
           ),
         );
         break;
+      case "formAction":
+        statements.push(
+          t.expressionStatement(
+            t.callExpression(e.helper("formAction"), [nodeRef(op.path), t.stringLiteral(op.name), op.value]),
+          ),
+        );
+        break;
       case "ref": {
         const statement = t.expressionStatement(
           t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value]),
@@ -876,7 +902,23 @@ function collectSelectorSources(view: View, env: LEnv): string[] {
 function isForeignComponentView(view: View): boolean {
   if (view.kind === "component") return !!view.island;
   if (view.kind === "fragment") return view.children.every(isForeignComponentView);
+  // A conditional between foreign branches is still foreign: React owns the
+  // whole slot, including whether it is there at all.
+  if (view.kind === "when") {
+    return (
+      isForeignComponentView(view.consequent) &&
+      (!view.alternate || isForeignComponentView(view.alternate) || isEmptyView(view.alternate))
+    );
+  }
   return false;
+}
+
+/** A branch that renders nothing: the `: null` of a presence conditional. */
+function isEmptyView(view: View): boolean {
+  return (
+    view.kind === "dynamic" &&
+    (view.expr.type === "NullLiteral" || (view.expr.type === "Identifier" && view.expr.name === "undefined"))
+  );
 }
 
 function propKey(name: string): t.Identifier | t.StringLiteral {
@@ -941,12 +983,37 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "element": {
       const plan = planElement(view, env, e);
       if (plan) return emitTemplate(plan, env, e);
-      const props = view.props.map((prop) => emitProp(prop, env, e));
+      // The builder path cannot template this element (an svg root, a nesting
+      // the parser would restructure); Action props still bind through their
+      // own helper, not as attributes.
+      const actions = view.props.filter((prop) => isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null);
+      const props = view.props.filter((prop) => !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
       const children = emitChildren(view.children, env, e);
       const args: t.Expression[] = [t.stringLiteral(view.tag)];
       if (props.length || children.length) args.push(props.length ? t.objectExpression(props) : t.nullLiteral());
       if (children.length) args.push(t.arrayExpression(children));
-      return t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
+      const call = t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
+      if (!actions.length) return call;
+      const element = t.identifier(e.local("_$el"));
+      return t.callExpression(
+        t.arrowFunctionExpression(
+          [],
+          t.blockStatement([
+            t.variableDeclaration("const", [t.variableDeclarator(element, call)]),
+            ...actions.map((prop) =>
+              t.expressionStatement(
+                t.callExpression(e.helper("formAction"), [
+                  element,
+                  t.stringLiteral(prop.name),
+                  thunk(expr(prop.value, env, e)),
+                ]),
+              ),
+            ),
+            t.returnStatement(element),
+          ]),
+        ),
+        [],
+      );
     }
 
     case "component": {
@@ -957,17 +1024,26 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       if (view.children.length) {
         const children = emitChildren(view.children, env, e);
         // An island whose children are themselves all foreign components (a
-        // <Routes> of <Route>s, a Radix compound) gets them as a plain array of
-        // descriptors — no thunk — so the runtime composes one React element
-        // tree without evaluating anything, and libraries that introspect their
-        // children see the real component types.
+        // <Routes> of <Route>s, a Radix compound) gets them as descriptors —
+        // no thunk — so the runtime composes one React element tree without
+        // evaluating anything, and libraries that introspect their children
+        // see the real component types. A conditional among them is marked so
+        // the island re-reads it on render: presence changes then travel
+        // through React, not around it.
         const allForeign = isIsland && view.children.every(isForeignComponentView);
+        const foreign = allForeign
+          ? children.map((child, index) =>
+              view.children[index].kind === "when" ? t.callExpression(e.helper("foreignChildren"), [child]) : child,
+            )
+          : children;
         const single = children.length === 1 && isAccessorExpression(children[0], env);
         props.push(
           t.objectProperty(
             t.identifier("children"),
             allForeign
-              ? t.arrayExpression(children)
+              ? foreign.length === 1
+                ? foreign[0]
+                : t.arrayExpression(foreign)
               : single
                 ? children[0]
                 : thunk(children.length === 1 ? children[0] : t.arrayExpression(children)),
@@ -1220,7 +1296,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     compiled.set(component.name, emitComponent(component, e));
   }
 
-  // Bailed-out components, class components and forwardRef units keep React's
+  // Bailed-out components and class components keep React's
   // execution model: their JSX becomes `React.createElement`, bare React API
   // references become `React.*`, and references to compiled components are
   // bridged. Only those declarations are touched; everything else is about to
@@ -1415,13 +1491,16 @@ const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
 
 /**
  * Drops react/react-dom import bindings nothing references after lowering,
- * and those the runtime import now binds under the same name. Whatever a
+ * and those the runtime import now binds under the same name — including a
+ * source import of a runtime construct (`import { Suspense } from
+ * "react-fgr/runtime"`), which lowering re-emits itself. Whatever a
  * React-side unit still reads (an aliased hook, `Component`) stays.
  */
 function pruneReactImports(program: t.Program, e: Emitter) {
   const referenced = freeReferences(program);
   program.body = program.body.filter((statement) => {
-    if (statement.type !== "ImportDeclaration" || !REACT_SOURCES.has(statement.source.value)) return true;
+    if (statement.type !== "ImportDeclaration") return true;
+    if (!REACT_SOURCES.has(statement.source.value) && !RUNTIME_SOURCES.has(statement.source.value)) return true;
     statement.specifiers = statement.specifiers.filter(
       (specifier) => referenced.has(specifier.local.name) && !e.bindsHelper(specifier.local.name),
     );

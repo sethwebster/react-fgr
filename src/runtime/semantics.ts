@@ -32,6 +32,7 @@ import {
   isDisposed,
   isTransitionCommit,
   onCleanup,
+  ownerPath,
   readSource,
   retryNode,
   revealOwner,
@@ -47,7 +48,7 @@ import {
   writeSource,
   writeSourceValue,
 } from "./signal.js";
-import { type Child, hostSlot, insert, setNodeHidden } from "./dom.js";
+import { type Child, applyProp, comment, hostSlot, insert, setNodeHidden } from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -329,11 +330,21 @@ export function useDeferredValue<T>(input: Accessor<T>): Accessor<T> {
   return () => readSource(deferred);
 }
 
-let idCounter = 0;
+/** Second and later `useId` calls in one component, keyed by its owner. */
+const idCounts = new WeakMap<object, number>();
+const ROOTLESS = {};
 
-/** Components run once, so a stable id is just a counter at setup. */
+/**
+ * A component's position in the owner tree, not a global counter: the same
+ * component gets the same id however the rest of the application mounted, as
+ * React's tree-path ids do. Components run once, so the position is fixed at
+ * setup; several calls in one component differ by a local suffix.
+ */
 export function useId(): string {
-  return `:fgr${(idCounter++).toString(36)}:`;
+  const key = (getOwner() as object | null) ?? ROOTLESS;
+  const local = idCounts.get(key) ?? 0;
+  idCounts.set(key, local + 1);
+  return `:fgr${ownerPath()}${local ? `_${local.toString(36)}` : ""}:`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -372,19 +383,104 @@ export function useContext<T>(context: Context<T>): Accessor<T> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Form Actions                                                        */
+/* ------------------------------------------------------------------ */
+
+/** The action currently bound to a form or to a submitter that overrides it. */
+const formActions = new WeakMap<Element, { action: unknown }>();
+const wired = new WeakSet<HTMLFormElement>();
+
+/**
+ * React 19 `<form action={fn}>`: the submit is intercepted, the action is given
+ * the form's `FormData`, and it runs as an Action — so its writes commit like a
+ * Transition's, a rejection reaches the component's error boundary, and the
+ * form resets once the Action settles, which is what React's up-front
+ * `requestFormReset` amounts to. A `formAction` on the submitter overrides the
+ * form's, as the platform does.
+ *
+ * The compiler emits this call for the two prop names that mean an Action, so
+ * an application with no forms never links any of it.
+ */
+export function formAction(el: Element, key: string, action: () => unknown): void {
+  const entry: { action: unknown } = { action: undefined };
+  formActions.set(el, entry);
+  // A reactive action prop swaps the target; the wiring below stays put. A
+  // value that is not a function is a URL, which belongs on the element.
+  effectOwned(() => {
+    const next = action();
+    entry.action = typeof next === "function" ? next : undefined;
+    if (typeof next !== "function") applyProp(el, key === "action" ? "action" : "formaction", next);
+  });
+  const [, startTransition] = useTransition();
+
+  const wire = (form: HTMLFormElement | null) => {
+    if (!form || wired.has(form)) return;
+    wired.add(form);
+    const submit = (event: Event) => {
+      const submitter = (event as SubmitEvent).submitter;
+      const chosen = (submitter && formActions.get(submitter)?.action) || formActions.get(form)?.action;
+      if (typeof chosen !== "function") return;
+      event.preventDefault();
+      const data = formData(form, submitter ?? null);
+      startTransition(async () => {
+        try {
+          await (chosen as (data: FormData) => unknown)(data);
+        } finally {
+          form.reset();
+        }
+      });
+    };
+    // No cleanup: the listener belongs to the element, which the compiled DOM
+    // owns, and it outlives every rebinding of the action itself.
+    form.addEventListener("submit", submit);
+  };
+
+  if (key === "action") {
+    wire(el as HTMLFormElement);
+    return;
+  }
+  // A submitter is bound before it is in a document, so its form is unknown
+  // until it is clicked — which is always before the submit it causes.
+  el.addEventListener("click", () => wire((el as HTMLButtonElement).form));
+}
+
+/** The platform's own submitter rule: its name/value join the entry list in place. */
+function formData(form: HTMLFormElement, submitter: HTMLElement | null): FormData {
+  if (!submitter || !(submitter as HTMLButtonElement).name) return new FormData(form);
+  const button = submitter as HTMLButtonElement;
+  const stand = form.ownerDocument.createElement("input");
+  stand.type = "hidden";
+  stand.name = button.name;
+  stand.value = button.value;
+  button.parentNode?.insertBefore(stand, button);
+  const data = new FormData(form);
+  stand.remove();
+  return data;
+}
+
+/* ------------------------------------------------------------------ */
 /* Refs across the boundary                                            */
 /* ------------------------------------------------------------------ */
 
 export function useImperativeHandle<T>(
-  ref: { current: T | null } | null | undefined,
+  ref: RefTarget<T> | null | undefined,
   create: () => T,
 ): void {
   if (!ref) return;
-  ref.current = create();
+  const handle = create();
+  if (typeof ref === "function") {
+    const cleanup = ref(handle);
+    onCleanup(() => (typeof cleanup === "function" ? cleanup() : ref(null)));
+    return;
+  }
+  ref.current = handle;
   onCleanup(() => {
     ref.current = null;
   });
 }
+
+/** What a `ref` prop may hold: React 19 accepts a box or a callback with an optional cleanup. */
+type RefTarget<T> = { current: T | null } | ((handle: T | null) => void | (() => void));
 
 /* ------------------------------------------------------------------ */
 /* Suspense: the boundary owns evaluation                              */
@@ -444,11 +540,11 @@ interface SuspenseProps {
  */
 export function Suspense(props: SuspenseProps): Child {
   return hostSlot((parent, end) => {
-    const contentStart = document.createComment("");
-    const contentEnd = document.createComment("");
+    const contentStart = comment();
+    const contentEnd = comment();
     const owned = [contentStart, contentEnd];
     if (!end) {
-      end = document.createComment("");
+      end = comment();
       owned.push(end);
       parent.appendChild(end);
     }

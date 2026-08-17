@@ -73,13 +73,38 @@ HMR were not re-exercised in the browser this pass.
 
 Remaining known divergences are listed in the README (synchronous commits,
 coalesced passive Effects, render-count-agnostic fixture requirement, the
-bridge seam contract). Remaining open items: `<form action>` wiring; runtime
-specifiers imported explicitly from `react-fgr/runtime` are still treated as
-foreign by the binding resolver; ecosystem-demo/HMR browser pass; animation
-library (Motion/AnimatePresence) bridge fixture — see
-`reviews/plans/2026-08-17-animation-libs-followup.md`; ecosystem compat via
-`react-fgr` export condition + forwardRef support — see
-`reviews/plans/2026-08-17-ecosystem-compat.md`.
+bridge seam contract).
+
+The 2026-08-17 pass closed every open item on that list:
+
+- `forwardRef` units compile natively (unwrapped to React 19's ref-as-prop);
+  `useImperativeHandle` takes callback refs (`test/differential/forward-ref.test.ts`).
+- Packages can publish a compiled build: `rfx build` + the `react-fgr` export
+  condition, manifests carrying component modes, and consumer-side discovery in
+  the Vite plugin (`test/package-manifest.test.ts`) — see
+  `reviews/plans/2026-08-17-ecosystem-compat.md` (WP-A, WP-B done; WP-C
+  `compile-deps` and WP-D native context remain).
+- Two seam defects found by the animation fixture: island children were read
+  once and inserted by value (a conditional inside a seam never re-evaluated),
+  and presence changes never reached React. Both fixed; `AnimatePresence` now
+  runs its exit animation (`test/ecosystem-ui.test.ts`,
+  `reviews/plans/2026-08-17-animation-libs-followup.md`).
+- `<form action={fn}>` / `formAction` run as Actions and reset the form on
+  settle (`test/semantics.test.ts`); names imported from `react-fgr/runtime`
+  resolve to the runtime's own constructs instead of islanding.
+- Ecosystem demo browser pass (`test/ecosystem-demo.test.ts`) drives
+  `examples/ecosystem` in Chromium; HMR keeps its own browser suite.
+- Server rendering exists: `react-fgr/server` renders compiled output through an
+  object-tree document, asserted against `react-dom/server`
+  (`test/differential/server.test.ts`). `useId` is now owner-tree-derived.
+
+`reviews/STATUS.md` is the standing answer to "what is defensibly ready"; this
+handoff records how the 2026-08-17 pass got there.
+
+Open: hydration, streaming and RSC glue (stages 3-5 of
+`reviews/plans/2026-08-16-rsc-ssr-followup.md`); `rfx compile-deps`; native
+context; happy-dom parses a `<form>`'s following siblings as its children, so
+form fixtures keep their assertions inside the form.
 
 
 ## Purpose
