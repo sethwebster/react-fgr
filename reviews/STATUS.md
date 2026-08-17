@@ -23,7 +23,7 @@ is right and this file is stale; fix it.
 | Cross-module compilation: relative hooks and components resolve by analysis, in any transform order | `test/cross-module.test.ts` |
 | Vite plugin with HMR that updates a compiled leaf without refreshing its React parent | `test/hmr.test.ts` (real Vite + Chromium) |
 | The composite demo app works in a real browser and compiled components run once | `test/ecosystem-demo.test.ts` (real Vite + Chromium) |
-| Performance against React 19: five significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T06-33-12-716Z` |
+| Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T06-33-12-716Z` |
 | Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
 
@@ -110,9 +110,12 @@ direction repeated, so it is worth a look rather than a shrug.
 
 ## Repository hygiene
 
-Historical records, kept deliberately, not live documents: `MEMORY.md` (the
-memory-reduction investigation), `BENCHMARKING-REVIEW.md` (benchmark strategy
-review), `reviews/correctness/`, `reviews/research/`, `reviews/security/`, and
-`prototype/transparent-integration` (the spike behind the experimental flag).
-Nothing in the build or the docs references the two root-level reports; they
-would sit more naturally under `reviews/`.
+Historical records, kept deliberately, not live documents: everything under
+`reviews/correctness/`, `reviews/research/` (which now holds the
+memory-reduction investigation and the benchmark strategy review, moved out of
+the repository root on 2026-08-17) and `reviews/security/`, plus
+`prototype/transparent-integration` — the spike behind the
+`experimentalTransparentIntegration` flag, whose VERDICT is the reason that flag
+is still experimental.
+
+The root holds only live documents: `README.md`, `ARCHITECTURE.md`, `AGENTS.md`.
