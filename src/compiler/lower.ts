@@ -30,6 +30,8 @@ export interface LowerOptions {
   inject: boolean;
   /** Module specifier for the React compatibility boundary. */
   reactCompatModule: string;
+  /** Number dynamic-slot markers so the output can be hydrated. */
+  hydratable?: boolean;
 }
 
 /**
@@ -50,6 +52,8 @@ class Emitter {
   bridges = new Map<string, string>();
   /** Static HTML -> hoisted template identifier, shared across call sites. */
   templates = new Map<string, string>();
+  /** Number the dynamic-slot markers, so a hydrating client can find them. */
+  hydratable = false;
   private locals = new Map<string, string>();
 
   constructor(private occupied: Set<string>) {}
@@ -470,6 +474,8 @@ function scalarSinkDeps(view: View): string[] | undefined {
 interface TplPlan {
   html: string[];
   ops: TplOp[];
+  /** Slots emitted so far, which numbers this template's hydration markers. */
+  slots: number;
 }
 
 /** A literal the serializer can place directly in the HTML string. */
@@ -495,7 +501,7 @@ function staticAttrText(value: t.Expression): string | true | null | undefined {
  * restructure (`<table><tr>`), both fall back to the builder path.
  */
 function planElement(view: View & { kind: "element" }, env: LEnv, e: Emitter): TplPlan | null {
-  const plan: TplPlan = { html: [], ops: [] };
+  const plan: TplPlan = { html: [], ops: [], slots: 0 };
   if (!serializeElement(view, [], plan, env, e)) return null;
   return plan;
 }
@@ -614,7 +620,12 @@ function serializeElement(
           break;
         default: {
           // Dynamic content anchors to a comment marker baked into the shape.
-          plan.html.push("<!---->");
+          // Under `hydratable` the marker is numbered, which is what lets a
+          // hydrating client tell its own anchors apart from server-rendered
+          // content when it lifts that content back out — see `claim` in the
+          // runtime. Unnumbered otherwise, so an app that never hydrates pays
+          // nothing for the distinction.
+          plan.html.push(e.hydratable ? `<!--${plan.slots++}-->` : "<!---->");
           const value = emitView(child, env, e);
           plan.ops.push({
             kind: "insert",
@@ -1278,6 +1289,7 @@ export function emitHook(ir: HookIR, e: Emitter): t.FunctionExpression {
 export function lowerModule(program: t.Program, module: ModuleIR, options: LowerOptions): t.Program {
   const scope = reactScopeOf(program);
   const e = new Emitter(module.names);
+  e.hydratable = options.hydratable ?? false;
   const compiled = new Map<string, t.FunctionExpression>();
 
   // Which side of the boundary each component ends up on has to be known before

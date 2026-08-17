@@ -36,6 +36,12 @@ export interface PluginOptions {
   reactCompatModule?: string;
   /** Print the recovered dependency graph for each file. */
   logGraph?: boolean;
+  /**
+   * Number the dynamic-slot anchors so server-rendered markup can be adopted by
+   * `hydrate` instead of rebuilt. Required for SSR; off by default, because it
+   * adds a few bytes of template HTML per slot to a build that never needs it.
+   */
+  hydratable?: boolean;
   /** Hook shape declarations for external packages, keyed by specifier. */
   manifests?: ManifestSet;
   /**
@@ -192,6 +198,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         resolveLocalHook: siblings.forImporter(filename),
         resolveLocalComponent: resolveComponent(filename),
         allowHookObjectSpread: transparent,
+        hydratable: options.hydratable ?? false,
       };
       const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
       siblings.register(filename, { hooks: result.manifest, components: result.componentModes });

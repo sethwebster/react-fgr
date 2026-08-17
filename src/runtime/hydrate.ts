@@ -1,0 +1,287 @@
+/**
+ * Hydration: adopting server-rendered DOM instead of rebuilding it.
+ *
+ * Compiled output pins every node reference *before* any slot is filled — it
+ * walks `firstChild`/`nextSibling` over the pristine clone, because an insert
+ * would shift the positions it is about to use. Server-rendered DOM arrives
+ * with those slots already full, so the same walk would land on content.
+ *
+ * So hydration puts the tree back into the shape the generated code expects:
+ * claim the server's node, lift each slot's content out of it (leaving the
+ * numbered anchor the compiler emits under `hydratable`), and hand the emptied
+ * node to the same code that runs on a fresh render. Each slot's content is
+ * then claimed back by whatever fills that slot, which reattaches the very same
+ * nodes. Nothing is created, nothing is parsed, and no code path outside this
+ * module has to know hydration exists.
+ *
+ * A mismatch throws. Silently rebuilding would turn a server/client divergence
+ * into a page that merely renders slowly, which is how such bugs survive.
+ *
+ * This is a separate module so a client-only application never carries it: the
+ * DOM backend calls through hooks registered here, and a build that never
+ * imports `hydrate` shakes the whole file out.
+ */
+
+import { type Child, insert, registerClaims } from "./dom.js";
+import { batch, commitEffects, createRoot } from "./signal.js";
+
+let hydrating = false;
+
+/**
+ * What is left to claim, innermost element last. Each claimed element
+ * contributes one frame holding its slots' contents in order, because the
+ * generated code fills those slots in order — including the values it evaluates
+ * eagerly as call arguments, before `insert` ever sees them. A claim therefore
+ * draws from the innermost frame that still has something in it, which is
+ * always the element currently being filled.
+ */
+interface Frame {
+  /** One entry per slot of the element that opened this frame. */
+  slots: Node[][];
+  slot: number;
+  index: number;
+}
+const frames: Frame[] = [];
+/** Content lifted out of a nested reactive slot, keyed by its anchor. */
+const slotContent = new WeakMap<Node, Node[]>();
+
+function mismatch(expected: string, found: Node | null | undefined): Error {
+  const describe = (node: Node | null | undefined): string => {
+    if (!node) return "nothing";
+    if (node.nodeType === 1) return `<${(node as Element).tagName.toLowerCase()}>`;
+    if (node.nodeType === 8) return `comment "${(node as Comment).data}"`;
+    return `text ${JSON.stringify((node as Text).data.slice(0, 40))}`;
+  };
+  return new Error(
+    `react-fgr: hydration mismatch — expected ${expected}, found ${describe(found)}. ` +
+      "The server rendered different markup than the client is producing; the two must agree.",
+  );
+}
+
+const describeExpected = (node: Node): string =>
+  node.nodeType === 1
+    ? `<${(node as Element).tagName.toLowerCase()}>`
+    : node.nodeType === 3
+      ? `text ${JSON.stringify((node as Text).data.slice(0, 40))}`
+      : "a comment";
+
+/** The innermost frame with content left, or null once everything is claimed. */
+function open(): Frame | null {
+  for (let i = frames.length - 1; i >= 0; i--) {
+    const frame = frames[i];
+    while (frame.slot < frame.slots.length && frame.index >= frame.slots[frame.slot].length) {
+      frame.slot++;
+      frame.index = 0;
+    }
+    if (frame.slot < frame.slots.length) return frame;
+  }
+  return null;
+}
+
+function peek(): Node | null {
+  const frame = open();
+  return frame ? frame.slots[frame.slot][frame.index] : null;
+}
+
+function take(): Node | null {
+  const frame = open();
+  return frame ? frame.slots[frame.slot][frame.index++] : null;
+}
+
+/**
+ * Walks the pristine template beside the server's node, splitting text the
+ * parser merged and removing each slot's content. After this the server's node
+ * has the pristine shape, so generated navigation hits the same nodes it would
+ * on a fresh clone.
+ */
+function lift(proto: Node, actual: Node, slots: Node[][]): void {
+  let expected = proto.firstChild;
+  let found = actual.firstChild;
+  while (expected) {
+    // A numbered anchor: everything up to it is this slot's content.
+    if (expected.nodeType === 8 && (expected as Comment).data !== "") {
+      const id = (expected as Comment).data;
+      const content: Node[] = [];
+      while (found && !(found.nodeType === 8 && (found as Comment).data === id)) {
+        content.push(found);
+        found = found.nextSibling;
+      }
+      if (!found) throw mismatch(`slot anchor ${id}`, null);
+      for (const node of content) actual.removeChild(node);
+      slots.push(content);
+      expected = expected.nextSibling;
+      found = found.nextSibling;
+      continue;
+    }
+    // An anchor with no number is a slot from a build that was not compiled
+    // `hydratable`. Its content cannot be told from the markup around it, so
+    // say that plainly rather than misalign everything that follows.
+    if (expected.nodeType === 8 && (expected as Comment).data === "") {
+      throw new Error(
+        "react-fgr: this build cannot be hydrated — its templates carry unnumbered slot anchors. " +
+          "Compile with `hydratable: true` (the Vite plugin's `hydratable` option, or `rfx --hydratable`) " +
+          "to render on a server and hydrate.",
+      );
+    }
+    if (!found) throw mismatch(describeExpected(expected), null);
+    if (expected.nodeType === 3) {
+      if (found.nodeType !== 3) throw mismatch(describeExpected(expected), found);
+      const want = (expected as Text).data;
+      const have = (found as Text).data;
+      // Static text adjacent to a slot is one node after parsing; split off the
+      // part that belongs to the slot so it can be claimed as that slot's own.
+      if (have !== want) {
+        if (!have.startsWith(want)) throw mismatch(`text ${JSON.stringify(want)}`, found);
+        (found as Text).splitText(want.length);
+      }
+    } else if (expected.nodeType === 1) {
+      if (found.nodeType !== 1 || (found as Element).tagName !== (expected as Element).tagName) {
+        throw mismatch(describeExpected(expected), found);
+      }
+      // A nested element's slots belong to the same frame: the generated code
+      // fills every slot of one template instance in a single sequence.
+      lift(expected, found, slots);
+    }
+    expected = expected.nextSibling;
+    found = found.nextSibling;
+  }
+  // Anything left is a slot the template did not anchor: a dynamic child that
+  // is its element's only one needs none, because `insert` just appends. The
+  // server's content for it is simply everything the element still holds.
+  if (found) {
+    const content: Node[] = [];
+    for (let node: Node | null = found; node; node = node.nextSibling) content.push(node);
+    for (const node of content) actual.removeChild(node);
+    slots.push(content);
+  }
+}
+
+/** Runs `fn` with `nodes` as the only content to claim from. */
+function claiming<T>(nodes: Node[], fn: () => T): T {
+  frames.push({ slots: [nodes], slot: 0, index: 0 });
+  try {
+    return fn();
+  } finally {
+    frames.pop();
+  }
+}
+
+registerClaims({
+  active: () => hydrating,
+
+  /** Claims the server's node for a template instance and empties its slots. */
+  template(proto: Element): Element {
+    const node = peek();
+    if (!node || node.nodeType !== 1 || (node as Element).tagName !== proto.tagName) {
+      throw mismatch(`<${proto.tagName.toLowerCase()}>`, node);
+    }
+    take();
+    const slots: Node[][] = [];
+    lift(proto, node as Element, slots);
+    frames.push({ slots, slot: 0, index: 0 });
+    return node as Element;
+  },
+
+  /** Claims the server's text for a scalar slot, splitting a run the parser merged. */
+  text(text: string): Text {
+    const node = peek();
+    if (!node || node.nodeType !== 3) throw mismatch(`text ${JSON.stringify(text)}`, node);
+    const found = node as Text;
+    if (found.data !== text) {
+      if (!found.data.startsWith(text)) throw mismatch(`text ${JSON.stringify(text)}`, found);
+      // The remainder belongs to whatever the server wrote next; leave it in
+      // the frame so the following claim finds it.
+      const rest = found.splitText(text.length);
+      const frame = open()!;
+      frame.slots[frame.slot].splice(frame.index + 1, 0, rest);
+    }
+    take();
+    return found;
+  },
+
+  /**
+   * Claims the anchor for a nested reactive slot. The server wrote that slot's
+   * content *before* its anchor, but the client reaches the anchor first — so
+   * everything up to it is the content, stashed for the `insert` that follows.
+   */
+  marker(): Comment {
+    const frame = open();
+    if (!frame) throw mismatch("a slot anchor", null);
+    const list = frame.slots[frame.slot];
+    const content: Node[] = [];
+    while (frame.index < list.length) {
+      const node = list[frame.index++];
+      if (node.nodeType === 8 && (node as Comment).data === "") {
+        for (const child of content) child.parentNode?.removeChild(child);
+        slotContent.set(node, content);
+        return node as Comment;
+      }
+      content.push(node);
+    }
+    throw mismatch("a slot anchor", null);
+  },
+
+  /**
+   * A slot whose anchor was itself claimed from inside another slot's content
+   * carries its own stash, and `drain` fills it long after the frame it came
+   * from moved on — so it gets a frame of its own. Every other slot draws from
+   * the frame its element opened, which is already positioned correctly.
+   */
+  slot(marker: Comment | undefined, run: () => void): void {
+    const stashed = hydrating && marker ? slotContent.get(marker) : undefined;
+    if (stashed) claiming(stashed, run);
+    else run();
+  },
+
+  /**
+   * Only a slot's *first* run adopts; everything after it is an ordinary
+   * update. They are not always separated in time — an Effect that sets state
+   * during the hydrating mount re-runs a slot within the same batch — so the
+   * distinction is made per slot rather than by when hydration ends.
+   */
+  firstRun(run: () => void): () => void {
+    const adopts = hydrating;
+    let first = true;
+    return () => {
+      const claim = first && adopts;
+      first = false;
+      const previous = hydrating;
+      hydrating = claim;
+      try {
+        run();
+      } finally {
+        hydrating = previous;
+      }
+    };
+  },
+});
+
+/**
+ * Adopts server-rendered markup in `container` instead of building it.
+ * Everything else — effects, refs, event delegation, commit ordering — runs
+ * exactly as it does on a fresh mount, which is what makes the result
+ * indistinguishable from `render` once it returns.
+ */
+export function hydrate(component: () => Child, container: Element): () => void {
+  return createRoot((dispose) => {
+    // The container's own children are the outermost slot: nothing above them
+    // opened a frame, so hydration starts by opening one for them.
+    const server = [...container.childNodes];
+    for (const node of server) container.removeChild(node);
+    hydrating = true;
+    try {
+      claiming(server, () => batch(() => insert(container, component)));
+    } finally {
+      hydrating = false;
+      frames.length = 0;
+    }
+    commitEffects();
+    return () => {
+      batch(() => {
+        dispose();
+        container.textContent = "";
+      });
+      commitEffects();
+    };
+  });
+}

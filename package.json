@@ -13,7 +13,8 @@
     "./server": "./dist/runtime/server.js",
     "./compiler": "./dist/compiler/index.js",
     "./vite": "./dist/vite.js",
-    "./runtime/react": "./dist/runtime/react.js"
+    "./runtime/react": "./dist/runtime/react.js",
+    "./runtime/hydrate": "./dist/runtime/hydrate.js"
   },
   "scripts": {
     "test": "vitest run",
