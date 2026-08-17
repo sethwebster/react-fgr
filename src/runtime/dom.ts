@@ -397,10 +397,11 @@ export function registerClaims(hooks: Claims): void {
 
 /**
  * How a bridged subtree adopts server markup already sitting in its host.
- * Returns null when no hydration module is registered, which is also the
- * answer for a client-only build that never server-rendered.
+ * Called only when there *is* such markup, so a build that never loaded the
+ * hydration module is a real misconfiguration rather than a case to fall back
+ * from: rebuilding over the server's DOM would work by accident and hide it.
  */
-export function claimContainer(container: Element): ((run: () => void) => void) | null {
+export function claimContainer(container: Element): (run: () => void) => void {
   if (!claims) {
     throw new Error(
       "react-fgr: a bridged component was given server-rendered markup to adopt, but hydration is not loaded. " +

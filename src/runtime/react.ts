@@ -560,9 +560,12 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
             // Markup already inside the host is what a server render of this
             // same subtree left there, so adopt it rather than build a second
             // copy over the top of it.
-            const adopt = container.firstChild ? claimContainer(container) : null;
-            if (adopt) batch(() => adopt(build));
-            else batch(build);
+            if (container.firstChild) {
+              const adopt = claimContainer(container);
+              batch(() => adopt(build));
+            } else {
+              batch(build);
+            }
             commitEffects();
           });
           return d;
