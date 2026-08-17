@@ -29,6 +29,7 @@ is right and this file is stale; fix it.
 | Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T06-33-12-716Z` |
 | Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
+| Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
 | React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |
 
 ## Partial — works, with a stated limit
@@ -44,9 +45,7 @@ is right and this file is stale; fix it.
   guardrails. All are Medium or Low and none is in the shipped runtime path.
 - **Compiled packages** are all-or-nothing per package: one export the compiler
   cannot take blocks the compiled build for the whole package, because context
-  cannot cross the bridge seam. There is no version check between the calling
-  convention an artifact was built with and the compiler consuming it (see
-  Risks).
+  cannot cross the bridge seam.
 - **Legacy React** runs, it does not compile. A class component islands itself —
   its compiled children still run fine-grained, so the blast radius is one
   component, not the subtree.
@@ -106,16 +105,12 @@ direction repeated, so it is worth a look rather than a shrug.
 
 ## Risks
 
-1. **Artifact ABI.** A published compiled build encodes today's calling
-   convention. Nothing checks that the compiler consuming it agrees. Cheapest
-   fix while no artifacts exist in the wild: a convention version in the
-   manifest and a hard refusal on mismatch.
-2. **The bundle win is a threshold, not a gradient.** React ships the moment one
+1. **The bundle win is a threshold, not a gradient.** React ships the moment one
    dependency islands, so nine compiled dependencies and one holdout still pay
    the full React cost. This is the strongest argument for `compile-deps`.
-3. **Bundle trend.** See the table. Each remaining semantic feature adds runtime;
+2. **Bundle trend.** See the table. Each remaining semantic feature adds runtime;
    the 9× headline is not automatically durable.
-4. **Tooling gap.** React DevTools cannot see compiled components, since they are
+3. **Tooling gap.** React DevTools cannot see compiled components, since they are
    not React fibers. No replacement exists.
 
 ## Repository hygiene

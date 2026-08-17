@@ -56,7 +56,7 @@ const silence = () => {
 
 describe("diagnostic policy", () => {
   it("treats only diagnostics whose output cannot execute as fatal", () => {
-    expect([...FATAL_CODES]).toEqual(["unknown-component"]);
+    expect([...FATAL_CODES]).toEqual(["unknown-component", "manifest-abi"]);
     expect(isFatal({ severity: "error", code: "unknown-component", message: "" })).toBe(true);
     expect(isFatal({ severity: "error", code: "unsupported-statement", message: "" })).toBe(false);
   });
@@ -105,6 +105,8 @@ describe("cli: package build", () => {
     expect(readFileSync(join(out, "components", "Button.tsx"), "utf8")).toContain("react-fgr/runtime");
     expect(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"))).toEqual({
       "@demo/ui-kit": {
+        // Stamped so a consumer can refuse an artifact built for another convention.
+        abi: 1,
         hooks: { useCounter: { shape: "object", fields: { value: "accessor", bump: "value" } } },
         components: { Button: "native" },
       },

@@ -41,12 +41,26 @@ export interface HookManifest {
 }
 
 /**
+ * The calling convention compiled code presents to its caller: props arriving
+ * as accessors, the roles a hook's fields carry, the shape of a component call.
+ * A published artifact is compiled against one of these, and a compiler that
+ * speaks a different one cannot call it — the result would be silent
+ * corruption rather than a failure, so the mismatch is refused instead.
+ *
+ * Bump this when that convention changes. Manifests written before versioning
+ * existed carry no `abi` and are, factually, the first one.
+ */
+export const COMPILED_ABI = 1;
+
+/**
  * What one package (or one compiled module) exposes to whoever imports it:
  * the reactive shape of its hooks, and the execution mode of its components.
  * A component listed as `native` was built by this compiler and is called
  * directly; anything absent or `bailout` is React code and islands.
  */
 export interface PackageManifest {
+  /** The calling convention this package was compiled against; absent means the first. */
+  abi?: number;
   hooks: HookManifest;
   /** Compiled mode per exported component (`default` for the default export). */
   components?: Record<string, Mode>;
@@ -174,6 +188,23 @@ export const BUILTIN_MANIFESTS: Record<string, HookManifest> = {
     usePrevious: { shape: "value", fields: { value: "accessor" } },
   },
 };
+
+/**
+ * The message to refuse a package with, or null when its convention is one this
+ * compiler can call. Only asked when compiled code is about to be called
+ * directly: a manifest that merely describes the shape of a React hook carries
+ * no convention and is never rejected.
+ */
+export function abiMismatch(specifier: string, manifest: PackageManifest | undefined): string | null {
+  const abi = manifest?.abi ?? COMPILED_ABI;
+  if (abi === COMPILED_ABI) return null;
+  const direction = abi > COMPILED_ABI ? "a newer compiler than this one" : "an older compiler";
+  return (
+    `"${specifier}" ships a compiled build for calling convention ${abi}, and this compiler speaks ${COMPILED_ABI}. ` +
+    `It was built by ${direction}; calling it would pass arguments it does not understand. ` +
+    `Upgrade whichever of the two is behind, or remove the \`react-fgr\` export condition from that package to island it instead.`
+  );
+}
 
 export interface ExternalHook {
   signature: HookSignature;

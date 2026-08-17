@@ -7,6 +7,7 @@ import {
   describeGraph,
   moduleManifestOf,
   parseModule,
+  COMPILED_ABI,
   type ManifestSet,
   type PackageManifest,
   type SiblingResolver,
@@ -83,7 +84,7 @@ export function main(argv: string[]): number {
 
   if (args.includes("--emit-manifest")) {
     const key = options["--as"] ?? file;
-    const manifest: PackageManifest = { hooks: result.manifest, components: result.componentModes };
+    const manifest: PackageManifest = { abi: COMPILED_ABI, hooks: result.manifest, components: result.componentModes };
     process.stdout.write(`${JSON.stringify({ [key]: manifest }, null, 2)}\n`);
   } else if (args.includes("--report")) {
     for (const unit of result.report) process.stdout.write(`${unit.mode.padEnd(8)} ${unit.kind} ${unit.name}\n`);
@@ -252,5 +253,5 @@ function packageManifest(entry: string, siblings: SiblingResolver): PackageManif
       if (mode) components[exported] = mode;
     }
   }
-  return { hooks, components };
+  return { abi: COMPILED_ABI, hooks, components };
 }

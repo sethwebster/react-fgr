@@ -10,6 +10,8 @@ export * from "./ir.js";
 export { analyzeModule, nameAnonymousDefaults } from "./analyze.js";
 export {
   BUILTIN_MANIFESTS,
+  COMPILED_ABI,
+  abiMismatch,
   createSiblingResolver,
   type LocalHookResolver,
   type HookManifest,
