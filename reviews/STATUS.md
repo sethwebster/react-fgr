@@ -99,9 +99,21 @@ and fixed in `d2412bf`).
 **Interaction speed** is a tie on small operations and a win where React
 re-checks work it does not need to: selecting a row in a 10k list runs at 0.53×
 React's time, updating every tenth row at 0.88×, swap and append ~0.85-0.89×.
-One caveat: `partial-update-10k` came in 2-3% slower than the previous baseline
-in both runs of the 2026-08-17 branch — inside the machine's noise band, but the
-direction repeated, so it is worth a look rather than a shrug.
+
+**Compare within a run, never between two.** Measured on 2026-08-17: across two
+runs on the same machine, the *React* arm — whose code did not change — drifted
+by −41% to +16% per operation. Anything smaller than that observed between runs
+is drift, not signal. Two earlier notes fell into exactly this trap and are
+withdrawn: the `partial-update-10k` "2-3% slower, direction repeated, worth a
+look" caveat (the within-run A/B puts it at 0.997), and a pair of fgr-vs-solid
+verdicts that appeared to flip.
+
+The harness has both controls needed to do this properly. `run.mjs --aa` runs
+one build against itself, so any significant result is a harness artifact — it
+passes even under machine load, which is what makes within-run comparisons
+trustworthy. `ab.mjs` runs two builds of the runtime as arms of a single run,
+rotating them per sample; that is the measurement that answers "did this change
+cost anything", and it is the one to run before claiming no regression.
 
 ## Risks
 

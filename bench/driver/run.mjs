@@ -29,6 +29,10 @@ const ALLOW_GATE_FAILURE = args.includes("--allow-gate-failure");
 // A/A harness falsification: the same built target on both sides of the
 // comparison. Any significant result is a harness artifact.
 const AA = args.includes("--aa");
+// Conditions worth recording against the numbers — machine load above all.
+// They reach both REPORT.md and the dashboard, so a run cannot be read later
+// without the caveat it was taken under. Repeatable: --note "..." --note "..."
+const NOTES = args.reduce((all, arg, i) => (arg === "--note" && args[i + 1] ? [...all, args[i + 1]] : all), []);
 
 const sh = (cmd) => execSync(cmd, { encoding: "utf8" }).trim();
 
@@ -49,6 +53,7 @@ function manifest(browserVersion) {
     samples: SAMPLES,
     warmupDiscarded: 1,
     allowGateFailure: ALLOW_GATE_FAILURE,
+    notes: NOTES,
     versions: {
       react: pkg("react"),
       "solid-js": pkg("solid-js"),
@@ -227,6 +232,7 @@ function reportMarkdown({ man, buildMeta, gate, timed, memory, allocation }) {
       "- The solid arm is an idiomatic Solid port (createSignal/For/createSelector), not the shared React source; it is held to the same equivalence gate but sits outside the identical-source control.",
     );
   }
+  for (const note of NOTES) lines.push(`- ${note}`);
   lines.push("");
   return lines.join("\n");
 }

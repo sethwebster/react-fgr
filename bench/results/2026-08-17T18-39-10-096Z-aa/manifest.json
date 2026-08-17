@@ -1,0 +1,26 @@
+{
+  "timestamp": "2026-08-17T18:39:10.021Z",
+  "commit": "4521d97a5654c4d54ffb3a73bc1ced4894365599",
+  "dirty": true,
+  "os": "26.5.2",
+  "cpu": "Apple M5 Max",
+  "cores": 18,
+  "memGB": 128,
+  "node": "v24.14.0",
+  "browser": "Chrome/152.0.7977.42",
+  "headless": "new",
+  "cpuThrottle": 1,
+  "samples": 25,
+  "warmupDiscarded": 1,
+  "allowGateFailure": false,
+  "versions": {
+    "react": "19.2.8",
+    "solid-js": "1.9.14",
+    "react-dom": "19.2.8",
+    "vite": "6.4.3",
+    "@vitejs/plugin-react": "4.7.0",
+    "babel-plugin-react-compiler": "1.0.0",
+    "puppeteer": "25.7.0"
+  },
+  "mode": "aa"
+}
