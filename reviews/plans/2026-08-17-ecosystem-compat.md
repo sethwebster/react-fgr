@@ -1,6 +1,6 @@
 # Plan: ecosystem compatibility without per-library shims
 
-Date: 2026-08-17. Status: WP-A and WP-B done; WP-C and WP-D open.
+Date: 2026-08-17. Status: WP-A, WP-B and WP-D done; WP-C open.
 
 ## Problem
 
@@ -27,9 +27,10 @@ The compiler is the tool; the from→to is a standard package export condition.
    their framework-agnostic core (motion-dom, @remix-run/router, form core).
    `--strict` = CI gate for them.
 5. Consumer-side gap filler: `rfx compile-deps <pkgs>` → vendored `.fgr/`
-   build + report. Gate: all-or-nothing per package (any export that cannot
-   compile natively → whole package islands, report lists which/why). No mixed
-   seam inside a dependency boundary (context does not cross the bridge).
+   build + report listing which exports islanded and why. Originally gated
+   all-or-nothing per package, because a mixed seam inside a dependency
+   boundary would sever context; WP-D removed that constraint, so a package
+   compiles as far as it can and the rest islands.
    Rejected: silent live-compilation of node_modules at bundle time.
 
 Manifest may also gain per-export `redirect` (compat-layer pointer) as a
@@ -41,7 +42,8 @@ Diagnostics on real libraries will refuse the same short list every time:
 
 1. **forwardRef** — first item. Ubiquitous in component libs. React 19
    ref-as-prop makes unwrapping mechanical: compile inner fn with `ref` prop.
-2. Context providers/consumers (must not cross a seam; native context needed).
+2. Context providers/consumers — resolved by WP-D; a provider and its consumer
+   may now sit on opposite sides of a seam.
 3. Class components (stay islands; document).
 4. `cloneElement` / `Children.map` introspection.
 
@@ -55,10 +57,13 @@ Diagnostics on real libraries will refuse the same short list every time:
   well as hook shapes; the Vite plugin adds the `react-fgr` resolve condition
   and reads the `react-fgr` field of every installed dependency.
   `test/package-manifest.test.ts`.
-- WP-C: `rfx compile-deps` with all-or-nothing gate + report. Open.
-- WP-D: native context. Open — and it is what would let WP-B relax the
-  all-or-nothing rule, since the rule exists because context cannot cross the
-  bridge seam.
+- WP-C: `rfx compile-deps` with a per-package report. Open. The all-or-nothing
+  gate it was to enforce is no longer required — see WP-D.
+- WP-D: DONE (2026-08-17). Context crosses the seam in both directions, so a
+  package may ship a partial compiled build: its compiled and its islanded
+  exports agree about the same provider.
+  `test/differential/context-seam.test.ts`, `test/package-manifest.test.ts`
+  ("a package whose exports are partly compiled and partly islanded").
 
 Resolved from WP-B (2026-08-17): the manifest carries an `abi`, `rfx build`
 stamps it, and a consumer refuses a mismatch with a fatal diagnostic at both

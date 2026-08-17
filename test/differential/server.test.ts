@@ -143,6 +143,23 @@ describe("differential: server rendering", () => {
     `);
   });
 
+  it("renders context through a provider that forwards its own children", () => {
+    // The children are a slot evaluated after the provider's scope closes, and
+    // there is no DOM here to hang them off — the ownership has to survive both.
+    differential(`
+      const Theme = createContext("light");
+      function Provider({ theme, children }) {
+        return <Theme.Provider value={theme}>{children}</Theme.Provider>;
+      }
+      function Label() {
+        return <em>{useContext(Theme)}</em>;
+      }
+      function App() {
+        return <Provider theme="dark"><div><Label /></div></Provider>;
+      }
+    `);
+  });
+
   it("renders style objects and svg", () => {
     differential(`
       function App() {

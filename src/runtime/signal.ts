@@ -811,6 +811,45 @@ export function getContext(key: symbol): unknown {
   return undefined;
 }
 
+/**
+ * The nearest entry for any of `keys`, and which key matched — one walk, so a
+ * caller can ask which of two things is closer rather than which exists. A
+ * context consumer uses it to decide between a compiled provider above it and
+ * the React seam above it: whichever is nearer owns the value.
+ */
+export function nearestContext(keys: readonly symbol[]): { key: symbol; value: unknown } | undefined {
+  for (let node = owner; node; node = node.owner) {
+    const contexts = node.owned?.contexts;
+    if (!contexts) continue;
+    for (const key of keys) if (contexts.has(key)) return { key, value: contexts.get(key) };
+  }
+  return undefined;
+}
+
+/**
+ * Every context entry visible from the current owner, the nearest of each key
+ * winning. The walk stops at the first owner carrying `stopAt`, which is how a
+ * caller asks for "everything provided below that marker" rather than
+ * everything: past such a boundary the entries are already accounted for on the
+ * other side, and re-applying them would shadow whatever the other side has
+ * that is nearer.
+ */
+export function visibleContexts(stopAt?: symbol): unknown[] {
+  const seen = new Set<symbol>();
+  const values: unknown[] = [];
+  for (let node = owner; node; node = node.owner) {
+    const contexts = node.owned?.contexts;
+    if (!contexts) continue;
+    for (const [key, value] of contexts) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      values.push(value);
+    }
+    if (stopAt !== undefined && contexts.has(stopAt)) break;
+  }
+  return values;
+}
+
 /** Registers a thrown-value boundary on the current owner. */
 export function setCatcher(fn: (value: unknown, node: unknown) => boolean): void {
   if (owner) ensureOwned(owner).catcher = fn;

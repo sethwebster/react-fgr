@@ -333,6 +333,26 @@ export function registerIslandMount(mount: (value: unknown) => Node | null): voi
   islandMount = mount;
 }
 
+/**
+ * A slot's owner, when it is not the owner materializing it. A reactive child
+ * is evaluated later — once its marker is in the document and a parent is
+ * therefore known — by which time the scope that produced it has closed. A
+ * scope that means something to its children (a context provider) tags them, so
+ * the slot runs owned by that scope rather than by wherever it happened to land.
+ */
+const SLOT_OWNER = Symbol("slot-owner");
+
+/** Tags every slot in `value` with `owner`, unless it already carries one. */
+export function ownSlots(value: Child, owner: unknown): Child {
+  if (typeof value === "function") {
+    const slot = value as { [SLOT_OWNER]?: unknown };
+    slot[SLOT_OWNER] ??= owner;
+  } else if (Array.isArray(value)) {
+    for (const item of value) ownSlots(item, owner);
+  }
+  return value;
+}
+
 function materialize(value: Child, out: Node[] = []): Node[] {
   if (value == null || value === false || value === true || value === "") return out;
   if (islandMount && typeof value === "object" && !(value as Node).nodeType && !Array.isArray(value)) {
@@ -349,7 +369,8 @@ function materialize(value: Child, out: Node[] = []): Node[] {
   if (typeof value === "function") {
     const marker = doc.createComment("");
     out.push(marker);
-    pendingSlots.push({ marker, fn: value as () => Child, owner: getOwner() });
+    const tagged = (value as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
+    pendingSlots.push({ marker, fn: value as () => Child, owner: tagged === undefined ? getOwner() : tagged });
     return out;
   }
   if (typeof value === "object" && (value as Node).nodeType) {
@@ -448,6 +469,18 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
     return;
   }
 
+  // A tagged slot belongs to the scope that produced it, not to the one placing
+  // it: a compiled component's whole view can be a provider's children, and the
+  // effect below has to be owned by that provider for the children to see it.
+  const tagged = (value as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
+  if (tagged !== undefined) {
+    runWithOwner(tagged, () => insertSlot(parent, value as () => Child, marker));
+    return;
+  }
+  insertSlot(parent, value as () => Child, marker);
+}
+
+function insertSlot(parent: Element, value: () => Child, marker?: Comment): void {
   let current: Node[] = [];
   // Registered on the enclosing owner, not on our own effect: it must fire when
   // the surrounding branch is torn down, not on every re-run of this slot.
