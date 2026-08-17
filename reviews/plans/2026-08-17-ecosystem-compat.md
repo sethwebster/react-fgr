@@ -1,6 +1,6 @@
 # Plan: ecosystem compatibility without per-library shims
 
-Date: 2026-08-17. Status: agreed direction, not started.
+Date: 2026-08-17. Status: WP-A and WP-B done; WP-C and WP-D open.
 
 ## Problem
 
@@ -47,10 +47,23 @@ Diagnostics on real libraries will refuse the same short list every time:
 
 ## Work packages (proposed)
 
-- WP-A: forwardRef unwrap in analyze/lower + differential fixtures.
-- WP-B: `rfx build` dir mode + `--as` manifest bundle; Vite `resolve.conditions`.
-- WP-C: `rfx compile-deps` with all-or-nothing gate + report.
-- WP-D: native context.
+- WP-A: DONE (2026-08-17). forwardRef is unwrapped to React 19's ref-as-prop
+  before the survey, so those units compile natively; `useImperativeHandle`
+  takes callback refs. `test/differential/forward-ref.test.ts`.
+- WP-B: DONE (2026-08-17). `rfx build <dir> --out <dir> [--as <pkg>]` compiles a
+  tree and follows re-export barrels; manifests now carry component modes as
+  well as hook shapes; the Vite plugin adds the `react-fgr` resolve condition
+  and reads the `react-fgr` field of every installed dependency.
+  `test/package-manifest.test.ts`.
+- WP-C: `rfx compile-deps` with all-or-nothing gate + report. Open.
+- WP-D: native context. Open — and it is what would let WP-B relax the
+  all-or-nothing rule, since the rule exists because context cannot cross the
+  bridge seam.
+
+Unresolved from WP-B: a published artifact encodes today's calling convention
+and nothing checks that the consuming compiler agrees. A convention version in
+the manifest, refused hard on mismatch, is cheap now and expensive once
+artifacts exist in the wild.
 - Validation target: Motion hooks (`useMotionValue`, `useTransform`) compile
   natively; `motion.div` via hand-written condition entry over motion-dom;
   see `2026-08-17-animation-libs-followup.md`.

@@ -8,7 +8,9 @@ effects, conditions, attributes and rendered expressions update independently.
 Components do not re-run. There is no virtual DOM diff for a local update.
 
 For the complete architecture, semantics, and benchmark analysis, see
-[ARCHITECTURE.md](./ARCHITECTURE.md).
+[ARCHITECTURE.md](./ARCHITECTURE.md). For what is proven today versus partial
+versus not started — each claim tied to the test or benchmark that backs it —
+see [reviews/STATUS.md](./reviews/STATUS.md).
 
 ```jsx
 function Counter() {
@@ -296,8 +298,9 @@ compatibility runtime automatically.
 
 - The supported build integration is Vite.
 - The Vite transform currently emits no source map.
-- The public runtime has a client DOM renderer, but no SSR or hydration entry
-  point yet.
+- The runtime renders on the client and, since `react-fgr/server`, to HTML on
+  the server. There is no hydration yet, so server-rendered markup is replaced
+  rather than adopted; streaming and React islands on the server are absent.
 - Transitions stage their state commit, preserve revealed Suspense content, and
   track React 19 async Actions, but an individual fine-grained commit is still
   synchronous rather than Fiber-style time-sliced and interruptible.
@@ -716,8 +719,10 @@ updates** (0.92× at 1k, 0.88× at 10k — React's `key` semantics preserve row
 identity where Solid's reference-keyed `<For>` recreates changed rows; at 10k
 that makes idiomatic Solid slower than React), Solid faster on creation
 (1.07–1.15× — its array-based reactive core allocates less than our Set-based
-one, the known remaining lever). Bundle: fgr 3.2 KB, Solid 4.3 KB, React
-51.6 KB brotli. Heap: Solid 2.05 MB, React 3.20, fgr 3.36, React Compiler 3.47.
+one, the known remaining lever). Bundle at that run: fgr 3.2 KB, Solid 4.3 KB, React
+51.6 KB brotli; fgr is 5.9 KB as of `d2412bf`, the runtime having roughly
+doubled while React's semantics were filled in (`reviews/STATUS.md` tracks the
+series). Heap: Solid 2.05 MB, React 3.20, fgr 3.36, React Compiler 3.47.
 
 Honest edges: at 1k rows, select sits at the compositor frame boundary for
 every fine-grained arm (fgr and Solid tie exactly; React Compiler lands ~1ms
@@ -729,6 +734,9 @@ is ~5% above plain React.
 ```
 src/runtime/signal.ts     reactive core: signals, lazy glitch-free computeds, effects, scopes
 src/runtime/dom.ts        DOM backend: bindings, keyed collections, reactive branches
+src/runtime/semantics.ts  React constructs on the graph: Suspense, Actions, context, form Actions
+src/runtime/server.ts     renderToString
+src/runtime/server-dom.ts the slice of the DOM a server render needs, over plain objects
 src/compiler/ir.ts        the Reactive IR
 src/compiler/ast.ts       scope-aware traversal, free-variable analysis, read rewriting
 src/compiler/analyze.ts   React semantics -> IR
@@ -741,8 +749,8 @@ src/vite.ts               Vite plugin
 src/cli.ts                rfx
 ```
 
-The runtime is about 600 lines; the compiled example app ships at 8 kB total,
-runtime included.
+The compiled keyed-rows benchmark app ships at 17.6 KB raw / 5.9 KB brotli,
+runtime included, against React's 191.5 KB / 51.7 KB.
 
 ## Supported today
 

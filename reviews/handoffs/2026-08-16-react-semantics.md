@@ -98,6 +98,9 @@ The 2026-08-17 pass closed every open item on that list:
   object-tree document, asserted against `react-dom/server`
   (`test/differential/server.test.ts`). `useId` is now owner-tree-derived.
 
+`reviews/STATUS.md` is the standing answer to "what is defensibly ready"; this
+handoff records how the 2026-08-17 pass got there.
+
 Open: hydration, streaming and RSC glue (stages 3-5 of
 `reviews/plans/2026-08-16-rsc-ssr-followup.md`); `rfx compile-deps`; native
 context; happy-dom parses a `<form>`'s following siblings as its children, so

@@ -318,24 +318,26 @@ re-enters the bundle and that subtree retains React's execution costs.
 
 ## Latest benchmark results
 
-The latest run is preserved under
-[`bench/results/2026-08-15T17-39-49-630Z`](./bench/results/2026-08-15T17-39-49-630Z/REPORT.md).
+Every run is indexed in [`bench/results/index.html`](./bench/results/index.html);
+the numbers below are the 2026-08-17 run under
+[`bench/results/2026-08-17T06-33-12-716Z`](./bench/results/2026-08-17T06-33-12-716Z/REPORT.md)
+(`d2412bf`, Apple M5 Max). Figures move a few percent between runs on the same
+machine, so treat the ratios rather than the milliseconds as the claim.
 
-Against plain React, the strict verdict is five statistically significant wins,
-five operations without a significant difference, and zero significant losses.
+Against plain React, the strict verdict is six statistically significant wins,
+four operations without a significant difference, and zero significant losses.
 
 | Operation | FGR | React | Ratio | Primary cause |
 | --- | ---: | ---: | ---: | --- |
-| replace 1k | 19.6 ms | 21.5 ms | 0.91× | Template cloning and a smaller execution path. |
-| swap rows | 15.9 ms | 18.0 ms | 0.88× | 4 mutations versus 1,994. |
-| append 1k | 18.0 ms | 22.8 ms | 0.79× | Existing rows retained; new rows cloned from templates. |
-| partial update 10k | 86.4 ms | 98.0 ms | 0.88× | Keyed identity and direct text sinks. |
-| select row 10k | 8.8 ms | 19.8 ms | 0.44× | Only the old and new selected keys wake. |
+| create 1k | 18.9 ms | 21.4 ms | 0.88× | Template cloning and a smaller execution path. |
+| replace 1k | 17.8 ms | 21.0 ms | 0.85× | Same, plus no diff of the discarded tree. |
+| swap rows | 16.0 ms | 18.0 ms | 0.89× | 4 mutations versus 1,994. |
+| append 1k | 18.0 ms | 21.6 ms | 0.83× | Existing rows retained; new rows cloned from templates. |
+| partial update 10k | 80.7 ms | 92.2 ms | 0.88× | Keyed identity and direct text sinks. |
+| select row 10k | 9.7 ms | 18.3 ms | 0.53× | Only the old and new selected keys wake. |
 
 The non-wins are also informative:
 
-- `create-1k` has a strong nominal median—19.2 versus 27.5 ms—but its bootstrap
-  interval crosses zero, so the harness correctly refuses the win.
 - `remove-row` and `clear-1k` perform essentially the same unavoidable DOM
   removal work as the other frameworks.
 - The 1,000-row update and selection cases sit close to frame/compositor timing
