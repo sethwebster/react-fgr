@@ -28,6 +28,7 @@ is right and this file is stale; fix it.
 | The composite demo app works in a real browser and compiled components run once | `test/ecosystem-demo.test.ts` (real Vite + Chromium) |
 | Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T21-20-11-078Z` (M4 Pro; paired A/A control `…T21-48-47-343Z-aa` passing, so its within-run comparisons hold) |
 | Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
+| A compiled subtree inside a React server render emits its markup (`renderBridged`), and the client adopts it — surviving later React re-renders above the seam | `test/differential/bridge-server.test.ts` |
 | Hydration (`react-fgr/runtime/hydrate`): server markup is adopted by identity, not rebuilt; the result matches both a fresh client render and React's, and the graph stays fine-grained afterwards | `test/differential/hydrate.test.ts`; costs nothing measurable — `bench/results/2026-08-17T22-16-59-079Z-ab` |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
 | Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
@@ -36,13 +37,14 @@ is right and this file is stale; fix it.
 
 ## Partial — works, with a stated limit
 
-- **Server rendering and hydration** work together for a compiled tree, which
-  is a complete SSR story for one. What is missing around them: streaming, a
-  React island (refused on the server with a diagnostic rather than rendered),
-  a Suspense boundary (renders its fallback), and the bridge seam — a compiled
-  subtree inside a React server render still emits no HTML, which is stage 4 of
-  the RSC/SSR plan and the remaining gap for the Next.js world. Hydration needs
-  the build compiled `hydratable`; a build without it is refused by name.
+- **Server rendering, hydration and the bridge seam** work together, so a
+  compiled tree renders and hydrates on its own *and* inside a React tree.
+  What is missing around them: streaming, a React island (refused on the server
+  with a diagnostic rather than rendered), and a Suspense boundary (renders its
+  fallback). Hydration needs the build compiled `hydratable`; a build without it
+  is refused by name. `renderBridged` is an explicit window around React's own
+  renderer — a framework that calls `react-dom/server` itself (Next.js) has no
+  way to open it yet, which is what stage 5 has to solve.
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark
@@ -63,11 +65,12 @@ is right and this file is stale; fix it.
 
 ## Not started
 
-- Streaming, the bridge server seam, and RSC glue — stages 4-5 of
-  `reviews/plans/2026-08-16-rsc-ssr-followup.md`. The bridge seam is now the
-  gate for the Next.js world: RSC's SSR pass renders client components with
-  `react-dom/server`, where the bridge's mount never runs, so a compiled subtree
-  emits no HTML.
+- Streaming and RSC glue — stage 5 of
+  `reviews/plans/2026-08-16-rsc-ssr-followup.md`: `"use client"` export
+  bridging in the framework transform, server actions, and `<form action>`
+  progressive enhancement. The mechanism a compiled subtree needs on the server
+  now exists; what is missing is a way for a framework that owns the call to
+  `react-dom/server` to open the window `renderBridged` opens by hand.
 - `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
   side, for packages that never ship a compiled build.
 - Class-component compilation —

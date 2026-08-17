@@ -1,8 +1,8 @@
 # RSC / SSR follow-up (noted 2026-08-16; stages 1-2 landed 2026-08-17)
 
-Status (2026-08-17): server rendering (`react-fgr/server`) and hydration
-(`react-fgr/runtime/hydrate`) exist; streaming does not, and RSC glue is
-untouched. Originally: a client DOM renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
+Status (2026-08-17): server rendering (`react-fgr/server`), hydration
+(`react-fgr/runtime/hydrate`) and the bridge server seam (`renderBridged`)
+exist; streaming does not, and the RSC glue of stage 5 is untouched. Originally: a client DOM renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
 this; the bridge (compiled export = React component) and Suspense host-slot
 markers point the right way.
 
@@ -43,8 +43,25 @@ Plan (dependency order):
    afterwards moves the server's own rows.
    The machinery is a separate module behind registered hooks, so a client-only
    build carries none of it: +42 bytes brotli, against +889 when it was inline.
-4. Bridge server seam: server renders host with dangerouslySetInnerHTML from (2);
-   client hydrates host then runs (3) inside the layout-effect mount.
+4. DONE (2026-08-17) Bridge server seam — `renderBridged` from
+   `react-fgr/server`. React's server renderer never runs the layout effect a
+   bridge mounts in, so a compiled subtree inside a React tree emitted no HTML;
+   inside a `renderBridged` window each bridge now renders its subtree with (2)
+   and hands React the markup as raw HTML.
+
+   The client half turned on how React treats a host it does not own. An empty
+   host fails hydration outright (React regenerates the tree); a host whose
+   `dangerouslySetInnerHTML` React re-applies loses node identity on the next
+   re-render, which would dangle every reference the compiled subtree holds.
+   What works is a host built once and returned *by reference* every render:
+   React bails out of reconciling it and never touches its children, while
+   hydration accepts the server markup inside it. The mount then adopts that
+   markup through (3) instead of building over it.
+
+   Found on the way: `useCommitHold` took a flush hold released by a layout
+   effect, and layout effects never run on a server — so an SSR render leaked a
+   permanent hold and suppressed every later flush in that process.
+   `test/differential/bridge-server.test.ts`.
 5. RSC glue: "use client" export bridging in the Vite/Next transform; server
    actions into useTransition/useActionState (already plain async fns);
    `<form action>` progressive enhancement (open item from WP-6).

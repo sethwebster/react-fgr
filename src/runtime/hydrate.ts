@@ -166,8 +166,22 @@ function claiming<T>(nodes: Node[], fn: () => T): T {
   }
 }
 
+/** Adopts whatever is already inside `container` while `run` builds into it. */
+function adoptContainer(container: Element, run: () => void): void {
+  const server = [...container.childNodes];
+  for (const node of server) container.removeChild(node);
+  const previous = hydrating;
+  hydrating = true;
+  try {
+    claiming(server, run);
+  } finally {
+    hydrating = previous;
+  }
+}
+
 registerClaims({
   active: () => hydrating,
+  container: adoptContainer,
 
   /** Claims the server's node for a template instance and empties its slots. */
   template(proto: Element): Element {

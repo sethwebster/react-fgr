@@ -311,9 +311,8 @@ compatibility runtime automatically.
 - The Vite transform currently emits no source map.
 - The runtime renders on the client, to HTML on the server (`react-fgr/server`),
   and adopts that HTML again on the client (`react-fgr/runtime/hydrate`).
-  Streaming and React islands on the server are absent, as is the bridge seam —
-  a compiled subtree rendered by React's own server renderer still emits no
-  HTML.
+  A compiled subtree inside a React server render emits its markup through
+  `renderBridged`. Streaming and React islands on the server are absent.
 - Transitions stage their state commit, preserve revealed Suspense content, and
   track React 19 async Actions, but an individual fine-grained commit is still
   synchronous rather than Fiber-style time-sliced and interruptible.
@@ -536,6 +535,23 @@ fallbacks — and nothing is committed: Effects, layout Effects and refs never
 run, as in React's server renderer. `test/differential/server.test.ts` asserts
 the markup against `react-dom/server` for elements, state, conditionals, keyed
 lists, form controls, context, style objects, SVG and escaping.
+
+A compiled component rendered *inside* a React tree needs one extra step, because
+React's own server renderer never runs the layout effect a bridge mounts in —
+without it the page arrives with a hole where the compiled part should be. Wrap
+React's render:
+
+```ts
+import { renderToString as reactRenderToString } from "react-dom/server";
+import { renderBridged } from "react-fgr/server";
+
+const html = renderBridged(() => reactRenderToString(<App />));
+```
+
+Inside that window every bridge renders its own subtree to markup and hands it
+to React, and the client adopts it on hydration. Outside it, a bridge behaves
+exactly as before, so a client-only build is unaffected. A framework that owns
+the call to `react-dom/server` itself has no way to open the window yet.
 
 Not yet: streaming, and React islands — an island needs `react-dom/server`, so
 it is refused with a diagnostic rather than silently dropped. See
