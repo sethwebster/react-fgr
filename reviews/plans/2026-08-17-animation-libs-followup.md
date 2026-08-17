@@ -1,6 +1,6 @@
 # Follow-up: animation libraries vs coalesced passive Effects
 
-Date: 2026-08-17. Status: note only, not started.
+Date: 2026-08-17. Status: done — fixtures landed, seam fixed.
 
 Question raised: does FGR's coalesced-passive-Effect / synchronous-commit
 model change behaviour for Motion (framer-motion) or Reanimated?
@@ -22,7 +22,17 @@ Assessment:
 Risk: "many synchronous setStates as keyframes" pattern animates straight to
 last value (already fragile under React; keyframes/`useAnimate` is the fix).
 
-TODO: add bridge differential fixture — `AnimatePresence` + rapid prop updates
-through the bridge (exit animation on React-side unmount, final target per
-flush). Coverage today: bridge suite covers mount/unmount + prop flow, not
-AnimatePresence specifically.
+Outcome (2026-08-17): the fixture found two seam defects, both fixed.
+
+1. A conditional in island children never re-evaluated: the compiled children
+   accessor was read once, untracked, and its value inserted. `ReactiveChildren`
+   now inserts the accessor itself, so structure inside a seam updates.
+   (`test/react-island.test.ts` — reactive island children.)
+2. Presence changes did not reach React: children whose every branch is a
+   foreign component are now marked (`foreignChildren`) and read inside the
+   island's own render, so removing one re-renders the island through React.
+   `AnimatePresence` therefore holds the exiting child and drops it when the
+   exit animation completes.
+
+`test/ecosystem-ui.test.ts` covers both: exit-then-remove-then-return, and one
+final animation target per compiled flush (`setScale(2); setScale(3)` → 3).

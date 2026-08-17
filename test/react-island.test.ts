@@ -250,6 +250,69 @@ describe("the full sandwich", () => {
   });
 });
 
+describe("reactive island children", () => {
+  it("re-evaluates a conditional passed as island children", async () => {
+    const { exports } = build(`
+      function Frame(props) {
+        return <section id="frame" {...(props.extra || {})}>{props.children}</section>;
+      }
+      function App() {
+        const [show, setShow] = useState(true);
+        const [n, setN] = useState(0);
+        return (
+          <Frame>
+            <button id="toggle" onClick={() => setShow(!show)}>toggle</button>
+            <button id="bump" onClick={() => setN(n + 1)}>bump</button>
+            {show ? <p id="box">box {n}</p> : null}
+          </Frame>
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    await tick(3);
+    expect(view.find("#box").textContent).toBe("box 0");
+
+    view.click("#bump");
+    await tick(2);
+    expect(view.find("#box").textContent).toBe("box 1");
+
+    // The condition owns structure inside the seam, exactly as under a compiled parent.
+    view.click("#toggle");
+    await tick(2);
+    expect(view.container.querySelector("#box")).toBe(null);
+
+    view.click("#toggle");
+    await tick(2);
+    expect(view.find("#box").textContent).toBe("box 1");
+    view.dispose();
+  });
+
+  it("keeps a list in island children keyed to its source", async () => {
+    const { exports } = build(`
+      function Frame(props) {
+        return <ul id="frame" {...(props.extra || {})}>{props.children}</ul>;
+      }
+      function App() {
+        const [items, setItems] = useState(["a", "b"]);
+        return (
+          <Frame>
+            <li id="add" onClick={() => setItems([...items, "c"])}>add</li>
+            {items.map((item) => <li key={item} className="row">{item}</li>)}
+          </Frame>
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    await tick(3);
+    expect([...view.container.querySelectorAll(".row")].map((el) => el.textContent)).toEqual(["a", "b"]);
+
+    view.click("#add");
+    await tick(2);
+    expect([...view.container.querySelectorAll(".row")].map((el) => el.textContent)).toEqual(["a", "b", "c"]);
+    view.dispose();
+  });
+});
+
 describe("boundary hygiene", () => {
   it("does not pull React in when nothing bails out", () => {
     const { code } = build(`

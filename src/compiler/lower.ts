@@ -876,7 +876,23 @@ function collectSelectorSources(view: View, env: LEnv): string[] {
 function isForeignComponentView(view: View): boolean {
   if (view.kind === "component") return !!view.island;
   if (view.kind === "fragment") return view.children.every(isForeignComponentView);
+  // A conditional between foreign branches is still foreign: React owns the
+  // whole slot, including whether it is there at all.
+  if (view.kind === "when") {
+    return (
+      isForeignComponentView(view.consequent) &&
+      (!view.alternate || isForeignComponentView(view.alternate) || isEmptyView(view.alternate))
+    );
+  }
   return false;
+}
+
+/** A branch that renders nothing: the `: null` of a presence conditional. */
+function isEmptyView(view: View): boolean {
+  return (
+    view.kind === "dynamic" &&
+    (view.expr.type === "NullLiteral" || (view.expr.type === "Identifier" && view.expr.name === "undefined"))
+  );
 }
 
 function propKey(name: string): t.Identifier | t.StringLiteral {
@@ -957,17 +973,26 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       if (view.children.length) {
         const children = emitChildren(view.children, env, e);
         // An island whose children are themselves all foreign components (a
-        // <Routes> of <Route>s, a Radix compound) gets them as a plain array of
-        // descriptors — no thunk — so the runtime composes one React element
-        // tree without evaluating anything, and libraries that introspect their
-        // children see the real component types.
+        // <Routes> of <Route>s, a Radix compound) gets them as descriptors —
+        // no thunk — so the runtime composes one React element tree without
+        // evaluating anything, and libraries that introspect their children
+        // see the real component types. A conditional among them is marked so
+        // the island re-reads it on render: presence changes then travel
+        // through React, not around it.
         const allForeign = isIsland && view.children.every(isForeignComponentView);
+        const foreign = allForeign
+          ? children.map((child, index) =>
+              view.children[index].kind === "when" ? t.callExpression(e.helper("foreignChildren"), [child]) : child,
+            )
+          : children;
         const single = children.length === 1 && isAccessorExpression(children[0], env);
         props.push(
           t.objectProperty(
             t.identifier("children"),
             allForeign
-              ? t.arrayExpression(children)
+              ? foreign.length === 1
+                ? foreign[0]
+                : t.arrayExpression(foreign)
               : single
                 ? children[0]
                 : thunk(children.length === 1 ? children[0] : t.arrayExpression(children)),

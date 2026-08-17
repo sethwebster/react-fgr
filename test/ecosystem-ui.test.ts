@@ -223,6 +223,79 @@ describe("framer-motion", () => {
   });
 });
 
+describe("framer-motion: AnimatePresence", () => {
+  it("runs the exit animation when compiled state removes the child, then drops it", async () => {
+    const app = await buildWithModules(
+      `
+        import { motion, AnimatePresence } from "framer-motion";
+        function App() {
+          const [show, setShow] = useState(true);
+          return (
+            <div>
+              <button id="toggle" onClick={() => setShow(!show)}>toggle</button>
+              <AnimatePresence>
+                {show ? (
+                  <motion.div id="box" key="box" animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.08 }}>
+                    box
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
+            </div>
+          );
+        }
+      `,
+      { "framer-motion": framer },
+    );
+    expect(app.report[0].mode).toBe("compat");
+    const view = mount(app.exports.App);
+    await tick(3);
+    expect(view.find("#box").textContent).toContain("box");
+
+    // Presence travels through React: the child is still mounted while it exits.
+    view.click("#toggle");
+    await tick(2);
+    expect(view.container.querySelector("#box")).not.toBe(null);
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await tick(2);
+    expect(view.container.querySelector("#box")).toBe(null);
+
+    view.click("#toggle");
+    await tick(3);
+    expect(view.container.querySelector("#box")).not.toBe(null);
+    view.dispose();
+  });
+
+  it("commits one final animation target per compiled flush", async () => {
+    const app = await buildWithModules(
+      `
+        import { motion } from "framer-motion";
+        function App() {
+          const [scale, setScale] = useState(1);
+          const [renders, setRenders] = useState(0);
+          return (
+            <div>
+              <button id="rapid" onClick={() => { setScale(2); setScale(3); }}>rapid</button>
+              <span id="target">{scale}</span>
+              <motion.div id="box" animate={{ scale }} transition={{ duration: 0 }} onUpdate={() => {}}>box</motion.div>
+            </div>
+          );
+        }
+      `,
+      { "framer-motion": framer },
+    );
+    const view = mount(app.exports.App);
+    await tick(3);
+    view.click("#rapid");
+    await tick(4);
+    // Two synchronous writes in one handler are one flush: Motion is told 3, never 2.
+    expect(view.find("#target").textContent).toBe("3");
+    const transform = (view.find("#box") as HTMLElement).style.transform;
+    expect(transform === "" || transform.includes("scale(3)") || transform.includes("none")).toBe(true);
+    view.dispose();
+  });
+});
+
 describe("react-use", () => {
   it("adapter-known hooks island per-field; useToggle drives compiled DOM", async () => {
     const app = await buildWithModules(

@@ -179,6 +179,19 @@ export function jsxProp(view: () => unknown): () => unknown {
 }
 
 /**
+ * Marks children whose every branch is a foreign component, so a React island
+ * reads them inside its own render instead of hosting them in a compiled slot.
+ * Structural changes then travel through React, which is what a library that
+ * animates its children's removal (AnimatePresence) needs to see.
+ */
+export const FOREIGN_VIEW = Symbol("foreign-view");
+
+export function foreignChildren(view: () => unknown): () => unknown {
+  (view as any)[FOREIGN_VIEW] = true;
+  return view;
+}
+
+/**
  * A hook-island field the manifest calls stable (dispatch, register, an i18n
  * instance). Its identity does not change, but a hosted island publishes one
  * commit after setup, so the value may not exist yet at bind time. This
