@@ -84,6 +84,13 @@ export interface ReactScope {
 
 const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
 
+/**
+ * The runtime's own entries. An import from one of them names the construct
+ * the runtime already provides (`Suspense`, `Portal`, `useReducer`), so it
+ * resolves exactly as the React spelling does instead of looking foreign.
+ */
+export const RUNTIME_SOURCES = new Set(["react-fgr/runtime", "react-fgr/runtime/react"]);
+
 export function reactScopeOf(program: t.Program): ReactScope {
   const reactBindings = new Map<string, string>();
   const reactNamespaces = new Set<string>();
@@ -107,9 +114,10 @@ export function reactScopeOf(program: t.Program): ReactScope {
         bound.add(local);
         imports.set(local, source);
         importedAs.set(local, exported);
-        if (!REACT_SOURCES.has(source)) continue;
+        const runtime = RUNTIME_SOURCES.has(source) && exported in REACT_API;
+        if (!REACT_SOURCES.has(source) && !runtime) continue;
         if (specifier.type === "ImportSpecifier") reactBindings.set(local, exported);
-        else reactNamespaces.add(local);
+        else if (!runtime) reactNamespaces.add(local);
       }
       continue;
     }
@@ -2068,7 +2076,12 @@ export function analyzeModule(
   // keep its plain spelling instead of an alias.
   const dead = new Set<string>();
   for (const [local, exported] of scope.reactBindings) {
-    if (local === exported && REPLACED_REACT_EXPORTS.has(exported)) dead.add(local);
+    if (local !== exported) continue;
+    // A name imported from the runtime itself is the construct the compiler is
+    // about to emit; its import is dead once lowering binds the same name.
+    const fromRuntime = RUNTIME_SOURCES.has(scope.imports.get(local) ?? "");
+    const provided = REACT_API[exported]?.provider;
+    if (REPLACED_REACT_EXPORTS.has(exported) || (fromRuntime && (provided === "runtime" || provided === "compat"))) dead.add(local);
   }
   const names = identifierNames(program, dead);
 

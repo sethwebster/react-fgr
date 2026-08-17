@@ -9,7 +9,7 @@
 
 import * as t from "@babel/types";
 import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
-import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, type ReactScope } from "./analyze.js";
+import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
 import { PROPERTY_PROPS, parserFostersText, parserRestructures, reactEventName } from "../shared/dom-tables.js";
@@ -1440,13 +1440,16 @@ const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
 
 /**
  * Drops react/react-dom import bindings nothing references after lowering,
- * and those the runtime import now binds under the same name. Whatever a
+ * and those the runtime import now binds under the same name — including a
+ * source import of a runtime construct (`import { Suspense } from
+ * "react-fgr/runtime"`), which lowering re-emits itself. Whatever a
  * React-side unit still reads (an aliased hook, `Component`) stays.
  */
 function pruneReactImports(program: t.Program, e: Emitter) {
   const referenced = freeReferences(program);
   program.body = program.body.filter((statement) => {
-    if (statement.type !== "ImportDeclaration" || !REACT_SOURCES.has(statement.source.value)) return true;
+    if (statement.type !== "ImportDeclaration") return true;
+    if (!REACT_SOURCES.has(statement.source.value) && !RUNTIME_SOURCES.has(statement.source.value)) return true;
     statement.specifiers = statement.specifiers.filter(
       (specifier) => referenced.has(specifier.local.name) && !e.bindsHelper(specifier.local.name),
     );

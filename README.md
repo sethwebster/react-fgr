@@ -449,6 +449,7 @@ one is implemented natively on the graph:
 | `Suspense` / `use()` / `lazy` | the boundary owns its DOM range and evaluation; after reveal, an urgent suspension hides content in place (React's `display: none`), disconnects layout Effects and refs, keeps state and passive Effects, and retries only the sink that suspended; Transitions retain revealed content |
 | `ErrorBoundary` | a persistent catcher scope owning its DOM range: setup, Effect, cleanup, ref, and Action failures in the subtree route to it, including failures raised while the subtree is being deleted |
 | `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained |
+| `<form action={fn}>` / `formAction` | the submit is intercepted, the action runs as an Action with the form's `FormData`, and the form resets when it settles |
 | `memo` | the identity — there are no re-renders to skip |
 
 Handlers are batched: effects observe only the final state of an event, exactly

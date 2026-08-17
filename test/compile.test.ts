@@ -1413,3 +1413,26 @@ describe("forwardRef", () => {
     expect(diagnostics.map((d) => d.code)).toContain("forwardref-island");
   });
 });
+
+describe("runtime imports written explicitly", () => {
+  it("resolves runtime constructs imported from react-fgr/runtime and drops the dead import", () => {
+    const source = `import { Suspense, Portal, useReducer } from "react-fgr/runtime";
+      export function App() {
+        const [n, dispatch] = useReducer((s, a) => s + a, 0);
+        return <Suspense fallback={<p>wait</p>}><Portal><button onClick={() => dispatch(1)}>{n}</button></Portal></Suspense>;
+      }`;
+    const { code, report, diagnostics } = build(source);
+    expect(report).toEqual([{ name: "App", kind: "component", mode: "native" }]);
+    expect(diagnostics.map((d) => d.code)).not.toContain("foreign-component");
+    expect(code).not.toContain("island(");
+    // One binding per name: the emitted runtime import replaces the source one.
+    expect(compileModule(source).code.match(/from "react-fgr\/runtime"/g)).toHaveLength(1);
+  });
+
+  it("leaves runtime exports that are not React constructs alone", () => {
+    const source = `import { signal } from "react-fgr/runtime";
+      const count = signal(0);
+      export function App() { return <p>{count()}</p>; }`;
+    expect(compileModule(source).code).toContain('import { signal } from "react-fgr/runtime"');
+  });
+});

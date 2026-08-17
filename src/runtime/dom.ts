@@ -228,6 +228,22 @@ export function applyProp(el: Element, key: string, value: unknown): void {
   setProp(el, key, value);
 }
 
+/**
+ * `<form action={fn}>` and `<button formAction={fn}>` are Actions, not URLs.
+ * Running one needs Transition machinery, which lives a layer up, so the DOM
+ * layer only recognises the prop and hands it over.
+ */
+let formActionHook: ((el: Element, key: string, action: (data: FormData) => unknown) => void) | null = null;
+
+export function registerFormAction(hook: (el: Element, key: string, action: (data: FormData) => unknown) => void): void {
+  formActionHook = hook;
+}
+
+function isActionProp(el: Element, key: string): boolean {
+  if (key === "action") return el.tagName === "FORM";
+  return key === "formAction" && (el.tagName === "BUTTON" || el.tagName === "INPUT");
+}
+
 /** Ref attachment: callback refs and box refs both work. */
 export function applyRef(el: Element, ref: unknown): void {
   if (typeof ref === "function") {
@@ -264,6 +280,11 @@ export function template(html: string): () => Element {
 }
 
 function setProp(el: Element, key: string, value: any) {
+  if (typeof value === "function" && isActionProp(el, key)) {
+    if (!formActionHook) throw new Error("react-fgr: a form Action needs the runtime's React semantics module");
+    formActionHook(el, key, value);
+    return;
+  }
   if (key === "style") {
     if (value && typeof value === "object") {
       const style = (el as HTMLElement).style;

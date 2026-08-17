@@ -1042,6 +1042,100 @@ describe("ErrorBoundary", () => {
   });
 });
 
+describe("form Actions", () => {
+  /**
+   * happy-dom parses a `<form>`'s following siblings as its children, so these
+   * fixtures keep everything the assertions read inside the form.
+   */
+  const submit = (view: { find(selector: string): HTMLElement }) =>
+    view.find("#form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+  it("runs the action with the form's FormData, commits its writes, and resets the form", async () => {
+    const { exports, report } = build(`
+      function App() {
+        const [saved, setSaved] = useState("none");
+        async function save(formData) {
+          await Promise.resolve();
+          setSaved(formData.get("who"));
+        }
+        return (
+          <form id="form" action={save}>
+            <input id="who" name="who" />
+            <b id="out">{saved}</b>
+          </form>
+        );
+      }
+    `);
+    expect(report.every((unit) => unit.mode === "native")).toBe(true);
+    const view = mount(exports.App);
+    (view.find("#who") as HTMLInputElement).value = "ada";
+    submit(view);
+    await tick(4);
+    expect(view.find("#out").textContent).toBe("ada");
+    // React requests the reset before the Action runs; it lands when it settles.
+    expect((view.find("#who") as HTMLInputElement).value).toBe("");
+    // The intercepted submit never navigates.
+    expect(view.find("#form").getAttribute("action")).toBe(null);
+    view.dispose();
+  });
+
+  it("routes a rejected action to the error boundary", async () => {
+    const { exports } = build(`
+      function Form() {
+        async function save() {
+          await Promise.resolve();
+          throw new Error("save failed");
+        }
+        return <form id="form" action={save}><button id="go" type="submit">go</button></form>;
+      }
+      function App() {
+        return <ErrorBoundary fallback={<p id="fb">contained</p>}><Form /></ErrorBoundary>;
+      }
+    `);
+    const view = mount(exports.App);
+    submit(view);
+    await tick(4);
+    expect(view.find("#fb").textContent).toBe("contained");
+    view.dispose();
+  });
+
+  it("leaves a string action to the platform and picks up a swapped action", async () => {
+    const { exports } = build(`
+      function App() {
+        const [mode, setMode] = useState("first");
+        const [ran, setRan] = useState("none");
+        const first = () => setRan("first");
+        const second = () => setRan("second");
+        return (
+          <form id="form" action={mode === "first" ? first : second}>
+            <b id="ran">{ran}</b>
+            <i id="swap" onClick={() => setMode("second")}>swap</i>
+          </form>
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    submit(view);
+    await tick(3);
+    expect(view.find("#ran").textContent).toBe("first");
+
+    view.click("#swap");
+    submit(view);
+    await tick(3);
+    expect(view.find("#ran").textContent).toBe("second");
+    view.dispose();
+  });
+
+  it("keeps a URL action as an attribute", () => {
+    const { exports } = build(`
+      function App() { return <form id="form" action="/save" method="post"><input name="who" /></form>; }
+    `);
+    const view = mount(exports.App);
+    expect(view.find("#form").getAttribute("action")).toBe("/save");
+    view.dispose();
+  });
+});
+
 describe("Portal", () => {
   it("renders children into a foreign parent and cleans up", () => {
     const target = document.createElement("div");

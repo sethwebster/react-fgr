@@ -47,7 +47,7 @@ import {
   writeSource,
   writeSourceValue,
 } from "./signal.js";
-import { type Child, hostSlot, insert, setNodeHidden } from "./dom.js";
+import { type Child, hostSlot, insert, registerFormAction, setNodeHidden } from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -370,6 +370,81 @@ export function useContext<T>(context: Context<T>): Accessor<T> {
   const found = getContext(context.id) as Accessor<T> | undefined;
   return found ?? (() => context.defaultValue);
 }
+
+/* ------------------------------------------------------------------ */
+/* Form Actions                                                        */
+/* ------------------------------------------------------------------ */
+
+/** The action currently bound to a form or to a submitter that overrides it. */
+const formActions = new WeakMap<Element, { action: (data: FormData) => unknown }>();
+const wired = new WeakSet<HTMLFormElement>();
+
+/**
+ * React 19 `<form action={fn}>`: the submit is intercepted, the action is given
+ * the form's `FormData`, and it runs as an Action — so its writes commit like a
+ * Transition's, a rejection reaches the component's error boundary, and the
+ * form resets once the Action settles, which is what React's up-front
+ * `requestFormReset` amounts to. A `formAction` on the submitter overrides the
+ * form's, as the platform does.
+ */
+function bindFormAction(el: Element, key: string, action: (data: FormData) => unknown): void {
+  const bound = formActions.get(el);
+  if (bound) {
+    // A reactive action prop rebinding: the wiring stays, the target changes.
+    bound.action = action;
+    return;
+  }
+  const entry = { action };
+  formActions.set(el, entry);
+  const [, startTransition] = useTransition();
+
+  const wire = (form: HTMLFormElement | null) => {
+    if (!form || wired.has(form)) return;
+    wired.add(form);
+    const submit = (event: Event) => {
+      const submitter = (event as SubmitEvent).submitter;
+      const chosen = (submitter && formActions.get(submitter)?.action) || formActions.get(form)?.action;
+      if (typeof chosen !== "function") return;
+      event.preventDefault();
+      const data = formData(form, submitter ?? null);
+      startTransition(async () => {
+        try {
+          await chosen(data);
+        } finally {
+          form.reset();
+        }
+      });
+    };
+    // No cleanup: the listener belongs to the element, which the compiled DOM
+    // owns. Releasing it with the binding effect would drop it the first time a
+    // reactive action prop re-binds.
+    form.addEventListener("submit", submit);
+  };
+
+  if (key === "action") {
+    wire(el as HTMLFormElement);
+    return;
+  }
+  // A submitter is bound before it is in a document, so its form is unknown
+  // until it is clicked — which is always before the submit it causes.
+  el.addEventListener("click", () => wire((el as HTMLButtonElement).form));
+}
+
+/** The platform's own submitter rule: its name/value join the entry list in place. */
+function formData(form: HTMLFormElement, submitter: HTMLElement | null): FormData {
+  if (!submitter || !(submitter as HTMLButtonElement).name) return new FormData(form);
+  const button = submitter as HTMLButtonElement;
+  const stand = form.ownerDocument.createElement("input");
+  stand.type = "hidden";
+  stand.name = button.name;
+  stand.value = button.value;
+  button.parentNode?.insertBefore(stand, button);
+  const data = new FormData(form);
+  stand.remove();
+  return data;
+}
+
+registerFormAction(bindFormAction);
 
 /* ------------------------------------------------------------------ */
 /* Refs across the boundary                                            */
