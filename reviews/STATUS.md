@@ -72,14 +72,18 @@ is right and this file is stale; fix it.
 
 ## Not started
 
-- Streaming, and the RSC half of stage 5. What is left of stage 5 is `"use
-  client"` export bridging, which means presenting a different shape per module
-  graph — the client build wants the compiled function, the server build wants a
-  client reference. That is a property of a framework's graph rather than of the
-  module, and there is no framework harness here to verify it against, so it
-  needs a real Next.js integration rather than a guess. The rest of stage 5 has
-  landed: the server window opens without a wrapper, `<form action>` blocks a
-  pre-hydration submit, and server actions were already plain async functions.
+- Streaming. A Suspense boundary renders its fallback and stops there.
+- Automatic `"use client"` bridging. A compiled module in an RSC app currently
+  hand-writes `export const X = bridge(Impl)`; the compiler could emit it. This
+  is ergonomics, not capability — the boundary itself already works, which
+  supersedes an earlier claim here that it needed a framework to build against.
+  Probing `@vitejs/plugin-rsc` showed a compiled `"use client"` module becomes
+  `registerClientReference(...)` exactly as a plain React one does, with no
+  compiled code reaching the server graph (JOURNAL.md 2026-08-18).
+- React dedupe is the integrating application's job: both RSC harnesses need
+  `resolve.dedupe: ["react", "react-dom"]`, or two React copies land in the
+  server bundle and the bridge reads the one whose dispatcher is null. Whether
+  the plugin should set it is open.
 - `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
   side, for packages that never ship a compiled build.
 - Class-component compilation —
