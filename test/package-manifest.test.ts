@@ -173,8 +173,11 @@ describe("vite: react-fgr export condition", () => {
     install(dir, "ui-kit", { "ui-kit": { hooks: {}, components: { Button: "native" } } });
 
     const plugin = reactFgr();
-    const config = plugin.config({ root: dir }, { command: "build", mode: "production" });
-    expect(config?.resolve?.conditions).toContain("react-fgr");
+    plugin.config({ root: dir }, { command: "build", mode: "production" });
+    // The condition is added per environment now: an RSC build has one graph
+    // that must never resolve compiled code, so this cannot be global.
+    expect(plugin.configEnvironment("client", { consumer: "client" })?.resolve?.conditions).toContain("react-fgr");
+    expect(plugin.configEnvironment("rsc", { resolve: { conditions: ["react-server"] } })).toBeUndefined();
 
     const ctx = context();
     const result = (plugin.transform as (this: unknown, code: string, id: string) => { code: string } | null).call(

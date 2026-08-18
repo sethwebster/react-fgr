@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — `"use client"` is the seam, and only in an RSC build
+
+- Learned: the directive cannot be read as a boundary unconditionally. A plain
+  client build may carry `"use client"` in a file for a sibling app or out of
+  habit, and bridging its exports there would change the shape of a graph that
+  has no server side at all. The plugin turns it on exactly when some
+  environment resolves with the `react-server` condition — React's own name for
+  that graph, so it holds for any RSC integration and not just
+  `@vitejs/plugin-rsc`'s environment naming.
+- Learned: `componentModesOf` has to read the exports *before* `lowerModule`
+  runs. Lowering republishes them through bridges, so the statement shapes it
+  matches on are gone by the time it would otherwise be called.
+- Learned: the raw compiled function keeps its own name and stays in scope, so
+  the seam is the export and not every reference — a compiled component in the
+  same module still calls its compiled sibling directly.
+- Decided: `configEnvironment` replaces the `config`/`configResolved` pair. An
+  RSC build is several graphs at once and the plugin belongs to only some of
+  them; a single `config` hook cannot say that. `consumer` is not always
+  resolved when the hook runs, hence the fall back to the environment name.
+- Decided: the plugin sets `resolve.dedupe` rather than documenting it. It is
+  our requirement — the bridge reads React's dispatcher — not the application's
+  taste, and the failure it prevents names neither React nor the cause.
+- Deferred: `"use server"` declared inside a compiled module (plain async
+  functions work through `useActionState`; the directive-in-a-compiled-module
+  case is untested), and a compiled module that re-exports a component across
+  the boundary — a re-export has no local value to bridge, so it is reported as
+  React's and islanded by a compiled importer.
+
 ## 2026-08-18 — Plugin-side server registration; both RSC harnesses work
 
 - Learned: injecting the registration from `src/vite.ts` makes waku work with

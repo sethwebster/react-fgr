@@ -34,6 +34,8 @@ options
   --manifests <file.json>      manifests for external packages
   --strict                     exit 1 when any component bails out to React
   --hydratable                 number slot anchors so server output can be hydrated
+  --client-boundary            treat a leading "use client" as a React seam and
+                               publish this module's components as bridges
 
 exit status: 1 when the output cannot execute (e.g. an unresolved component)
 `;
@@ -61,8 +63,11 @@ export function main(argv: string[]): number {
     : undefined;
   const strict = args.includes("--strict");
   const hydratable = args.includes("--hydratable");
+  const clientBoundary = args.includes("--client-boundary");
 
-  if (positional[0] === "build") return buildTree(positional[1], options, manifests, strict, hydratable);
+  if (positional[0] === "build") {
+    return buildTree(positional[1], options, manifests, strict, hydratable, clientBoundary);
+  }
 
   const file = positional[0];
   if (!file) {
@@ -76,6 +81,7 @@ export function main(argv: string[]): number {
     runtimeModule: options["--runtime"] ?? "react-fgr/runtime",
     reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
     hydratable,
+    clientBoundary,
     manifests,
     resolveLocalHook: siblings.forImporter(resolvePath(file)),
     resolveLocalComponent: siblings.componentsFor(resolvePath(file)),
@@ -142,6 +148,7 @@ function buildTree(
   manifests: ManifestSet | undefined,
   strict: boolean,
   hydratable: boolean,
+  clientBoundary: boolean,
 ): number {
   if (!dir) {
     process.stderr.write("rfx build: no source directory\n");
@@ -168,6 +175,7 @@ function buildTree(
       runtimeModule: options["--runtime"] ?? "react-fgr/runtime",
       reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
       hydratable,
+      clientBoundary,
       manifests,
       resolveLocalHook: siblings.forImporter(file),
       resolveLocalComponent: siblings.componentsFor(file),

@@ -12,13 +12,14 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve as resolvePath } from "node:path";
-import type { ConfigEnv, UserConfig } from "vite";
+import type { ConfigEnv, EnvironmentOptions, UserConfig } from "vite";
 import {
   analyzeModule,
   compile,
   compileLean,
   createSiblingResolver,
   describeGraph,
+  isClientBoundary,
   moduleManifestOf,
   parseModule,
   type ManifestSet,
@@ -40,6 +41,15 @@ function isServerEnvironment(environment: { name?: string; config?: { consumer?:
   if (!environment) return false;
   if (environment.config?.consumer) return environment.config.consumer === "server";
   return environment.name !== undefined && environment.name !== "client";
+}
+
+/**
+ * True for the environment that holds Server Components. `react-server` is
+ * React's own name for that resolution graph, so this recognizes any RSC
+ * integration rather than one plugin's environment naming.
+ */
+function resolvesReactServer(config: { resolve?: { conditions?: readonly string[] } } | undefined): boolean {
+  return (config?.resolve?.conditions ?? []).includes("react-server");
 }
 
 /**
@@ -93,6 +103,14 @@ export interface PluginOptions {
   /** Hook shape declarations for external packages, keyed by specifier. */
   manifests?: ManifestSet;
   /**
+   * Treat a leading `"use client"` directive as the seam React resolves across:
+   * the module publishes its compiled components as bridges, and a compiled
+   * importer islands them. Defaults to on exactly when the build has a
+   * `react-server` environment, because only there does the directive divide
+   * one module graph from another.
+   */
+  clientBoundary?: boolean;
+  /**
    * Prototype only: link React import edges automatically, claim relative
    * component/hook dependencies, and enable accessor-backed hook spreads.
    * This is intentionally opt-in until ownership is tracked per export ABI.
@@ -112,9 +130,15 @@ export default function reactFgr(options: PluginOptions = {}) {
   // their `react-fgr` package.json field. Filled in during config resolution.
   let manifests: ManifestSet | undefined = options.manifests;
   let devServer = false;
+  let root = process.cwd();
+  // True once any environment in this build resolves with the `react-server`
+  // condition — the fact that makes `"use client"` mean something.
+  let rscBuild = false;
   const claimed = new Set<string>();
   const isSource = (id: string) => /\.[jt]sx?$/.test(id) && !id.includes("node_modules");
   const isCompiled = (id: string) => include(id) || (transparent && claimed.has(id));
+  /** Whether `"use client"` divides two module graphs in this build. */
+  const clientBoundary = () => options.clientBoundary ?? rscBuild;
 
   /** Resolve one application-local source import without depending on Vite's graph order. */
   const resolveLocal = (importer: string, specifier: string): string | null => {
@@ -179,6 +203,7 @@ export default function reactFgr(options: PluginOptions = {}) {
           resolveLocalComponent: resolveComponent(path),
           allowHookObjectSpread: transparent,
         }),
+        clientBoundary() && isClientBoundary(program),
       );
     },
   });
@@ -187,14 +212,41 @@ export default function reactFgr(options: PluginOptions = {}) {
     name: "react-fgr",
     enforce: "pre" as const,
 
-    config(config: UserConfig, env: ConfigEnv): UserConfig | undefined {
-      const root = resolvePath(process.cwd(), config.root ?? ".");
+    config(config: UserConfig, env: ConfigEnv): void {
+      root = resolvePath(process.cwd(), config.root ?? ".");
+      devServer = env.command === "serve";
       // Packages that ship a compiled build expose it under this export
       // condition; the manifest they publish lets consumers call it directly
       // instead of islanding it.
       manifests = { ...discoverManifests(root), ...options.manifests };
-      const conditions: UserConfig = { resolve: { conditions: ["react-fgr", ...(config.resolve?.conditions ?? [])] } };
-      if (env.command !== "serve") return conditions;
+    },
+
+    /**
+     * Per environment, because an RSC build is several graphs at once and this
+     * plugin belongs to only some of them. A `react-server` environment holds
+     * Server Components — React's, never compiled — so nothing is added to it
+     * and nothing in it is transformed.
+     */
+    configEnvironment(name: string, config: EnvironmentOptions): EnvironmentOptions | undefined {
+      if (resolvesReactServer(config)) {
+        rscBuild = true;
+        return undefined;
+      }
+      const resolution: EnvironmentOptions = {
+        resolve: {
+          conditions: ["react-fgr", ...(config.resolve?.conditions ?? [])],
+          // The bridge reads React's own dispatcher to decide when a flush is
+          // legal, so a second copy of React in the graph is fatal to it
+          // specifically: ours reads the copy whose dispatcher is null and
+          // fails inside `Bridged` with no hint of the cause. Both RSC
+          // harnesses needed this before it moved here (JOURNAL.md 2026-08-18).
+          dedupe: ["react", "react-dom", ...(config.resolve?.dedupe ?? [])],
+        },
+      };
+      // `consumer` is not always resolved yet when this hook runs, so fall back
+      // to the environment's name, as `isServerEnvironment` does.
+      const browser = config.consumer ? config.consumer === "client" : name === "client";
+      if (!devServer || !browser) return resolution;
 
       // A whole-root compiled app may not import react-dom until the compiler
       // creates its first compatibility island. If Vite discovers react-dom
@@ -209,11 +261,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         (specifier) => !excluded.has(specifier) && canResolve(fromRoot, specifier),
       );
       const missing = boundaryDependencies.filter((specifier) => !included.has(specifier));
-      return missing.length ? { ...conditions, optimizeDeps: { include: missing } } : conditions;
-    },
-
-    configResolved(config: { command: string }) {
-      devServer = config.command === "serve";
+      return missing.length ? { ...resolution, optimizeDeps: { include: missing } } : resolution;
     },
 
     buildStart() {
@@ -225,11 +273,16 @@ export default function reactFgr(options: PluginOptions = {}) {
       this: {
         warn(message: string): void;
         error(message: string): never;
-        environment?: { name?: string; config?: { consumer?: string } };
+        environment?: { name?: string; config?: { consumer?: string; resolve?: { conditions?: readonly string[] } } };
       },
       code: string,
       id: string,
     ) {
+      // Server Components are React's. The `react-server` environment is where
+      // they live, so this plugin does nothing there — not the compile, not the
+      // React-linking pass, not the server registration.
+      if (resolvesReactServer(this.environment?.config)) return null;
+
       const [filename] = id.split("?");
       if (!isCompiled(filename)) {
         if (!transparent || !/\.[jt]sx$/.test(filename) || filename.includes("node_modules")) return null;
@@ -255,6 +308,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         resolveLocalComponent: resolveComponent(filename),
         allowHookObjectSpread: transparent,
         hydratable: options.hydratable ?? false,
+        clientBoundary: clientBoundary(),
       };
       const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
       siblings.register(filename, { hooks: result.manifest, components: result.componentModes });

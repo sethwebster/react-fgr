@@ -307,12 +307,14 @@ compatibility runtime automatically.
 
 ### Current integration limits
 
-- The supported build integration is Vite.
+- The supported build integration is Vite. That now includes a React Server
+  Components graph through `@vitejs/plugin-rsc` — see
+  [React Server Components](#react-server-components).
 - The Vite transform currently emits no source map.
 - The runtime renders on the client, to HTML on the server (`react-fgr/server`),
   and adopts that HTML again on the client (`react-fgr/runtime/hydrate`).
-  A compiled subtree inside a React server render emits its markup through
-  `renderBridged`. Streaming and React islands on the server are absent.
+  A compiled subtree inside a React server render emits its markup inline.
+  Streaming is absent: a Suspense boundary renders its fallback.
 - Transitions stage their state commit, preserve revealed Suspense content, and
   track React 19 async Actions, but an individual fine-grained commit is still
   synchronous rather than Fiber-style time-sliced and interruptible.
@@ -610,6 +612,97 @@ elements, and updates stay fine-grained — reordering a keyed list moves the ro
 the server sent rather than rebuilding them. A mismatch throws, because a
 renderer that quietly rebuilds turns a server/client divergence into a page that
 merely renders slowly, which is how such bugs survive.
+
+## React Server Components
+
+RSC is not one module graph but three, and the whole integration is the question
+of which graph owns which file. `@vitejs/plugin-rsc` gives Vite those graphs as
+environments, and that is what makes this work: the answer no longer has to be a
+property of a file, which it never could be.
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import rsc from "@vitejs/plugin-rsc";
+import reactFgr from "react-fgr/vite";
+
+const compiled = /\/src\/client\/.*\.[jt]sx?$/;
+
+export default defineConfig({
+  plugins: [
+    reactFgr({ include: (id) => compiled.test(id), hydratable: true }),
+    react({ exclude: compiled }),
+    rsc(),
+  ],
+});
+```
+
+Three rules follow, and the plugin applies all of them itself:
+
+**Server Components are React's.** Any environment that resolves with the
+`react-server` condition is left completely alone — nothing in it is compiled,
+no resolve condition is added to it, and no server-rendering import is injected
+into it. A Server Component is never a candidate for compilation, so a broad
+`include` predicate costs nothing there. The condition is React's own name for
+that graph, so this holds for any RSC integration, not just this plugin's
+environment naming.
+
+**`"use client"` is the seam React resolves across.** In the rsc graph the
+directive makes the module a set of client references; in the ssr and client
+graphs it is loaded for React to render. A compiled component returns DOM rather
+than a React element, so a compiled module carrying the directive publishes its
+components through `bridge` instead:
+
+```jsx
+// src/client/Counter.jsx — you write this
+"use client";
+import { useState } from "react";
+
+export function Counter({ label }) {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count + 1)}>{label} {count}</button>;
+}
+```
+
+```js
+// what the ssr and client graphs load
+"use client";
+function Counter(props) { /* compiled */ }
+export { _$bridge_Counter as Counter };
+const _$bridge_Counter = bridge(Counter);
+```
+
+The raw function keeps its name, so a compiled component *inside the same
+module* still calls it directly — the seam is the export, not every reference.
+An importing module is told the export is React's, so a compiled parent
+elsewhere islands it rather than calling it. This is on exactly when the build
+has a `react-server` environment, because only there does the directive divide
+one graph from another; `clientBoundary` overrides the detection, and `rfx
+--client-boundary` does the same for the CLI.
+
+**The server pass emits markup, and the client adopts it.** React's server
+renderer never runs the layout effect a bridge mounts in, so the bridge renders
+its subtree itself and hands React the result as raw HTML. Build with
+`hydratable: true` and import `react-fgr/runtime/hydrate` in the browser entry;
+the mount then claims the server's nodes instead of rebuilding over them.
+
+What this buys is worth stating plainly. A Server Component's props cross into a
+compiled component and change it, while the compiled component keeps its own
+state, keeps the DOM nodes the server sent, and does not re-run — including
+across a whole fresh RSC payload, where React re-renders the entire tree above
+the seam. `examples/rsc` is that arrangement end to end, and
+`test/rsc.test.ts` asserts each of those claims against a real dev server in
+Chromium.
+
+```bash
+npm run demo:rsc
+```
+
+Not yet: streaming, `"use server"` functions declared inside a compiled module
+(they are plain async functions and work through `useActionState`, but the
+directive-in-a-compiled-module case is untested), and a compiled module that
+re-exports a component from a sibling across the `"use client"` boundary.
 
 ## Third-party libraries
 

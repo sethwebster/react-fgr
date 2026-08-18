@@ -35,6 +35,7 @@ is right and this file is stale; fix it.
 | Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
 | React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |
 | Context crosses the React seam both ways: a compiled provider reaches a React island, a React provider reaches a compiled subtree, the nearest provider wins either way, and a package may mix compiled and islanded exports around one context | `test/differential/context-seam.test.ts`, `test/package-manifest.test.ts` |
+| React Server Components: a compiled `"use client"` module publishes its components as bridges, the `react-server` graph is left to React, and a Server Component's props change a compiled child that keeps its state and its DOM | `test/rsc.test.ts` (a real dev server in Chromium), `examples/rsc` |
 
 ## Partial — works, with a stated limit
 
@@ -52,6 +53,15 @@ is right and this file is stale; fix it.
   builds for a server environment, so a framework that owns its own entries
   needs no application-level import. Verified end to end against
   `@vitejs/plugin-rsc` and `waku`; a hook island still refuses on the server.
+- **React Server Components** work through `@vitejs/plugin-rsc`. The plugin
+  leaves any `react-server` environment entirely to React, sets
+  `resolve.dedupe: ["react", "react-dom"]` per environment (without it two React
+  copies land in the server bundle and the bridge reads the one whose dispatcher
+  is null), and bridges a compiled `"use client"` module's exports itself, so
+  nobody hand-writes `export const X = bridge(Impl)`. Both of those were open
+  questions here until 2026-08-18. Untested: a `"use server"` function declared
+  inside a compiled module, and a compiled module that re-exports a component
+  across the `"use client"` boundary.
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark
@@ -73,17 +83,6 @@ is right and this file is stale; fix it.
 ## Not started
 
 - Streaming. A Suspense boundary renders its fallback and stops there.
-- Automatic `"use client"` bridging. A compiled module in an RSC app currently
-  hand-writes `export const X = bridge(Impl)`; the compiler could emit it. This
-  is ergonomics, not capability — the boundary itself already works, which
-  supersedes an earlier claim here that it needed a framework to build against.
-  Probing `@vitejs/plugin-rsc` showed a compiled `"use client"` module becomes
-  `registerClientReference(...)` exactly as a plain React one does, with no
-  compiled code reaching the server graph (JOURNAL.md 2026-08-18).
-- React dedupe is the integrating application's job: both RSC harnesses need
-  `resolve.dedupe: ["react", "react-dom"]`, or two React copies land in the
-  server bundle and the bridge reads the one whose dispatcher is null. Whether
-  the plugin should set it is open.
 - `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
   side, for packages that never ship a compiled build.
 - Class-component compilation —
