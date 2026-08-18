@@ -2,12 +2,13 @@ import { parse } from "@babel/parser";
 import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
 import { analyzeModule } from "./analyze.js";
-import { lowerModule } from "./lower.js";
+import { isClientBoundary, lowerModule } from "./lower.js";
 import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
 import type { ComponentIR, Diagnostic, HookSignature, Mode, ModuleIR, View } from "./ir.js";
 
 export * from "./ir.js";
 export { analyzeModule, nameAnonymousDefaults } from "./analyze.js";
+export { isClientBoundary } from "./lower.js";
 export {
   BUILTIN_MANIFESTS,
   COMPILED_ABI,
@@ -46,6 +47,12 @@ export interface CompileOptions {
    * off unless the build actually renders on a server.
    */
   hydratable?: boolean;
+  /**
+   * Treat a leading `"use client"` directive as a React seam. Set by a build
+   * whose graph actually has a server side (RSC); in a plain client build the
+   * directive means nothing and the shape must not change.
+   */
+  clientBoundary?: boolean;
 }
 
 export interface CompileResult {
@@ -85,11 +92,18 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     allowHookObjectSpread: options.allowHookObjectSpread,
   });
 
+  // Read the exported modes off the analyzed program before lowering rewrites
+  // it: a client boundary republishes its exports through bridges, and the
+  // statement shapes this reads would be gone by then.
+  const clientBoundary = (options.clientBoundary ?? false) && isClientBoundary(file.program);
+  const componentModes = componentModesOf(file.program, ir, clientBoundary);
+
   const program = lowerModule(file.program, ir, {
     runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
     inject: options.inject ?? false,
     reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
     hydratable: options.hydratable ?? false,
+    clientBoundary: options.clientBoundary ?? false,
   });
 
   const diagnostics: Diagnostic[] = [
@@ -104,7 +118,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   ];
 
   const { code } = generate(t.file(program), { jsescOption: { minimal: true }, retainLines: false });
-  return { code, diagnostics, ir, report, manifest: manifestOf(ir), componentModes: componentModesOf(file.program, ir) };
+  return { code, diagnostics, ir, report, manifest: manifestOf(ir), componentModes };
 }
 
 /**
@@ -138,7 +152,7 @@ export function manifestOf(ir: ModuleIR): HookManifest {
  * (`default` for the default export). A sibling module calls a bailout
  * through the React boundary and everything else by the compiled convention.
  */
-export function componentModesOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
+export function componentModesOf(program: t.Program, ir: ModuleIR, clientBoundary = false): Record<string, Mode> {
   const local = new Map<string, Mode>([
     ...ir.components.map((component) => [component.name, component.mode] as const),
     // Class components are React code: islanded like a bailout.
@@ -177,12 +191,15 @@ export function componentModesOf(program: t.Program, ir: ModuleIR): Record<strin
       }
     }
   }
+  // Across a `"use client"` seam the module publishes bridges, so what an
+  // importer receives is a React component whichever mode the compiler reached.
+  if (clientBoundary) for (const name of Object.keys(modes)) modes[name] = "bailout";
   return modes;
 }
 
 /** Everything a sibling module needs to link against this one. */
-export function moduleManifestOf(program: t.Program, ir: ModuleIR): PackageManifest {
-  return { hooks: manifestOf(ir), components: componentModesOf(program, ir) };
+export function moduleManifestOf(program: t.Program, ir: ModuleIR, clientBoundary = false): PackageManifest {
+  return { hooks: manifestOf(ir), components: componentModesOf(program, ir, clientBoundary) };
 }
 
 /* ------------------------------------------------------------------ */

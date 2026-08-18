@@ -32,6 +32,12 @@ export interface LowerOptions {
   reactCompatModule: string;
   /** Number dynamic-slot markers so the output can be hydrated. */
   hydratable?: boolean;
+  /**
+   * Treat a leading `"use client"` directive as a React seam: the module's
+   * compiled component exports are published through their bridge, because in
+   * an RSC graph the importer on the other side of that directive is React.
+   */
+  clientBoundary?: boolean;
 }
 
 /**
@@ -1395,6 +1401,12 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   // contract with them.
   resolveRuntimeGlobals(program, e, scope, reactSide);
 
+  // In an RSC build, `"use client"` names the seam React resolves across, so
+  // the module's compiled exports are republished as React components. Runs
+  // before the bridges are emitted, so the constants it asks for are hoisted
+  // with every other bridge.
+  if (options.clientBoundary) bridgeClientExports(program, lowered, e);
+
   // A bridge is created once per compiled component that React renders, so its
   // identity is stable and React never remounts the subtree.
   for (const [component, local] of e.bridges) {
@@ -1462,6 +1474,87 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   }
 
   return program;
+}
+
+/** True when the module opens with the directive that names a client boundary. */
+export function isClientBoundary(program: t.Program): boolean {
+  return program.directives.some((directive) => directive.value.value === "use client");
+}
+
+/**
+ * Republishes a `"use client"` module's compiled component exports through
+ * their bridges.
+ *
+ * The directive names the one seam React resolves across: in an RSC graph the
+ * server build turns this module into client references and the ssr/client
+ * builds load it for React to render. A compiled component returns DOM rather
+ * than a React element, so what leaves the module has to be the bridge. The raw
+ * function keeps its own name and stays in scope, so a compiled caller inside
+ * this module still calls it directly.
+ *
+ * A re-export (`export { X } from "./x"`) is not touched: the value is not
+ * local, so there is nothing here to bridge. `componentModesOf` reports the
+ * exports as React's, which is what makes a compiled *importer* island them.
+ */
+function bridgeClientExports(program: t.Program, compiled: Set<string>, e: Emitter): void {
+  if (!isClientBoundary(program)) return;
+
+  const published = (local: string, as: string): t.ExportSpecifier =>
+    t.exportSpecifier(t.identifier(compiled.has(local) ? e.requireBridge(local) : local), t.identifier(as));
+
+  const body: t.Statement[] = [];
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") {
+      const declaration = statement.declaration;
+      // `nameAnonymousDefaults` ran during analysis, so a default export is
+      // either a named declaration or an identifier by the time we get here.
+      if (declaration.type === "FunctionDeclaration" && declaration.id && compiled.has(declaration.id.name)) {
+        body.push(declaration, t.exportNamedDeclaration(null, [published(declaration.id.name, "default")]));
+        continue;
+      }
+      if (declaration.type === "Identifier" && compiled.has(declaration.name)) {
+        body.push(t.exportNamedDeclaration(null, [published(declaration.name, "default")]));
+        continue;
+      }
+      body.push(statement);
+      continue;
+    }
+
+    if (statement.type !== "ExportNamedDeclaration" || statement.source) {
+      body.push(statement);
+      continue;
+    }
+
+    const declaration = statement.declaration;
+    if (!declaration) {
+      // `export { A, B as C }` — swap in the bridge for each compiled local.
+      const specifiers = statement.specifiers.map((specifier) =>
+        specifier.type === "ExportSpecifier" && compiled.has(specifier.local.name)
+          ? published(
+              specifier.local.name,
+              specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value,
+            )
+          : specifier,
+      );
+      body.push(t.exportNamedDeclaration(null, specifiers));
+      continue;
+    }
+
+    const names =
+      declaration.type === "FunctionDeclaration" && declaration.id
+        ? [declaration.id.name]
+        : declaration.type === "VariableDeclaration"
+          ? declaration.declarations.flatMap((d) => (d.id.type === "Identifier" ? [d.id.name] : []))
+          : [];
+    if (!names.some((name) => compiled.has(name))) {
+      body.push(statement);
+      continue;
+    }
+    // The declaration loses its `export`; every name it bound is republished,
+    // bridged where the compiler lowered it and untouched where it did not.
+    body.push(declaration as t.Statement, t.exportNamedDeclaration(null, names.map((name) => published(name, name))));
+  }
+  program.body = body;
 }
 
 /** Free (unshadowed) value references anywhere outside import declarations, JSX tag roots included. */
