@@ -12,7 +12,7 @@ import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from 
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
-import { PROPERTY_PROPS, VOID_ELEMENTS, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { FORM_ACTION_SENTINEL, PROPERTY_PROPS, VOID_ELEMENTS, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -416,7 +416,15 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
 /* Template compilation                                                */
 /* ------------------------------------------------------------------ */
 
-const ATTRIBUTE_NAMES: Record<string, string> = { className: "class", htmlFor: "for" };
+// `defaultValue`/`defaultChecked` are React's names for the *attribute*, which
+// is what an uncontrolled field reads as its initial value; serializing them
+// literally produces an attribute no browser knows.
+const ATTRIBUTE_NAMES: Record<string, string> = {
+  className: "class",
+  htmlFor: "for",
+  defaultValue: "value",
+  defaultChecked: "checked",
+};
 
 /**
  * `<form action={fn}>` and `<button formAction={fn}>` name an Action, not a
@@ -545,6 +553,10 @@ function serializeElement(
       continue;
     }
     if (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null) {
+      // Markup gets a sentinel so a submit before the Action is attached throws
+      // instead of navigating away; the runtime intercepts submit long before
+      // the sentinel could ever run.
+      plan.html.push(` ${prop.name.toLowerCase()}="${escapeAttr(FORM_ACTION_SENTINEL)}"`);
       plan.ops.push({ kind: "formAction", path, name: prop.name, value: thunk(expr(prop.value, env, e)) });
       continue;
     }
@@ -559,9 +571,13 @@ function serializeElement(
       plan.ops.push({ kind: "bind", path, name: prop.name, value: accessor(expr(prop.value, env, e), env) });
       continue;
     }
+    // Resolve the alias before deciding property-or-attribute: `defaultValue`
+    // is React's spelling of `value`, and `value` is a property on the elements
+    // whose markup carries it as text rather than as an attribute.
+    const named = ATTRIBUTE_NAMES[prop.name] ?? prop.name;
     const literal = staticAttrText(prop.value);
-    if (literal === null || PROPERTY_PROPS.has(prop.name) || prop.name === "style") {
-      plan.ops.push({ kind: "set", path, name: prop.name, value: expr(prop.value, env, e) });
+    if (literal === null || PROPERTY_PROPS.has(named) || prop.name === "style") {
+      plan.ops.push({ kind: "set", path, name: named, value: expr(prop.value, env, e) });
       continue;
     }
     if (literal === undefined) continue;
@@ -569,7 +585,7 @@ function serializeElement(
     // the same two rules apply here: a handler-shaped name is not written at
     // all, and a script-bearing URL is neutralized.
     if (isEventAttributeName(prop.name) && !reactEventName(prop.name)) continue;
-    const attr = ATTRIBUTE_NAMES[prop.name] ?? prop.name;
+    const attr = named;
     if (literal === true) {
       plan.html.push(` ${attr}=""`);
       continue;
