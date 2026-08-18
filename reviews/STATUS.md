@@ -48,11 +48,13 @@ is right and this file is stale; fix it.
   is refused by name, since `react-dom/server` costs a browser bundle a great
   deal and buys it nothing. Hydration needs the build compiled `hydratable`; a build without it
   is refused by name. A framework that calls `react-dom/server` itself needs no
-  wrapper: the window opens when the server entry is loaded and there is no
-  document, and `renderBridged` remains for a bundle that deliberately holds
-  both halves. The Vite plugin imports the server entries into the modules it
-  builds for a server environment, so a framework that owns its own entries
-  needs no application-level import. Verified end to end against
+  wrapper: the Vite plugin injects the server entry *and* a
+  `declareServerEnvironment()` call into every module it builds for a server
+  environment, so the realm is stated by the build rather than inferred. A realm
+  with no `document` still counts as a server; that test alone used to be the
+  whole answer, and it is wrong wherever a server has a DOM loaded — the bridge
+  then emitted an empty host silently (`test/differential/server-environment.test.ts`).
+  `renderBridged` remains for a bundle that deliberately holds both halves. Verified end to end against
   `@vitejs/plugin-rsc` and `waku`; a hook island still refuses on the server.
 - **React Server Components** work through `@vitejs/plugin-rsc`. The plugin
   leaves any `react-server` environment entirely to React, sets
@@ -89,16 +91,57 @@ is right and this file is stale; fix it.
 
 ## Not started
 
-- Streaming. A Suspense boundary renders its fallback and stops there.
-- Hook-parameter coverage: a default value (`options = {}`) or a destructured
-  object parameter refuses with `hook-params`, and a locally aliased effect hook
-  refuses with `reactive-statement`. Together they are most of what keeps an
-  installed dependency on React — see `rfx compile-deps` above.
-- Class-component compilation —
-  `reviews/plans/2026-08-17-class-components.md`. The `state` + `render` +
-  `componentDidMount`/`WillUnmount` subset is mechanical; `shouldComponentUpdate`
-  returning false and the `UNSAFE_*` render-phase lifecycles are refusals, not
-  translations.
+Ordered as phases. Each is sized by what it unblocks, not by how hard it looks,
+and each names the evidence that would close it. A phase is not started until
+the one above it is done or explicitly skipped.
+
+**Phase 1 — Hook-parameter coverage.** `hook-params` (a default value,
+`options = {}`, or a destructured object parameter) and `reactive-statement` (a
+locally aliased effect hook — `useIsomorphicLayoutEffect` is the idiom) are
+between them nearly everything that keeps an installed dependency on React.
+`rfx compile-deps` measured it rather than guessed: `usehooks-ts` compiles 7 of
+32 units, `@uidotdev/usehooks` 26 of 45. This is the highest-leverage compiler
+work available, because it is what makes `compile-deps` worth having at all.
+Closed when those two ratios move materially and `test/compile-deps.test.ts`
+covers both parameter shapes.
+
+**Phase 2 — Streaming.** A Suspense boundary renders its fallback on the server
+and stops there, and the RSC integration inherits that limit. This is the
+largest genuinely RSC-shaped gap; everything else about RSC works.
+Closed when a boundary's content arrives after its fallback in a real
+`@vitejs/plugin-rsc` stream, asserted in `test/rsc.test.ts`.
+
+**Phase 3 — The two untested RSC cases.** A `"use server"` function declared
+inside a compiled module (plain async functions already work through
+`useActionState`; the directive-in-a-compiled-module case has never been run),
+and a compiled module that re-exports a component across the `"use client"`
+boundary — a re-export has no local value to bridge, so it is reported as
+React's and islanded. Both are cheap; both are currently claims rather than
+facts. Closed by two tests.
+
+**Phase 4 — waku, and frameworks that own their SSR entry.** The plugin-side
+registration fixed the case where the *application* owns the server entry.
+waku does not, so it still ships an empty host. Now that the realm is declared
+by the build rather than inferred, this may already work — it has not been
+re-checked since. Closed by a browser pass on the waku harness.
+
+**Phase 5 — Source maps.** The transform emits `map: null`. This bites hardest
+in RSC, where three graphs are in play and the generated code reads as
+`_$tmpl0`. Closed when a compiled component's stack frame names its source line.
+
+**Phase 6 — Non-Vite.** The sibling resolver already reads from disk rather than
+the bundler graph, so transform order is a non-issue and an `unplugin` wrapper
+reaches Rollup, Rspack and webpack cheaply; the per-bundler work is the JSX
+ownership handoff and the HMR codegen. Next.js stays blocked on SWC rather than
+on anything here. Closed by one bundler other than Vite running the
+`examples/rsc` component set.
+
+**Unphased — Class components.** `reviews/plans/2026-08-17-class-components.md`.
+The `state` + `render` + `componentDidMount`/`WillUnmount` subset is mechanical;
+`shouldComponentUpdate` returning false and the `UNSAFE_*` render-phase
+lifecycles are refusals, not translations. Deliberately out of the ordering: a
+class component islands itself today and the blast radius is one component, so
+this competes with nothing above it.
 
 ## Known divergences from React (deliberate, documented in the README)
 
@@ -108,6 +151,25 @@ render-count-agnostic; the bridge seam's mount ordering. A `flushSync` warning
 can appear in development when a foreign library is mid-render.
 
 ## Measured facts worth watching
+
+**First paint is the browser's floor, not ours.** The `examples/rsc` storefront
+was measured against a control: the byte-identical server HTML with every script
+and modulepreload stripped, so zero JavaScript runs. Median of seven loads each,
+Chromium headless.
+
+| CPU throttle | control (no JS) | storefront | cost of all JS |
+| --- | ---: | ---: | ---: |
+| 1x | 40 ms | 40 ms | 0 ms |
+| 4x | 108 ms | 112 ms | 4 ms |
+| 6x | 152 ms | 188 ms | 36 ms |
+
+A DevTools-attached trace reports ~95 ms of "LCP render delay" on this page and
+it is trace overhead: the document is interactive at 8 ms and the control pays
+the same 40 ms. What appears at 6x is the 243 kB React + RSC client, not the
+9.85 kB compiled chunk. There is no hydration or bridge-mount cost to chase
+here, which is the point of recording it — the number looked alarming and was
+not, and the control is the only thing that could show that.
+
 
 **Bundle, keyed-rows app, brotli** — the win is large and the trend is the thing
 to watch, because hydration, native context and class support all add runtime:

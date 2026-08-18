@@ -12,7 +12,7 @@
  * `react-dom/server`, and is refused rather than silently dropped).
  */
 
-import { type Child, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
+import { type Child, declareServerEnvironment, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
 import { serialize, serverDocument, serverRoot } from "./server-dom.js";
 import { batch, createRoot, setServerRendering } from "./signal.js";
 
@@ -65,3 +65,13 @@ export function renderBridged(render: () => string): string {
 }
 
 registerServerHtml((view: () => Child) => renderToString(view as () => unknown));
+
+/**
+ * Declares this graph a server one, so a bridge inside React's server render
+ * emits its subtree rather than an empty host. The Vite plugin calls it from
+ * the registration it injects into server-environment modules; a server entry
+ * assembled by hand should call it too. Importing this module is deliberately
+ * not enough on its own — a bundle may hold both halves, and `renderBridged`
+ * is how that case stays explicit.
+ */
+export { declareServerEnvironment };

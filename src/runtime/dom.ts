@@ -437,14 +437,15 @@ export function claimContainer(container: Element): (run: () => void) => void {
  * imports it nowhere and so carries none of this.
  *
  * A framework that owns the call to `react-dom/server` — which is every real
- * one — cannot wrap it in `renderBridged`, so the window opens by itself when
- * both facts hold: the server entry is loaded, and there is no document. A
- * browser always has a document, so this can never fire there, and a bundle
- * that deliberately contains both halves still has `renderBridged` to be
- * explicit with.
+ * one — cannot wrap it in `renderBridged`, so the window has to open by itself.
+ * Which realm this is, is a fact about the *build*, and the build says so:
+ * `declareServerEnvironment` is called by the registration the Vite plugin
+ * injects into server-environment modules only. A bundle holding both halves
+ * still has `renderBridged` to be explicit with.
  */
 let serverHtml: ((view: () => Child) => string) | null = null;
 let bridgingOnServer = false;
+let serverEnvironment = false;
 
 export function registerServerHtml(render: (view: () => Child) => string): void {
   serverHtml = render;
@@ -452,6 +453,18 @@ export function registerServerHtml(render: (view: () => Child) => string): void 
 
 export function setBridgingOnServer(on: boolean): void {
   bridgingOnServer = on;
+}
+
+/**
+ * Declares that this module graph was built for a server. Stated by the build
+ * rather than inferred, because the absence of `document` is only *sufficient*
+ * evidence of a server and not necessary: a realm that renders on a server with
+ * a DOM implementation loaded — a test environment, a framework that polyfills
+ * one — has a document and is still a server. Inferring it there produced an
+ * empty `<fgr-children>` host and no error at all.
+ */
+export function declareServerEnvironment(): void {
+  serverEnvironment = true;
 }
 
 /**
@@ -479,11 +492,15 @@ export function claimHost(tagName: string): Element | null {
 /** The renderer to use for a bridged subtree, or null when not server-rendering. */
 export function bridgeServerHtml(): ((view: () => Child) => string) | null {
   if (!serverHtml) return null;
-  // Three ways to be server-rendering, and the first is the most direct: this
-  // renderer is already running, which is the case when React is serializing an
-  // island that contains compiled children. The others are an explicit
-  // `renderBridged` window, and a server bundle, which has no document.
-  return isServerRendering() || bridgingOnServer || typeof document === "undefined" ? serverHtml : null;
+  // Four sufficient conditions, none of which can be true in a browser. The
+  // first is the most direct: this renderer is already running, which is the
+  // case when React is serializing an island that contains compiled children.
+  // Then an explicit `renderBridged` window; then a build that declared itself
+  // a server; and finally a realm with no `document` at all, which is a server
+  // whether or not anything declared it.
+  return isServerRendering() || bridgingOnServer || serverEnvironment || typeof document === "undefined"
+    ? serverHtml
+    : null;
 }
 
 function materialize(value: Child, out: Node[] = []): Node[] {

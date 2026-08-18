@@ -68,7 +68,14 @@ function withServerRegistration(
   options: PluginOptions,
 ): string {
   if (!isServerEnvironment(environment)) return code;
-  const imports = [`import ${JSON.stringify(options.serverModule ?? "react-fgr/server")};`];
+  // A named import, not a bare one: the module registers the renderer, and the
+  // call declares which realm this is. Only the build knows that, and guessing
+  // it from the absence of `document` is wrong wherever a server has a DOM.
+  const declare = "_$fgrServerEnvironment";
+  const imports = [
+    `import { declareServerEnvironment as ${declare} } from ${JSON.stringify(options.serverModule ?? "react-fgr/server")};`,
+    `${declare}();`,
+  ];
   if (report.some((unit) => unit.mode === "bailout")) {
     imports.push(`import ${JSON.stringify(options.reactServerModule ?? "react-fgr/runtime/react-server")};`);
   }

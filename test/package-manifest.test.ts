@@ -282,9 +282,12 @@ describe("server rendering registers itself", () => {
   };
 
   it("imports the server entry in a server environment, and nowhere else", () => {
-    expect(transform(compiled, { name: "ssr", config: { consumer: "server" } })).toContain(
-      'import "react-fgr/server";',
-    );
+    // The import registers the renderer; the call declares the realm. Only the
+    // build knows which realm this is — inferring it from the absence of
+    // `document` is wrong wherever a server has a DOM loaded.
+    const server = transform(compiled, { name: "ssr", config: { consumer: "server" } })!;
+    expect(server).toContain('import { declareServerEnvironment as _$fgrServerEnvironment } from "react-fgr/server";');
+    expect(server).toContain("_$fgrServerEnvironment();");
     expect(transform(compiled, { name: "client", config: { consumer: "client" } })).not.toContain(
       "react-fgr/server",
     );
