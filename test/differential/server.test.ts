@@ -130,6 +130,23 @@ describe("differential: server rendering", () => {
     `);
   });
 
+  it("renders uncontrolled fields the way React spells them", () => {
+    // `defaultValue`/`defaultChecked` are React's names for the *attribute* an
+    // uncontrolled field reads as its initial value. Serialized literally they
+    // become attributes no browser knows, which only shows up on the server.
+    differential(`
+      function App() {
+        return (
+          <form>
+            <input name="a" defaultValue="start" />
+            <input name="b" type="checkbox" defaultChecked />
+            <textarea name="c" defaultValue="body" />
+          </form>
+        );
+      }
+    `);
+  });
+
   it("renders context through a provider", () => {
     differential(`
       const Theme = createContext("light");
@@ -141,6 +158,37 @@ describe("differential: server rendering", () => {
         return <Theme.Provider value="dark"><div><Label /></div></Theme.Provider>;
       }
     `);
+  });
+
+  it("blocks a form submitted before its Action is attached", () => {
+    // Progressive enhancement, the part that is ours to get right: server
+    // markup reaches a browser before any JavaScript does, so a `<form
+    // action={fn}>` with no `action` attribute submits to the current URL and
+    // loses the page. React writes an inert sentinel for exactly this; so do
+    // we. Asserted directly rather than differentially, because React pairs its
+    // sentinel with a replay script we do not emit.
+    const html = fgrHtml(
+      `
+      function App() {
+        const save = async (data) => data.get("name");
+        return (
+          <form id="f" action={save}>
+            <input name="name" />
+            <button formAction={save}>go</button>
+          </form>
+        );
+      }
+    `,
+      "App",
+    );
+    // Both the form and the submitter that overrides it are covered.
+    expect(html.match(/javascript:throw new Error/g)).toHaveLength(2);
+    expect(html).toContain('action="javascript:throw new Error');
+    expect(html).toContain('formaction="javascript:throw new Error');
+    // A literal URL is left alone: that form genuinely does submit somewhere.
+    expect(
+      fgrHtml(`function App() { return <form id="f" action="/save"><button>go</button></form>; }`, "App"),
+    ).toContain('action="/save"');
   });
 
   it("renders context through a provider that forwards its own children", () => {

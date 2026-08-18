@@ -415,8 +415,15 @@ export function claimContainer(container: Element): (run: () => void) => void {
  * How a compiled subtree emits HTML when *React* is the one rendering on the
  * server. React's server renderer never runs the layout effect a bridge mounts
  * in, so the bridge asks for the subtree's markup directly and hands it to
- * React as raw HTML. `react-fgr/server` registers the renderer and opens the
- * window; a client bundle registers neither and so carries neither.
+ * React as raw HTML. `react-fgr/server` registers the renderer; a client bundle
+ * imports it nowhere and so carries none of this.
+ *
+ * A framework that owns the call to `react-dom/server` — which is every real
+ * one — cannot wrap it in `renderBridged`, so the window opens by itself when
+ * both facts hold: the server entry is loaded, and there is no document. A
+ * browser always has a document, so this can never fire there, and a bundle
+ * that deliberately contains both halves still has `renderBridged` to be
+ * explicit with.
  */
 let serverHtml: ((view: () => Child) => string) | null = null;
 let bridgingOnServer = false;
@@ -431,7 +438,8 @@ export function setBridgingOnServer(on: boolean): void {
 
 /** The renderer to use for a bridged subtree, or null when not server-rendering. */
 export function bridgeServerHtml(): ((view: () => Child) => string) | null {
-  return bridgingOnServer ? serverHtml : null;
+  if (bridgingOnServer) return serverHtml;
+  return serverHtml && typeof document === "undefined" ? serverHtml : null;
 }
 
 function materialize(value: Child, out: Node[] = []): Node[] {

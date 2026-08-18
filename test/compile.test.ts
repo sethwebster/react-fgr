@@ -1436,3 +1436,29 @@ describe("runtime imports written explicitly", () => {
     expect(compileModule(source).code).toContain('import { signal } from "react-fgr/runtime"');
   });
 });
+
+describe("framework directives", () => {
+  // A framework decides which module graph a file belongs to by reading its
+  // leading directive, and it reads the *compiled* output. Dropping the
+  // directive would silently move a client component into the server graph,
+  // where it would be rendered once and never hydrate.
+  it("keeps a leading directive at the top of the output", () => {
+    for (const directive of ['"use client"', '"use server"']) {
+      const { code } = compileModule(`${directive};
+        import { useState } from "react";
+        export function Counter() {
+          const [n, setN] = useState(0);
+          return <button onClick={() => setN(n + 1)}>{n}</button>;
+        }
+      `);
+      expect(code.startsWith(`${directive};`)).toBe(true);
+    }
+  });
+
+  it("keeps it above the imports the compiler adds", () => {
+    const { code } = compileModule(`"use client";
+      export function Leaf() { return <p>x</p>; }
+    `);
+    expect(code.indexOf('"use client"')).toBeLessThan(code.indexOf("import"));
+  });
+});

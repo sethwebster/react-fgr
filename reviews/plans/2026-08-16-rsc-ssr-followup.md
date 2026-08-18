@@ -1,8 +1,10 @@
 # RSC / SSR follow-up (noted 2026-08-16; stages 1-2 landed 2026-08-17)
 
 Status (2026-08-17): server rendering (`react-fgr/server`), hydration
-(`react-fgr/runtime/hydrate`) and the bridge server seam (`renderBridged`)
-exist; streaming does not, and the RSC glue of stage 5 is untouched. Originally: a client DOM renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
+(`react-fgr/runtime/hydrate`) and the bridge server seam exist, and the seam no
+longer needs a wrapper. Streaming does not exist, and `"use client"` export
+bridging needs a real framework to build against. Originally: a client DOM
+renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
 this; the bridge (compiled export = React component) and Suspense host-slot
 markers point the right way.
 
@@ -62,9 +64,31 @@ Plan (dependency order):
    effect, and layout effects never run on a server — so an SSR render leaked a
    permanent hold and suppressed every later flush in that process.
    `test/differential/bridge-server.test.ts`.
-5. RSC glue: "use client" export bridging in the Vite/Next transform; server
-   actions into useTransition/useActionState (already plain async fns);
-   `<form action>` progressive enhancement (open item from WP-6).
+5. PARTLY DONE (2026-08-17). Of the four pieces:
+
+   - **Opening the server window without a wrapper — done.** A framework owns
+     the call to `react-dom/server`, so it cannot wrap it in `renderBridged`;
+     the window now opens by itself when the server entry is loaded and there
+     is no document. Testing that with `document` genuinely absent found that
+     the bridge had never been server-safe: it built its portal host with a
+     bare `document.createElement`, which the DOM-ful test environment hid.
+   - **`<form action>` progressive enhancement — done.** Server markup carried
+     no `action` attribute, so a submit arriving before the Action was attached
+     navigated away and lost the page. It now carries the same kind of inert
+     sentinel React writes. Not done: React's replay script, which re-dispatches
+     a submission that happened before hydration.
+   - **Server actions — already true.** They are plain async functions through
+     `useActionState`/`useTransition`, covered differentially in
+     `test/differential/hooks.test.ts` including rejection routing.
+   - **`"use client"` export bridging — NOT done, and not doable here.** The
+     directive survives compilation (`test/compile.test.ts`, "framework
+     directives"), so a framework's own transform still sees it. But bridging
+     the exports properly means presenting a *different shape per module
+     graph*: the client build wants the compiled function, the server build
+     wants a client reference. That is a property of the framework's graph, not
+     of this module, and there is no framework harness in this repository to
+     verify it against. Doing it blind would be speculation. It needs a real
+     Next.js integration, which is the honest next step for RSC.
 6. Contract: hook islands (useReactHook) client-only in v1.
 
 Follow-ups noticed while landing 1-2:

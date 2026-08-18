@@ -37,6 +37,16 @@ export function sanitizeUrlAttribute(name: string, value: string): string {
  * attributes — writing them would turn a string prop into executable script —
  * and so does this. Real handlers are matched by `reactEventName` first.
  */
+/**
+ * What a `<form action={fn}>` carries in its markup until its Action is
+ * attached. React writes an equivalent sentinel for the same reason: without
+ * one, a submit before hydration navigates the browser to the current URL and
+ * loses the page. It is inert either way, and throws rather than doing so
+ * quietly. React's own is also a `javascript:` URL.
+ */
+export const FORM_ACTION_SENTINEL =
+  "javascript:throw new Error('react-fgr: this form was submitted before its Action was attached.')";
+
 export function isEventAttributeName(name: string): boolean {
   return name.length > 2 && (name[0] === "o" || name[0] === "O") && (name[1] === "n" || name[1] === "N");
 }

@@ -1103,8 +1103,10 @@ describe("form Actions", () => {
     expect(view.find("#out").textContent).toBe("ada");
     // React requests the reset before the Action runs; it lands when it settles.
     expect((view.find("#who") as HTMLInputElement).value).toBe("");
-    // The intercepted submit never navigates.
-    expect(view.find("#form").getAttribute("action")).toBe(null);
+    // The intercepted submit never navigates — and neither would one that
+    // arrived before the Action was attached, because the markup carries an
+    // inert sentinel rather than nothing. React writes an equivalent one.
+    expect(view.find("#form").getAttribute("action")).toMatch(/^javascript:throw new Error/);
     view.dispose();
   });
 
