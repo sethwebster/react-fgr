@@ -42,9 +42,10 @@ is right and this file is stale; fix it.
   What is missing around them: streaming, a React island (refused on the server
   with a diagnostic rather than rendered), and a Suspense boundary (renders its
   fallback). Hydration needs the build compiled `hydratable`; a build without it
-  is refused by name. `renderBridged` is an explicit window around React's own
-  renderer — a framework that calls `react-dom/server` itself (Next.js) has no
-  way to open it yet, which is what stage 5 has to solve.
+  is refused by name. A framework that calls `react-dom/server` itself needs no
+  wrapper: the window opens when the server entry is loaded and there is no
+  document, and `renderBridged` remains for a bundle that deliberately holds
+  both halves. A hook island still refuses on the server, by name.
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark
@@ -65,12 +66,14 @@ is right and this file is stale; fix it.
 
 ## Not started
 
-- Streaming and RSC glue — stage 5 of
-  `reviews/plans/2026-08-16-rsc-ssr-followup.md`: `"use client"` export
-  bridging in the framework transform, server actions, and `<form action>`
-  progressive enhancement. The mechanism a compiled subtree needs on the server
-  now exists; what is missing is a way for a framework that owns the call to
-  `react-dom/server` to open the window `renderBridged` opens by hand.
+- Streaming, and the RSC half of stage 5. What is left of stage 5 is `"use
+  client"` export bridging, which means presenting a different shape per module
+  graph — the client build wants the compiled function, the server build wants a
+  client reference. That is a property of a framework's graph rather than of the
+  module, and there is no framework harness here to verify it against, so it
+  needs a real Next.js integration rather than a guess. The rest of stage 5 has
+  landed: the server window opens without a wrapper, `<form action>` blocks a
+  pre-hydration submit, and server actions were already plain async functions.
 - `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
   side, for packages that never ship a compiled build.
 - Class-component compilation —

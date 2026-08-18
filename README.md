@@ -550,8 +550,17 @@ const html = renderBridged(() => reactRenderToString(<App />));
 
 Inside that window every bridge renders its own subtree to markup and hands it
 to React, and the client adopts it on hydration. Outside it, a bridge behaves
-exactly as before, so a client-only build is unaffected. A framework that owns
-the call to `react-dom/server` itself has no way to open the window yet.
+exactly as before, so a client-only build is unaffected.
+
+A framework that owns the call to `react-dom/server` needs no wrapper: the
+window opens by itself when the server entry is loaded and there is no document
+— which is what a server bundle looks like and what a browser never is.
+`renderBridged` stays for a bundle that deliberately holds both halves.
+
+A `<form action={fn}>` rendered on the server carries an inert sentinel in its
+`action`, as React's does, so a submit that arrives before the page has
+hydrated throws instead of navigating away and losing the page. React also
+emits a script that replays such a submission afterwards; this does not.
 
 Not yet: streaming, and React islands — an island needs `react-dom/server`, so
 it is refused with a diagnostic rather than silently dropped. See
