@@ -23,6 +23,7 @@ import {
   readSource,
   writeSourceValue,
   untrack,
+  isServerRendering,
 } from "./signal.js";
 import { PROPERTY_PROPS, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
@@ -477,8 +478,12 @@ export function claimHost(tagName: string): Element | null {
 
 /** The renderer to use for a bridged subtree, or null when not server-rendering. */
 export function bridgeServerHtml(): ((view: () => Child) => string) | null {
-  if (bridgingOnServer) return serverHtml;
-  return serverHtml && typeof document === "undefined" ? serverHtml : null;
+  if (!serverHtml) return null;
+  // Three ways to be server-rendering, and the first is the most direct: this
+  // renderer is already running, which is the case when React is serializing an
+  // island that contains compiled children. The others are an explicit
+  // `renderBridged` window, and a server bundle, which has no document.
+  return isServerRendering() || bridgingOnServer || typeof document === "undefined" ? serverHtml : null;
 }
 
 function materialize(value: Child, out: Node[] = []): Node[] {

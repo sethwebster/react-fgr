@@ -111,6 +111,47 @@ describe("a React island inside a server-rendered compiled tree", () => {
     container.remove();
   });
 
+  it("renders compiled children nested inside the island, and adopts them", async () => {
+    // The composition most likely to have a gap: compiled -> island -> compiled.
+    // The inner half reaches markup through the bridge seam, the outer through
+    // the island renderer, and hydration has to claim both in the right order.
+    const { exports, report } = build(`
+      function Inner({ text }) {
+        return <b id="inner">{text}</b>;
+      }
+      function Shell({ children, ...rest }) {
+        return <div id="shell" {...rest}>{children}</div>;
+      }
+      function App() {
+        const [text] = useState("deep");
+        return <section id="root"><Shell><Inner text={text} /></Shell></section>;
+      }
+    `);
+    expect(report.find((unit) => unit.name === "Shell")?.mode).toBe("bailout");
+
+    const html = renderToString(() => exports.App({}));
+    expect(html).toContain('id="shell"');
+    expect(html).toContain('id="inner"');
+    expect(html).toContain("deep");
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = html;
+    const shell = container.querySelector("#shell") as HTMLElement;
+    const inner = container.querySelector("#inner") as HTMLElement;
+
+    const dispose = hydrate(() => exports.App({}), container);
+    await tick(4);
+
+    expect(container.querySelector("#shell")).toBe(shell);
+    expect(container.querySelector("#inner")).toBe(inner);
+    expect(container.querySelectorAll("#inner")).toHaveLength(1);
+    expect(container.querySelector("#inner")!.textContent).toBe("deep");
+
+    dispose();
+    container.remove();
+  });
+
   it("carries a compiled provider's context into the island's markup", () => {
     const { exports } = build(`
       const Ctx = createContext("none");
