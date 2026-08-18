@@ -774,6 +774,44 @@ The consumer changes nothing: the Vite plugin adds `react-fgr` to
 dependency, so a package that ships a compiled build is called directly and one
 that does not resolves to its React build and islands, exactly as before.
 
+### Compiling a dependency that ships no compiled build
+
+Most packages never will. `rfx compile-deps` compiles what is actually
+installed — the transpiled ESM build in `node_modules` — and writes the result
+to `node_modules/.fgr`:
+
+```bash
+rfx compile-deps usehooks-ts zustand
+```
+
+```
+usehooks-ts -> node_modules/.fgr/usehooks-ts (1 file(s)); 7 of 32 unit(s) compiled, 25 stayed on React
+  react   hook useEventListener — reactive-statement
+  react   hook useLocalStorage — hook-params, reactive-statement
+  …
+  reasons: 19 reactive-statement, 16 hook-params, 5 control-flow
+```
+
+The result is partial, and the report is the deliverable: every export that
+stayed on React, the diagnostic that kept it there, and a ranked tally. A
+package used to have to be all-or-nothing here, because a seam inside a
+dependency would sever the context its exports share; that is no longer true,
+so a package compiles as far as it can and the rest islands.
+
+**The redirect is per importer, and that is the point.** A compiled hook takes
+and returns accessors, so React code in the same application has to keep
+resolving the package it always did. The plugin sends only a *compiled*
+importer to the vendored build; an export condition could not express this,
+because a condition is a property of the graph rather than of who is asking.
+Only the package's own entry is redirected — a subpath import resolves to the
+installed package and islands, which is what it is.
+
+Nothing is compiled during the bundle. A dependency is someone else's code, and
+changing how it executes should be something you can see, diff and revert;
+`node_modules/.fgr` is a directory you can delete. If any part of a package
+would emit code that cannot execute, none of it is written — half a vendored
+build is strictly worse than the React package it replaced.
+
 **Inside one application, none of this is needed**: the Vite plugin resolves
 `import { useThing } from "./hooks"` automatically — a sibling module that has
 not been transformed yet is analyzed on demand, so cross-module hooks compile

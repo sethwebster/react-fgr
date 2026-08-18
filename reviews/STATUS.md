@@ -32,6 +32,7 @@ is right and this file is stale; fix it.
 | A React island renders on the server (`react-fgr/runtime/react-server`) and is adopted by `hydrateRoot` on the client, with a compiled provider's context reaching it | `test/differential/island-server.test.ts` |
 | Hydration (`react-fgr/runtime/hydrate`): server markup is adopted by identity, not rebuilt; the result matches both a fresh client render and React's, and the graph stays fine-grained afterwards | `test/differential/hydrate.test.ts`; costs nothing measurable — `bench/results/2026-08-17T22-16-59-079Z-ab` |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
+| Compiling an installed dependency that ships no compiled build (`rfx compile-deps`), and resolving the result only for compiled importers | `test/compile-deps.test.ts`, including `usehooks-ts` compiled and run end to end |
 | Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
 | React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |
 | Context crosses the React seam both ways: a compiled provider reaches a React island, a React provider reaches a compiled subtree, the nearest provider wins either way, and a package may mix compiled and islanded exports around one context | `test/differential/context-seam.test.ts`, `test/package-manifest.test.ts` |
@@ -69,8 +70,14 @@ is right and this file is stale; fix it.
   guardrails. All are Medium or Low and none is in the shipped runtime path.
 - **Compiled packages** may now be partial — an export the compiler cannot take
   islands on its own, and still agrees with its compiled siblings about a shared
-  context. What is not yet built is the tooling to produce such a build for a
-  package that ships no `react-fgr` entry of its own (`rfx compile-deps`, WP-C).
+  context. `rfx compile-deps` produces such a build for a package that ships no
+  `react-fgr` entry, from the transpiled ESM it actually installed. How partial
+  is the open question: `usehooks-ts` compiles 7 of 32 units and
+  `@uidotdev/usehooks` 26 of 45. Two diagnostics account for nearly all of the
+  rest — `hook-params` (a default or destructured hook parameter) and
+  `reactive-statement` (a locally aliased effect hook, `useIsomorphicLayoutEffect`
+  being the idiom). Those are the next coverage target, and the report is what
+  named them.
 - **Legacy React** runs, it does not compile. A class component islands itself —
   its compiled children still run fine-grained, so the blast radius is one
   component, not the subtree.
@@ -83,8 +90,10 @@ is right and this file is stale; fix it.
 ## Not started
 
 - Streaming. A Suspense boundary renders its fallback and stops there.
-- `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
-  side, for packages that never ship a compiled build.
+- Hook-parameter coverage: a default value (`options = {}`) or a destructured
+  object parameter refuses with `hook-params`, and a locally aliased effect hook
+  refuses with `reactive-statement`. Together they are most of what keeps an
+  installed dependency on React — see `rfx compile-deps` above.
 - Class-component compilation —
   `reviews/plans/2026-08-17-class-components.md`. The `state` + `render` +
   `componentDidMount`/`WillUnmount` subset is mechanical; `shouldComponentUpdate`

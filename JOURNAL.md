@@ -3,6 +3,45 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — compile-deps: the plumbing was easy, the coverage is not
+
+- Learned: `rfx compile-deps` works on what packages actually ship. A
+  transpiled ESM bundle parses and compiles fine; no package source is needed.
+  The doubt going in was whether dist code would be readable at all, and for
+  hook libraries it plainly is.
+- Learned: the numbers are the real result. `usehooks-ts` compiles 7 of 32
+  units, `@uidotdev/usehooks` 26 of 45. Two diagnostics are nearly all of the
+  remainder: `hook-params`, from a default value (`options = {}`) or a
+  destructured object parameter, and `reactive-statement`, from a locally
+  aliased effect hook — `const useIsomorphicLayoutEffect = typeof window !==
+  "undefined" ? useLayoutEffect : useEffect` is the idiom, and the call then
+  reads as a bare expression statement. Neither is exotic; both are how hook
+  libraries are written.
+- Decided: the redirect is per importer, not per build. A compiled hook takes
+  and returns accessors, so React code in the same application must keep
+  resolving the package it always did. The `react-fgr` export condition cannot
+  say this — a condition is a property of the graph, not of who is asking — so
+  the plugin does it in `resolveId` against `isCompiled(importer)`. This is a
+  real difference from WP-B, where a package shipping its own compiled build is
+  resolved compiled for everyone.
+- Decided: a vendored module's bare imports resolve from where the *package* is
+  installed, not from the directory we invented. Under npm's hoisting the two
+  agree and nothing would have shown the difference; under pnpm they do not.
+  The specifiers the compiler injected are the stated exception.
+- Decided: a package with any fatal diagnostic is not written at all. A partial
+  write resolves for compiled importers and fails at run time, which is worse
+  than the React package it replaced.
+- Learned (test harness): a vendored build has to live inside the project root
+  for a test to `import()` it. Outside it, Vite refuses to serve the file
+  (`Failed to load url … Does the file exist?`, which it does); inside
+  `node_modules`, vitest externalizes it and Node then cannot resolve the
+  runtime's `.js`-suffixed TypeScript specifiers. `.rfx-tmp-*` at the root is
+  the one place that works, hence the .gitignore entry.
+- Deferred: subpath imports (`pkg/sub`) are not vendored. They resolve to the
+  installed package and island, which is consistent — the manifest key is
+  absent — but it does mean a package that publishes through subpaths gets
+  nothing from this.
+
 ## 2026-08-18 — `"use client"` is the seam, and only in an RSC build
 
 - Learned: the directive cannot be read as a boundary unconditionally. A plain
