@@ -48,7 +48,10 @@ is right and this file is stale; fix it.
   is refused by name. A framework that calls `react-dom/server` itself needs no
   wrapper: the window opens when the server entry is loaded and there is no
   document, and `renderBridged` remains for a bundle that deliberately holds
-  both halves. A hook island still refuses on the server, by name.
+  both halves. The Vite plugin imports the server entries into the modules it
+  builds for a server environment, so a framework that owns its own entries
+  needs no application-level import. Verified end to end against
+  `@vitejs/plugin-rsc` and `waku`; a hook island still refuses on the server.
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark
@@ -69,14 +72,18 @@ is right and this file is stale; fix it.
 
 ## Not started
 
-- Streaming, and the RSC half of stage 5. What is left of stage 5 is `"use
-  client"` export bridging, which means presenting a different shape per module
-  graph — the client build wants the compiled function, the server build wants a
-  client reference. That is a property of a framework's graph rather than of the
-  module, and there is no framework harness here to verify it against, so it
-  needs a real Next.js integration rather than a guess. The rest of stage 5 has
-  landed: the server window opens without a wrapper, `<form action>` blocks a
-  pre-hydration submit, and server actions were already plain async functions.
+- Streaming. A Suspense boundary renders its fallback and stops there.
+- Automatic `"use client"` bridging. A compiled module in an RSC app currently
+  hand-writes `export const X = bridge(Impl)`; the compiler could emit it. This
+  is ergonomics, not capability — the boundary itself already works, which
+  supersedes an earlier claim here that it needed a framework to build against.
+  Probing `@vitejs/plugin-rsc` showed a compiled `"use client"` module becomes
+  `registerClientReference(...)` exactly as a plain React one does, with no
+  compiled code reaching the server graph (JOURNAL.md 2026-08-18).
+- React dedupe is the integrating application's job: both RSC harnesses need
+  `resolve.dedupe: ["react", "react-dom"]`, or two React copies land in the
+  server bundle and the bridge reads the one whose dispatcher is null. Whether
+  the plugin should set it is open.
 - `rfx compile-deps` (WP-C): compiling a dependency's source on the consumer
   side, for packages that never ship a compiled build.
 - Class-component compilation —

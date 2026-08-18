@@ -253,3 +253,55 @@ describe("a package whose exports are partly compiled and partly islanded", () =
     view.dispose();
   });
 });
+
+/**
+ * A framework owns its own server entry, so an application has nowhere to
+ * import the modules that register server rendering. Without them a bridged
+ * subtree serializes as an empty host — a page silently missing a section,
+ * which is the worst shape this failure could take. The plugin therefore
+ * carries the registration into every compiled module it builds for a server
+ * environment. Verified against real RSC harnesses; see JOURNAL.md 2026-08-18.
+ */
+describe("server rendering registers itself", () => {
+  const compiled = `export function Leaf() { return <p>x</p>; }`;
+  const withIsland = `
+    function Legacy({ ...rest }) { return <b {...rest}>react</b>; }
+    export function Leaf() { return <p><Legacy /></p>; }
+  `;
+  const transform = (source: string, environment: unknown, id = "/app/src/Leaf.jsx") => {
+    const plugin = reactFgr();
+    const ctx = { warn() {}, error(message: string): never { throw new Error(message); }, environment };
+    return (plugin.transform as (this: unknown, code: string, id: string) => { code: string } | null).call(
+      ctx,
+      source,
+      id,
+    )?.code;
+  };
+
+  it("imports the server entry in a server environment, and nowhere else", () => {
+    expect(transform(compiled, { name: "ssr", config: { consumer: "server" } })).toContain(
+      'import "react-fgr/server";',
+    );
+    expect(transform(compiled, { name: "client", config: { consumer: "client" } })).not.toContain(
+      "react-fgr/server",
+    );
+    // No environment at all (an older Vite, or a direct call) changes nothing.
+    expect(transform(compiled, undefined)).not.toContain("react-fgr/server");
+  });
+
+  it("imports the island renderer only when the module has an island", () => {
+    const server = { name: "ssr", config: { consumer: "server" } };
+    // react-dom/server is heavy; a module with no island must not pull it in.
+    expect(transform(compiled, server)).not.toContain("react-fgr/runtime/react-server");
+    expect(transform(withIsland, server)).toContain('import "react-fgr/runtime/react-server";');
+  });
+
+  it("keeps a leading directive first, so the RSC boundary still sees it", () => {
+    // An import above `"use client"` stops it being the first statement, and the
+    // module silently joins the server graph instead of becoming a client
+    // reference — the failure this ordering exists to prevent.
+    const code = transform(`"use client";\n${compiled}`, { name: "ssr", config: { consumer: "server" } })!;
+    expect(code.startsWith('"use client";')).toBe(true);
+    expect(code.indexOf('"use client"')).toBeLessThan(code.indexOf("react-fgr/server"));
+  });
+});
