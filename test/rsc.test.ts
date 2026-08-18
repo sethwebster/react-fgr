@@ -28,10 +28,11 @@ import reactFgr from "../src/vite.js";
  *     produced is adopted by the other.
  *
  * The browser pass at the bottom is the one that cannot be faked: a real
- * `@vitejs/plugin-rsc` dev server, a real Chromium, and the four claims that
- * matter — the compiled subtree is in the server's HTML, the client adopts
- * those exact nodes, a local update does not re-run the component, and a fresh
- * server render changes the props reaching it without disturbing either.
+ * `@vitejs/plugin-rsc` dev server, a real Chromium, and the claims that matter
+ * — the compiled cart is in the server's HTML, the client adopts those exact
+ * nodes, shopping does not re-run any compiled component, and a whole fresh RSC
+ * payload replaces the catalog above the seam while the cart underneath keeps
+ * its contents, its DOM and its setup count.
  */
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,6 +88,10 @@ describe("the react-server graph", () => {
     // `react-fgr` condition has no business in a Server Component graph.
     expect(plugin.configEnvironment("rsc", { resolve: { conditions: ["react-server"] } })).toBeUndefined();
 
+    // Everywhere else React is deduped, because the bridge reads React's own
+    // dispatcher and a second copy fails inside `Bridged` with no hint why.
+    expect(plugin.configEnvironment("ssr", { consumer: "server" })?.resolve?.dedupe).toEqual(["react", "react-dom"]);
+
     const rsc = { ...context(), environment: { name: "rsc", config: { resolve: { conditions: ["react-server"] } } } };
     expect((plugin.transform as any).call(rsc, source, join(repositoryRoot, "Server.jsx"))).toBeNull();
 
@@ -106,7 +111,7 @@ describe("the react-server graph", () => {
   });
 });
 
-describe("the RSC example", () => {
+describe("the storefront example", () => {
   let browser: Browser | undefined;
   let server: ViteDevServer | undefined;
   let cacheDir: string | undefined;
@@ -120,7 +125,7 @@ describe("the RSC example", () => {
     cacheDir = undefined;
   });
 
-  it("server-renders the compiled subtree, adopts it, and keeps it through a fresh server render", async () => {
+  it("server-renders one page of the catalog, and keeps the compiled cart across every re-render", async () => {
     cacheDir = await mkdtemp(join(tmpdir(), "react-fgr-rsc-"));
     server = await createServer({
       configFile: join(repositoryRoot, "examples/rsc/vite.config.ts"),
@@ -133,15 +138,20 @@ describe("the RSC example", () => {
     const port = typeof address === "object" && address ? address.port : server.config.server.port;
     const origin = `http://localhost:${port}`;
 
-    // 1. The HTML the server sends. No browser involved, so this is exactly
-    //    what a crawler or a slow connection sees: the compiled component's
-    //    markup, with the props the Server Component passed it, rather than an
-    //    empty host to be filled in after boot.
+    // 1. The HTML the server sends. No browser involved, so this is what a
+    //    crawler or a slow connection sees: one page of the catalog, and the
+    //    compiled cart's markup with it rather than an empty host.
     const html = await (await fetch(`${origin}/`)).text();
-    expect(html).toContain('<section id="counter">');
-    expect(html).toContain('<p id="label">fine-grained</p>');
-    expect(html).toContain('<span id="count">3</span>');
-    expect(html).toContain('<span id="doubled">6</span>');
+    expect(html).toContain('data-product="lamp"');
+    expect(html).toContain('<p class="price">$89.00</p>');
+    expect(html).toContain('<span id="cart-count">0</span>');
+    expect(html).toContain('id="total">$0.00</dd>');
+
+    // Pagination is the server's: page one carries four of fifteen products,
+    // and the fifth is nowhere in the response.
+    expect(html).toContain('<b id="range">1<!-- -->–<!-- -->4</b>');
+    expect(html).not.toContain('data-product="clock"');
+    expect(html).not.toContain("Untracked Desk Clock");
 
     browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
     const page = await browser.newPage();
@@ -152,67 +162,140 @@ describe("the RSC example", () => {
     page.on("pageerror", (error) => problems.push(String(error)));
 
     await page.goto(`${origin}/`, { waitUntil: "networkidle0" });
-    await page.waitForFunction(() => (globalThis as any).__rscRefresh, { timeout: 20_000 });
+    await page.waitForFunction(() => (globalThis as any).__shopNavigate, { timeout: 20_000 });
 
-    // Mark the node the server sent. If hydration rebuilt the subtree rather
-    // than adopting it, the marker goes with the node it replaced.
+    // Mark the cart the server sent. If any re-render rebuilds the subtree
+    // rather than adopting it, the marker goes with the node it replaced.
     await page.evaluate(() => {
-      (document.querySelector("#count") as HTMLElement).dataset.fromServer = "1";
+      (document.querySelector("#cart") as HTMLElement).dataset.fromServer = "1";
     });
 
     const read = () =>
       page.evaluate(() => ({
-        seed: document.querySelector("#seed")?.textContent,
-        label: document.querySelector("#label")?.textContent,
-        count: document.querySelector("#count")?.textContent,
-        doubled: document.querySelector("#doubled")?.textContent,
-        adopted: (document.querySelector("#count") as HTMLElement | null)?.dataset.fromServer ?? null,
+        category: document.querySelector("#category")?.textContent,
+        range: document.querySelector("#range")?.textContent,
+        total: document.querySelector("#total-items")?.textContent,
+        cards: [...document.querySelectorAll("[data-product]")].map((node) => (node as HTMLElement).dataset.product),
+        current: document.querySelector(".page.current")?.textContent,
+        prevDisabled: (document.querySelector("#prev") as HTMLButtonElement | null)?.disabled,
+        nextDisabled: (document.querySelector("#next") as HTMLButtonElement | null)?.disabled,
+        pageButtons: document.querySelectorAll("[data-page]").length,
+        cartCount: document.querySelector("#cart-count")?.textContent,
+        subtotal: document.querySelector("#subtotal")?.textContent,
+        lines: [...document.querySelectorAll("[data-line]")].map((node) => (node as HTMLElement).dataset.line),
+        adopted: (document.querySelector("#cart") as HTMLElement | null)?.dataset.fromServer ?? null,
+        query: window.location.search,
         setups: (globalThis as any).__fgrSetups,
       }));
 
-    expect(await read()).toEqual({
-      seed: "1",
-      label: "fine-grained",
-      count: "3",
-      doubled: "6",
+    // The three components that stay mounted are set up once and never again.
+    // `AddToCart` is deliberately not among them: each page shows different
+    // products, so those are real mounts, not re-renders.
+    const persistent = { Cart: 1, CategoryTabs: 1, Pager: 1 };
+
+    expect(await read()).toMatchObject({
+      category: "all",
+      range: "1–4",
+      total: "15",
+      cards: ["lamp", "mat", "tray", "riser"],
+      current: "1",
+      prevDisabled: true,
+      nextDisabled: false,
+      pageButtons: 4,
+      cartCount: "0",
+      lines: [],
       adopted: "1",
-      setups: 1,
+      query: "",
+      setups: { ...persistent, AddToCart: 4 },
     });
 
-    // 2. A local update: the two bound text nodes change and nothing else does.
-    //    `setups` is how many times the compiled function has been *called*.
-    await page.click("#bump");
-    await page.click("#bump");
-    await page.waitForFunction(() => document.querySelector("#count")?.textContent === "5");
-    expect(await read()).toEqual({
-      seed: "1",
-      label: "fine-grained",
-      count: "5",
-      doubled: "10",
-      adopted: "1",
-      setups: 1,
+    // 2. Two adds, from two different cards.
+    await page.click('[data-add="lamp"]');
+    await page.click('[data-add="riser"]');
+    await page.waitForFunction(() => document.querySelector("#cart-count")?.textContent === "2");
+    expect(await read()).toMatchObject({
+      cartCount: "2",
+      subtotal: "$213.00",
+      lines: ["lamp", "riser"],
+      setups: persistent,
     });
 
-    // 3. A fresh RSC payload: React re-renders the entire tree above the seam
-    //    and the compiled component is handed a new `label`. It must take the
-    //    new prop, keep its own state, keep the server's DOM node, and still
-    //    not re-run.
-    await page.click("#refresh");
-    await page.waitForFunction(() => document.querySelector("#seed")?.textContent === "2", { timeout: 20_000 });
-    await page.waitForFunction(() => document.querySelector("#label")?.textContent === "no re-render");
-    expect(await read()).toEqual({
-      seed: "2",
-      label: "no re-render",
-      count: "5",
-      doubled: "10",
+    // 3. Next page: a fresh RSC payload, a server-rendered grid of different
+    //    products, and a URL that survives a reload. The cart is untouched.
+    await page.click("#next");
+    await page.waitForFunction(() => document.querySelector(".page.current")?.textContent === "2", {
+      timeout: 20_000,
+    });
+    expect(await read()).toMatchObject({
+      range: "5–8",
+      cards: ["clock", "notebook", "cards", "legal"],
+      current: "2",
+      prevDisabled: false,
+      nextDisabled: false,
+      cartCount: "2",
+      subtotal: "$213.00",
+      lines: ["lamp", "riser"],
       adopted: "1",
-      setups: 1,
+      query: "?page=2",
+      setups: persistent,
     });
 
-    // 4. And it is still live afterwards.
-    await page.click("#bump");
-    await page.waitForFunction(() => document.querySelector("#count")?.textContent === "6");
-    expect(await read()).toMatchObject({ count: "6", doubled: "12", adopted: "1", setups: 1 });
+    // 4. Jumping to the last page, which is short.
+    await page.click('[data-page="4"]');
+    await page.waitForFunction(() => document.querySelector(".page.current")?.textContent === "4", {
+      timeout: 20_000,
+    });
+    expect(await read()).toMatchObject({
+      range: "13–15",
+      cards: ["level", "tweezers", "loupe"],
+      nextDisabled: true,
+      cartCount: "2",
+      adopted: "1",
+      query: "?page=4",
+      setups: persistent,
+    });
+
+    // 5. A category resets to its own first page and repaginates.
+    await page.click('[data-tab="paper"]');
+    await page.waitForFunction(() => document.querySelector("#category")?.textContent === "paper", {
+      timeout: 20_000,
+    });
+    expect(await read()).toMatchObject({
+      category: "paper",
+      range: "1–4",
+      total: "5",
+      cards: ["notebook", "cards", "legal", "tape"],
+      current: "1",
+      pageButtons: 2,
+      cartCount: "2",
+      subtotal: "$213.00",
+      lines: ["lamp", "riser"],
+      adopted: "1",
+      query: "?category=paper",
+      setups: persistent,
+    });
+
+    // 6. Newly server-rendered cards are live, and the cart still adds to the
+    //    same DOM it was hydrated into four payloads ago.
+    await page.click('[data-add="tape"]');
+    await page.waitForFunction(() => document.querySelector("#cart-count")?.textContent === "3");
+    expect(await read()).toMatchObject({
+      cartCount: "3",
+      subtotal: "$220.00",
+      lines: ["lamp", "riser", "tape"],
+      adopted: "1",
+      setups: persistent,
+    });
+
+    // 7. Removing the last of a line drops the row, and the totals follow.
+    await page.click('[aria-label="one fewer Boundary Tape"]');
+    await page.waitForFunction(() => document.querySelectorAll("[data-line]").length === 2);
+    expect(await read()).toMatchObject({
+      cartCount: "2",
+      subtotal: "$213.00",
+      lines: ["lamp", "riser"],
+      setups: persistent,
+    });
 
     expect(problems).toEqual([]);
   }, 60_000);

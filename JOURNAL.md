@@ -3,6 +3,41 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — The RSC example became a storefront, and found three things
+
+- Learned: `test/rsc.test.ts` must run under `@vitest-environment node`. The ssr
+  environment executes in the vitest process, and the bridge decides it is
+  server-rendering by the *absence* of `document` — so happy-dom's fake one left
+  every compiled subtree an empty `<fgr-children>` host, the exact hole the
+  example exists to disprove. This is not only a test detail: any framework that
+  server-renders in a realm where something has defined `document` gets the same
+  silent hole. The condition deserves a better signal than a global.
+- Learned: instrumentation is enough to bail a component out. `setupRan(`x:${id}`)`
+  reads a reactive prop from a bare expression statement, so `AddToCart`
+  compiled to `bailout` with a `reactive-statement` diagnostic — correct, and
+  the only thing that said so was the warning. A stray console line costs a
+  component silently if nobody reads the log.
+- Learned: `AddToCart`'s setup count *should* climb across pages, and an
+  assertion that accepted growth everywhere would have been worth nothing. Each
+  page shows different products, so those are real mounts. The test asserts
+  `Cart`/`CategoryTabs`/`Pager` at exactly 1 and leaves `AddToCart` out of that
+  set deliberately.
+- Learned: `@vitejs/plugin-rsc` auto-injects `loadCss()` for any Server
+  Component importing CSS, which emits a render-blocking `<link>`. For the
+  example's 3.5 kB sheet that is one round trip in front of first paint —
+  measured at 460 ms FCP under 150 ms RTT / 1.6 Mbps / 4x CPU, and 252 ms once
+  imported with `?inline` and rendered as `<style>` in `<head>`. Unthrottled the
+  same request scores 0 ms savings, which is why the localhost trace disagreed
+  with Lighthouse until the throttling matched.
+- Decided: pagination is the server's. The browser is sent one page of the
+  catalog, never the catalog plus instructions for slicing it — which is what
+  makes `server-only` on `data/catalog.ts` mean something, and gives the cart a
+  fourth kind of RSC re-render to survive.
+- Deferred: LCP's remaining ~95 ms is all "element render delay" on an `<h1>`
+  already present in the server HTML — TTFB is 2 ms, so it is main-thread work,
+  not network. Not investigated. It is the only real number left in the example
+  and the first place to look at hydration and bridge-mount cost.
+
 ## 2026-08-18 — compile-deps: the plumbing was easy, the coverage is not
 
 - Learned: `rfx compile-deps` works on what packages actually ship. A

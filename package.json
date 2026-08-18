@@ -30,7 +30,9 @@
     "bench:demo": "node bench/driver/demo.mjs",
     "bench:pages": "node bench/driver/pages-index.mjs",
     "demo:ecosystem": "vite examples/ecosystem --config examples/ecosystem/vite.config.ts",
-    "demo:rsc": "vite examples/rsc --config examples/rsc/vite.config.ts"
+    "demo:rsc": "vite examples/rsc --config examples/rsc/vite.config.ts",
+    "demo:rsc:build": "vite build examples/rsc --config examples/rsc/vite.config.ts",
+    "demo:rsc:preview": "npm run demo:rsc:build && vite preview examples/rsc --config examples/rsc/vite.config.ts --port 4173"
   },
   "dependencies": {
     "@babel/generator": "^7.26.0",
