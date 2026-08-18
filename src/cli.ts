@@ -1,18 +1,15 @@
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve as resolvePath } from "node:path";
 import {
-  analyzeModule,
   compile,
-  createSiblingResolver,
   describeGraph,
-  moduleManifestOf,
-  parseModule,
   COMPILED_ABI,
   type ManifestSet,
   type PackageManifest,
   type SiblingResolver,
 } from "./compiler/index.js";
 import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
+import { compileDependencies, describeDependency, packageManifestOf, siblingResolver } from "./compile-deps.js";
 
 const USAGE = `rfx — compile React source into fine-grained reactive code
 
@@ -27,6 +24,10 @@ const USAGE = `rfx — compile React source into fine-grained reactive code
                           compile a whole source tree and write it plus the
                           package manifest consumers resolve against; publish it
                           under the "react-fgr" export condition
+  rfx compile-deps <pkg…> [--out <dir>] [--root <dir>]
+                          compile installed dependencies as they ship, into
+                          node_modules/.fgr, and report which exports stayed on
+                          React and why
 
 options
   --runtime <specifier>        module the output imports the runtime from
@@ -49,7 +50,7 @@ export function main(argv: string[]): number {
     return args.length ? 0 : 1;
   }
 
-  const valued = new Set(["-o", "--out", "--entry", "--runtime", "--react-compat", "--manifests", "--as"]);
+  const valued = new Set(["-o", "--out", "--entry", "--runtime", "--react-compat", "--manifests", "--as", "--root"]);
   const options: Record<string, string> = {};
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -68,6 +69,8 @@ export function main(argv: string[]): number {
   if (positional[0] === "build") {
     return buildTree(positional[1], options, manifests, strict, hydratable, clientBoundary);
   }
+
+  if (positional[0] === "compile-deps") return compileDeps(positional.slice(1), options, manifests, hydratable);
 
   const file = positional[0];
   if (!file) {
@@ -109,30 +112,6 @@ export function main(argv: string[]): number {
   // on React) unless --strict; a fatal diagnostic means the output cannot run.
   const failed = result.diagnostics.some(strict ? (d) => d.severity === "error" : isFatal);
   return failed ? 1 : 0;
-}
-
-/**
- * Relative hook and component imports resolve by analyzing the sibling file,
- * exactly as the Vite plugin does — a CLI run sees what a build would see.
- */
-function siblingResolver(manifests: ManifestSet | undefined): SiblingResolver {
-  return createSiblingResolver({
-    readFile: (path) => {
-      try {
-        return readFileSync(path, "utf8");
-      } catch {
-        return null;
-      }
-    },
-    resolvePath: (importer, specifier) => resolvePath(dirname(importer), specifier),
-    analyze: (text, path, resolvers) => {
-      const program = parseModule(text, path).program;
-      return moduleManifestOf(
-        program,
-        analyzeModule(program, { manifests, resolveLocalHook: resolvers.hooks, resolveLocalComponent: resolvers.components }),
-      );
-    },
-  });
 }
 
 /**
@@ -199,7 +178,7 @@ function buildTree(
     process.stderr.write("rfx build: --as <package> is required when no package.json names the package\n");
     return 1;
   }
-  const manifest = packageManifest(entry, siblings);
+  const manifest = packageManifestOf(entry, siblings);
   writeFileSync(join(resolvePath(out), "manifest.json"), `${JSON.stringify({ [key]: manifest }, null, 2)}\n`);
 
   const components = Object.keys(manifest.components ?? {}).length;
@@ -242,34 +221,37 @@ function packageName(root: string): string | null {
 }
 
 /**
- * What consumers see when they import the package: the entry module's own
- * exports plus everything it re-exports from siblings, since a barrel entry is
- * how most packages publish.
+ * Consumer-side dependency compilation. Every package is attempted and
+ * reported; one that cannot be located or compiled does not stop the others,
+ * because the report is the point of the command.
  */
-function packageManifest(entry: string, siblings: SiblingResolver): PackageManifest {
-  const own = siblings.registry.get(entry) ?? { hooks: {}, components: {} };
-  const hooks = { ...own.hooks };
-  const components = { ...own.components };
-  const program = parseModule(readFileSync(entry, "utf8"), entry).program;
-  for (const statement of program.body) {
-    if (statement.type === "ExportAllDeclaration") {
-      const source = siblings.moduleFor(entry, statement.source.value);
-      if (!source) continue;
-      Object.assign(hooks, source.hooks);
-      Object.assign(components, source.components);
-      continue;
-    }
-    if (statement.type !== "ExportNamedDeclaration" || !statement.source) continue;
-    const source = siblings.moduleFor(entry, statement.source.value);
-    if (!source) continue;
-    for (const specifier of statement.specifiers) {
-      if (specifier.type !== "ExportSpecifier") continue;
-      const local = specifier.local.name;
-      const exported = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value;
-      if (source.hooks[local]) hooks[exported] = source.hooks[local];
-      const mode = source.components?.[local];
-      if (mode) components[exported] = mode;
+function compileDeps(
+  names: string[],
+  options: Record<string, string>,
+  manifests: ManifestSet | undefined,
+  hydratable: boolean,
+): number {
+  if (!names.length) {
+    process.stderr.write("rfx compile-deps: name at least one installed package\n");
+    return 1;
+  }
+  let failed = false;
+  for (const name of names) {
+    try {
+      const [report] = compileDependencies([name], {
+        root: options["--root"],
+        out: options["--out"],
+        manifests,
+        runtimeModule: options["--runtime"],
+        reactCompatModule: options["--react-compat"],
+        hydratable,
+      });
+      process.stdout.write(`${describeDependency(report)}\n`);
+      if (report.fatal.length) failed = true;
+    } catch (error) {
+      process.stderr.write(`rfx compile-deps: ${name}: ${(error as Error).message}\n`);
+      failed = true;
     }
   }
-  return { abi: COMPILED_ABI, hooks, components };
+  return failed ? 1 : 0;
 }

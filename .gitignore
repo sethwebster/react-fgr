@@ -8,3 +8,4 @@ bench/results/index.html
 bench/results/.nojekyll
 graphify-out
 prototype/**/.out
+.rfx-tmp-*

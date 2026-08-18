@@ -9,9 +9,9 @@
  * demand (parse + IR, no lowering) — deterministic regardless of order.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve as resolvePath } from "node:path";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import type { ConfigEnv, EnvironmentOptions, UserConfig } from "vite";
 import {
   analyzeModule,
@@ -26,6 +26,7 @@ import {
   type HookManifest,
 } from "./compiler/index.js";
 import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
+import { VENDOR_DIR, packageDirectory, type VendoredBuild } from "./compile-deps.js";
 import { linkReactModule } from "./compiler/react-link.js";
 import { injectViteHmr } from "./compiler/hmr.js";
 
@@ -135,6 +136,8 @@ export default function reactFgr(options: PluginOptions = {}) {
   // condition — the fact that makes `"use client"` mean something.
   let rscBuild = false;
   const claimed = new Set<string>();
+  // Dependencies compiled by `rfx compile-deps`, keyed by bare specifier.
+  let vendored = new Map<string, Vendored>();
   const isSource = (id: string) => /\.[jt]sx?$/.test(id) && !id.includes("node_modules");
   const isCompiled = (id: string) => include(id) || (transparent && claimed.has(id));
   /** Whether `"use client"` divides two module graphs in this build. */
@@ -218,7 +221,12 @@ export default function reactFgr(options: PluginOptions = {}) {
       // Packages that ship a compiled build expose it under this export
       // condition; the manifest they publish lets consumers call it directly
       // instead of islanding it.
-      manifests = { ...discoverManifests(root), ...options.manifests };
+      vendored = discoverVendored(root);
+      manifests = {
+        ...discoverManifests(root),
+        ...Object.fromEntries([...vendored].map(([name, build]) => [name, build.manifest])),
+        ...options.manifests,
+      };
     },
 
     /**
@@ -262,6 +270,40 @@ export default function reactFgr(options: PluginOptions = {}) {
       );
       const missing = boundaryDependencies.filter((specifier) => !included.has(specifier));
       return missing.length ? { ...resolution, optimizeDeps: { include: missing } } : resolution;
+    },
+
+    /**
+     * Routes a compiled importer to a vendored dependency build.
+     *
+     * The redirect is per importer rather than per build, which is the whole
+     * point: a compiled hook takes and returns accessors, so React code in the
+     * same application must keep resolving the package it always did. An export
+     * condition cannot express that — conditions are a property of the graph,
+     * not of who is asking.
+     *
+     * Only the package's own entry is redirected. A subpath import resolves to
+     * the installed package as usual, and carries no manifest key, so a
+     * compiled caller islands it — which is what it is.
+     */
+    async resolveId(
+      this: { resolve(source: string, importer?: string, options?: { skipSelf?: boolean }): Promise<{ id: string } | null> },
+      source: string,
+      importer: string | undefined,
+    ) {
+      if (!vendored.size || !importer) return null;
+
+      const home = vendored.get(source);
+      if (home && (isCompiled(importer.split("?")[0]) || importer.startsWith(vendorRoot(root)))) {
+        return join(home.directory, home.entry);
+      }
+
+      // A vendored module's own bare imports belong to the package it came
+      // from, not to a directory we invented; resolving them from the original
+      // location is what makes a non-hoisting installer work. The runtime
+      // specifiers are the exception — the compiler put those there.
+      const from = [...vendored.values()].find((build) => importer.startsWith(build.directory));
+      if (!from || source.startsWith(".") || source.startsWith("/") || from.injected.includes(source)) return null;
+      return this.resolve(source, from.installed, { skipSelf: true });
     },
 
     buildStart() {
@@ -383,3 +425,40 @@ function canResolve(requireFromRoot: NodeJS.Require, specifier: string): boolean
   return tryResolve(requireFromRoot, specifier) !== null;
 }
 
+
+/** A vendored dependency build, paired with where the package it came from is installed. */
+interface Vendored extends VendoredBuild {
+  /** Directory holding the compiled mirror of the package. */
+  directory: string;
+  /** The package's own installed entry, used to resolve its bare imports. */
+  installed: string;
+}
+
+const vendorRoot = (root: string): string => resolvePath(root, VENDOR_DIR);
+
+/**
+ * Builds written by `rfx compile-deps`. Each is a directory under
+ * `node_modules/.fgr` carrying an `fgr.json`; a scoped package nests one level
+ * deeper, exactly as it does in `node_modules`.
+ */
+function discoverVendored(root: string): Map<string, Vendored> {
+  const found = new Map<string, Vendored>();
+  const base = vendorRoot(root);
+  if (!existsSync(base)) return found;
+  const directories = readdirSync(base).flatMap((name) =>
+    name.startsWith("@") ? readdirSync(join(base, name)).map((scoped) => join(name, scoped)) : [name],
+  );
+  for (const name of directories) {
+    const directory = join(base, name);
+    let build: VendoredBuild;
+    try {
+      build = JSON.parse(readFileSync(join(directory, "fgr.json"), "utf8"));
+    } catch {
+      continue; // Not a vendored build, or one interrupted mid-write.
+    }
+    const installed = packageDirectory(root, build.package);
+    if (!installed) continue; // The package was uninstalled; its build is stale.
+    found.set(build.package, { ...build, directory, installed: join(installed, "package.json") });
+  }
+  return found;
+}

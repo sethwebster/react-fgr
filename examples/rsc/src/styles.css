@@ -1,0 +1,153 @@
+:root {
+  --ink: #1b1a17;
+  --muted: #6c6862;
+  --line: #e4e0d8;
+  --paper: #fbfaf7;
+  --accent: #2f5d50;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+.shop { max-width: 62rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+
+.masthead {
+  display: flex;
+  gap: 2rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+.masthead h1 { font-size: 1.6rem; margin: 0 0 .35rem; letter-spacing: -.01em; }
+.tagline { margin: 0; color: var(--muted); font-size: .85rem; }
+.tagline b { color: var(--ink); font-weight: 600; }
+
+.tabs { display: flex; gap: .5rem; margin: 1.5rem 0; }
+.tab {
+  padding: .35rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+  text-transform: capitalize;
+}
+.tab:hover { border-color: #cfc9bd; }
+.tab.current { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 1.25rem;
+}
+.card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+}
+.thumb {
+  height: 7rem;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 2.4rem;
+  margin-bottom: .85rem;
+}
+.card h2 { font-size: 1rem; margin: 0 0 .25rem; }
+.blurb { margin: 0 0 .75rem; color: var(--muted); font-size: .85rem; flex: 1; }
+.price { margin: 0 0 .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.add {
+  padding: .5rem .9rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+}
+.add:hover { background: #26493f; }
+
+.cart {
+  flex: 0 0 19rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  padding: .9rem 1rem;
+}
+.cart h2 { font-size: .95rem; margin: 0 0 .6rem; display: flex; justify-content: space-between; }
+.cart h2 span { font-variant-numeric: tabular-nums; color: var(--muted); }
+.empty { margin: 0; color: var(--muted); font-size: .85rem; }
+
+.lines { list-style: none; margin: 0 0 .75rem; padding: 0; }
+.lines li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: .5rem;
+  align-items: center;
+  padding: .35rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: .85rem;
+}
+.line-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-total { font-variant-numeric: tabular-nums; }
+.qty { display: inline-flex; align-items: center; gap: .3rem; }
+.qty button {
+  width: 1.4rem;
+  height: 1.4rem;
+  line-height: 1;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  cursor: pointer;
+  font: inherit;
+}
+.qty b { min-width: 1.1rem; text-align: center; font-variant-numeric: tabular-nums; }
+
+.totals {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .15rem .5rem;
+  margin: 0;
+  font-size: .85rem;
+  color: var(--muted);
+}
+.totals dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.totals .grand { color: var(--ink); font-weight: 600; padding-top: .35rem; }
+
+.notes { margin-top: 2.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
+.notes code { background: #efece5; padding: .1rem .3rem; border-radius: 4px; }
+
+.pager { display: flex; gap: .4rem; align-items: center; margin: 1.75rem 0 0; }
+.pager button {
+  min-width: 2rem;
+  padding: .35rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--muted);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.pager button:hover:not(:disabled) { border-color: #cfc9bd; color: var(--ink); }
+.pager button:disabled { opacity: .4; cursor: default; }
+.pager .page.current { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pager .step { color: var(--ink); }

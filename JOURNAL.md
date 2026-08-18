@@ -3,6 +3,80 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — The RSC example became a storefront, and found three things
+
+- Learned: `test/rsc.test.ts` must run under `@vitest-environment node`. The ssr
+  environment executes in the vitest process, and the bridge decides it is
+  server-rendering by the *absence* of `document` — so happy-dom's fake one left
+  every compiled subtree an empty `<fgr-children>` host, the exact hole the
+  example exists to disprove. This is not only a test detail: any framework that
+  server-renders in a realm where something has defined `document` gets the same
+  silent hole. The condition deserves a better signal than a global.
+- Learned: instrumentation is enough to bail a component out. `setupRan(`x:${id}`)`
+  reads a reactive prop from a bare expression statement, so `AddToCart`
+  compiled to `bailout` with a `reactive-statement` diagnostic — correct, and
+  the only thing that said so was the warning. A stray console line costs a
+  component silently if nobody reads the log.
+- Learned: `AddToCart`'s setup count *should* climb across pages, and an
+  assertion that accepted growth everywhere would have been worth nothing. Each
+  page shows different products, so those are real mounts. The test asserts
+  `Cart`/`CategoryTabs`/`Pager` at exactly 1 and leaves `AddToCart` out of that
+  set deliberately.
+- Learned: `@vitejs/plugin-rsc` auto-injects `loadCss()` for any Server
+  Component importing CSS, which emits a render-blocking `<link>`. For the
+  example's 3.5 kB sheet that is one round trip in front of first paint —
+  measured at 460 ms FCP under 150 ms RTT / 1.6 Mbps / 4x CPU, and 252 ms once
+  imported with `?inline` and rendered as `<style>` in `<head>`. Unthrottled the
+  same request scores 0 ms savings, which is why the localhost trace disagreed
+  with Lighthouse until the throttling matched.
+- Decided: pagination is the server's. The browser is sent one page of the
+  catalog, never the catalog plus instructions for slicing it — which is what
+  makes `server-only` on `data/catalog.ts` mean something, and gives the cart a
+  fourth kind of RSC re-render to survive.
+- Deferred: LCP's remaining ~95 ms is all "element render delay" on an `<h1>`
+  already present in the server HTML — TTFB is 2 ms, so it is main-thread work,
+  not network. Not investigated. It is the only real number left in the example
+  and the first place to look at hydration and bridge-mount cost.
+
+## 2026-08-18 — compile-deps: the plumbing was easy, the coverage is not
+
+- Learned: `rfx compile-deps` works on what packages actually ship. A
+  transpiled ESM bundle parses and compiles fine; no package source is needed.
+  The doubt going in was whether dist code would be readable at all, and for
+  hook libraries it plainly is.
+- Learned: the numbers are the real result. `usehooks-ts` compiles 7 of 32
+  units, `@uidotdev/usehooks` 26 of 45. Two diagnostics are nearly all of the
+  remainder: `hook-params`, from a default value (`options = {}`) or a
+  destructured object parameter, and `reactive-statement`, from a locally
+  aliased effect hook — `const useIsomorphicLayoutEffect = typeof window !==
+  "undefined" ? useLayoutEffect : useEffect` is the idiom, and the call then
+  reads as a bare expression statement. Neither is exotic; both are how hook
+  libraries are written.
+- Decided: the redirect is per importer, not per build. A compiled hook takes
+  and returns accessors, so React code in the same application must keep
+  resolving the package it always did. The `react-fgr` export condition cannot
+  say this — a condition is a property of the graph, not of who is asking — so
+  the plugin does it in `resolveId` against `isCompiled(importer)`. This is a
+  real difference from WP-B, where a package shipping its own compiled build is
+  resolved compiled for everyone.
+- Decided: a vendored module's bare imports resolve from where the *package* is
+  installed, not from the directory we invented. Under npm's hoisting the two
+  agree and nothing would have shown the difference; under pnpm they do not.
+  The specifiers the compiler injected are the stated exception.
+- Decided: a package with any fatal diagnostic is not written at all. A partial
+  write resolves for compiled importers and fails at run time, which is worse
+  than the React package it replaced.
+- Learned (test harness): a vendored build has to live inside the project root
+  for a test to `import()` it. Outside it, Vite refuses to serve the file
+  (`Failed to load url … Does the file exist?`, which it does); inside
+  `node_modules`, vitest externalizes it and Node then cannot resolve the
+  runtime's `.js`-suffixed TypeScript specifiers. `.rfx-tmp-*` at the root is
+  the one place that works, hence the .gitignore entry.
+- Deferred: subpath imports (`pkg/sub`) are not vendored. They resolve to the
+  installed package and island, which is consistent — the manifest key is
+  absent — but it does mean a package that publishes through subpaths gets
+  nothing from this.
+
 ## 2026-08-18 — `"use client"` is the seam, and only in an RSC build
 
 - Learned: the directive cannot be read as a boundary unconditionally. A plain

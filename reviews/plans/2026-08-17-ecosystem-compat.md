@@ -1,6 +1,6 @@
 # Plan: ecosystem compatibility without per-library shims
 
-Date: 2026-08-17. Status: WP-A, WP-B and WP-D done; WP-C open.
+Date: 2026-08-17. Status: WP-A through WP-D done (WP-C 2026-08-18).
 
 ## Problem
 
@@ -57,8 +57,13 @@ Diagnostics on real libraries will refuse the same short list every time:
   well as hook shapes; the Vite plugin adds the `react-fgr` resolve condition
   and reads the `react-fgr` field of every installed dependency.
   `test/package-manifest.test.ts`.
-- WP-C: `rfx compile-deps` with a per-package report. Open. The all-or-nothing
-  gate it was to enforce is no longer required — see WP-D.
+- WP-C: DONE (2026-08-18). `rfx compile-deps <pkg…>` compiles the transpiled
+  ESM a package actually ships into `node_modules/.fgr`, reports every export
+  that stayed on React and why, and the Vite plugin routes only *compiled*
+  importers to the result. The all-or-nothing gate is not enforced — see WP-D —
+  but a package with a fatal diagnostic is not written at all.
+  `test/compile-deps.test.ts`. What it exposed: coverage, not plumbing.
+  `hook-params` and `reactive-statement` are most of every refusal.
 - WP-D: DONE (2026-08-17). Context crosses the seam in both directions, so a
   package may ship a partial compiled build: its compiled and its islanded
   exports agree about the same provider.
