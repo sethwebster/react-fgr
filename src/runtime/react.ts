@@ -13,8 +13,8 @@
 
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
-import { createRoot as createReactRoot, type Root } from "react-dom/client";
-import { bridgeServerHtml, claimContainer, FOREIGN_VIEW, insert, JSX_PROP, registerIslandMount } from "./dom.js";
+import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
+import { bridgeServerHtml, claimHost, claimContainer, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, registerIslandMount } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
@@ -208,11 +208,7 @@ function ContextTap({ context, publish }: { context: Context<unknown>; publish: 
 }
 
 /** A layout-transparent host, so the seam does not change how anything renders. */
-function host(tag: string): HTMLElement {
-  const element = document.createElement(tag);
-  element.style.display = "contents";
-  return element;
-}
+const host = hostElement;
 
 /* ------------------------------------------------------------------ */
 /* fine-grained -> React                                               */
@@ -340,16 +336,17 @@ export function island(Component: React.ElementType, props: Record<string, any>)
  * stays free of React.
  */
 export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
-  if (isServerRendering()) {
-    const name = typeof descriptor.Component === "function" ? descriptor.Component.name || "a component" : String(descriptor.Component);
-    throw new Error(
-      `react-fgr: \`${name}\` is a React island, and islands do not render on the server yet. ` +
-        "Keep the server-rendered tree compiled, or render this subtree on the client.",
-    );
-  }
-  const container = host("fgr-island");
-  let root: Root | null = null;
   const owner = descriptor.owner;
+  const entries = compiledContexts(owner);
+  const element = () => withContexts(toReactElement(descriptor, owner), entries);
+
+  if (isServerRendering()) return serverIsland(descriptor, element);
+
+  // Markup for this island is already on the page when the server rendered it;
+  // React hydrates that rather than building a second copy over it.
+  const claimed = claimHost("fgr-island") as HTMLElement | null;
+  const container = claimed ?? host("fgr-island");
+  let root: Root | null = null;
 
   onCleanup(() => {
     // React forbids unmounting while it is rendering; defer past the current turn.
@@ -358,15 +355,40 @@ export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
     if (current) queueMicrotask(() => current.unmount());
   });
 
-  const entries = compiledContexts(owner);
   effectOwned(() => {
     // Provider values are read inside this effect, so a compiled context change
     // re-renders the island exactly as a changed prop does.
-    const element = withContexts(toReactElement(descriptor, owner), entries);
-    root ||= createReactRoot(container);
-    root.render(element);
+    const view = element();
+    if (!root) {
+      root = claimed ? hydrateReactRoot(container, view) : createReactRoot(container);
+      if (claimed) return;
+    }
+    root.render(view);
   });
 
+  return container;
+}
+
+/**
+ * An island rendered on the server. Its markup comes from `react-dom/server`,
+ * which only a server bundle loads — without it the island is refused by name
+ * rather than dropped, because a page missing a section is worse than a page
+ * that failed to build.
+ */
+function serverIsland(descriptor: IslandDescriptor, element: () => React.ReactNode): HTMLElement {
+  const render = islandHtml();
+  if (!render) {
+    const name =
+      typeof descriptor.Component === "function"
+        ? descriptor.Component.name || "a component"
+        : String(descriptor.Component);
+    throw new Error(
+      `react-fgr: \`${name}\` is a React island, and rendering one on the server needs react-dom/server. ` +
+        "Import `react-fgr/runtime/react-server` in the server entry, or keep this subtree compiled.",
+    );
+  }
+  const container = host("fgr-island");
+  container.appendChild(render(element()));
   return container;
 }
 

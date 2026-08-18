@@ -14,7 +14,8 @@
     "./compiler": "./dist/compiler/index.js",
     "./vite": "./dist/vite.js",
     "./runtime/react": "./dist/runtime/react.js",
-    "./runtime/hydrate": "./dist/runtime/hydrate.js"
+    "./runtime/hydrate": "./dist/runtime/hydrate.js",
+    "./runtime/react-server": "./dist/runtime/react-server.js"
   },
   "scripts": {
     "test": "vitest run",

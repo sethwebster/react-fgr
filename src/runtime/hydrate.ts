@@ -183,6 +183,21 @@ registerClaims({
   active: () => hydrating,
   container: adoptContainer,
 
+  /**
+   * An island's container, claimed whole. Unlike a template instance, nothing
+   * is lifted out of it and no frame is opened: everything inside belongs to
+   * React, which hydrates it itself.
+   */
+  host(tagName: string): Element {
+    const node = peek();
+    const wanted = tagName.toUpperCase();
+    if (!node || node.nodeType !== 1 || (node as Element).tagName.toUpperCase() !== wanted) {
+      throw mismatch(`<${tagName.toLowerCase()}>`, node);
+    }
+    take();
+    return node as Element;
+  },
+
   /** Claims the server's node for a template instance and empties its slots. */
   template(proto: Element): Element {
     const node = peek();
