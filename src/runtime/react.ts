@@ -660,7 +660,12 @@ interface BridgeState<P> {
   latest: P;
   /** One source per prop the compiled child has read; created on first read. */
   signals: Map<string, Source<any>>;
-  childHost: HTMLElement;
+  /**
+   * Where React's `children` are portalled for the compiled child to place.
+   * Created on demand: a bridge that renders on a server has no document to
+   * create it in, and a subtree with no React children never needs one.
+   */
+  readonly childHost: HTMLElement;
   /** The props object handed to the compiled component. */
   bridged: Record<string, any>;
 }
@@ -675,7 +680,15 @@ interface BridgeState<P> {
  * are a portal host the React parent fills.
  */
 function createBridgeState<P extends Record<string, any>>(props: P): BridgeState<P> {
-  const state: BridgeState<P> = { latest: props, signals: new Map(), childHost: host("fgr-slot"), bridged: {} };
+  let childHost: HTMLElement | null = null;
+  const state: BridgeState<P> = {
+    latest: props,
+    signals: new Map(),
+    get childHost() {
+      return (childHost ||= host("fgr-slot"));
+    },
+    bridged: {},
+  };
   const handlers = new Map<string, (...args: any[]) => any>();
   state.bridged = new Proxy(Object.create(null) as Record<string, any>, {
     get(_target, key) {
@@ -717,6 +730,12 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
  * through untouched.
  */
 export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Accessor<T> {
+  if (isServerRendering()) {
+    throw new Error(
+      `react-fgr: \`${hook.name || "a foreign hook"}\` runs in a hidden React root, which needs a DOM — hook islands are ` +
+        "client-only. Render this subtree on the client, or compile the hook so it has no island.",
+    );
+  }
   hookIslands++;
   onCleanup(() => hookIslands--);
   // Every React render of the host is a new version, even when the hook hands
