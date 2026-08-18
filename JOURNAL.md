@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — The realm is a build fact; the 95 ms was never there
+
+- Learned: the "95 ms LCP render delay" was trace overhead, and the control is
+  the only thing that could have shown it. Serving the storefront's own server
+  HTML with every script stripped — zero JavaScript — paints at 40 ms; the real
+  page paints at 40 ms too. At 4x CPU the gap is 4 ms and at 6x it is 36 ms, and
+  what appears there is the 243 kB React + RSC client, not the 9.85 kB compiled
+  chunk. Recorded in STATUS.md so nobody re-opens it. I was one measurement away
+  from spending a day inside hydration looking for time that did not exist.
+- Decided: `typeof document === "undefined"` is kept, but it is no longer the
+  answer. It is *sufficient* evidence of a server and never necessary, and the
+  necessary-condition reading is what produced a silent empty `<fgr-children>`
+  host wherever a server had a DOM loaded. The build knows which realm it is
+  compiling for, so it now says so: `declareServerEnvironment()`, injected by
+  `withServerRegistration` alongside the server entry import, into server
+  environments only. A guess replaced by a declaration, not by a better guess.
+- Learned: the fix is provable by deletion. `test/rsc.test.ts` needed
+  `@vitest-environment node` purely to keep happy-dom from faking a `document`
+  during the in-process ssr render. It now passes under happy-dom, so the pragma
+  is inverted rather than removed — the hostile environment is the regression
+  guard, and the header says why. `test/differential/server-environment.test.ts`
+  asserts the same thing directly, including the empty-host shape *before* the
+  declaration, so the regression is written down rather than described.
+- Decided: `declareServerEnvironment` is one-way, with no un-declare. A setter
+  taking a boolean would exist only for test convenience, and the fact it
+  records is not one that changes during a process's life. The one test that
+  needs both states gets them by ordering, in its own file.
+- Deferred: `dist/ssr/index.js` does not contain the string
+  `declareServerEnvironment` after bundling, so name-based greps do not verify
+  this. Checked functionally instead (production HTML carries the compiled
+  subtrees). A build-output assertion would need to test behaviour, not text.
+
 ## 2026-08-18 — The RSC example became a storefront, and found three things
 
 - Learned: `test/rsc.test.ts` must run under `@vitest-environment node`. The ssr

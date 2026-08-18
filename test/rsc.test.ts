@@ -1,9 +1,12 @@
-// @vitest-environment node
+// @vitest-environment happy-dom
 //
-// Deliberately not happy-dom. The ssr environment runs in this process, and the
-// bridge decides it is server-rendering by the absence of a `document` — a fake
-// one here would leave every compiled subtree an empty host, which is exactly
-// the hole this example exists to disprove. The DOM under test is Chromium's.
+// Deliberately happy-dom, which is the hostile environment for this test. The
+// ssr environment runs in this process, so a fake `document` is present while
+// the server renders — and the bridge used to read that as "I am in a browser"
+// and emit an empty `<fgr-children>` host, silently, with no error. It now
+// reads the declaration the build injects instead, so this passes; if that ever
+// regresses to inferring the realm from `document`, this file fails first.
+// (The DOM actually under test is still Chromium's, below.)
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";

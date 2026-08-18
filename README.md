@@ -555,9 +555,15 @@ to React, and the client adopts it on hydration. Outside it, a bridge behaves
 exactly as before, so a client-only build is unaffected.
 
 A framework that owns the call to `react-dom/server` needs no wrapper: the
-window opens by itself when the server entry is loaded and there is no document
-— which is what a server bundle looks like and what a browser never is.
-`renderBridged` stays for a bundle that deliberately holds both halves.
+window opens by itself, because the build says which realm it is. The Vite
+plugin injects `declareServerEnvironment()` into every module it compiles for a
+server environment, and that declaration — not a run-time guess — is what opens
+the window. A realm with no `document` at all is still taken as a server, since
+that can never be a browser; but the absence of a document is only *sufficient*
+evidence, never necessary, and a server that has a DOM loaded used to be read as
+a browser and emit an empty host with no error. `renderBridged` stays for a
+bundle that deliberately holds both halves, and a hand-assembled server entry
+can call `declareServerEnvironment` from `react-fgr/server` itself.
 
 A `<form action={fn}>` rendered on the server carries an inert sentinel in its
 `action`, as React's does, so a submit that arrives before the page has
