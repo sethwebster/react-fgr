@@ -40,6 +40,17 @@ export function setDocument(next: unknown): void {
   doc = next;
 }
 
+/**
+ * A layout-transparent host, from whichever document is in use. Built here
+ * rather than against the global `document` so it works on a server, where
+ * there is none and the runtime is building into an object tree instead.
+ */
+export function hostElement(tag: string): HTMLElement {
+  const element = doc.createElement(tag);
+  element.style.setProperty("display", "contents");
+  return element;
+}
+
 /** An empty comment marker, from whichever document is in use. */
 export function comment(): Comment {
   return doc.createComment("");
@@ -385,6 +396,12 @@ export interface Claims {
   slot(marker: Comment | undefined, run: () => void): void;
   /** Wraps a slot's effect so that only its first run adopts. */
   firstRun(run: () => void): () => void;
+  /**
+   * Claims the server's element for a host the runtime owns outright — an
+   * island container, whose contents belong to React. Nothing descends into
+   * it: React hydrates what is inside.
+   */
+  host(tagName: string): Element;
   /** Runs `run` adopting the markup already inside `container`. */
   container(container: Element, run: () => void): void;
 }
@@ -434,6 +451,28 @@ export function registerServerHtml(render: (view: () => Child) => string): void 
 
 export function setBridgingOnServer(on: boolean): void {
   bridgingOnServer = on;
+}
+
+/**
+ * How a React island becomes HTML on the server. `react-fgr/runtime/react-server`
+ * registers it; a client bundle imports that nowhere, so `react-dom/server`
+ * never reaches the browser. Without it an island is refused rather than
+ * silently dropped from the page.
+ */
+let islandHtmlRenderer: ((view: unknown) => Node) | null = null;
+
+/** Renders a React element into a node the server document can hold. */
+export function registerIslandHtml(render: (view: unknown) => Node): void {
+  islandHtmlRenderer = render;
+}
+
+export function islandHtml(): ((view: unknown) => Node) | null {
+  return islandHtmlRenderer;
+}
+
+/** Claims an island's server-rendered container, or null when not hydrating. */
+export function claimHost(tagName: string): Element | null {
+  return claims?.active() ? claims.host(tagName) : null;
 }
 
 /** The renderer to use for a bridged subtree, or null when not server-rendering. */

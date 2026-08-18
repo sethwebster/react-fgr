@@ -243,7 +243,10 @@ describe("differential: server rendering", () => {
     expect(strip(html)).toBe("<div><span>loading</span></div>");
   });
 
-  it("refuses to render a React island instead of emitting a broken tree", () => {
+  it("names the entry to import when an island has no server renderer", () => {
+    // This file never imports `react-fgr/runtime/react-server`, which is the
+    // case under test: without react-dom/server an island cannot be rendered,
+    // and a page silently missing a section is worse than a build that stopped.
     (globalThis as any).Widget = () => React.createElement("b", null, "react");
     expect(() =>
       fgrHtml(
@@ -251,7 +254,7 @@ describe("differential: server rendering", () => {
          function App() { return <div><Widget /></div>; }`,
         "App",
       ),
-    ).toThrow(/islands do not render on the server yet/);
+    ).toThrow(/react-fgr\/runtime\/react-server/);
   });
 
   it("runs no Effects and attaches no refs while rendering", () => {

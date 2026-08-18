@@ -18,6 +18,8 @@ const ELEMENT = 1;
 const TEXT = 3;
 const COMMENT = 8;
 const FRAGMENT = 11;
+/** Not a DOM node type: markup passed straight through. */
+const RAW = -1;
 
 export class ServerNode {
   nodeType = TEXT;
@@ -116,6 +118,23 @@ export class ServerComment extends ServerNode {
   }
   cloneNode(): ServerNode {
     return new ServerComment(this.data);
+  }
+}
+
+/**
+ * Markup produced by something other than this renderer — a React island,
+ * rendered by `react-dom/server` — carried through to the output verbatim.
+ * It is not parsed: `parseHtml` handles the shapes the compiler emits, and
+ * React's output is a different vocabulary. Nothing needs to walk inside it,
+ * because React owns everything in there.
+ */
+export class ServerRaw extends ServerNode {
+  constructor(public html: string) {
+    super();
+    this.nodeType = RAW;
+  }
+  cloneNode(): ServerNode {
+    return new ServerRaw(this.html);
   }
 }
 
@@ -276,6 +295,7 @@ export function parseHtml(html: string): ServerNode[] {
 
 /** Serializes a rendered tree to HTML. */
 export function serialize(node: ServerNode): string {
+  if (node.nodeType === RAW) return (node as ServerRaw).html;
   if (node.nodeType === TEXT) return escapeText(node.data);
   if (node.nodeType === COMMENT) return `<!--${node.data}-->`;
   if (node.nodeType !== ELEMENT) return node.children.map(serialize).join("");

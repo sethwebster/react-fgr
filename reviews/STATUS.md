@@ -29,6 +29,7 @@ is right and this file is stale; fix it.
 | Performance against React 19: six significant wins, no significant losses, DOM-equivalence gate passing | `bench/results/2026-08-17T21-20-11-078Z` (M4 Pro; paired A/A control `…T21-48-47-343Z-aa` passing, so its within-run comparisons hold) |
 | Server rendering to HTML without a DOM (`react-fgr/server`) | `test/differential/server.test.ts` (asserted against `react-dom/server`) |
 | A compiled subtree inside a React server render emits its markup (`renderBridged`), and the client adopts it — surviving later React re-renders above the seam | `test/differential/bridge-server.test.ts`; gate and A/A pass on the stage-4 commit, `bench/results/2026-08-17T22-44-41-873Z` and `…T23-13-16-977Z-aa` |
+| A React island renders on the server (`react-fgr/runtime/react-server`) and is adopted by `hydrateRoot` on the client, with a compiled provider's context reaching it | `test/differential/island-server.test.ts` |
 | Hydration (`react-fgr/runtime/hydrate`): server markup is adopted by identity, not rebuilt; the result matches both a fresh client render and React's, and the graph stays fine-grained afterwards | `test/differential/hydrate.test.ts`; costs nothing measurable — `bench/results/2026-08-17T22-16-59-079Z-ab` |
 | Publishing a compiled package: `rfx build`, the `react-fgr` export condition, consumer-side manifest discovery | `test/package-manifest.test.ts`, `test/diagnostics.test.ts` (cli: package build) |
 | Compiled artifacts carry the calling convention they were built against, and a consumer refuses a mismatch | `test/package-manifest.test.ts` |
@@ -39,9 +40,11 @@ is right and this file is stale; fix it.
 
 - **Server rendering, hydration and the bridge seam** work together, so a
   compiled tree renders and hydrates on its own *and* inside a React tree.
-  What is missing around them: streaming, a React island (refused on the server
-  with a diagnostic rather than rendered), and a Suspense boundary (renders its
-  fallback). Hydration needs the build compiled `hydratable`; a build without it
+  What is missing around them: streaming, and a Suspense boundary, which renders
+  its fallback. A React island now renders too, given
+  `react-fgr/runtime/react-server` in the server entry — without it the island
+  is refused by name, since `react-dom/server` costs a browser bundle a great
+  deal and buys it nothing. Hydration needs the build compiled `hydratable`; a build without it
   is refused by name. A framework that calls `react-dom/server` itself needs no
   wrapper: the window opens when the server entry is loaded and there is no
   document, and `renderBridged` remains for a bundle that deliberately holds

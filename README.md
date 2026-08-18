@@ -562,8 +562,22 @@ A `<form action={fn}>` rendered on the server carries an inert sentinel in its
 hydrated throws instead of navigating away and losing the page. React also
 emits a script that replays such a submission afterwards; this does not.
 
-Not yet: streaming, and React islands — an island needs `react-dom/server`, so
-it is refused with a diagnostic rather than silently dropped. See
+A React island — a component the compiler could not lower — renders too, given
+one import in the server entry:
+
+```ts
+import "react-fgr/runtime/react-server";
+```
+
+That is where `react-dom/server` lives, kept out of the browser bundle it would
+cost a great deal and buy nothing. Its markup passes through untouched, and on
+the client the island's container is handed to `hydrateRoot`, so React adopts
+what it wrote. A compiled provider's context reaches the island during the
+server render, as it does in the browser. Without that import an island is
+refused by name rather than dropped: a page missing a section is worse than a
+build that stopped.
+
+Not yet: streaming, and Suspense renders its fallback. See
 `reviews/plans/2026-08-16-rsc-ssr-followup.md` for the rest.
 
 ## Hydration
