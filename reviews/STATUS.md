@@ -48,7 +48,10 @@ is right and this file is stale; fix it.
   is refused by name. A framework that calls `react-dom/server` itself needs no
   wrapper: the window opens when the server entry is loaded and there is no
   document, and `renderBridged` remains for a bundle that deliberately holds
-  both halves. A hook island still refuses on the server, by name.
+  both halves. The Vite plugin imports the server entries into the modules it
+  builds for a server environment, so a framework that owns its own entries
+  needs no application-level import. Verified end to end against
+  `@vitejs/plugin-rsc` and `waku`; a hook island still refuses on the server.
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark

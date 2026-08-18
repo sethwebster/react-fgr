@@ -28,6 +28,44 @@ import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
 import { linkReactModule } from "./compiler/react-link.js";
 import { injectViteHmr } from "./compiler/hmr.js";
 
+/**
+ * A leading `"use client"` or `"use server"` directive is how a framework
+ * decides which module graph a file belongs to, and it only counts as the first
+ * statement — so anything injected has to go after it.
+ */
+const DIRECTIVE = /^\s*(['"])use (?:client|server)\1;?[^\S\n]*\n?/;
+
+/** True for an environment that runs on a server: Vite's `ssr`, an RSC one, or a custom name. */
+function isServerEnvironment(environment: { name?: string; config?: { consumer?: string } } | undefined): boolean {
+  if (!environment) return false;
+  if (environment.config?.consumer) return environment.config.consumer === "server";
+  return environment.name !== undefined && environment.name !== "client";
+}
+
+/**
+ * Server rendering only happens once something has registered it, and the
+ * natural place for that import — the server entry — belongs to the framework,
+ * not the application. So a compiled module carries its own registration when
+ * it is built for a server environment. The island renderer costs
+ * `react-dom/server`, so it is imported only by a module that actually has an
+ * island.
+ */
+function withServerRegistration(
+  code: string,
+  environment: { name?: string; config?: { consumer?: string } } | undefined,
+  report: Array<{ mode: string }>,
+  options: PluginOptions,
+): string {
+  if (!isServerEnvironment(environment)) return code;
+  const imports = [`import ${JSON.stringify(options.serverModule ?? "react-fgr/server")};`];
+  if (report.some((unit) => unit.mode === "bailout")) {
+    imports.push(`import ${JSON.stringify(options.reactServerModule ?? "react-fgr/runtime/react-server")};`);
+  }
+  const directive = DIRECTIVE.exec(code);
+  const at = directive ? directive[0].length : 0;
+  return `${code.slice(0, at)}${imports.join("\n")}\n${code.slice(at)}`;
+}
+
 export interface PluginOptions {
   /** Files to compile. Defaults to every `.jsx`/`.tsx` outside `node_modules`. */
   include?: (id: string) => boolean;
@@ -42,6 +80,16 @@ export interface PluginOptions {
    * adds a few bytes of template HTML per slot to a build that never needs it.
    */
   hydratable?: boolean;
+  /**
+   * Module that registers server rendering, imported automatically into every
+   * compiled module built for a server environment. A framework owns its own
+   * server entry, so an application often has nowhere to put this import —
+   * and without it a bridged subtree serializes as an empty host rather than
+   * failing, which is the worst way for it to go wrong.
+   */
+  serverModule?: string;
+  /** Module that registers React-island server rendering; imported only when a module has one. */
+  reactServerModule?: string;
   /** Hook shape declarations for external packages, keyed by specifier. */
   manifests?: ManifestSet;
   /**
@@ -173,7 +221,15 @@ export default function reactFgr(options: PluginOptions = {}) {
       claimed.clear();
     },
 
-    transform(this: { warn(message: string): void; error(message: string): never }, code: string, id: string) {
+    transform(
+      this: {
+        warn(message: string): void;
+        error(message: string): never;
+        environment?: { name?: string; config?: { consumer?: string } };
+      },
+      code: string,
+      id: string,
+    ) {
       const [filename] = id.split("?");
       if (!isCompiled(filename)) {
         if (!transparent || !/\.[jt]sx$/.test(filename) || filename.includes("node_modules")) return null;
@@ -221,7 +277,7 @@ export default function reactFgr(options: PluginOptions = {}) {
           })
         : result.code;
 
-      return { code: output, map: null };
+      return { code: withServerRegistration(output, this.environment, result.report, options), map: null };
     },
 
     buildEnd() {

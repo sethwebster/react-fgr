@@ -323,8 +323,36 @@ publication is forbidden. Private GitHub Release assets must come from npm pack,
 be pinned to an explicit immutable tag, and be created only when the user has
 authorized a release.
 
+## Keep a running journal
+
+`JOURNAL.md` at the repository root is the running diary of this codebase.
+Append to it as you work, not after the fact. It is how the next agent learns
+what the code cannot tell it: what was tried and abandoned, what surprised you,
+what you deliberately left undone.
+
+Add an entry whenever you learn something non-obvious, defer work, hit a dead
+end, or change a decision an earlier entry recorded. A session that changed
+behavior and wrote nothing is an incomplete session.
+
+Entries are newest-first, dated `## YYYY-MM-DD — short subject`, and carry only
+what a future reader needs:
+
+- Learned: the non-obvious fact, and the evidence for it.
+- Deferred: the work you did not do, and why it was safe to skip.
+- Decided: the choice and the alternative you rejected.
+
+Keep entries short and specific. Name files, tests, and diagnostics rather than
+describing them. Do not restate what the diff, the commit message, or
+`reviews/STATUS.md` already says — the journal is for the reasoning that leaves
+no other trace.
+
+Correct a stale entry by adding a new one that supersedes it and says so.
+Do not silently rewrite history; deferred items stay listed until they are done
+or explicitly dropped.
+
 ## Sources of truth
 
+- JOURNAL.md: running diary of learnings, deferred work, and decisions.
 - reviews/STATUS.md: what is proven, what is partial, what is not started.
 - README.md: installation, early integration, diagnostics, and current limits.
 - src/vite.ts: transform selection and cross-module hook resolution.
