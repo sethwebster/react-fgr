@@ -310,7 +310,7 @@ compatibility runtime automatically.
 - The supported build integration is Vite. That now includes a React Server
   Components graph through `@vitejs/plugin-rsc` — see
   [React Server Components](#react-server-components).
-- The Vite transform currently emits no source map.
+- The Vite transform emits a source map; the `rfx` CLI does not.
 - The runtime renders on the client, to HTML on the server (`react-fgr/server`),
   and adopts that HTML again on the client (`react-fgr/runtime/hydrate`).
   A compiled subtree inside a React server render emits its markup inline.

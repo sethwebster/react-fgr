@@ -3,6 +3,31 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 6: the map was empty because a comment said it would be
+
+- Learned: `rewrite`'s deep clone passed `withoutLoc: true`, with a comment
+  saying so *because* "lowering emits no source map". Turning on `sourceMaps`
+  first produced a map where all 53 segments pointed at the component's
+  declaration line — technically a map, practically useless. Only 2 of 94 nodes
+  still carried a position after lowering. The comment was load-bearing in the
+  wrong direction: it justified the very thing that made the feature impossible.
+- Decided: keep positions only when a map is asked for. The original reasoning
+  was sound on cost — a position object per cloned node — so it stays paid by
+  builds that want it.
+- Decided: the HMR pass mutates the lowered program instead of re-parsing the
+  emitted code. Re-parsing discarded every position, so the dev server would
+  have been the one place without a map, which is backwards. One generate now
+  produces code and map together.
+- Learned: Babel opens a source slot it never attributes anything to. It
+  serializes as a leading `null` in `sources` — but it is a *hole*, not a null,
+  so `sources.indexOf(null)` returns -1 and the obvious guard silently does
+  nothing. Removing it means shifting each segment's source index down by one,
+  and since that index is a delta only the first segment carrying one changes.
+- Learned: a runtime stack string carries *generated* positions; the consumer
+  applies the map. Puppeteer showed `Boom.tsx:12:15` and I nearly recorded the
+  mapping as two lines off — decoding the served map showed line 12 resolving to
+  9:4, exactly right. Assert on the decoded map, never on a raw stack.
+
 ## 2026-08-18 — Phase 5: waku needed the client registration, not the server one
 
 - Learned: the phase text was stale before I wrote it. STATUS said waku "still

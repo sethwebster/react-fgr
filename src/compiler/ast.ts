@@ -259,12 +259,25 @@ export function rewrite<T extends t.Node>(node: T, env: RewriteEnv): T {
   return rewriteNode(node, env, true);
 }
 
+/**
+ * Whether the one required deep clone keeps source positions.
+ *
+ * Off, every emitted expression drops its position, which is why lowered output
+ * used to map back to nothing but the component's declaration line. On, the
+ * positions survive into the emitted code and a stack frame can name the line
+ * the developer wrote. It costs a position object per cloned node, so it is
+ * paid only by a build that asked for a map.
+ */
+let keepLocations = false;
+
+export function setKeepLocations(on: boolean): void {
+  keepLocations = on;
+}
+
 function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean): T {
-  // Lowering emits no source map. Dropping source locations from the one
-  // required deep clone prevents every emitted expression retaining duplicate
-  // position objects; recursive setter arguments are already inside that clone
-  // and are therefore rewritten in place.
-  let result = (clone ? t.cloneNode(node, true, true) : node) as T;
+  // Recursive setter arguments are already inside that clone and are therefore
+  // rewritten in place.
+  let result = (clone ? t.cloneNode(node, true, !keepLocations) : node) as T;
   walk(result, {
     enter(current, parent, key, replace, scope) {
       // `{ count }` must become `{ count: count() }`, not stay shorthand.

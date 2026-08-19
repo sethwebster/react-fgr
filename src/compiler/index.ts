@@ -3,6 +3,8 @@ import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
 import { analyzeModule } from "./analyze.js";
 import { isClientBoundary, lowerModule } from "./lower.js";
+import { setKeepLocations } from "./ast.js";
+import { injectViteHmr } from "./hmr.js";
 import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
 import type { ComponentIR, Diagnostic, HookSignature, Mode, ModuleIR, View } from "./ir.js";
 
@@ -47,6 +49,13 @@ export interface CompileOptions {
    * off unless the build actually renders on a server.
    */
   hydratable?: boolean;
+  /** Emit a source map alongside the code. */
+  sourceMaps?: boolean;
+  /**
+   * Make the module a Vite HMR endpoint. Applied to the lowered program before
+   * generation, so the module is generated once and its source map survives.
+   */
+  hmr?: { moduleId: string; runtimeModule: string };
   /**
    * Treat a leading `"use client"` directive as a React seam. Set by a build
    * whose graph actually has a server side (RSC); in a plain client build the
@@ -55,8 +64,27 @@ export interface CompileOptions {
   clientBoundary?: boolean;
 }
 
+/** The subset of a source map a bundler needs; what `generate` produces. */
+export interface RawSourceMap {
+  version: number;
+  sources: string[];
+  names: string[];
+  mappings: string;
+  file?: string;
+  sourceRoot?: string;
+  sourcesContent?: string[];
+}
+
 export interface CompileResult {
   code: string;
+  /**
+   * Source map from the emitted code back to the original module, or null when
+   * the caller did not ask for one. Nodes the compiler synthesises have no
+   * position and are simply unmapped; what maps is the code the developer
+   * wrote — handler bodies, effect bodies, expressions — which is what a stack
+   * frame needs to name.
+   */
+  map: RawSourceMap | null;
   diagnostics: Diagnostic[];
   ir: ModuleIR;
   /** Per-unit compilation outcome. */
@@ -84,6 +112,9 @@ export function parseModule(source: string, filename = "input.tsx"): t.File {
 }
 
 export function compile(source: string, options: CompileOptions = {}): CompileResult {
+  // Positions are dropped from the lowering clone unless a map is wanted; see
+  // `setKeepLocations`. Compilation is synchronous, so this is scoped to it.
+  setKeepLocations(options.sourceMaps ?? false);
   const file = parseModule(source, options.filename);
   const ir = analyzeModule(file.program, {
     manifests: options.manifests,
@@ -118,8 +149,25 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     ...ir.components.map((component) => ({ name: component.name, kind: "component" as const, mode: component.mode })),
   ];
 
-  const { code } = generate(t.file(program), { jsescOption: { minimal: true }, retainLines: false });
-  return { code, diagnostics, ir, report, manifest: manifestOf(ir), componentModes };
+  // Before generation, so one pass produces both the code and its map.
+  if (options.hmr) {
+    injectViteHmr(program, { ...options.hmr, units: report });
+  }
+
+  const generated = generate(
+    t.file(program),
+    {
+      jsescOption: { minimal: true },
+      retainLines: false,
+      ...(options.sourceMaps ? { sourceMaps: true } : {}),
+    },
+    options.sourceMaps ? source : undefined,
+  );
+  const map = options.sourceMaps ? normalizeMap(generated.map, options.filename) : null;
+  // Carry the original text, so a consumer resolving a frame does not have to
+  // fetch the file — and so the slot cannot end up misaligned with `sources`.
+  if (map) map.sourcesContent = map.sources.map(() => source);
+  return { code: generated.code, map, diagnostics, ir, report, manifest: manifestOf(ir), componentModes };
 }
 
 /**
@@ -130,6 +178,95 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 export function compileLean(source: string, options: CompileOptions = {}): LeanCompileResult {
   const { ir: _ir, ...result } = compile(source, options);
   return result;
+}
+
+/**
+ * Babel opens a source slot for nodes it cannot attribute, which shows up as a
+ * leading `null` in `sources` that nothing maps to. Bundlers read that slot as a
+ * real file. Dropping it means shifting every segment's source index down by
+ * one — and since the index is stored as a delta from the previous segment,
+ * only the first segment that carries one has to change.
+ */
+function normalizeMap(map: unknown, filename: string | undefined): RawSourceMap | null {
+  if (!map || typeof map !== "object") return null;
+  const raw = map as { sources?: (string | null | undefined)[]; sourcesContent?: string[]; mappings?: string };
+  const sources = raw.sources ?? [];
+  // The slot reads as `null` once serialized but is a hole in the array, so it
+  // has to be tested for absence rather than looked up by value.
+  if (sources[0] != null || sources.length < 2) {
+    if (filename && sources.length === 1 && sources[0] == null) raw.sources = [filename];
+    return raw as RawSourceMap;
+  }
+  const shifted = shiftSourceIndex(raw.mappings ?? "");
+  if (shifted === null) return raw as RawSourceMap;
+  raw.mappings = shifted;
+  raw.sources = sources.slice(1);
+  if (raw.sourcesContent) raw.sourcesContent = raw.sourcesContent.slice(1);
+  return raw as RawSourceMap;
+}
+
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/**
+ * Lowers the first source-index delta by one, so every segment lands one slot
+ * earlier. Returns null when a segment references a slot that would go
+ * negative, which means the assumption above does not hold and the map is
+ * better left alone than silently rewritten wrong.
+ */
+function shiftSourceIndex(mappings: string): string | null {
+  let done = false;
+  let index = 0;
+  const lines = mappings.split(";").map((line) =>
+    line
+      .split(",")
+      .map((segment) => {
+        if (!segment || done) {
+          if (segment) index += decodeVlq(segment)[1] ?? 0;
+          return segment;
+        }
+        const fields = decodeVlq(segment);
+        if (fields.length < 4) return segment;
+        index += fields[1];
+        if (index < 1) return null;
+        fields[1] -= 1;
+        done = true;
+        return fields.map(encodeVlq).join("");
+      })
+      .join(","),
+  );
+  return lines.some((line) => line.includes("null")) ? null : lines.join(";");
+}
+
+function decodeVlq(segment: string): number[] {
+  const values: number[] = [];
+  let shift = 0;
+  let value = 0;
+  for (const character of segment) {
+    const digit = BASE64.indexOf(character);
+    value += (digit & 31) << shift;
+    if (digit & 32) {
+      shift += 5;
+      continue;
+    }
+    const negative = value & 1;
+    value >>= 1;
+    values.push(negative ? -value : value);
+    shift = 0;
+    value = 0;
+  }
+  return values;
+}
+
+function encodeVlq(value: number): string {
+  let encoded = "";
+  let remaining = value < 0 ? (-value << 1) | 1 : value << 1;
+  do {
+    let digit = remaining & 31;
+    remaining >>>= 5;
+    if (remaining > 0) digit |= 32;
+    encoded += BASE64[digit];
+  } while (remaining > 0);
+  return encoded;
 }
 
 /** Manifest entries for the hooks a module compiled natively. */

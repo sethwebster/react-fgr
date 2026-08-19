@@ -7,6 +7,7 @@ import puppeteer, { type Browser, type Page } from "puppeteer";
 import { createServer, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { injectViteHmr } from "../src/compiler/hmr.js";
+import { parseModule } from "../src/compiler/index.js";
 import reactFgr from "../src/vite.js";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -332,43 +333,47 @@ describe("compiled-module HMR", () => {
     expect(errors).toEqual([]);
   }, 15_000);
 
+  // The pass now mutates the lowered program instead of re-parsing the emitted
+  // code, so that the module is generated once and its source map survives.
+  const hotten = (source: string, units: Array<{ name: string; mode: string }>, moduleId: string) => {
+    const program = parseModule(source, moduleId).program;
+    const applied = injectViteHmr(program, { moduleId, runtimeModule, units });
+    return { applied, program };
+  };
+
   it("leaves mixed native and React-bailout modules for Vite to propagate", () => {
-    const code = "export function Native() {}\nexport function ReactBailout() {}";
-    expect(
-      injectViteHmr(code, {
-        moduleId: "/src/fgr/Mixed.tsx",
-        runtimeModule,
-        units: [
-          { name: "Native", mode: "native" },
-          { name: "ReactBailout", mode: "bailout" },
-        ],
-      }),
-    ).toBe(code);
+    const { applied } = hotten(
+      "export function Native() {}\nexport function ReactBailout() {}",
+      [
+        { name: "Native", mode: "native" },
+        { name: "ReactBailout", mode: "bailout" },
+      ],
+      "/src/fgr/Mixed.tsx",
+    );
+    expect(applied).toBe(false);
   });
 
   it("leaves modules with non-compiled runtime exports for Vite to propagate", () => {
-    const code = 'export const label = "one";\nexport function Native() {}';
-    expect(
-      injectViteHmr(code, {
-        moduleId: "/src/fgr/MixedExports.tsx",
-        runtimeModule,
-        units: [{ name: "Native", mode: "native" }],
-      }),
-    ).toBe(code);
+    const { applied } = hotten(
+      'export const label = "one";\nexport function Native() {}',
+      [{ name: "Native", mode: "native" }],
+      "/src/fgr/MixedExports.tsx",
+    );
+    expect(applied).toBe(false);
   });
 
   it("accepts compiler output that still contains TypeScript for Vite's later transform", () => {
-    const code = `
-      import type { CSSProperties } from "react";
-      export interface NativeProps { style: CSSProperties }
-      export function Native(props: NativeProps) { return props.style; }
-    `;
-    const output = injectViteHmr(code, {
-      moduleId: "/src/fgr/Typed.tsx",
-      runtimeModule,
-      units: [{ name: "Native", mode: "native" }],
-    });
-    expect(output).toContain("hotUpdateHandled");
+    const { applied, program } = hotten(
+      `import type { CSSProperties } from "react";
+       export interface NativeProps { style: CSSProperties }
+       export function Native(props: NativeProps) { return props.style; }`,
+      [{ name: "Native", mode: "native" }],
+      "/src/fgr/Typed.tsx",
+    );
+    expect(applied).toBe(true);
+    // Type-only declarations are erased by Vite later; the pass must not choke
+    // on them, and must still make the module its own hot endpoint.
+    expect(JSON.stringify(program)).toContain("hotUpdateHandled");
   });
 });
 

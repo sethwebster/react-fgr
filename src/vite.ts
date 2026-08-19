@@ -24,11 +24,11 @@ import {
   parseModule,
   type ManifestSet,
   type HookManifest,
+  type RawSourceMap,
 } from "./compiler/index.js";
 import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
 import { VENDOR_DIR, packageDirectory, type VendoredBuild } from "./compile-deps.js";
 import { linkReactModule } from "./compiler/react-link.js";
-import { injectViteHmr } from "./compiler/hmr.js";
 
 /**
  * A leading `"use client"` or `"use server"` directive is how a framework
@@ -70,6 +70,29 @@ function resolvesReactServer(config: { resolve?: { conditions?: readonly string[
  * need adopting. Without it a bridged subtree finds server markup and refuses by
  * name, which is where this was found.
  */
+/**
+ * Opens `lines` blank rows in a source map at `atLine`, matching an injection
+ * that pushed the generated code down by that much. `mappings` is one
+ * `;`-separated entry per generated line, so the shift is exactly that many
+ * empty entries — and a map left unshifted points every frame at the wrong row,
+ * which is worse than no map at all.
+ */
+function shiftMap(map: RawSourceMap | null, atLine: number, lines: number): RawSourceMap | null {
+  if (!map || lines <= 0) return map;
+  if (typeof map.mappings !== "string") return map;
+  const rows = map.mappings.split(";");
+  rows.splice(atLine, 0, ...Array.from({ length: lines }, () => ""));
+  map.mappings = rows.join(";");
+  return map;
+}
+
+/** How many lines an injection added, and where it put them. */
+function injectionShift(before: string, after: string): { atLine: number; lines: number } {
+  const directive = DIRECTIVE.exec(before);
+  const atLine = directive ? 1 : 0;
+  return { atLine, lines: after.split("\n").length - before.split("\n").length };
+}
+
 function withHydrationRegistration(
   code: string,
   environment: { name?: string; config?: { consumer?: string } } | undefined,
@@ -385,6 +408,8 @@ export default function reactFgr(options: PluginOptions = {}) {
         allowHookObjectSpread: transparent,
         hydratable: options.hydratable ?? false,
         clientBoundary: clientBoundary(),
+        sourceMaps: true,
+        ...(devServer ? { hmr: { moduleId: filename, runtimeModule: options.runtimeModule ?? "react-fgr/runtime" } } : {}),
       };
       const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
       siblings.register(filename, { hooks: result.manifest, components: result.componentModes });
@@ -399,16 +424,17 @@ export default function reactFgr(options: PluginOptions = {}) {
         console.log(`\n${filename}\n${describeGraph((result as ReturnType<typeof compile>).ir)}\n`);
       }
 
-      const output = devServer
-        ? injectViteHmr(result.code, {
-            moduleId: filename,
-            runtimeModule: compileOptions.runtimeModule,
-            units: result.report,
-          })
-        : result.code;
+      const output = result.code;
 
       const registered = withServerRegistration(output, this.environment, result.report, options);
-      return { code: withHydrationRegistration(registered, this.environment, options), map: null };
+      const hydrated = withHydrationRegistration(registered, this.environment, options);
+      // Each injection pushes the generated code down; the map has to move with
+      // it or every frame lands a few lines off.
+      const serverShift = injectionShift(output, registered);
+      const hydrateShift = injectionShift(registered, hydrated);
+      let map = shiftMap(result.map, serverShift.atLine, serverShift.lines);
+      map = shiftMap(map, hydrateShift.atLine, hydrateShift.lines);
+      return { code: hydrated, map };
     },
 
     buildEnd() {

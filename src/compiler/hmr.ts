@@ -1,8 +1,4 @@
-import generatorExports from "@babel/generator";
-import { parse } from "@babel/parser";
 import * as t from "@babel/types";
-
-const generate = (generatorExports as unknown as { default?: typeof generatorExports }).default ?? generatorExports;
 
 export interface HmrUnit {
   name: string;
@@ -13,22 +9,28 @@ export interface HmrUnit {
  * Gives compiled functions a stable identity and makes their module a Vite
  * HMR endpoint. This pass runs only for the dev server; production output is
  * exactly the compiler's normal output.
+ *
+ * Mutates the lowered program rather than re-parsing the emitted code, so the
+ * module is generated once. Re-parsing would have thrown away every source
+ * position the lowering carried, which is what a dev source map is made of —
+ * and the dev server is where a map is worth most.
+ *
+ * Returns whether the module was made hot.
  */
 export function injectViteHmr(
-  code: string,
+  program: t.Program,
   options: { moduleId: string; runtimeModule: string; units: HmrUnit[] },
-): string {
-  if (options.units.some((unit) => unit.mode !== "native" && unit.mode !== "compat")) return code;
+): boolean {
+  if (options.units.some((unit) => unit.mode !== "native" && unit.mode !== "compat")) return false;
 
   const hotNames = new Set(options.units.map((unit) => unit.name));
-  if (!hotNames.size) return code;
+  if (!hotNames.size) return false;
 
-  const program = parse(code, { sourceType: "module", plugins: ["typescript", "topLevelAwait"] }).program;
   // A self-accepting Vite module must own every runtime export. Otherwise an
   // importer could retain a stale class, React bailout, or plain value while
   // the compiled functions update. Let ordinary Vite propagation handle that
   // mixed module instead.
-  if (hasUnmanagedRuntimeExport(program, hotNames)) return code;
+  if (hasUnmanagedRuntimeExport(program, hotNames)) return false;
 
   const helper = uniqueTopLevelName(program, "_$fgrHotExport");
   const handledHelper = uniqueTopLevelName(program, "_$fgrHotUpdateHandled");
@@ -109,7 +111,7 @@ export function injectViteHmr(
     ),
   );
 
-  return generate(t.file(program), { jsescOption: { minimal: true }, retainLines: false }).code;
+  return true;
 }
 
 function hotMember(): t.MemberExpression {

@@ -89,7 +89,7 @@ is right and this file is stale; fix it.
   behind `experimentalTransparentIntegration` and backed only by the spike in
   `prototype/transparent-integration`, whose own VERDICT says the linker is not
   production shape yet.
-- **Vite only**, and the transform emits no source map.
+- **Vite only**. The Vite transform emits a source map; the `rfx` CLI does not.
 
 ## Not started
 
@@ -205,9 +205,30 @@ the browser now carries that import itself, and only when the build is
 `hydratable` — the flag that says this application has a server side whose
 markup will need adopting (`test/package-manifest.test.ts`).
 
-**Phase 6 — Source maps.** The transform emits `map: null`. This bites hardest
-in RSC, where three graphs are in play and the generated code reads as
-`_$tmpl0`. Closed when a compiled component's stack frame names its source line.
+**Phase 6 — Source maps. DONE 2026-08-18.** A compiled component's stack frame
+resolves to the line the developer wrote — verified by decoding the map rather
+than reading a browser stack, since a runtime stack string carries *generated*
+positions and it is the consumer that applies the map
+(`test/source-maps.test.ts`).
+
+Three things had to change:
+
+- The deep clone in `rewrite` dropped source positions, deliberately, on the
+  reasoning that lowering emitted no map. That is why the first map produced
+  collapsed every mapping in a module onto the component's declaration line.
+  Positions are kept when a map is asked for, and only then — the clone costs a
+  position object per node otherwise.
+- The HMR pass re-parsed the emitted code and regenerated it, which threw away
+  every position. It mutates the lowered program instead, so a module is
+  generated once and the dev server — where a map is worth most — keeps one.
+- Babel opens a source slot it never attributes anything to, which serializes as
+  a leading `null` in `sources` and reads to a bundler as a real file. It is
+  dropped, which means shifting each segment's source index down by one; the
+  index is a delta, so only the first segment carrying one changes.
+
+The plugin's injected registrations push the code down, and the map is shifted
+by the same number of rows. Not done: the `rfx` CLI has no `--source-maps` flag,
+and `rfx build` writes none.
 
 **Phase 7 — Non-Vite.** The sibling resolver already reads from disk rather than
 the bundler graph, so transform order is a non-issue and an `unplugin` wrapper
