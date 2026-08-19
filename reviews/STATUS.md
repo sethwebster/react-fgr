@@ -253,14 +253,19 @@ to watch, because hydration, native context and class support all add runtime:
 | 2026-08-16 | `65a0fb4` | 5.6 KB | 51.7 KB |
 | 2026-08-16 | `f007fee` | 5.9 KB | 51.7 KB |
 | 2026-08-17 | `d2412bf` | 5.9 KB | 51.7 KB |
+| 2026-08-18 | `34b35a6` | 6.2 KB | 51.7 KB |
 
 The runtime roughly doubled while React semantics were filled in, and held flat
 through the 2026-08-17 work (a regression to 6.8 KB was found by the benchmark
 and fixed in `d2412bf`).
 
 **Interaction speed** is a tie on small operations and a win where React
-re-checks work it does not need to: selecting a row in a 10k list runs at 0.53×
-React's time, updating every tenth row at 0.88×, swap and append ~0.85-0.89×.
+re-checks work it does not need to. Measured again on 2026-08-18 at `34b35a6`
+(`bench/results/2026-08-19T02-30-58-374Z`, M4 Pro, gate PASS): selecting a row in
+a 10k list runs at 0.16× React's time, swap-rows at 0.57×, partial-update-10k at
+0.88×, create/replace/append 0.83-0.87×. Six operations significant, none
+significantly slower. No A/A control was run alongside it, so those comparisons
+rest on the earlier paired control rather than one of their own.
 
 **A change that cannot regress the benchmark.** The bridge server seam adds no
 bytes to a client-only build — the keyed-rows bundle is byte-identical across

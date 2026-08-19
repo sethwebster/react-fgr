@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Benchmark on a dispatch worker: two traps before a single sample
+
+- Learned: an agent sandbox kills Chrome. Codex under `-s workspace-write`
+  failed with `Failed to launch the browser process: Code: null`; the identical
+  puppeteer launch outside its sandbox reported `Chrome/152.0.7977.42` straight
+  away. `.claude/skills/bench-progress/SKILL.md` names this failure mode and I
+  still walked into it. The benchmark has to run in its own tmux session, not
+  inside the delegated agent.
+- Learned: the driver needs a real git repository. `run.mjs` records `commit`
+  and `dirty` in the manifest, so a right-sized context that strips `.git` fails
+  at the first line — and the tempting fix (`git init` + a commit) would have
+  written a fabricated sha into the archive. A `git bundle` of `main` is 1.0 MB,
+  which is smaller than the tarball I sent instead; cloning it gives the true
+  `34b35a6` and `dirty: false`.
+- Learned: `bash -lc` on that worker resolves node 22 (homebrew) while a plain
+  ssh command gets node 24 (asdf shim). `npm ci` ran under one and the benchmark
+  under the other. Pin the PATH explicitly for anything launched through a login
+  shell.
+- Result: gate PASS, six operations significantly faster than React and none
+  significantly slower, `select-row-10k` at 0.16x. Bundle 6.2 KB brotli against
+  React's 51.7 KB — up from 5.9 KB at `d2412bf`, which is the hydration and
+  Suspense work of the last two days.
+- Deferred: no A/A control ran beside it, so this run's within-run comparisons
+  lean on the earlier paired control rather than one of their own. Worth running
+  `--aa` next to any run that is going to be quoted.
+
 ## 2026-08-18 — Phase 4: both "untested" cases were wrong, and silently
 
 - Learned: an inline `"use server"` inside a compiled unit had its directive
