@@ -919,6 +919,147 @@ interface BodyResult {
   tail: Array<{ test: t.Expression; value: t.Expression }>;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Guarded `let` -> conditional const                                  */
+/* ------------------------------------------------------------------ */
+
+/** Whether this subtree reads `name` anywhere. */
+function reads(node: t.Node, name: string): boolean {
+  let found = false;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (current.type === "Identifier" && current.name === name) {
+      found = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
+}
+
+/** How many times this subtree assigns to `name`, counting `++` and `+=`. */
+function writeCount(node: t.Node, name: string): number {
+  let count = 0;
+  const hits = (target: t.Node) => target.type === "Identifier" && target.name === name;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current) return;
+    if (current.type === "AssignmentExpression" && hits(current.left)) count++;
+    if (current.type === "UpdateExpression" && hits(current.argument)) count++;
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return count;
+}
+
+/** The single name a declarator binds, and the expression that gives its value. */
+function soleBinding(declarator: t.VariableDeclarator): { name: string; value: t.Expression } | null {
+  const init = declarator.init;
+  if (!init) return null;
+  const id = declarator.id;
+  if (id.type === "Identifier") return { name: id.name, value: init };
+  if (id.type !== "ObjectPattern" || id.properties.length !== 1) return null;
+  const property = id.properties[0];
+  if (property.type !== "ObjectProperty" || property.computed) return null;
+  const key =
+    property.key.type === "Identifier"
+      ? property.key.name
+      : property.key.type === "StringLiteral"
+        ? property.key.value
+        : null;
+  if (key === null) return null;
+  const read = t.memberExpression(init, t.identifier(key));
+  const target = property.value;
+  if (target.type === "Identifier") return { name: target.name, value: read };
+  if (target.type === "AssignmentPattern" && target.left.type === "Identifier") {
+    // A destructuring default applies to `undefined` only, so `??` would be
+    // wrong for an explicit `null`. The read happens twice; it is a property
+    // access inside a thunk, and exactness is worth more than one read.
+    return {
+      name: target.left.name,
+      value: t.conditionalExpression(
+        t.binaryExpression("===", read, t.identifier("undefined")),
+        target.right as t.Expression,
+        t.memberExpression(t.cloneNode(init, true), t.identifier(key)),
+      ),
+    };
+  }
+  return null;
+}
+
+/** `if (test) { name = value; }` with nothing else in it. */
+function soleGuard(statement: t.Statement, name: string): { test: t.Expression; value: t.Expression } | null {
+  if (statement.type !== "IfStatement" || statement.alternate) return null;
+  const consequent = statement.consequent;
+  const inner = consequent.type === "BlockStatement" ? consequent.body : [consequent];
+  if (inner.length !== 1) return null;
+  const only = inner[0];
+  if (only.type !== "ExpressionStatement") return null;
+  const assignment = only.expression;
+  if (assignment.type !== "AssignmentExpression" || assignment.operator !== "=") return null;
+  if (assignment.left.type !== "Identifier" || assignment.left.name !== name) return null;
+  return { test: statement.test, value: assignment.right };
+}
+
+/**
+ * `let x = INIT; if (T) { x = V; }` is a conditional value someone wrote
+ * imperatively, and it is how three `usehooks-ts` hooks narrow an option on the
+ * server. Left alone it refuses twice: the reassignable binding holds a
+ * reactive value (`mutable-reactive`) and the `if` returns no markup
+ * (`control-flow`).
+ *
+ * Folded to `const x = T ? V : INIT` it is an ordinary derived value. The rules
+ * are deliberately narrow, because the rewrite is only sound when the guards
+ * are the *whole* story: they must follow the declaration immediately, neither
+ * test nor value may read the binding, and nothing else in the unit may assign
+ * it. Anything else is left exactly as it was, to refuse as before.
+ */
+function foldGuardedLets(body: t.BlockStatement): t.Statement[] {
+  const statements = body.body;
+  const folded: t.Statement[] = [];
+  for (let i = 0; i < statements.length; i++) {
+    const statement = statements[i];
+    const single =
+      statement.type === "VariableDeclaration" && statement.kind !== "const" && statement.declarations.length === 1
+        ? soleBinding(statement.declarations[0])
+        : null;
+    if (!single) {
+      folded.push(statement);
+      continue;
+    }
+
+    const guards: Array<{ test: t.Expression; value: t.Expression }> = [];
+    let next = i + 1;
+    for (; next < statements.length; next++) {
+      const guard = soleGuard(statements[next], single.name);
+      if (!guard) break;
+      if (reads(guard.test, single.name) || reads(guard.value, single.name)) break;
+      guards.push(guard);
+    }
+
+    if (!guards.length || writeCount(body, single.name) !== guards.length) {
+      folded.push(statement);
+      continue;
+    }
+
+    // Later guards win, so the last one is tested first.
+    let value = single.value;
+    for (const guard of guards) value = t.conditionalExpression(guard.test, guard.value, value);
+    folded.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(single.name), value)]));
+    i = next - 1;
+  }
+  return folded;
+}
+
 function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
   const env = ctx.env;
   const bindings: Binding[] = [];
@@ -927,7 +1068,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
   let returned: t.Expression | null = null;
   const useCounts = countUses(body);
 
-  for (const statement of body.body) {
+  for (const statement of foldGuardedLets(body)) {
     if (returned) {
       ctx.bail("unreachable", "Statements after the component's return are not supported.", statement);
       continue;

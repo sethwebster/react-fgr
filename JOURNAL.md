@@ -3,6 +3,29 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — WP-3: a pre-pass on the block, not a new binding kind
+
+- Decided: fold `let x = INIT; if (T) { x = V }` into `const x = T ? V : INIT`
+  as a rewrite of the statement list before `analyzeBody` loops over it. Every
+  alternative I considered added a binding kind and a lowering to carry state
+  the fold makes unnecessary. Downstream analysis sees an ordinary derived const
+  and needed no change at all.
+- Learned: the destructuring default is the subtle part, and `??` is wrong for
+  it. `let { level = 10 } = options` applies the default to `undefined` only, so
+  an explicit `null` must stay `null`. The fold emits an explicit
+  `=== undefined` conditional and reads the property twice; it is a property
+  access inside a thunk, and there is no single-evaluation expression form that
+  is also exact.
+- Decided: the guards must be the whole story, or the fold does not happen. They
+  follow the declaration immediately, neither test nor value may read the
+  binding, and the write count over the entire unit must equal the guard count.
+  Two of the five tests in `test/guarded-let.test.ts` exist for shapes that must
+  keep refusing, because a fold that is too eager silently changes evaluation
+  order and nothing downstream would notice.
+- Result: `usehooks-ts` 20 to 23 of 32. `mutable-reactive` is gone, and
+  `control-flow` fell 5 to 2 — the three units carried both codes, as the plan
+  predicted, and this is the one estimate that came out exactly right.
+
 ## 2026-08-19 — WP-2: the lowering already existed, and the pattern was the only thing in the way
 
 - Learned: nothing about the hook call needed new machinery. `declareHookCall`
