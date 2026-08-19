@@ -264,15 +264,15 @@ libraries at `6be556a` and groups the 28 units still on React into six source
 shapes with a work package each. Ordered by units freed per unit of work: stop
 counting a non-hook as a unit, then lower a hook call in statement position (15
 units carry `reactive-statement` and this is nearly all of them), then a `let`
-narrowed by a guard, then a throwing argument guard, then refuse render-phase
-state adjustment by its own name rather than as `control-flow`. Closing it means
-a behavioural test per package in the sense Phase 1 set: one that holds the
-guarantee, not the compilation.
+narrowed by a guard, then a throwing argument guard, then a `control-flow`
+message that names render-phase state adjustment for what it is. Closing it
+means a behavioural test per package in the sense Phase 1 set: one that holds
+the guarantee, not the compilation.
 
-The reason to finish rather than stop at a good percentage is Risk 1 below.
-React ships the moment one export islands, so `usehooks-ts` at 26 of 32 costs a
-consumer exactly what 16 of 32 costs. Only 32 of 32 removes React from the
-bundle.
+The target is 32 of 32 for `usehooks-ts`, which makes the four-unit tail
+required rather than optional. Risk 1 below is why: React ships the moment one
+export islands, so 26 of 32 costs a consumer exactly what 16 of 32 costs. Only
+32 of 32 removes React from the bundle.
 
 **Unphased — Class components.** `reviews/plans/2026-08-17-class-components.md`.
 The `state` + `render` + `componentDidMount`/`WillUnmount` subset is mechanical;

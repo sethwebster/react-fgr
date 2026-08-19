@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — Four decisions on the coverage plan, one of them reversed
+
+Supersedes the "refusal of their own" decision in the entry below: the
+render-phase-state units keep the `control-flow` code and get a message that
+matches the shape the analyzer matched. One code with three messages beats a
+fourth code a consumer can do nothing about.
+
+- Learned: a throw from a render effect already reaches the same error boundary
+  as a throw during setup. `test/semantics.test.ts:1045` asserts it, so the
+  throwing-guard lowering needs no new mechanism. Mount is exact, since the
+  effect is emitted at the guard's position and runs eagerly. Update diverges:
+  the guard has no edge to the bindings below it, so a derived value can
+  recompute against the invalid argument before the guard fires, and if that
+  recomputation throws first the boundary sees a different error than React
+  would. Documented as a divergence rather than refused — the subtree is being
+  torn down either way, and the only thing at stake is which error wins.
+- Decided: a non-hook becomes a fourth report outcome, `plain`, not a silent
+  drop. `describeDependency` already argues against collapsing outcomes for
+  `compat`, and the heuristic will eventually misclassify a real hook that only
+  reads module state. A listed misclassification is visible; a dropped one reads
+  as coverage. The last three surprises in this repository were all something
+  disappearing quietly.
+- Decided: `usehooks-ts` to 32 of 32, so the four-unit tail is required work.
+  Risk 1 makes the intermediate numbers worthless — a consumer at 26 of 32 pays
+  the same React bundle as one at 16 of 32.
+
 ## 2026-08-19 — The coverage report has been measuring the wrong thing
 
 - Learned: five of the twelve `@uidotdev/usehooks` units that "stayed on React"

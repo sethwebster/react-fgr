@@ -172,16 +172,30 @@ as a unit.
 
 `destructure-shape` on `useIntersectionObserver` and `useLongPress` (computed or
 rest patterns), `uninitialized` on a bare `let parsed;`, `state-pattern` on
-`useResizeObserver`. Four units, four unrelated causes. Case by case, and only
-if the numbers after A through E still justify it.
+`useResizeObserver`. Four units, four unrelated causes, taken case by case.
+These are the units that decide whether `usehooks-ts` reaches 32 of 32, so they
+are worth more than their count suggests.
 
 ## Work packages
 
 Ordered by units freed per unit of work, not by difficulty.
 
-**WP-1 — Shape E.** Stop counting a non-hook as a unit. Smallest change here,
-and it goes first because every number the later packages report is wrong until
-it lands.
+**WP-1 — Shape E.** Report a non-hook as its own outcome, `plain`, rather than
+dropping it. Smallest change here, and it goes first because every number the
+later packages report is wrong until it lands.
+
+`describeDependency` already refuses to collapse `native` and `compat` into one
+number, and the comment above it says why: counting `compat` as "stayed on
+React" would hide the warning that is the whole point of the mode. The same
+argument makes a fourth outcome right rather than a deletion. The heuristic
+("calls no hook, reads nothing reactive") will eventually misclassify a real
+hook that only reads module state, and a listed misclassification is visible
+while a dropped one reads as coverage. This repository's last three surprises
+were all something disappearing quietly: a dropped `"use server"` directive, a
+dropped source position, a `sources` hole that `indexOf` could not find.
+
+The headline counts against hooks: `33 of 40 unit(s) compiled, 7 stayed on
+React, 5 not hooks`.
 
 **WP-2 — Shape A.** A known hook called in statement position lowers like the
 same call bound to a discarded name. The largest cluster: 15 units carry
@@ -193,11 +207,38 @@ units, two codes cleared.
 **WP-4 — Shape B.** A throwing guard becomes a render effect when its test is
 reactive and a setup statement when it is not. Two units here, more outside.
 
-**WP-5 — Shape D.** A new refusal, `render-phase-state`, replacing
-`control-flow` on the five units that adjust state during render. Document it
-in the README beside the other deliberate divergences.
+The routing is already proven: `test/semantics.test.ts:1045` catches an error
+thrown later by an Effect at the same boundary that catches a setup-time throw,
+so both React's destinations are reached. Mount is exact — the effect is emitted
+at the guard's original position and runs eagerly, so it throws before anything
+below it evaluates and before any DOM exists, which is what React does.
 
-**WP-6 — Shape F.** Only if the remaining count justifies it.
+Update is where it diverges, and the divergence goes in the README beside the
+others. The guard has no dependency edge to the bindings below it, so on a later
+change a derived value can recompute against the invalid argument before the
+guard fires. React throws first and never reaches that line. If the
+recomputation throws on its own, the boundary sees a different error than React
+would — in a subtree that is being torn down either way, which is why this is
+worth a line of documentation rather than a refusal. The escalation, if a real
+case turns up, is a dependency edge from the guard to the bindings that follow
+it. Not the first move: it is a large mechanism for a narrow difference in which
+error wins.
+
+**WP-5 — Shape D.** Keep the `control-flow` code and fix its message. Today it
+says conditional logic "must be expressed as a value or an early return of
+markup", which describes the shape it wanted and not the one it found. For these
+five units it should say what is actually true: the body compares a value to
+state and writes state during render, which needs a render to be discarded and
+restarted, and a compiled body runs once. Document it in the README beside the
+other deliberate divergences.
+
+One code, three messages, chosen by what the analyzer matched. That keeps the
+report readable without teaching a consumer a fourth code for a case they can
+do nothing about.
+
+**WP-6 — Shape F.** Required, not conditional — see the coverage target below.
+Four units, four unrelated causes, and they are the last four between
+`usehooks-ts` and a consumer bundle with no React in it.
 
 Each package needs a behavioural test that holds its guarantee rather than its
 compilation. Phase 1 set that precedent and it is the reason its three fixes are
@@ -207,8 +248,15 @@ that the unit compiled.
 ## What this should produce
 
 `usehooks-ts` 16 of 32 compiled today. Shapes A, B and C reach roughly 26.
-`@uidotdev` 33 of 45 today, which is 33 of 40 once WP-1 stops counting the
-subscribe functions, and roughly 38 of 40 after WP-2.
+`@uidotdev` 33 of 45 today, which is 33 of 40 once WP-1 counts the subscribe
+functions separately, and roughly 38 of 40 after WP-2.
+
+The target for `usehooks-ts` is 32 of 32, which makes WP-6 required rather than
+conditional. Risk 1 below is the reason: a package is either fully compiled or
+it costs the consumer the whole React bundle, so 26 of 32 buys a consumer
+nothing that 16 of 32 does not already buy. The four units in the tail are the
+difference between a number that looks good and a package that ships without
+React.
 
 The number that matters is neither of those. It is Risk 1 in STATUS: React ships
 the moment one dependency islands, so a package is either fully compiled or it
@@ -225,12 +273,16 @@ Nothing here changes the runtime, so nothing here can move the benchmark. If a
 lowering does add runtime code, run `bench/driver/ab.mjs` against it before
 claiming otherwise — that is the control built for the question.
 
-## Unresolved questions
+## Resolved
 
-1. Shape B guard with a reactive test: render effect, or refuse? A render effect
-   throws later than React does.
-2. Shape D refusal name: `render-phase-state`, or reuse `control-flow` with a
-   better message?
-3. Is `usehooks-ts` at 32 of 32 a goal, or is 26 enough to move on?
-4. Should WP-1 drop non-hooks from the report entirely, or list them as a third
-   outcome so the change in denominator is visible?
+1. A throwing guard with a reactive test lowers to a render effect, and the
+   update-ordering divergence is documented rather than refused (WP-4).
+2. `control-flow` keeps its code and gets a message per matched shape (WP-5).
+3. `usehooks-ts` to 32 of 32. WP-6 is required.
+4. A non-hook is a fourth outcome, `plain`, not a silent drop (WP-1).
+
+## Unresolved
+
+None. The next decision is whether WP-2's lowering needs a dependency edge from
+a guard to the bindings below it, and that is a question the first real failing
+case answers, not one to settle in advance.
