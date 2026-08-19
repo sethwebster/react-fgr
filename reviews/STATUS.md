@@ -56,7 +56,19 @@ is right and this file is stale; fix it.
   whole answer, and it is wrong wherever a server has a DOM loaded — the bridge
   then emitted an empty host silently (`test/differential/server-environment.test.ts`).
   `renderBridged` remains for a bundle that deliberately holds both halves. Verified end to end against
-  `@vitejs/plugin-rsc` and `waku`; a hook island still refuses on the server.
+  `@vitejs/plugin-rsc` and `waku`; a hook island still refuses on the server
+  (`useReactHook` throws under `isServerRendering()`).
+
+  Three small gaps here are open and are not phases, verified against `src/` on
+  2026-08-19. `useSyncExternalStore` has no `getServerSnapshot`, deliberately:
+  nothing can feed it until a store is readable during a server render, and an
+  ignored parameter would be a lie. `useId` is a bare owner path, so two roots
+  mounted from the same component at the same position collide, where React
+  scopes ids per root. And a form submitted before hydration is dropped rather
+  than replayed — the inert `action` sentinel keeps it from navigating away and
+  losing the page, but React's replay script has no counterpart here.
+  `reviews/plans/2026-08-16-rsc-ssr-followup.md` is closed and records where each
+  came from.
 - **React Server Components** work through `@vitejs/plugin-rsc`. The plugin
   leaves any `react-server` environment entirely to React, sets
   `resolve.dedupe: ["react", "react-dom"]` per environment (without it two React

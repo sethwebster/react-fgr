@@ -1,12 +1,32 @@
-# RSC / SSR follow-up (noted 2026-08-16; stages 1-2 landed 2026-08-17)
+# RSC / SSR follow-up (noted 2026-08-16; closed 2026-08-19)
 
-Status (2026-08-17): server rendering (`react-fgr/server`), hydration
-(`react-fgr/runtime/hydrate`) and the bridge server seam exist, and the seam no
-longer needs a wrapper. Streaming does not exist, and `"use client"` export
-bridging needs a real framework to build against. Originally: a client DOM
-renderer only. Nothing from the 2026-08-16 scheduling/Suspense/Action work blocks
-this; the bridge (compiled export = React component) and Suspense host-slot
-markers point the right way.
+Status (2026-08-19): closed. Every stage below is done, including the two the
+2026-08-17 status line called impossible from here. Streaming landed in Phase 2
+and `"use client"` export bridging in the RSC work, both through
+`@vitejs/plugin-rsc` and `waku` rather than the Next.js integration this plan
+said it would take. `reviews/STATUS.md` carries the current claims and their
+evidence; read it rather than this file.
+
+Three items in this plan are open and are not phases. They are listed here
+because nothing else names them:
+
+- `useSyncExternalStore`'s `getServerSnapshot` is still absent (stage 1 says
+  why: nothing can feed it until a store is readable during a server render, and
+  an ignored parameter would be a lie). Confirmed absent from `src/` on
+  2026-08-19.
+- `useId` is unique per position, so two roots mounted from the same component
+  at the same position collide. React scopes ids per root.
+- React's replay script for a form submitted before hydration is not
+  implemented. The inert `action` sentinel is (stage 5), so a pre-hydration
+  submit no longer navigates away and loses the page; it is simply dropped.
+
+Historical from here down. The 2026-08-17 status line read: server rendering,
+hydration and the bridge server seam exist and the seam no longer needs a
+wrapper; streaming does not exist, and `"use client"` export bridging needs a
+real framework to build against. Originally: a client DOM renderer only. Nothing
+from the 2026-08-16 scheduling/Suspense/Action work blocks this; the bridge
+(compiled export = React component) and Suspense host-slot markers point the
+right way.
 
 Gap under RSC: client components are ours, but RSC's SSR pass renders them with
 react-dom/server, where the bridge's useLayoutEffect mount never runs → compiled
@@ -25,9 +45,11 @@ Plan (dependency order):
    `server-dom.ts` implements the ~20-call slice of the DOM the runtime uses
    over plain objects, `setDocument` swaps it in, and `setServerRendering`
    makes commit-phase Effects and refs no-ops. Validated differentially against
-   `react-dom/server` (`test/differential/server.test.ts`). Streaming is not in
-   it; a Suspense boundary renders its fallback. Islands are refused with a
-   diagnostic.
+   `react-dom/server` (`test/differential/server.test.ts`). Islands are refused
+   with a diagnostic. Streaming was not in it and is now: Phase 2 added
+   `renderToStringPending`, and the bridge suspends outward to React's nearest
+   boundary rather than making one of its own. A React island renders too, given
+   `react-fgr/runtime/react-server` in the server entry.
 3. DONE (2026-08-17) Hydration — `react-fgr/runtime/hydrate`. The shape changed
    from the sketch: generated code pins every node reference *before* any slot
    is filled, walking the pristine clone, so a filled server tree cannot be
@@ -80,22 +102,26 @@ Plan (dependency order):
    - **Server actions — already true.** They are plain async functions through
      `useActionState`/`useTransition`, covered differentially in
      `test/differential/hooks.test.ts` including rejection routing.
-   - **`"use client"` export bridging — NOT done, and not doable here.** The
-     directive survives compilation (`test/compile.test.ts`, "framework
-     directives"), so a framework's own transform still sees it. But bridging
-     the exports properly means presenting a *different shape per module
-     graph*: the client build wants the compiled function, the server build
-     wants a client reference. That is a property of the framework's graph, not
-     of this module, and there is no framework harness in this repository to
-     verify it against. Doing it blind would be speculation. It needs a real
-     Next.js integration, which is the honest next step for RSC.
-6. Contract: hook islands (useReactHook) client-only in v1.
+   - **`"use client"` export bridging — DONE 2026-08-18, and the reasoning here
+     was wrong about where.** The diagnosis held: bridging the exports means
+     presenting a different shape per module graph, and that is a property of
+     the framework's graph rather than of the module. The conclusion did not.
+     Vite's Environment API supplies exactly that per-graph shape, so no Next.js
+     integration was needed: the plugin leaves any `react-server` environment
+     entirely to React and bridges a compiled `"use client"` module's exports
+     itself, so nobody hand-writes `export const X = bridge(Impl)`. Verified in
+     a browser against `@vitejs/plugin-rsc` (`test/rsc.test.ts`,
+     `examples/rsc`) and `waku`. Next.js remains blocked on SWC, which is a
+     different problem from this one.
+6. Contract: hook islands (useReactHook) client-only in v1. Still true: a hook
+   island refuses on the server.
 
 Follow-ups noticed while landing 1-2:
 
 - `useId` is unique per position, so two roots mounted from the same component
   at the same position produce the same id. React scopes ids per root; if that
-  matters, give each root an index and prefix the path with it.
+  matters, give each root an index and prefix the path with it. Still open, and
+  repeated at the top of this file.
 - The compiled runtime writes attribute names as the DOM stores them
   (`readonly`), react-dom keeps the JSX spelling (`readOnly`). Harmless for
   hydration against our own output; noted so the difference is not mistaken for
