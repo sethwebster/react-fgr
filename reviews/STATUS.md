@@ -78,13 +78,13 @@ is right and this file is stale; fix it.
   islands on its own, and still agrees with its compiled siblings about a shared
   context. `rfx compile-deps` produces such a build for a package that ships no
   `react-fgr` entry, from the transpiled ESM it actually installed. How partial,
-  measured at `6be556a`: `usehooks-ts` compiles 16 of 32 units (11 native, 5
-  `compat`) and `@uidotdev/usehooks` 33 of 45. Reproduce with `npx rfx
-  compile-deps usehooks-ts @uidotdev/usehooks --out /tmp/fgr-deps`. The 28 units
-  still on React are six source shapes, not six diagnostic codes — three
-  separate shapes report `control-flow`, and one reports `control-flow` and
-  `mutable-reactive` on the same three units. Phase 8 works the shapes;
-  `reviews/plans/2026-08-19-compiler-coverage.md` names them.
+  after Phase 8: `usehooks-ts` compiles 30 of 32 units and `@uidotdev/usehooks`
+  36 of 39. Reproduce with `npx rfx compile-deps usehooks-ts @uidotdev/usehooks
+  --out /tmp/fgr-deps`. Five units remain and none of them is pending work:
+  `usePrevious`, `useIsFirstRender`, `useRenderInfo` and `useDebounceValue`
+  adjust state during render, which is refused by decision, and
+  `useIntersectionObserver` is blocked by the package's own build rather than by
+  a React shape (below).
 - **Legacy React** runs, it does not compile. A class component islands itself —
   its compiled children still run fine-grained, so the blast radius is one
   component, not the subtree.
@@ -258,21 +258,58 @@ this plugin — and a file the plugin does not claim falls through to it. Not
 done: an actual `unplugin` package, HMR outside Vite, and the resolve conditions
 a compiled dependency needs (`react-fgr`), which Vite contributes today.
 
-**Phase 8 — Compiler coverage.** The plan is
-`reviews/plans/2026-08-19-compiler-coverage.md`, which measures the two hook
-libraries at `6be556a` and groups the 28 units still on React into six source
-shapes with a work package each. Ordered by units freed per unit of work: stop
-counting a non-hook as a unit, then lower a hook call in statement position (15
-units carry `reactive-statement` and this is nearly all of them), then a `let`
-narrowed by a guard, then a throwing argument guard, then a `control-flow`
-message that names render-phase state adjustment for what it is. Closing it
-means a behavioural test per package in the sense Phase 1 set: one that holds
-the guarantee, not the compilation.
+**Phase 8 — Compiler coverage. DONE 2026-08-19.** `usehooks-ts` went from 16 of
+32 units to 30 and `@uidotdev/usehooks` from 33 of 45 to 36 of 39. The plan is
+`reviews/plans/2026-08-19-compiler-coverage.md`; it grouped the units still on
+React by source shape rather than by diagnostic code, which is what made the
+order obvious — three separate shapes reported `control-flow`, and one reported
+`control-flow` and `mutable-reactive` on the same three units.
 
-The target is 32 of 32 for `usehooks-ts`, which makes the four-unit tail
-required rather than optional. Risk 1 below is why: React ships the moment one
-export islands, so 26 of 32 costs a consumer exactly what 16 of 32 costs. Only
-32 of 32 removes React from the bundle.
+Six pieces, each with the behavioural test that holds its guarantee rather than
+its compilation:
+
+- A `use*` function that is never called is not a unit. The convention swept up
+  the subscribe function `useSyncExternalStore` takes and the reducer
+  `useReducer` takes, which is why the `@uidotdev` denominator was 45 and is now
+  39. The rule needs positive evidence in both directions: called anywhere means
+  hook, because a compiled caller passes accessors even when the body calls
+  nothing; only ever handed to a call means plain (`test/plain-functions.test.ts`).
+- A hook called for its effects — `useEventListener("click", h)` as a statement
+  — is a hook call whose result is discarded, and it lowers through the path a
+  bound call already used. `HookBinding.pattern` is nullable
+  (`test/hook-statement.test.ts`).
+- `let { x = d } = options; if (SERVER) { x = false }` folds to a conditional
+  const before analysis sees it. The guards must follow the declaration
+  immediately and account for every write to the binding
+  (`test/guarded-let.test.ts`).
+- A throwing argument guard becomes a render effect when its test is reactive
+  and an ordinary setup statement when it is not, reusing the latest-ref
+  lowering (renamed `RenderEffectBinding`). The update-ordering divergence is in
+  the README (`test/throw-guard.test.ts`).
+- `control-flow` keeps its code and says which shape it matched. The old message
+  described the shape the analyzer wanted, not the one it found
+  (`test/throw-guard.test.ts`).
+- A default in a destructuring of a reactive value is re-checked per read, and
+  `useState` may destructure its value into derived fields
+  (`test/destructure-defaults.test.ts`). This was the largest single move: five
+  units in `usehooks-ts` and two in `@uidotdev`.
+
+Neither package reaches its full count, and neither remainder is work:
+
+- Four units adjust state during render. That is refused by decision and
+  documented in the README's divergence list, not deferred.
+- `useIntersectionObserver` is blocked by `usehooks-ts` shipping ES2019
+  output. Its `state.entry?.isIntersecting` arrives as `var _a; (_a =
+  state.entry) == null ? void 0 : _a.isIntersecting`, and the bare `var _a;`
+  refuses as `uninitialized`. The identical hook written with `?.` compiles
+  native, so the blocker is the package's build target. Supporting it means
+  matching a transpiler's output shape, which is not the same thing as
+  supporting a React shape.
+
+So the honest ceiling here is 30 of 32 and 36 of 39, and Risk 1 below still
+applies to both: React ships the moment one export islands, so neither package
+yet gives a consumer a bundle without React. Closing that needs the render-phase
+units refused *by the library*, not by us.
 
 **Unphased — Class components.** `reviews/plans/2026-08-17-class-components.md`.
 The `state` + `render` + `componentDidMount`/`WillUnmount` subset is mechanical;

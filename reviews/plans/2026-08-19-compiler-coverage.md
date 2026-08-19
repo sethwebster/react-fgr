@@ -1,6 +1,8 @@
 # Plan: compiler coverage, by shape rather than by diagnostic code
 
-Date: 2026-08-19. Status: not started. Measured at `6be556a`.
+Date: 2026-08-19. Status: DONE 2026-08-19 at `33ccff0`+. Measured before at
+`6be556a`; the outcome and what it did not reach are in `reviews/STATUS.md`
+under Phase 8.
 
 ## Why now
 
@@ -281,8 +283,21 @@ claiming otherwise — that is the control built for the question.
 3. `usehooks-ts` to 32 of 32. WP-6 is required.
 4. A non-hook is a fourth outcome, `plain`, not a silent drop (WP-1).
 
-## Unresolved
+## What actually happened
 
-None. The next decision is whether WP-2's lowering needs a dependency edge from
-a guard to the bindings below it, and that is a question the first real failing
-case answers, not one to settle in advance.
+`usehooks-ts` 16 to 30 of 32; `@uidotdev/usehooks` 33 of 45 to 36 of 39. Where
+this document was wrong:
+
+- Shape D is four units, not five. `useHistoryStateReducer` is a reducer handed
+  to `useReducer`, which WP-1's rule found by reading the body; this document had
+  grouped it from its name.
+- WP-6 was filed as "the tail, four unrelated causes, low value". It was the
+  largest single move of the six — a default in a destructuring of a reactive
+  value freed five `usehooks-ts` units and two `@uidotdev` units.
+- Answer 3 above is not reachable. `useDebounceValue` is Shape D, so 31 of 32
+  was the ceiling before `useIntersectionObserver` turned out to be blocked by
+  the package's ES2019 build rather than by a React shape. 30 of 32 is the real
+  number, and both remainders have stated reasons.
+- The per-code unit counts overpredicted throughout, because a unit carrying
+  several codes does not compile when one is fixed. `reactive-statement` covered
+  15 units and clearing it moved four.

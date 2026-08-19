@@ -1445,26 +1445,49 @@ function declareDestructuredDerived(
     env.accessors.add(name);
   };
 
+  // `const { a, b = fallback } = options`. A default is re-checked on every
+  // read, because the source can change without this declaration running again
+  // — the same reason a hook parameter's default is an accessor. Destructuring
+  // applies a default to `undefined` only, so an explicit `null` survives.
+  const withDefault = (access: t.Expression, fallback: t.Expression | null): t.Expression =>
+    fallback
+      ? t.conditionalExpression(t.binaryExpression("===", access, t.identifier("undefined")), fallback, t.cloneNode(access, true))
+      : access;
+  const named = (target: t.Node): { name: string; fallback: t.Expression | null } | null => {
+    if (target.type === "Identifier") return { name: target.name, fallback: null };
+    if (target.type === "AssignmentPattern" && target.left.type === "Identifier") {
+      return { name: target.left.name, fallback: target.right as t.Expression };
+    }
+    return null;
+  };
+
   if (pattern.type === "ObjectPattern") {
     for (const property of pattern.properties) {
-      if (property.type === "RestElement" || property.value.type !== "Identifier" || property.computed) {
+      const bound = property.type === "ObjectProperty" && !property.computed ? named(property.value) : null;
+      if (!bound) {
         ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
         return;
       }
-      const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
-      emit(property.value.name, t.memberExpression(t.identifier(source), t.identifier(key)));
+      const key =
+        (property as t.ObjectProperty).key.type === "Identifier"
+          ? ((property as t.ObjectProperty).key as t.Identifier).name
+          : String(((property as t.ObjectProperty).key as t.StringLiteral).value);
+      emit(bound.name, withDefault(t.memberExpression(t.identifier(source), t.identifier(key)), bound.fallback));
     }
     return;
   }
 
   if (pattern.type === "ArrayPattern") {
+    let ok = true;
     pattern.elements.forEach((element, index) => {
-      if (!element) return;
-      if (element.type !== "Identifier") {
+      if (!element || !ok) return;
+      const bound = named(element);
+      if (!bound) {
         ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+        ok = false;
         return;
       }
-      emit(element.name, t.memberExpression(t.identifier(source), t.numericLiteral(index), true));
+      emit(bound.name, withDefault(t.memberExpression(t.identifier(source), t.numericLiteral(index), true), bound.fallback));
     });
     return;
   }
@@ -1486,13 +1509,23 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
   let name: string;
   let setter: string | null = null;
 
+  // `const [{ width, height }, setSize] = useState(...)`: the state itself is
+  // one signal, and each destructured field is a derived read off it. Naming
+  // the signal is the only thing missing, since the fields are ordinary
+  // accessors once it has a name.
+  let fields: t.ObjectPattern | null = null;
+
   if (pattern.type === "ArrayPattern") {
     const [value, set] = pattern.elements;
-    if (!value || value.type !== "Identifier") {
+    if (value?.type === "ObjectPattern") {
+      fields = value;
+      name = ctx.module.fresh(`_$state${bindings.length}`);
+    } else if (value?.type === "Identifier") {
+      name = value.name;
+    } else {
       ctx.bail("state-pattern", "`useState` must destructure to `[value, setValue]`.", declarator);
       return;
     }
-    name = value.name;
     if (set) {
       if (set.type !== "Identifier") {
         ctx.bail("state-pattern", "`useState` must destructure to `[value, setValue]`.", declarator);
@@ -1520,6 +1553,25 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
   bindings.push({ kind: "signal", name, setter, init: initial, resolve: !isStaticInitial(initial) });
   env.accessors.add(name);
   if (setter) env.setters.set(setter, name);
+
+  if (!fields) return;
+  for (const property of fields.properties) {
+    if (property.type !== "ObjectProperty" || property.computed || property.value.type !== "Identifier") {
+      ctx.bail("state-pattern", "Only simple destructuring of `useState`'s value is supported.", declarator);
+      return;
+    }
+    const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+    bindings.push({
+      kind: "derived",
+      name: property.value.name,
+      expr: t.memberExpression(t.identifier(name), t.identifier(key)),
+      block: null,
+      deps: [name],
+      memoized: false,
+      explicit: false,
+    });
+    env.accessors.add(property.value.name);
+  }
 }
 
 function declareMemo(

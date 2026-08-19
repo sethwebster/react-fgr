@@ -3,6 +3,35 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — WP-6: the tail I filed as low value was the largest move
+
+- Learned: a default in a destructuring of a reactive value was the single
+  biggest win of Phase 8, and the plan called it "four unrelated causes, low
+  value, only if the numbers justify it". `const { autoLock = true } = options`
+  is how half of `usehooks-ts` reads an options object, and supporting it freed
+  five units there and two in `@uidotdev`. The plan ranked it last because it
+  ranked by diagnostic-code count, which is the mistake the plan itself was
+  written to fix.
+- Learned: `useIntersectionObserver` is blocked by `usehooks-ts`'s build target,
+  not by a React shape. Its `state.entry?.isIntersecting` ships as
+  `var _a; (_a = state.entry) == null ? void 0 : _a.isIntersecting`, and the
+  bare `var _a;` refuses as `uninitialized`. I compiled the same hook written
+  with `?.` and it reports native. Chasing it means matching esbuild's
+  downlevel output, which is a different job from supporting React.
+- Decided: stop at 30 of 32 and 36 of 39 rather than claim the target. Four
+  units adjust state during render, which WP-5 decided will not be supported,
+  and the fifth is the build-target one. Seth asked for 32 of 32; it is not
+  reachable, and saying which two and why is worth more than a number.
+- Learned: per-code counts overpredict throughout, because a unit carrying
+  several codes does not compile when one is fixed. `reactive-statement` was on
+  15 units and clearing it moved four. Every estimate in the plan was high for
+  this reason except WP-3, whose three units carried exactly the two codes it
+  fixed.
+- Result across Phase 8: `usehooks-ts` 16 to 30 of 32, `@uidotdev/usehooks` 33
+  of 45 to 36 of 39, 436 tests from 413. Risk 1 still stands for both — React
+  ships the moment one export islands, so neither package yet gives a consumer a
+  bundle without React.
+
 ## 2026-08-19 — WP-5: the old control-flow message was wrong about itself
 
 - Learned: "must be expressed as a value or an early return of markup" was
