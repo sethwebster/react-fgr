@@ -3,6 +3,112 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — Followup: what the five refused hooks look like when they compile
+
+Phase 8 closed with five units on React and I recorded why each was refused,
+which is only half an answer. Four of them have a shape that compiles, and I
+checked each by compiling it and running it rather than reasoning about it.
+
+**`usePrevious` compiles two ways, and both give React's trace.** The refused
+version adjusts state during render. Two rewrites report `native` and produce
+`1:undefined`, `2:1`, `3:2` across two clicks, which is what React's version
+shows:
+
+```js
+// Effect shape: conservative, and the one to reach for.
+function usePrevious(value) {
+  const [previous, setPrevious] = useState(undefined);
+  const seen = useRef(undefined);
+  useEffect(() => {
+    setPrevious(seen.current);
+    seen.current = value;
+  }, [value]);
+  return { previous };
+}
+
+// Memo shape: closer to React's timing, no transient state between them.
+function usePrevious(value) {
+  const seen = useRef(undefined);
+  const previous = useMemo(() => {
+    const before = seen.current;
+    seen.current = value;
+    return before;
+  }, [value]);
+  return { previous };
+}
+```
+
+- Learned: the memo shape is a trick React forbids and this runtime permits. In
+  React a `useMemo` may be discarded and recomputed, so writing a ref inside one
+  corrupts it; here a memoized derived binding recomputes only when its
+  dependencies change. That said, I am recommending the effect shape, because
+  the reasoning behind the memo one rests on a runtime property nothing asserts.
+  If someone wants the memo shape, that property needs a test first.
+
+**`useDebounceValue` needs its render-phase block moved into an Effect.** The
+refused version compares a ref to the input during render and schedules a
+debounced write. Wrapping exactly that block in `useEffect` with inferred
+dependencies reports `native`:
+
+```js
+useEffect(() => {
+  if (!eq(previousValueRef.current, unwrapped)) {
+    update(unwrapped);
+    previousValueRef.current = unwrapped;
+  }
+});
+```
+
+The manual ref comparison stays because the custom `equalityFn` is the whole
+reason it exists; the graph's own change detection cannot use it. Scheduling
+moves from render to commit, which for a debounced value is not observable.
+
+**`useIsFirstRender` has no rewrite, and its use case has a direct expression.**
+The hook returns a render count, and a compiled body runs once, so the answer is
+always "first". What consumers actually want is to skip work on mount, and that
+already compiles `native` and behaves:
+
+```js
+const mounted = useRef(false);
+useEffect(() => {
+  if (!mounted.current) { mounted.current = true; return; }
+  log("changed:" + n);
+}, [n]);
+```
+
+Mount produced nothing and two clicks produced two entries. So the migration is
+not "port `useIsFirstRender`" but "inline the guard at the one Effect that
+wanted it".
+
+**`useRenderInfo` wants a different instrument.** It counts renders and logs the
+time between them. There are no renders to count. The nearest true measurement
+is `stats` from `react-fgr/runtime`, which is public and is what
+`test/harness.ts` already uses through `measure()` to assert fine-grained
+updates. Counting computations answers the question the hook was asked, but it
+is a different number and should not be published under the same name.
+
+**`useIntersectionObserver` is not ours to fix, and the fix is small anyway.**
+Its refusal is `usehooks-ts` shipping ES2019, so `state.entry?.isIntersecting`
+arrives as `var _a; (_a = state.entry) == null ? void 0 : _a.isIntersecting`.
+The bare `var _a;` refuses as `uninitialized`. Compiled from the source form it
+reports `native`. Two things would each close it, neither in the compiler: the
+package raising its build target, or `compile-deps` preferring a modern entry
+when a package ships more than one. `usehooks-ts` ships one.
+
+- Deferred: none of these rewrites is in the repository. They belong upstream or
+  in a consumer's own code, and writing them here would mean maintaining a fork
+  of two hook libraries. What this entry is for is that the next person who hits
+  one of these five does not have to rediscover the shape.
+- Deferred: supporting `var x;` followed by an assignment-in-expression. It
+  would close `useIntersectionObserver` and every other package shipping
+  downleveled optional chaining, which is a large set. It is also matching a
+  transpiler's output rather than a React shape, and I would want a second
+  package hitting it before paying for it.
+- Learned: four of the five refusals were reversible by the consumer, and the
+  STATUS text said "refused by decision" without saying that. A refusal that has
+  a known rewrite is a different fact from one that does not, and the diagnostic
+  message is where that difference belongs. Not done here.
+
 ## 2026-08-19 — WP-6: the tail I filed as low value was the largest move
 
 - Learned: a default in a destructuring of a reactive value was the single

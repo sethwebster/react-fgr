@@ -297,7 +297,10 @@ its compilation:
 Neither package reaches its full count, and neither remainder is work:
 
 - Four units adjust state during render. That is refused by decision and
-  documented in the README's divergence list, not deferred.
+  documented in the README's divergence list, not deferred. Three of them have a
+  rewrite that compiles `native`, checked by compiling and running it; the
+  JOURNAL entry of 2026-08-19 gives the shape for each. The rewrites belong
+  upstream or in a consumer's own code, so none of them is in this repository.
 - `useIntersectionObserver` is blocked by `usehooks-ts` shipping ES2019
   output. Its `state.entry?.isIntersecting` arrives as `var _a; (_a =
   state.entry) == null ? void 0 : _a.isIntersecting`, and the bare `var _a;`
