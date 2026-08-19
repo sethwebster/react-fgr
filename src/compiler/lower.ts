@@ -22,6 +22,7 @@ import type {
   PropIR,
   View,
   ParamBinding,
+  Mode,
 } from "./ir.js";
 
 export interface LowerOptions {
@@ -39,6 +40,8 @@ export interface LowerOptions {
    * an RSC graph the importer on the other side of that directive is React.
    */
   clientBoundary?: boolean;
+  /** Compiled mode of a component a relative import exports; null when unknown. */
+  resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
 }
 
 /**
@@ -1446,7 +1449,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   // the module's compiled exports are republished as React components. Runs
   // before the bridges are emitted, so the constants it asks for are hoisted
   // with every other bridge.
-  if (options.clientBoundary) bridgeClientExports(program, lowered, e);
+  if (options.clientBoundary) bridgeClientExports(program, lowered, e, options.resolveLocalComponent);
 
   // A bridge is created once per compiled component that React renders, so its
   // identity is stable and React never remounts the subtree.
@@ -1537,7 +1540,12 @@ export function isClientBoundary(program: t.Program): boolean {
  * local, so there is nothing here to bridge. `componentModesOf` reports the
  * exports as React's, which is what makes a compiled *importer* island them.
  */
-function bridgeClientExports(program: t.Program, compiled: Set<string>, e: Emitter): void {
+function bridgeClientExports(
+  program: t.Program,
+  compiled: Set<string>,
+  e: Emitter,
+  resolveLocalComponent?: (name: string, specifier: string) => Mode | null,
+): void {
   if (!isClientBoundary(program)) return;
 
   const published = (local: string, as: string): t.ExportSpecifier =>
@@ -1561,7 +1569,42 @@ function bridgeClientExports(program: t.Program, compiled: Set<string>, e: Emitt
       continue;
     }
 
-    if (statement.type !== "ExportNamedDeclaration" || statement.source) {
+    // `export { X } from "./x"` — the value is not local, so there is nothing
+    // here to bridge as written. It still has to be bridged: what leaves this
+    // module crosses the seam, and a compiled sibling exports a function that
+    // returns DOM, which React would call and be handed a node. Importing the
+    // binding first is what gives it a local value to wrap.
+    if (statement.type === "ExportNamedDeclaration" && statement.source) {
+      const source = statement.source.value;
+      const passthrough: t.ExportSpecifier[] = [];
+      const republished: t.ExportSpecifier[] = [];
+      for (const specifier of statement.specifiers) {
+        const mode =
+          specifier.type === "ExportSpecifier" && resolveLocalComponent
+            ? resolveLocalComponent(specifier.local.name, source)
+            : null;
+        if (specifier.type !== "ExportSpecifier" || mode === null || mode === "bailout") {
+          if (specifier.type === "ExportSpecifier") passthrough.push(specifier);
+          else body.push(t.exportNamedDeclaration(null, [specifier], statement.source));
+          continue;
+        }
+        const local = e.fresh(`_$reexport_${specifier.local.name}`);
+        body.push(
+          t.importDeclaration(
+            [t.importSpecifier(t.identifier(local), t.identifier(specifier.local.name))],
+            t.stringLiteral(source),
+          ),
+        );
+        const exported =
+          specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value;
+        republished.push(t.exportSpecifier(t.identifier(e.requireBridge(local)), t.identifier(exported)));
+      }
+      if (passthrough.length) body.push(t.exportNamedDeclaration(null, passthrough, statement.source));
+      if (republished.length) body.push(t.exportNamedDeclaration(null, republished));
+      continue;
+    }
+
+    if (statement.type !== "ExportNamedDeclaration") {
       body.push(statement);
       continue;
     }

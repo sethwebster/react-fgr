@@ -1795,6 +1795,48 @@ function bodyOf(fn: t.Function, ctx: Ctx): t.BlockStatement | null {
   return null;
 }
 
+/**
+ * A `"use server"` directive on a function inside a unit this compiler lowers.
+ *
+ * The directive marks a function the *framework* turns into a server reference,
+ * by reading it off the emitted module. Lowering rewrites that function into
+ * client code — its body becomes runtime calls — so honoring the directive is
+ * not possible here, and dropping it silently is worse: the framework never
+ * sees it, never raises its own error, and the function quietly runs in the
+ * browser instead of on a server. React forbids this shape in a client module
+ * anyway; refusing by name is what surfaces that.
+ */
+function refuseServerDirectives(fn: t.Function, ctx: Ctx): void {
+  const check = (node: t.Node | null | undefined) => {
+    if (!node) return;
+    const directives = (node as { directives?: t.Directive[] }).directives;
+    if (directives?.some((directive) => directive.value.value === "use server")) {
+      ctx.bail(
+        "use-server",
+        'A `"use server"` function inside a compiled unit cannot become a server reference: ' +
+          "lowering rewrites its body into client code. Move it to a module the compiler does not take.",
+        node,
+      );
+    }
+  };
+  const visit = (node: t.Node | null | undefined) => {
+    if (!node) return;
+    if (
+      node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression"
+    ) {
+      check(node.body);
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || []) {
+      const child = (node as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(child)) child.forEach((entry) => visit(entry as t.Node));
+      else visit(child as t.Node);
+    }
+  };
+  visit(fn.body);
+}
+
 function analyzeComponent(
   name: string,
   fn: t.Function,
@@ -1804,6 +1846,7 @@ function analyzeComponent(
   const diagnostics: Diagnostic[] = [];
   const env = new Env();
   const ctx = makeCtx(name, env, hooks, module, diagnostics);
+  refuseServerDirectives(fn, ctx);
   const { destructured, defaults } = readParams(fn, ctx, env);
 
   const body = bodyOf(fn, ctx);
@@ -1845,6 +1888,8 @@ function analyzeHook(
   const diagnostics: Diagnostic[] = [];
   const env = new Env();
   const ctx = makeCtx(name, env, hooks, module, diagnostics);
+
+  refuseServerDirectives(fn, ctx);
 
   // Hook parameters are accessors, matching how components receive props. A
   // parameter that is not a plain identifier stays positional; the names it

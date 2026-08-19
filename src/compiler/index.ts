@@ -104,6 +104,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
     hydratable: options.hydratable ?? false,
     clientBoundary: options.clientBoundary ?? false,
+    resolveLocalComponent: options.resolveLocalComponent,
   });
 
   const diagnostics: Diagnostic[] = [

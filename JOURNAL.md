@@ -3,6 +3,30 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 4: both "untested" cases were wrong, and silently
+
+- Learned: an inline `"use server"` inside a compiled unit had its directive
+  dropped. That is the worst available outcome — the framework reads the
+  *emitted* module to decide what becomes a server reference, so a dropped
+  directive means no server reference, no error from the framework, and a
+  function that quietly runs in the browser instead. Refused by name now, which
+  leaves the unit on React with the directive intact so React's own rule
+  ("no `use server` inside a client module") is the thing that fires.
+- Learned: STATUS said a `"use client"` re-export "has no local value to bridge,
+  so it is reported as React's and islanded". It was not islanded. The raw
+  compiled function went straight through the re-export, and React would have
+  called it and been handed a DOM node. The premise was also wrong: a re-export
+  *can* be bridged, by importing the binding first, which is what the compiler
+  now does — gated on the sibling actually being compiled, since a React sibling
+  needs no wrapper.
+- Decided: `resolveLocalComponent` is threaded into `lowerModule`. Lowering
+  previously had no way to ask what a sibling was, which is precisely why the
+  re-export case had been described rather than handled.
+- Method note: both of these were recorded as "claims rather than facts" and
+  both took one probe each to disprove. Cheap checks against recorded claims are
+  worth more than they look — this is the second time a STATUS line turned out
+  to describe behaviour nobody had run.
+
 ## 2026-08-18 — Phase 3 closed: the last one was an ordering fault
 
 - Learned: the residue was never about streaming or about the deferral. `insert`

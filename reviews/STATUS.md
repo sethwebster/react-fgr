@@ -170,13 +170,25 @@ Four fixes, and the order in which they were found is the story:
   with a fresh anchor and the server's is consumed after the mount, in the order
   the server wrote them.
 
-**Phase 4 — The two untested RSC cases.** A `"use server"` function declared
-inside a compiled module (plain async functions already work through
-`useActionState`; the directive-in-a-compiled-module case has never been run),
-and a compiled module that re-exports a component across the `"use client"`
-boundary — a re-export has no local value to bridge, so it is reported as
-React's and islanded. Both are cheap; both are currently claims rather than
-facts. Closed by two tests.
+**Phase 4 — The two untested RSC cases. DONE 2026-08-18.** Both claims recorded
+here were wrong, and wrong in the same direction: the compiler did something
+silent where it should have done something visible.
+`test/rsc-boundary-cases.test.ts` covers both.
+
+- A `"use server"` function inside a compiled unit had its directive **dropped**.
+  The directive marks a function the *framework* turns into a server reference
+  by reading the emitted module; lowering rewrites that body into client code,
+  so it cannot be honored — and dropping it meant the framework never saw it,
+  never raised its own error, and the function quietly ran in the browser.
+  It is now refused by name (`use-server`), which leaves the unit on React with
+  its directive intact, where React's own rule against this shape applies.
+- A `"use client"` module re-exporting a component was **not** "reported as
+  React's and islanded", as recorded here. The raw compiled function went
+  straight through, and React would have called it and been handed a DOM node.
+  A re-export does have a value to bridge once it is imported first, so the
+  compiler now rewrites `export { X } from "./x"` into an import plus a bridged
+  export — but only when the sibling is compiled; a React sibling is already a
+  React component and is left alone.
 
 **Phase 5 — waku, and frameworks that own their SSR entry.** The plugin-side
 registration fixed the case where the *application* owns the server entry.
