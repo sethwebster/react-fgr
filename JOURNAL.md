@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — Read the implementation before framing the choice
+
+Standing note for whoever works here next, prompted by getting it wrong in the
+Phase 9 plan and being told so.
+
+- Learned: I wrote WP-4 as "replay, or throw and document", and called React's
+  replay "a different kind of artifact from anything this repository ships".
+  Then I read `react-dom` 19.2.8. `injectFormReplayingRuntime` emits about 700
+  bytes: a bare `addEventListener("submit", ...)` that matches the sentinel
+  string, calls `preventDefault`, snapshots a `FormData`, and pushes a
+  `(form, submitter, formData)` triple onto `document.$$reactFormReplay`. The
+  client drains it in the hydration-unblocking path, waiting for each form's
+  `internalPropsKey` before resolving the real action. Small, and not a new
+  category of thing.
+- Learned: the actual constraint was invisible until I read the source. React
+  can inject that script because it **owns the document**.
+  `react-fgr/server`'s `renderToString` returns a subtree's markup and emits no
+  script at all, and under RSC or waku the framework owns the document. So the
+  question was never whether to replay. It is where the listener lives, and
+  there are three answers with different costs, not two.
+- Decided: treat what exists as the foundation an evolution starts from. Before
+  writing "A or B", read the code that implements A, B, or the thing they act
+  on, and cite it. Options that survive that reading are real; options invented
+  before it are usually a tidier story than the problem has.
+- Learned: this repository has been teaching the same lesson all week from the
+  other direction. Five of the eight phase premises were written from notes
+  rather than from `src/`, and every one of them was wrong. Phase 4's two
+  "untested" cases were silent faults, Phase 5's premise was superseded by a
+  newer journal entry I had not read, and Phase 9's `getServerSnapshot` item
+  turned out to be an already-shipped silent drop. Reading first is not caution,
+  it is the cheaper path.
+
 ## 2026-08-19 — Phase 9 planned, and one of its three items is already a fault
 
 - Learned: `useSyncExternalStore`'s missing `getServerSnapshot` is not a gap
