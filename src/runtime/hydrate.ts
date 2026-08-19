@@ -196,10 +196,51 @@ function adoptContainer(container: Element, run: () => void): void {
   }
 }
 
+/**
+ * Set by a boundary that could not render: the run of server nodes its slot
+ * would have claimed, taken while the frames are still positioned there.
+ *
+ * `adoptContainer` empties the container and re-attaches only what something
+ * claims, so nodes nobody claims are simply lost. A boundary that defers has to
+ * take them now and hand them back — both to the page, so the reader keeps
+ * seeing what the server sent, and to its own retry, which claims them properly
+ * once the content can render.
+ */
+let pendingDefer: Node[] | null = null;
+/** The same nodes, read by the slot that deferred so it can put them back on the page. */
+let reinstate: Node[] | null = null;
+
+/** The open frame's slot up to `until`: exactly one boundary's server content. */
+function takeSlotRemainder(until: Node | undefined): Node[] {
+  const frame = open();
+  if (!frame) return [];
+  const list = frame.slots[frame.slot];
+  const content: Node[] = [];
+  while (frame.index < list.length && list[frame.index] !== until) content.push(list[frame.index++]);
+  return content;
+}
+
 registerClaims({
   active: () => hydrating,
   container: adoptContainer,
   checkpoint,
+
+  deferFirstRun(until: Node | undefined) {
+    if (pendingDefer) return;
+    const held = takeSlotRemainder(until);
+    pendingDefer = held;
+    reinstate = held;
+  },
+
+  /** Puts a deferred boundary's server nodes back where they were. */
+  deferredNodes(marker: Comment | undefined): Node[] | null {
+    const held = reinstate;
+    reinstate = null;
+    const parent = marker?.parentNode;
+    if (!held?.length || !parent) return null;
+    for (const node of held) parent.insertBefore(node, marker);
+    return held;
+  },
 
 
   /**
@@ -290,14 +331,29 @@ registerClaims({
   firstRun(run: () => void): () => void {
     const adopts = hydrating;
     let first = true;
+    /** Server nodes this slot deferred, waiting for the run that can claim them. */
+    let held: Node[] | null = null;
     return () => {
       const claim = first && adopts;
       const previous = hydrating;
-      hydrating = claim;
+      const outer = pendingDefer;
+      pendingDefer = null;
+      // A retry of a slot that deferred re-enters its own claim with the nodes
+      // it saved. Only that slot's run is restored, which is why the frame
+      // stack itself does not have to survive: `claiming` rebuilds exactly the
+      // one frame this slot needs.
+      const resuming = held;
+      held = null;
+      hydrating = claim || resuming !== null;
       try {
-        run();
+        if (resuming) claiming(resuming, run);
+        else run();
       } finally {
-        first = false;
+        held = pendingDefer;
+        // A run that deferred adopted nothing, so its slot keeps the one
+        // adopting run for the attempt that follows.
+        first = (claim || resuming !== null) && held !== null;
+        pendingDefer = outer;
         hydrating = previous;
       }
     };

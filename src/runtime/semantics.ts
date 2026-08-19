@@ -50,7 +50,18 @@ import {
   isServerRendering,
   reportServerPending,
 } from "./signal.js";
-import { type Child, applyProp, claimCheckpoint, comment, hostSlot, insert, ownSlots, setNodeHidden } from "./dom.js";
+import {
+  type Child,
+  applyProp,
+  claimCheckpoint,
+  claimDeferFirstRun,
+  claimsActive,
+  comment,
+  hostSlot,
+  insert,
+  ownSlots,
+  setNodeHidden,
+} from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -653,6 +664,11 @@ export function Suspense(props: SuspenseProps): Child {
     const visible = source(true);
     let pendingCount = 0;
     let revealed = false;
+    // True between an incomplete hydrating render and the retry that completes
+    // it. The server's own content is on the page and is what the reader sees,
+    // so writing a fallback over it would be a downgrade — and React does not
+    // hydrate a boundary in this position either.
+    let deferringHydration = false;
     let contentEffect: unknown = null;
     let disposeFallback: (() => void) | null = null;
     const waiting = new Map<object, Set<unknown>>();
@@ -726,11 +742,18 @@ export function Suspense(props: SuspenseProps): Child {
             try {
               content = props.children();
             } catch (thrown) {
-              if (isThenable(thrown)) restore();
+              if (isThenable(thrown) && claimsActive()) {
+                restore();
+                deferringHydration = true;
+                claimDeferFirstRun(contentEnd);
+              }
               throw thrown;
             }
             if (pendingCount === 0) revealed = true;
-            if (revealed) return content;
+            if (revealed) {
+              deferringHydration = false;
+              return content;
+            }
             // An incomplete first render commits nothing, as in React; the
             // settled thenable re-runs this slot from scratch. While hydrating
             // that means the boundary has not hydrated at all: the server's
@@ -755,6 +778,9 @@ export function Suspense(props: SuspenseProps): Child {
         revealOwner(contentOwner);
         return;
       }
+      // Nothing to hide and nothing to show: the boundary is still holding the
+      // server's own content, waiting for the render that can claim it.
+      if (deferringHydration) return;
       hideOwner(contentOwner);
       forEachContentNode((node) => setNodeHidden(node, true));
       if (!disposeFallback) {

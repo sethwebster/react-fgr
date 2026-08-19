@@ -14,8 +14,8 @@ import { Pager } from "../client/Pager";
 
 /**
  * An async Server Component: it awaits the lookup and hands the compiled
- * component plain, resolved props. Nothing crosses the seam unsettled, so the
- * streamed markup and the client's own render agree exactly.
+ * component plain, resolved props, so the streamed markup and the client's own
+ * render agree exactly.
  */
 async function Recommendation({ category }: { category: Category }) {
   const pick = await recommendationFor(category);

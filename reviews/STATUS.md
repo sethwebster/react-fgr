@@ -141,26 +141,32 @@ subtree rather than the one boundary that waited. The compiled runtime hands
 React a single string, so that is the finest seam available here.
 
 **Phase 3 — Hydrating a compiled `Suspense` that suspends again on the client.**
-Found while closing Phase 2, and the reason `examples/rsc` uses an async Server
-Component rather than passing a promise across the seam. Two defects, one fixed
-and one open:
+Mostly closed 2026-08-18. A compiled boundary now holds the server's markup
+untouched while its content is still in flight, and adopts those same nodes when
+it can render — standalone and inside a bridge, asserted in
+`test/differential/hydrate-suspense.test.ts` by node identity, a single copy, and
+an update only a live client render could produce.
 
-- Fixed: a discarded first content render left the claim cursor advanced over
-  nodes it did not keep, so the retry claimed from the wrong place.
-  `Claims.checkpoint` snapshots and restores it.
-- Fixed: `comment()` always created a fresh node, so a boundary's own start and
-  end markers were never the server's. Every later claim in that subtree was
-  then out of step with markup describing a different document. It claims now.
-- Open, and larger than it looks: React does not hydrate a boundary whose
-  content suspends — the server's DOM stays untouched until the content can
-  render. The compiled runtime claims eagerly, so the fallback is claimed
-  against the server's content and throws. Claim state is a synchronous stack of
-  frames consumed in one pass; deferring a subtree means keeping that state
-  alive until an async retry and re-entering it for one slot. An attempt at
-  this (2026-08-18) preserved the server's nodes and then threw from the retry,
-  by which time the frames were gone. Reproduced by `it.fails` in
-  `test/differential/hydrate-suspense.test.ts`, which goes red when it is fixed.
-  Closed when that test passes without `.fails`.
+Three fixes, the first of which was the root cause the phase was written from:
+
+- `comment()` returned a fresh node unconditionally, so a boundary's own start
+  and end markers were never the server's, and every claim after them in that
+  subtree was reading a document the server had not written.
+- A discarded first content render left the claim cursor advanced over nodes it
+  had not kept (`Claims.checkpoint`).
+- A boundary that cannot render defers: it keeps its slot's one adopting run,
+  takes the server nodes its slot would have claimed — bounded by its own end
+  anchor, since what is left in the frame runs on into a sibling's markup — puts
+  them back on the page, and re-enters `claiming` with exactly those nodes on
+  the retry. The frame *stack* need not survive; one slot's run is enough.
+
+Still open, and narrower than the phase began: the same boundary does not
+hydrate when React's **streaming swap** is what delivered the markup — the RSC
+path, where content arrives in a hidden element and a script moves it into the
+boundary. It fails with `expected <p>, found nothing` from the retry's claim.
+Reproduced only in a browser so far (`npm run demo:rsc` with a promise passed
+across the seam), which is why `examples/rsc` passes resolved props instead.
+Closed when that shape hydrates clean.
 
 **Phase 4 — The two untested RSC cases.** A `"use server"` function declared
 inside a compiled module (plain async functions already work through

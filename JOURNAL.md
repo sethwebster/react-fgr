@@ -3,31 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
-## 2026-08-18 — Phase 3 attempted: two fixes, and a defect that needs a redesign
+## 2026-08-18 — Phase 3: the deferral works; the streamed-swap path does not
 
-- Learned: `comment()` never claimed. It returned `doc.createComment("")`
-  unconditionally, so a boundary's own start and end markers were always fresh
-  nodes on the client and never the server's — and every claim after them in
-  that subtree was reading a document the server had not written. Fixed. This
-  was the actual root cause behind the symptom Phase 3 recorded, and I only
-  found it after building two wrong fixes on top of the symptom.
-- Learned: the remaining defect is not a patch. React does not hydrate a
-  boundary whose content suspends; it leaves the server's DOM alone until the
-  content can render. Doing that here means claim state — a synchronous stack of
-  frames consumed in one pass — has to survive until an async retry and be
-  re-entered for one slot. I built the deferral (keep the slot's one adopting
-  run, take the frame's remaining nodes, put them back before the anchor) and it
-  preserved the server's nodes and then threw from the retry as an *unhandled
-  rejection*, because the frames were gone by then. Reverted.
-- Learned (the trap worth recording): with that half-fix in place the
-  reproduction test *passed*. The content had never rendered; the assertions
-  looked satisfied because the server's own markup already read `done`. A test
-  that reads the server's HTML cannot tell you the client rendered. It now
-  stands as `it.fails`, which goes red the day the defect is fixed.
-- Decided: ship the two real fixes and leave the third. `comment()` and
-  `Claims.checkpoint` are correct on their own and the suite is green with them.
-  Shipping the deferral would have traded a loud, accurate mismatch for a
-  silently empty subtree and an unhandled rejection.
+- Learned: `comment()` never claimed — `doc.createComment("")` unconditionally.
+  A boundary's own start and end markers were therefore never the server's, and
+  every claim after them read a document the server had not written. This was
+  the root cause under the symptom the phase was written from, and I found it
+  only after building two fixes on top of the symptom.
+- Decided: a deferring boundary does not need the frame *stack* preserved across
+  its async retry, only the run of server nodes belonging to its own slot.
+  `claiming(nodes, fn)` already rebuilds exactly that one frame, so the retry
+  re-enters it. The first version tried to keep the whole stack alive and threw
+  from the retry as an unhandled rejection.
+- Learned: the extent has to come from the boundary. Taking "what is left in the
+  frame" passes a standalone test and then claims a sibling's markup in a real
+  tree; the end anchor the boundary already owns is the bound.
+- Learned (twice, the same way): a test that reads the server's HTML back cannot
+  tell you the client rendered. Two separate half-fixes *passed* because the
+  server's markup already said what the assertion wanted. The test now settles
+  the promise and then clicks — an update only a live client render can produce.
+  Both earlier versions fail against that.
+- Deferred: the RSC path still fails. When React's streaming swap is what
+  delivered the markup — content in a hidden element, moved by a script — the
+  retry's claim finds nothing. The unit tests cover innerHTML and a bridge, and
+  neither reproduces it; only the browser does. `examples/rsc` passes resolved
+  props across the seam for this reason, which is the canonical RSC shape
+  anyway. Recorded with its symptom rather than left as "Suspense is broken".
 
 ## 2026-08-18 — Phase 2: streaming was half-there, and the half that was not is hydration
 

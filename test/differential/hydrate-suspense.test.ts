@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { renderToString as reactRenderToString } from "react-dom/server";
+import { hydrateRoot } from "react-dom/client";
 import { compile } from "../../src/compiler/index.js";
 import * as runtime from "../../src/runtime/index.js";
 import { hydrate } from "../../src/runtime/hydrate.js";
 import * as reactCompat from "../../src/runtime/react.js";
-import { renderToString } from "../../src/runtime/server.js";
+import { renderBridged, renderToString } from "../../src/runtime/server.js";
 import * as React from "react";
 import { tick } from "../harness.js";
 
@@ -39,18 +41,22 @@ function build(source: string) {
 }
 
 const SOURCE = `
-  function Slow() { const value = use(pending); return <p id="slow">{value}</p>; }
+  function Slow() {
+    const value = use(pending);
+    const [bumped, setBumped] = useState(0);
+    return <p id="slow" onClick={() => setBumped(bumped + 1)}>{value}:{bumped}</p>;
+  }
   function App() {
     return <div id="app"><Suspense fallback={<span id="fallback">loading</span>}><Slow /></Suspense></div>;
   }
 `;
 
 describe("a compiled Suspense hydrating against settled markup", () => {
-  it.fails("keeps the server's nodes until the content can render", async () => {
+  it("keeps the server's nodes, then adopts them when the content can render", async () => {
     // The server had the value, so it emitted the content. `use` reads a
     // thenable synchronously only once it has tracked one settling, which is
     // what a server that awaited its data would have.
-    const ready = Promise.resolve("done");
+    const ready = Promise.resolve("ready");
     try {
       (runtime as any).use(ready);
     } catch {
@@ -61,6 +67,7 @@ describe("a compiled Suspense hydrating against settled markup", () => {
 
     const html = renderToString(() => build(SOURCE).App({}));
     expect(html).toContain('<p id="slow">');
+    expect(html).toContain("ready");
 
     const container = document.createElement("div");
     container.innerHTML = html;
@@ -78,18 +85,86 @@ describe("a compiled Suspense hydrating against settled markup", () => {
     const dispose = hydrate(() => client.App({}), container);
     await tick();
 
-    // Nothing has been claimed or replaced: the server's paragraph is still the
+    // Nothing claimed, nothing replaced: the server's paragraph is still the
     // paragraph, and no fallback has been written over it.
     expect(container.querySelector("#slow")).toBe(served);
     expect(container.querySelector("#fallback")).toBeNull();
+    expect(container.querySelector("#slow")?.textContent).toBe("ready:0");
 
-    settle("done");
+    settle("ready");
     await tick();
 
-    // Once the content can render it adopts those very nodes.
+    // Those very nodes, still exactly one of them: a retry that rebuilt rather
+    // than adopting would have left the server's copy behind it.
     expect(container.querySelector("#slow")).toBe(served);
-    expect(container.querySelector("#slow")?.textContent).toBe("done");
+    expect(container.querySelectorAll("#slow")).toHaveLength(1);
+    expect(container.querySelector("#fallback")).toBeNull();
+
+    // And the client owns them now. Reading the markup back cannot show that —
+    // only an update the server could not have written does. This is the
+    // assertion an earlier attempt passed without ever rendering on the client.
+    served.dispatchEvent(new Event("click", { bubbles: true }));
+    await tick();
+    expect(container.querySelector("#slow")).toBe(served);
+    expect(served.textContent).toBe("ready:1");
+
     dispose();
+    container.remove();
+  });
+
+  it("does the same inside a bridge, which is the shape RSC actually streams", async () => {
+    // The server had the value; React streamed the finished subtree into the
+    // bridge's host. On the client the promise is in flight again.
+    const ready = Promise.resolve("ready");
+    try {
+      (runtime as any).use(ready);
+    } catch {
+      // The first read attaches the tracker; the await settles it.
+    }
+    await tick();
+    (globalThis as any).pending = ready;
+
+    const compiled = build(SOURCE);
+    const Bridged = reactCompat.bridge(compiled.App);
+    const html = renderBridged(() => reactRenderToString(React.createElement(Bridged)));
+    expect(html).toContain('<p id="slow">');
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = html;
+    const served = container.querySelector("#slow") as HTMLElement;
+    expect(served).toBeTruthy();
+
+    let settle: (value: string) => void = () => {};
+    (globalThis as any).pending = new Promise<string>((resolve) => {
+      settle = resolve;
+    });
+
+    const ClientBridged = reactCompat.bridge(build(SOURCE).App);
+    await React.act(async () => {
+      hydrateRoot(container, React.createElement(ClientBridged));
+    });
+    await React.act(async () => {
+      await tick();
+    });
+
+    expect(container.querySelector("#slow")).toBe(served);
+    expect(container.querySelector("#fallback")).toBeNull();
+
+    await React.act(async () => {
+      settle("ready");
+      await tick();
+    });
+
+    expect(container.querySelectorAll("#slow")).toHaveLength(1);
+    expect(container.querySelector("#slow")).toBe(served);
+
+    await React.act(async () => {
+      served.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(served.textContent).toBe("ready:1");
+
     container.remove();
   });
 });

@@ -418,6 +418,16 @@ export interface Claims {
    * the cursor over nodes it did not keep; the retry has to claim the same ones.
    */
   checkpoint(): () => void;
+  /**
+   * Says the run in progress could not render and adopted nothing, so its slot
+   * keeps the one adopting run for the attempt that follows. React leaves such
+   * a boundary's server DOM untouched until its content can render; without
+   * this the retry would count as an ordinary update and build a second copy
+   * over the server's nodes.
+   */
+  deferFirstRun(until: Node | undefined): void;
+  /** Puts a deferred boundary's server nodes back on the page. Null if it did not defer. */
+  deferredNodes(marker: Comment | undefined): Node[] | null;
 }
 
 let claims: Claims | null = null;
@@ -509,6 +519,22 @@ export function islandHtml(): ((view: unknown) => Node) | null {
  */
 export function claimCheckpoint(): () => void {
   return claims?.active() ? claims.checkpoint() : () => {};
+}
+
+/** True while a slot is adopting server markup rather than building it. */
+export function claimsActive(): boolean {
+  return claims?.active() ?? false;
+}
+
+/**
+ * Hands this slot's one adopting run to the next attempt, along with the server
+ * nodes up to `until` — the boundary's own end anchor. The extent has to come
+ * from the boundary: what is left in the frame runs past it to whatever the
+ * server wrote next, and claiming that later would be claiming a sibling's
+ * markup. No-op off hydration.
+ */
+export function claimDeferFirstRun(until: Node | undefined): void {
+  if (claims?.active()) claims.deferFirstRun(until);
 }
 
 /** Claims an island's server-rendered container, or null when not hydrating. */
@@ -685,7 +711,16 @@ function insertSlot(parent: Element, value: () => Child, marker?: Comment): void
       current = reconcile(parent, current, materialize(next), marker);
       drain();
   };
-  effectOwned(claims ? claims.firstRun(update) : update);
+  // Setup that suspends leaves by throwing, and that is exactly the path where
+  // the server's nodes must go back on the page — hence the `finally`. The slot
+  // does not take ownership of them: its retry claims those same nodes, and
+  // `current` staying empty is what stops the reconcile from removing what it
+  // is about to adopt.
+  try {
+    effectOwned(claims ? claims.firstRun(update) : update);
+  } finally {
+    claims?.deferredNodes(marker);
+  }
 }
 
 /**
