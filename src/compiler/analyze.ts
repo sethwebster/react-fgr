@@ -661,6 +661,26 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0 };
 }
 
+/**
+ * `someRef.current = <expression reading reactive values>`, where `someRef` came
+ * from `useRef`. Only a plain `=` to `.current` on a known ref counts: an
+ * update assignment (`+=`) or a write to any other property is left alone,
+ * since neither is the pattern and neither is safe to re-run on every change.
+ */
+function isLatestRefWrite(expression: t.Expression, env: Env): boolean {
+  if (expression.type !== "AssignmentExpression" || expression.operator !== "=") return false;
+  const target = expression.left;
+  return (
+    target.type === "MemberExpression" &&
+    !target.computed &&
+    target.object.type === "Identifier" &&
+    env.refs.has(target.object.name) &&
+    target.property.type === "Identifier" &&
+    target.property.name === "current" &&
+    isReactive(expression.right, env)
+  );
+}
+
 /** A `ref.current` read in a reactive position never updates: there is no next render to refresh it. */
 function warnRefReads(node: t.Node, ctx: Ctx) {
   const refs = ctx.env.refs;
@@ -945,6 +965,14 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
         const handle = analyzeImperativeHandle(statement.expression, ctx);
         if (handle) {
           effects.push(handle);
+          break;
+        }
+        // `ref.current = <reactive>` is React's latest-ref pattern: an
+        // assignment that re-runs every render so the ref holds the newest
+        // value. Nothing re-renders here, so it becomes a render effect
+        // instead — which is the same guarantee, arrived at differently.
+        if (isLatestRefWrite(statement.expression, env)) {
+          bindings.push({ kind: "ref-write", statement });
           break;
         }
         if (isReactive(statement.expression, env)) {

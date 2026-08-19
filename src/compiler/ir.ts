@@ -32,6 +32,7 @@ export type Binding =
   | StableBinding
   | FunctionBinding
   | RefBinding
+  | RefWriteBinding
   | HookBinding
   | RawBinding;
 
@@ -115,6 +116,17 @@ export interface HookBinding {
 export interface RawBinding {
   kind: "raw";
   statement: t.Statement;
+}
+
+/**
+ * `ref.current = <something reactive>`, written during setup — React's
+ * "latest ref" pattern, where the assignment re-runs on every render so the
+ * ref always holds the newest value. There are no renders here, so it becomes a
+ * render effect: eager at setup, re-run whenever the value changes.
+ */
+export interface RefWriteBinding {
+  kind: "ref-write";
+  statement: t.ExpressionStatement;
 }
 
 /* ------------------------------------------------------------------ */

@@ -3,6 +3,25 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 1b: the latest-ref write is a render effect
+
+- Decided: `ref.current = <reactive>` in setup lowers to `effectOwned`, not a
+  commit-phase effect. React runs that assignment during render, so anything
+  reading the ref in the same commit must already see the new value; a passive
+  or layout effect would land after that read. `effectOwned` is eager at
+  creation and re-runs on change, which is the same guarantee reached without
+  renders.
+- Decided: only `someRef.current = …` with a plain `=` on a name that came from
+  `useRef` counts. `+=` is not a re-runnable write and any other property is not
+  the idiom; both keep bailing. Asserted, because the tempting generalization
+  here silently re-runs arbitrary assignments on every dependency change.
+- Learned: the useful test is not that it compiles. `useUnmount` exists so a
+  mount-only cleanup reaches the *newest* callback, so `test/latest-ref.test.ts`
+  asserts that a ref read inside a `[]` effect sees a value written after mount,
+  and that a read between two changes sees each one.
+- usehooks-ts 11 of 32 -> 12, `reactive-statement` 12 -> 10. Smaller than (a),
+  as expected: the remaining 10 are other shapes, not this one.
+
 ## 2026-08-18 — Phase 1a: a module-level alias is still the hook it names
 
 - Learned: `reactive-statement` is two idioms, not one, and STATUS.md described
