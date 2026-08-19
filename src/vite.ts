@@ -61,6 +61,27 @@ function resolvesReactServer(config: { resolve?: { conditions?: readonly string[
  * `react-dom/server`, so it is imported only by a module that actually has an
  * island.
  */
+/**
+ * Hydration only happens once something has registered it, and the client entry
+ * belongs to the framework as often as the server one does — waku owns both, so
+ * an application there has nowhere to put the import. A compiled module built
+ * for the browser therefore carries it, and only when the build is `hydratable`:
+ * that flag is what says this application has a server side whose markup will
+ * need adopting. Without it a bridged subtree finds server markup and refuses by
+ * name, which is where this was found.
+ */
+function withHydrationRegistration(
+  code: string,
+  environment: { name?: string; config?: { consumer?: string } } | undefined,
+  options: PluginOptions,
+): string {
+  if (!options.hydratable || isServerEnvironment(environment)) return code;
+  const directive = DIRECTIVE.exec(code);
+  const at = directive ? directive[0].length : 0;
+  const line = `import ${JSON.stringify(options.hydrateModule ?? "react-fgr/runtime/hydrate")};\n`;
+  return `${code.slice(0, at)}${line}${code.slice(at)}`;
+}
+
 function withServerRegistration(
   code: string,
   environment: { name?: string; config?: { consumer?: string } } | undefined,
@@ -108,6 +129,12 @@ export interface PluginOptions {
   serverModule?: string;
   /** Module that registers React-island server rendering; imported only when a module has one. */
   reactServerModule?: string;
+  /**
+   * Module that registers hydration, imported automatically into every compiled
+   * module built for the browser when `hydratable` is set. A framework may own
+   * the client entry too, leaving the application nowhere to put it.
+   */
+  hydrateModule?: string;
   /** Hook shape declarations for external packages, keyed by specifier. */
   manifests?: ManifestSet;
   /**
@@ -380,7 +407,8 @@ export default function reactFgr(options: PluginOptions = {}) {
           })
         : result.code;
 
-      return { code: withServerRegistration(output, this.environment, result.report, options), map: null };
+      const registered = withServerRegistration(output, this.environment, result.report, options);
+      return { code: withHydrationRegistration(registered, this.environment, options), map: null };
     },
 
     buildEnd() {

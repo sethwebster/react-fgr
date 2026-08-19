@@ -3,6 +3,27 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 5: waku needed the client registration, not the server one
+
+- Learned: the phase text was stale before I wrote it. STATUS said waku "still
+  ships an empty host", but a later journal entry the same day had already
+  recorded the plugin-side server registration fixing exactly that. I wrote
+  Phase 5 from the older entry without noticing the newer one superseded it.
+  Reading the journal newest-first is the point of keeping it in that order.
+- Learned: the half still broken was the mirror image. waku owns the *client*
+  entry as well, so an application there has nowhere to import
+  `react-fgr/runtime/hydrate`, and a bridged subtree handed server markup
+  refused by name — the refusal working exactly as designed, and telling me what
+  to do. A compiled module built for the browser now carries that import itself.
+- Decided: gate it on `hydratable`. That flag already means "this application
+  has a server side whose markup will need adopting", so it is the right signal,
+  and a client-only build keeps carrying none of the hydration machinery.
+- Verified in a browser against waku 1.0.0-beta.9: static markup carries the
+  compiled subtree, the client adopts those nodes by identity, two clicks move
+  the count 0 to 2, `__fgrSetups` stays 1, console clean. The harness lives in
+  /tmp rather than the repo — it needs waku as a dependency and exists to answer
+  one question.
+
 ## 2026-08-18 — Benchmark on a dispatch worker: two traps before a single sample
 
 - Learned: an agent sandbox kills Chrome. Codex under `-s workspace-write`

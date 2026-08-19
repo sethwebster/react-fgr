@@ -295,6 +295,30 @@ describe("server rendering registers itself", () => {
     expect(transform(compiled, undefined)).not.toContain("react-fgr/server");
   });
 
+  it("imports hydration into the browser build, but only when it is hydratable", () => {
+    // The mirror of the server case, and found the same way: waku owns the
+    // client entry too, so an application there has nowhere to put this import
+    // and a bridged subtree refused the server's markup by name.
+    const hydratable = (source: string, environment: unknown) => {
+      const plugin = reactFgr({ hydratable: true });
+      const ctx = { warn() {}, error(message: string): never { throw new Error(message); }, environment };
+      return (plugin.transform as (this: unknown, code: string, id: string) => { code: string } | null).call(
+        ctx,
+        source,
+        "/app/src/Leaf.jsx",
+      )?.code;
+    };
+    const client = { name: "client", config: { consumer: "client" } };
+    expect(hydratable(compiled, client)).toContain('import "react-fgr/runtime/hydrate";');
+
+    // A server build adopts nothing, and a build with no server side has no
+    // markup to adopt — neither should carry it.
+    expect(hydratable(compiled, { name: "ssr", config: { consumer: "server" } })).not.toContain(
+      "react-fgr/runtime/hydrate",
+    );
+    expect(transform(compiled, client)).not.toContain("react-fgr/runtime/hydrate");
+  });
+
   it("imports the island renderer only when the module has an island", () => {
     const server = { name: "ssr", config: { consumer: "server" } };
     // react-dom/server is heavy; a module with no island must not pull it in.

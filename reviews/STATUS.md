@@ -190,11 +190,20 @@ silent where it should have done something visible.
   export — but only when the sibling is compiled; a React sibling is already a
   React component and is left alone.
 
-**Phase 5 — waku, and frameworks that own their SSR entry.** The plugin-side
-registration fixed the case where the *application* owns the server entry.
-waku does not, so it still ships an empty host. Now that the realm is declared
-by the build rather than inferred, this may already work — it has not been
-re-checked since. Closed by a browser pass on the waku harness.
+**Phase 5 — waku, and frameworks that own their entries. DONE 2026-08-18.**
+Verified by a browser pass on a waku 1.0.0-beta.9 harness: the static
+`dist/public/index.html` carries the compiled subtree, the client adopts those
+nodes by identity, two clicks move the count 0 to 2, the compiled component runs
+once, and the console is clean.
+
+The server half was already fixed — a journal entry recorded that on 2026-08-18
+and the phase text here was written from the older one that preceded it. The
+half still broken was the mirror image: waku owns the *client* entry too, so an
+application there has nowhere to import `react-fgr/runtime/hydrate`, and a
+bridged subtree given server markup refused by name. A compiled module built for
+the browser now carries that import itself, and only when the build is
+`hydratable` — the flag that says this application has a server side whose
+markup will need adopting (`test/package-manifest.test.ts`).
 
 **Phase 6 — Source maps.** The transform emits `map: null`. This bites hardest
 in RSC, where three graphs are in play and the generated code reads as

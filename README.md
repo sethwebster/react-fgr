@@ -700,8 +700,10 @@ one graph from another; `clientBoundary` overrides the detection, and `rfx
 **The server pass emits markup, and the client adopts it.** React's server
 renderer never runs the layout effect a bridge mounts in, so the bridge renders
 its subtree itself and hands React the result as raw HTML. Build with
-`hydratable: true` and import `react-fgr/runtime/hydrate` in the browser entry;
-the mount then claims the server's nodes instead of rebuilding over them.
+`hydratable: true`; the mount then claims the server's nodes instead of
+rebuilding over them. Both registrations — server rendering and hydration — are
+injected into the modules the plugin compiles, so a framework that owns its own
+entries (waku owns both) needs nothing from the application.
 
 What this buys is worth stating plainly. A Server Component's props cross into a
 compiled component and change it, while the compiled component keeps its own
