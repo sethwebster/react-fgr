@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — Phase 9 planned, and one of its three items is already a fault
+
+- Learned: `useSyncExternalStore`'s missing `getServerSnapshot` is not a gap
+  waiting on a reason, it is a silent drop. `src/compiler/analyze.ts` declares
+  the built-in as `args: ["raw", "raw", "raw"]`, so a call written with three
+  arguments compiles today and the runtime, which takes two, discards the third.
+  The original note said an ignored parameter would be a lie. It is already
+  being told at the compiler boundary.
+- Learned: the same hook calls `getSnapshot()` unconditionally at setup,
+  including under `isServerRendering()`. `@uidotdev/usehooks` builds on this
+  shape and its server snapshot throws "useLocalStorage is a client-only hook",
+  which is the message a consumer would get instead of their page.
+- Learned: the naive fix for the `useId` root collision breaks hydration. A
+  module-level counter per `render()` depends on call order, and nothing forces
+  the server and the client to mount their roots in the same sequence. React
+  does not infer this either; it takes an explicit `identifierPrefix`. That is
+  the shape to mirror, and noticing it before writing the counter is the whole
+  value of reading `ownerPath()` first.
+- Decided: phase order is the RSC tail, then non-Vite adoptability, then
+  devtools, with class components deferred below all three. Seth's call.
+  Devtools is Risk 3 and the only risk with no plan at all, but it needs a
+  design pass before a plan can exist, which is why it is not first.
+- Deferred: the pre-hydration form submit is a decision before it is work.
+  Replaying means serializing a `FormData` from a script in the document, before
+  any of our code runs, which is a different kind of artifact from anything this
+  repository ships. Throwing visibly is a worse experience and a better
+  diagnostic. Not settled.
+
 ## 2026-08-19 — Followup: what the five refused hooks look like when they compile
 
 Phase 8 closed with five units on React and I recorded why each was refused,

@@ -326,7 +326,30 @@ applies to both: React ships the moment one export islands, so neither package
 yet gives a consumer a bundle without React. Closing that needs the render-phase
 units refused *by the library*, not by us.
 
-**Unphased — Class components.** `reviews/plans/2026-08-17-class-components.md`.
+**Phase 9 — The RSC tail.** `reviews/plans/2026-08-19-rsc-tail.md`. Three items
+the closed RSC follow-up never did, verified against `src/` at `38aa2b2`:
+`useSyncExternalStore` has no `getServerSnapshot` (and the compiler's built-in
+table already declares three arguments, so a call written with one compiles and
+the runtime drops it), `useId` collides between two roots mounted from the same
+component at the same position, and a form submitted before hydration throws
+rather than being replayed. Small and unrelated to each other. Worth a phase
+because every other difference from React here is in the README's list with a
+reason, and these are gaps rather than divergences.
+
+**Phase 10 — Non-Vite adoptability.** An `unplugin` package, HMR outside Vite,
+and the `react-fgr` resolve condition a compiled dependency needs, which Vite
+contributes today. Phase 7 proved the plugin runs under Rollup unchanged and
+under esbuild through a fifteen-line adapter; this is the difference between
+proven and usable. No plan written yet.
+
+**Phase 11 — Devtools.** Risk 3 below, and the only one of the three with no
+plan and no work. Compiled components are not React fibers, so React DevTools
+shows nothing and no replacement exists. Largest unknown on this list and needs
+a design pass before a plan can be written.
+
+**Unphased — Class components.** Deferred 2026-08-19, below all three phases
+above.
+ `reviews/plans/2026-08-17-class-components.md`.
 The `state` + `render` + `componentDidMount`/`WillUnmount` subset is mechanical;
 `shouldComponentUpdate` returning false and the `UNSAFE_*` render-phase
 lifecycles are refusals, not translations. Deliberately out of the ordering: a
