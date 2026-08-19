@@ -361,3 +361,22 @@ or explicitly dropped.
 - src/compiler/analyze.ts: supported React semantics and diagnostics.
 - test/react-island.test.ts: bridge and Strict Mode regression coverage.
 - .claude/skills/bench-progress/SKILL.md: how to run and report a benchmark.
+- docs/agents/: where issues, triage labels and domain docs live for the
+  engineering skills.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `sethwebster/react-fgr`, via the `gh` CLI. See
+`docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical roles, each label string equal to its name. See
+`docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md` and `docs/adr/` at the repository root, both
+created lazily rather than up front. See `docs/agents/domain.md`.
