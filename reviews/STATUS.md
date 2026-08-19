@@ -167,14 +167,28 @@ remove the `.skip`), which also rules out two suspects — React's streaming swa
 is faithfully simulated there and is *not* the cause, and the same fixture
 passes as soon as the component wraps its boundary in an element.
 
-What instrumenting that fixture showed: the bridge does adopt (its container
-holds the server's nodes and `hydrating` is true underneath), but the content
-slot's stash comes back **empty** — `marker()` did not lift the server's `<p>`
-under the boundary's end anchor, so there is nothing to defer and nothing for
-the retry to claim. That points at how a boundary's three comments claim when
-the boundary is a host slot with no element around it, not at the deferral.
+The cause is now exact, and it is an ordering fault, not a deferral one.
+`insert` recognizes a host slot (`HOST_SLOT`) and mounts it directly;
+`materialize` does not, so a boundary that reaches a slot as a *value* — which
+is what a root-level boundary does — is given a generic anchor, claimed at
+materialize time. The host then mounts with that anchor as its `end`, so it
+never creates one of its own. Server and client therefore disagree about which
+comment is which:
+
+    server DOM:      contentStart(c1)   <p>   contentEnd(c2)   marker(c3)
+    client claims:   marker             contentStart          contentEnd
+    binding:         marker<-c1         contentStart<-c2      contentEnd<-c3
+
+Off by one, so `slotContent.get(contentEnd)` is empty and there is nothing to
+defer or claim. Both orders are forced: the server must write `end` last because
+content goes before it, and the client must claim the marker first because
+`materialize` runs before the host mounts. The fix is therefore to delay the
+host anchor's *claim* until after the host's own comments have claimed — which
+touches how every host slot is anchored (`materialize`/`drain`/`insert`
+positioning), and is why it is not a patch.
+
 `examples/rsc` passes resolved props across the seam meanwhile.
-Closed when that test passes without `.skip`.
+Closed when `test/differential/hydrate-streamed.test.ts` passes without `.skip`.
 
 **Phase 4 — The two untested RSC cases.** A `"use server"` function declared
 inside a compiled module (plain async functions already work through

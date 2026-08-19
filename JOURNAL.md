@@ -23,6 +23,23 @@ in AGENTS.md for what belongs here.
   server's markup already said what the assertion wanted. The test now settles
   the promise and then clicks — an update only a live client render can produce.
   Both earlier versions fail against that.
+- Learned (the whole cause, finally): `insert` recognizes a host slot and mounts
+  it directly; `materialize` does not. A boundary that reaches a slot as a
+  *value* — which is exactly what a root-level one does — therefore gets a
+  generic anchor claimed at materialize time, before the host runs, and the host
+  then adopts that anchor as its `end` instead of creating its own. The two
+  sides bind different comments:
+
+      server DOM:      contentStart(c1)   <p>   contentEnd(c2)   marker(c3)
+      client claims:   marker             contentStart          contentEnd
+      binding:         marker<-c1         contentStart<-c2      contentEnd<-c3
+
+  Off by one, so the content slot's stash is empty. Both orders are forced — the
+  server must write `end` last because content precedes it, and the client must
+  claim the marker first because `materialize` precedes the mount — so the fix
+  is to delay the anchor's *claim* past the host's own comments. That reaches
+  into how every host slot is anchored, which is why I stopped rather than
+  landing it at the end of a long session.
 - Deferred, with the suspect list cut down. The remaining failure is *not* the
   streaming swap: simulating React's `$RC`/`$RV` faithfully in
   `test/differential/hydrate-streamed.test.ts` reproduces the end state and the
