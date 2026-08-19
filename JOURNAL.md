@@ -3,6 +3,42 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — The coverage report has been measuring the wrong thing
+
+- Learned: five of the twelve `@uidotdev/usehooks` units that "stayed on React"
+  are not hooks. `useLocalStorageSubscribe` and its four siblings are
+  module-level arrows that take a callback, call `addEventListener`, and return
+  an unsubscribe — the argument `useSyncExternalStore` takes. They are counted
+  as units because the name matches `^use`. So the 33-of-45 figure this
+  repository has quoted in three places is 33 of 40, and every percentage
+  derived from it was pessimistic for a reason that has nothing to do with the
+  compiler.
+- Learned: diagnostic codes are not the unit of work. `control-flow` covers
+  three unrelated source shapes — a throwing argument guard (`useBoolean`,
+  `useCounter`), a `let` narrowed by a server check (`useWindowSize`,
+  `useScreen`, `useReadLocalStorage`), and React's adjust-state-during-render
+  idiom (`usePrevious`, `useIsFirstRender`). The middle one also reports
+  `mutable-reactive`, on the same three units. Working code by code would have
+  fixed each shape partially.
+- Learned: the `reactive-statement` message is wrong about what it caught. Every
+  one of the 15 units carrying it has a *hook call in statement position* —
+  `useEventListener("mouseenter", h, ref)` — not a bare expression. The lowering
+  for that call already exists; nothing binds its result, which is the entire
+  difference. One cluster, and it is over half the remaining work.
+- Decided: `usePrevious`, `useIsFirstRender`, `useRenderInfo`,
+  `useHistoryStateReducer` and `useDebounceValue` get a refusal of their own
+  rather than a coverage entry. They depend on a render being discarded and
+  restarted, and two of them return a render count. The README already lists
+  render-count dependence as a deliberate divergence, so the honest label costs
+  nothing and stops the report implying work that should never be done.
+- Decided: the plan is grouped by source shape
+  (`reviews/plans/2026-08-19-compiler-coverage.md`) and the measurement is one
+  command (`npx rfx compile-deps usehooks-ts @uidotdev/usehooks`). STATUS has
+  gone stale on these numbers twice, both times by recording codes rather than
+  re-running the report.
+- Deferred: nothing implemented. The measurement and the shape grouping are the
+  deliverable; no compiler change was made.
+
 ## 2026-08-18 — Phase 7: Rollup took the plugin as-is; esbuild took fifteen lines
 
 - Learned: Rollup accepts the plugin object unchanged. It ignores `config`,

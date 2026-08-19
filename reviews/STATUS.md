@@ -1,7 +1,6 @@
 # Status: what is defensible, what is partial, what is next
 
-Living document. Last revised 2026-08-17, against `d2412bf` plus that day's
-documentation pass.
+Living document. Last revised 2026-08-19, against `6be556a`.
 
 **The rule for this file:** a capability is *ready* only if something in the
 repository proves it — a test, a benchmark run, or a browser pass — and the
@@ -64,9 +63,12 @@ is right and this file is stale; fix it.
   copies land in the server bundle and the bridge reads the one whose dispatcher
   is null), and bridges a compiled `"use client"` module's exports itself, so
   nobody hand-writes `export const X = bridge(Impl)`. Both of those were open
-  questions here until 2026-08-18. Untested: a `"use server"` function declared
-  inside a compiled module, and a compiled module that re-exports a component
-  across the `"use client"` boundary.
+  questions here until 2026-08-18. Both of the cases recorded here as untested
+  are covered now, and both turned out to be silent faults rather than gaps
+  (Phase 4, `test/rsc-boundary-cases.test.ts`): an inline `"use server"` is
+  refused by name instead of having its directive dropped, and a `"use client"`
+  re-export of a compiled sibling is rewritten into an import plus a bridged
+  export instead of passing the raw compiled function to React.
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark
@@ -75,13 +77,14 @@ is right and this file is stale; fix it.
 - **Compiled packages** may now be partial — an export the compiler cannot take
   islands on its own, and still agrees with its compiled siblings about a shared
   context. `rfx compile-deps` produces such a build for a package that ships no
-  `react-fgr` entry, from the transpiled ESM it actually installed. How partial
-  is the open question: `usehooks-ts` compiles 7 of 32 units and
-  `@uidotdev/usehooks` 26 of 45. Two diagnostics account for nearly all of the
-  rest — `hook-params` (a default or destructured hook parameter) and
-  `reactive-statement` (a locally aliased effect hook, `useIsomorphicLayoutEffect`
-  being the idiom). Those are the next coverage target, and the report is what
-  named them.
+  `react-fgr` entry, from the transpiled ESM it actually installed. How partial,
+  measured at `6be556a`: `usehooks-ts` compiles 16 of 32 units (11 native, 5
+  `compat`) and `@uidotdev/usehooks` 33 of 45. Reproduce with `npx rfx
+  compile-deps usehooks-ts @uidotdev/usehooks --out /tmp/fgr-deps`. The 28 units
+  still on React are six source shapes, not six diagnostic codes — three
+  separate shapes report `control-flow`, and one reports `control-flow` and
+  `mutable-reactive` on the same three units. Phase 8 works the shapes;
+  `reviews/plans/2026-08-19-compiler-coverage.md` names them.
 - **Legacy React** runs, it does not compile. A class component islands itself —
   its compiled children still run fine-grained, so the blast radius is one
   component, not the subtree.
@@ -254,6 +257,22 @@ its output for the toolchain to remove, so a consumer supplies that step after
 this plugin — and a file the plugin does not claim falls through to it. Not
 done: an actual `unplugin` package, HMR outside Vite, and the resolve conditions
 a compiled dependency needs (`react-fgr`), which Vite contributes today.
+
+**Phase 8 — Compiler coverage.** The plan is
+`reviews/plans/2026-08-19-compiler-coverage.md`, which measures the two hook
+libraries at `6be556a` and groups the 28 units still on React into six source
+shapes with a work package each. Ordered by units freed per unit of work: stop
+counting a non-hook as a unit, then lower a hook call in statement position (15
+units carry `reactive-statement` and this is nearly all of them), then a `let`
+narrowed by a guard, then a throwing argument guard, then refuse render-phase
+state adjustment by its own name rather than as `control-flow`. Closing it means
+a behavioural test per package in the sense Phase 1 set: one that holds the
+guarantee, not the compilation.
+
+The reason to finish rather than stop at a good percentage is Risk 1 below.
+React ships the moment one export islands, so `usehooks-ts` at 26 of 32 costs a
+consumer exactly what 16 of 32 costs. Only 32 of 32 removes React from the
+bundle.
 
 **Unphased — Class components.** `reviews/plans/2026-08-17-class-components.md`.
 The `state` + `render` + `componentDidMount`/`WillUnmount` subset is mechanical;
