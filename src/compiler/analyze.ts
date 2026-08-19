@@ -920,6 +920,46 @@ interface BodyResult {
 }
 
 
+/**
+ * Whether this subtree writes state or a ref belonging to the unit — a setter
+ * call, or an assignment to `<ref>.current`. Inside an `if` in a hook or
+ * component body, that is React's adjust-state-during-render idiom: compare a
+ * value to state, write, and rely on React discarding the in-flight render and
+ * starting over. There is no in-flight render here.
+ */
+function writesUnitState(node: t.Node, env: Env): boolean {
+  let found = false;
+  const isRefCurrent = (target: t.Node): boolean =>
+    target.type === "MemberExpression" &&
+    !target.computed &&
+    target.object.type === "Identifier" &&
+    env.refs.has(target.object.name) &&
+    target.property.type === "Identifier" &&
+    target.property.name === "current";
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (current.type === "CallExpression" && current.callee.type === "Identifier" && env.setters.has(current.callee.name)) {
+      found = true;
+      return;
+    }
+    if (current.type === "AssignmentExpression" && isRefCurrent(current.left)) {
+      found = true;
+      return;
+    }
+    if (current.type === "UpdateExpression" && isRefCurrent(current.argument)) {
+      found = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
+}
+
 /** `if (test) throw ...` with nothing else in it and no `else`. */
 function isThrowGuard(statement: t.IfStatement): boolean {
   if (statement.alternate) return false;
@@ -1159,9 +1199,15 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
           );
           break;
         }
+        // One code, a message per shape the analyzer matched. The
+        // adjust-state-during-render one will not be supported, and saying so
+        // is the point: the old message described the shape it wanted rather
+        // than the one it found, which reads as work not yet done.
         ctx.bail(
           "control-flow",
-          "Conditional logic in a component body must be expressed as a value or an early return of markup.",
+          writesUnitState(statement.consequent, env)
+            ? "Writing state or a ref inside an `if` is React's adjust-state-during-render idiom: it needs the in-flight render to be discarded and restarted, and a compiled body runs once. Derive the value instead, or keep this unit on React."
+            : "Conditional logic in a component body must be a value or a single early return; this branch does more than return.",
           statement,
         );
         break;

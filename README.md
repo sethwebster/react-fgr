@@ -530,7 +530,14 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   dependency edge to them. On a later change a derived value can therefore
   recompute against the invalid argument first, and if that recomputation
   throws, the boundary sees its error rather than the guard's. The subtree is
-  torn down either way (`test/throw-guard.test.ts`).
+  torn down either way (`test/throw-guard.test.ts`);
+- adjusting state during render is not supported and will not be. React's idiom
+  for reacting to a changed prop — compare it to state, call a setter in the
+  body, and let React discard the in-flight render and start over — has no
+  in-flight render to discard here, because a compiled body runs once. The
+  `control-flow` diagnostic names it. `usePrevious` and `useIsFirstRender` are
+  the shape, and the second returns a render *count*, which follows from the
+  entry above it.
 
 ## Server rendering
 

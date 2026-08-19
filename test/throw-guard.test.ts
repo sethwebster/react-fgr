@@ -125,3 +125,61 @@ describe("an argument guard that throws", () => {
     expect(diagnostics.map((d) => d.code)).toContain("control-flow");
   });
 });
+
+/**
+ * `control-flow` covers shapes with nothing in common but an `if`, and one of
+ * them will never be supported. Adjusting state during render needs the
+ * in-flight render discarded and restarted; a compiled body runs once. The code
+ * stays, so a consumer learns one name, and the message says which it hit.
+ */
+describe("what control-flow says", () => {
+  const messageFor = (source: string) => {
+    const { diagnostics } = build(source);
+    return diagnostics.find((d) => d.code === "control-flow")?.message ?? "";
+  };
+
+  it("names the adjust-state-during-render idiom when the branch writes state", () => {
+    const message = messageFor(`
+      function usePrevious(value) {
+        const [current, setCurrent] = useState(value);
+        const [previous, setPrevious] = useState(null);
+        if (value !== current) {
+          setPrevious(current);
+          setCurrent(value);
+        }
+        return { previous };
+      }
+    `);
+    expect(message).toContain("adjust-state-during-render");
+    expect(message).toContain("runs once");
+  });
+
+  it("names it for a ref written in the branch, which is the same idiom", () => {
+    const message = messageFor(`
+      function useIsFirstRender() {
+        const renderRef = useRef(true);
+        if (renderRef.current === true) {
+          renderRef.current = false;
+          return { first: true };
+        }
+        return { first: renderRef.current };
+      }
+    `);
+    expect(message).toContain("adjust-state-during-render");
+  });
+
+  it("says the branch does too much when it is not that idiom", () => {
+    const message = messageFor(`
+      function useInfo(name) {
+        if (name) {
+          const info = { name };
+          log(info);
+          return { info };
+        }
+        return { info: null };
+      }
+    `);
+    expect(message).toContain("single early return");
+    expect(message).not.toContain("adjust-state-during-render");
+  });
+});

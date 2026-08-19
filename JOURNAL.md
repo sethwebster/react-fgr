@@ -3,6 +3,22 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — WP-5: the old control-flow message was wrong about itself
+
+- Learned: "must be expressed as a value or an early return of markup" was
+  inaccurate twice. `earlyReturn` accepts a single-statement return of anything,
+  not just markup. And `useRenderInfo` — which I had filed under render-phase
+  state adjustment from its name — fails because its branch holds three
+  statements, not because of what it returns. Reading the four remaining
+  `control-flow` units one at a time is the only reason either was caught.
+- Decided: two messages behind the one code, chosen by `writesUnitState` on the
+  branch — a setter call, or a write to a `useRef` binding's `.current`. That
+  detector puts `usePrevious`, `useIsFirstRender` and `useDebounceValue` on the
+  will-not-be-supported message and leaves `useRenderInfo` on a corrected
+  general one.
+- Result: no unit moved, which is the intended outcome. Four units now say what
+  is true about them instead of describing a shape the analyzer wanted.
+
 ## 2026-08-19 — WP-4: the guard reuses the latest-ref lowering, renamed
 
 - Decided: `RefWriteBinding` becomes `RenderEffectBinding` and takes any
