@@ -21,6 +21,7 @@ import type {
   ModuleIR,
   PropIR,
   View,
+  ParamBinding,
 } from "./ir.js";
 
 export interface LowerOptions {
@@ -1310,10 +1311,38 @@ function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Express
 export function emitHook(ir: HookIR, e: Emitter): t.FunctionExpression {
   const env = newEnv();
   for (const { local } of ir.destructured ?? []) env.accessors.add(local);
-  const statements = emitSetup(ir, env, e, false);
+  const prelude = emitParamBindings(ir.paramBindings ?? [], env, e);
+  const statements = [...prelude, ...emitSetup(ir, env, e, false)];
   if (ir.returns) statements.push(t.returnStatement(emitHookReturn(ir.returns, env, e)));
   const params = (ir.destructured ?? []).map(({ local }) => t.identifier(local));
   return t.functionExpression(t.identifier(ir.name), params, untracked(statements, e));
+}
+
+/**
+ * Accessors for the names a hook's parameter list binds beyond its positional
+ * arguments — a default value, or a field of a destructured options object.
+ *
+ * `prop` is the same helper a component's defaulted prop uses, and for the same
+ * reason: the default applies when the *value* is `undefined`, which is React's
+ * rule, and it has to be re-checked on every read rather than resolved once,
+ * because the argument can change without the hook running again. Reading a
+ * field of an absent options object yields `undefined`, so a whole-object
+ * default (`= {}`) needs nothing of its own — each field's default answers it.
+ */
+function emitParamBindings(bindings: readonly ParamBinding[], env: LEnv, e: Emitter): t.Statement[] {
+  return bindings.map((binding) => {
+    const source = t.callExpression(e.helper("readInput"), [t.identifier(binding.from)]);
+    const access: t.Expression = binding.key
+      ? t.optionalMemberExpression(source, t.identifier(binding.key), false, true)
+      : source;
+    const value = binding.fallback
+      ? t.callExpression(e.helper("prop"), [t.arrowFunctionExpression([], access), thunk(binding.fallback)])
+      : t.arrowFunctionExpression([], access);
+    env.accessors.add(binding.local);
+    env.inputs.add(binding.local);
+    e.helper("readInput");
+    return t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.local), value)]);
+  });
 }
 
 /* ------------------------------------------------------------------ */

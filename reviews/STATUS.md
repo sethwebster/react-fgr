@@ -95,15 +95,26 @@ Ordered as phases. Each is sized by what it unblocks, not by how hard it looks,
 and each names the evidence that would close it. A phase is not started until
 the one above it is done or explicitly skipped.
 
-**Phase 1 — Hook-parameter coverage.** `hook-params` (a default value,
-`options = {}`, or a destructured object parameter) and `reactive-statement` (a
-locally aliased effect hook — `useIsomorphicLayoutEffect` is the idiom) are
-between them nearly everything that keeps an installed dependency on React.
-`rfx compile-deps` measured it rather than guessed: `usehooks-ts` compiles 7 of
-32 units, `@uidotdev/usehooks` 26 of 45. This is the highest-leverage compiler
-work available, because it is what makes `compile-deps` worth having at all.
-Closed when those two ratios move materially and `test/compile-deps.test.ts`
-covers both parameter shapes.
+**Phase 1 — Hook-parameter coverage. DONE 2026-08-18.** `usehooks-ts` went from
+7 of 32 units to 16, `@uidotdev/usehooks` from 26 of 45 to 33, and `hook-params`
+is gone from both. Three pieces, each with the behavioural test that holds its
+guarantee rather than its compilation:
+
+- A module-level alias of an effect hook (`useIsomorphicLayoutEffect`) resolves
+  to the hook it names; branches that disagree take the earliest and report
+  `effect-alias`, so the unit is `compat` (`test/effect-alias.test.ts`).
+- A latest-ref write (`ref.current = value` in setup) lowers to a render effect,
+  eager and re-run on change, so a mount-only effect reaches the newest value
+  (`test/latest-ref.test.ts`).
+- Hook parameters may carry defaults and destructure an options object; each
+  bound name becomes an accessor whose default is re-checked per read, because
+  an argument can change without the hook running again
+  (`test/hook-params.test.ts`).
+
+What the fix uncovered, previously masked by `hook-params` erroring first:
+`destructure-shape` (6) and `mutable-reactive` (3) in `usehooks-ts`, and
+`control-flow` (6) in `@uidotdev/usehooks`. Those are the next coverage target,
+and this is the second time the report has named its own successor.
 
 **Phase 2 — Streaming.** A Suspense boundary renders its fallback on the server
 and stops there, and the RSC integration inherits that limit. This is the

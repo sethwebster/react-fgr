@@ -22,6 +22,7 @@ import type {
   ModuleIR,
   PropIR,
   View,
+  ParamBinding,
 } from "./ir.js";
 
 /**
@@ -1845,15 +1846,70 @@ function analyzeHook(
   const env = new Env();
   const ctx = makeCtx(name, env, hooks, module, diagnostics);
 
-  // Hook parameters are accessors, matching how components receive props.
+  // Hook parameters are accessors, matching how components receive props. A
+  // parameter that is not a plain identifier stays positional; the names it
+  // binds become accessors declared at the top of the body.
   const paramNames: string[] = [];
+  const paramBindings: ParamBinding[] = [];
+  const bind = (local: string) => {
+    paramNames.push(local);
+    env.accessors.add(local);
+  };
+
   for (const param of fn.params) {
-    if (param.type !== "Identifier") {
-      ctx.bail("hook-params", "Hook parameters must be plain identifiers; they are passed as accessors.", param);
+    if (param.type === "Identifier") {
+      bind(param.name);
       continue;
     }
-    paramNames.push(param.name);
-    env.accessors.add(param.name);
+
+    // `x = <default>` and `{ … } = <default>` differ only in what is on the left.
+    const pattern = param.type === "AssignmentPattern" ? param.left : param;
+    const whole = param.type === "AssignmentPattern" ? param.right : null;
+
+    if (pattern.type === "Identifier") {
+      const positional = uniqueName(`_$${pattern.name}`, module.names);
+      paramNames.push(positional);
+      env.accessors.add(pattern.name);
+      paramBindings.push({ local: pattern.name, from: positional, key: null, fallback: whole });
+      continue;
+    }
+
+    if (pattern.type === "ObjectPattern") {
+      const positional = uniqueName("_$options", module.names);
+      paramNames.push(positional);
+      // The whole-object default (`= {}`) needs no separate binding: reading a
+      // field of an absent object yields undefined, which is what each field's
+      // own default already answers. A rest element has no such answer, so it
+      // is refused rather than silently dropped.
+      let ok = true;
+      for (const property of pattern.properties) {
+        if (property.type !== "ObjectProperty" || property.computed) {
+          ctx.bail("hook-params", "A rest or computed element in a hook parameter has no accessor form.", property);
+          ok = false;
+          continue;
+        }
+        const key =
+          property.key.type === "Identifier"
+            ? property.key.name
+            : property.key.type === "StringLiteral"
+              ? property.key.value
+              : null;
+        const value = property.value;
+        const local = value.type === "Identifier" ? value.name : value.type === "AssignmentPattern" && value.left.type === "Identifier" ? value.left.name : null;
+        if (key === null || local === null) {
+          ctx.bail("hook-params", "Only plain names may be destructured from a hook parameter.", property);
+          ok = false;
+          continue;
+        }
+        const fallback = value.type === "AssignmentPattern" ? value.right : null;
+        env.accessors.add(local);
+        paramBindings.push({ local, from: positional, key, fallback });
+      }
+      if (!ok) continue;
+      continue;
+    }
+
+    ctx.bail("hook-params", "Hook parameters must be plain identifiers; they are passed as accessors.", param);
   }
   env.destructured = new Set(paramNames);
 
@@ -1872,6 +1928,7 @@ function analyzeHook(
 
   return {
     name,
+    paramBindings,
     destructured: paramNames.map((name) => ({ key: name, local: name })),
     defaults: {},
     propsName: env.propsName,

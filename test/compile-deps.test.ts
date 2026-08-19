@@ -25,11 +25,24 @@ export function useCounter(step) {
   return { value, bump: () => setValue(value + step) };
 }
 
-// A default parameter value: the compiler passes hook parameters as accessors,
-// so this one stays on React. A partial build is the expected outcome.
+// A default parameter value, and an options object with its own defaults. Hook
+// parameters are accessors, so both are re-checked on each read rather than
+// resolved once — the argument can change without the hook running again.
 export function useFlag(initial = false) {
   const [on, setOn] = useState(initial);
   return { on, toggle: () => setOn(!on) };
+}
+
+export function useLabelled(name, { prefix = "x", loud = false } = {}) {
+  const [count, setCount] = useState(0);
+  return { count, prefix, loud, name, bump: () => setCount(count + 1) };
+}
+
+// A rest element has no accessor form: there is no way to name the properties
+// it would collect. This is the partial build the report exists to describe.
+export function useRest({ ...options }) {
+  const [seen, setSeen] = useState(options);
+  return { seen, setSeen };
 }
 `;
 
@@ -86,12 +99,14 @@ describe("rfx compile-deps", () => {
     expect(report.source.endsWith("index.js")).toBe(true);
     expect(report.units).toEqual([
       { name: "useCounter", kind: "hook", mode: "native", because: [] },
-      { name: "useFlag", kind: "hook", mode: "bailout", because: ["hook-params"] },
+      { name: "useFlag", kind: "hook", mode: "native", because: [] },
+      { name: "useLabelled", kind: "hook", mode: "native", because: [] },
+      { name: "useRest", kind: "hook", mode: "bailout", because: ["hook-params"] },
     ]);
     // The manifest publishes only what a caller may call directly; the rest is
     // absent, which is what makes a compiled consumer island it.
-    expect(Object.keys(report.manifest.hooks)).toEqual(["useCounter"]);
-    expect(describeDependency(report)).toContain("react   hook useFlag — hook-params");
+    expect(Object.keys(report.manifest.hooks)).toEqual(["useCounter", "useFlag", "useLabelled"]);
+    expect(describeDependency(report)).toContain("react   hook useRest — hook-params");
   });
 
   it("writes a vendored mirror the plugin can find, and never the require branch", () => {

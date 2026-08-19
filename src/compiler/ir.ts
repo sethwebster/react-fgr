@@ -298,6 +298,25 @@ export interface HookSignature {
 export interface HookIR extends Omit<ComponentIR, "view"> {
   returns: t.Expression | null;
   signature: HookSignature;
+  /**
+   * Names a hook's parameter list binds beyond the positional accessors —
+   * a default value, or a field of a destructured options object. Each is
+   * emitted as an accessor at the top of the body, so the rest of the unit sees
+   * an ordinary reactive name and the whole parameter list stays positional.
+   */
+  paramBindings?: ParamBinding[];
+}
+
+/** One name bound from a hook parameter that is not a plain identifier. */
+export interface ParamBinding {
+  /** The name the body uses. */
+  local: string;
+  /** The positional parameter it reads from. */
+  from: string;
+  /** Property of that parameter, or null for the parameter itself. */
+  key: string | null;
+  /** Applied when the value is `undefined`, exactly as React applies a default. */
+  fallback: t.Expression | null;
 }
 
 export interface ModuleIR {

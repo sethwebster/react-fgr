@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 1c: hook parameters, and Phase 1 closed
+
+- Learned: the shape that mattered was not "a default value". 13 of the 16
+  `hook-params` refusals in usehooks-ts are one idiom —
+  `useMediaQuery(query, { defaultValue = false, initializeWithValue = true } = {})`:
+  an options object, destructured, with a default per field *and* one for the
+  object. Counting the shapes before writing anything is what stopped me
+  building the easy 3-unit case and calling it done.
+- Learned: the whole-object default (`= {}`) needs no code of its own. Reading a
+  field of an absent object yields undefined, which is exactly what each field's
+  own default already answers. Worth knowing before writing a binding for it.
+- Decided: `prop(accessor, fallback)` is reused verbatim from the component
+  path. The rule is the same one — apply the default when the *value* is
+  undefined — and it has to be re-checked per read, because a hook argument can
+  change without the hook running again. A version resolving defaults at setup
+  passes every compile-time assertion and is wrong at run time, which is why
+  `test/hook-params.test.ts` sets a value and then clears it back to undefined.
+- Learned: the fixture in `test/compile-deps.test.ts` existed *to be* a
+  `hook-params` bailout, so fixing the feature broke it. Replaced its bailout
+  with a rest element (`{ ...options }`), which genuinely has no accessor form —
+  the test keeps its meaning instead of losing its negative case.
+- Result: usehooks-ts 7 of 32 -> 16, @uidotdev/usehooks 26 of 45 -> 33,
+  `hook-params` gone from both. Phase 1 closed.
+- Deferred: fixing this uncovered diagnostics that `hook-params` had been
+  erroring in front of — `destructure-shape` (6) and `mutable-reactive` (3) in
+  usehooks-ts, `control-flow` (6) in @uidotdev. Second time the report has named
+  its own successor; recorded in STATUS.md rather than guessed at.
+
 ## 2026-08-18 — Phase 1b: the latest-ref write is a render effect
 
 - Decided: `ref.current = <reactive>` in setup lowers to `effectOwned`, not a
