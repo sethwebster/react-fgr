@@ -81,7 +81,23 @@ export interface ReactScope {
   imports: Map<string, string>;
   /** Local imported name -> the export it was imported as ("default" for default imports). */
   importedAs: Map<string, string>;
+  /**
+   * Module-level aliases of a React effect hook — `const useIsomorphicLayoutEffect
+   * = typeof window !== "undefined" ? useLayoutEffect : useEffect` is the idiom,
+   * and it is how most hook libraries call an effect. `ambiguous` records that
+   * the branches named different hooks, so the call site can say which timing it
+   * took.
+   */
+  effectAliases: Map<string, { api: string; ambiguous: boolean }>;
 }
+
+/**
+ * Effect hooks in commit order, earliest first. An alias whose branches
+ * disagree binds to the earliest of them: that is the branch a browser takes
+ * for the `typeof window` idiom, and running earlier is what code measuring
+ * layout before paint depends on.
+ */
+const EFFECT_HOOKS = ["useInsertionEffect", "useLayoutEffect", "useEffect"];
 
 const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
 
@@ -133,7 +149,42 @@ export function reactScopeOf(program: t.Program): ReactScope {
     }
   }
   if (!bound.has("React")) reactNamespaces.add("React");
-  return { reactBindings, reactNamespaces, bound, imports, importedAs };
+  const scope: ReactScope = { reactBindings, reactNamespaces, bound, imports, importedAs, effectAliases: new Map() };
+
+  // A second pass, because resolving an alias needs every binding in place:
+  // `reactExportOf` treats a name the module binds as not React's.
+  for (const statement of program.body) {
+    const node =
+      statement.type === "ExportNamedDeclaration" ? (statement.declaration as t.Statement | null) : statement;
+    if (node?.type !== "VariableDeclaration") continue;
+    for (const declarator of node.declarations) {
+      if (declarator.id.type !== "Identifier" || !declarator.init) continue;
+      const alias = effectAliasOf(declarator.init, scope);
+      if (alias) scope.effectAliases.set(declarator.id.name, alias);
+    }
+  }
+  return scope;
+}
+
+/**
+ * The effect hook a module-level initializer names, following the conditional
+ * and logical forms libraries pick between hooks with. Returns null unless
+ * *every* branch is an effect hook, so an alias of something else — or of
+ * something unresolvable — stays unknown rather than being guessed at.
+ */
+function effectAliasOf(init: t.Expression, scope: ReactScope): { api: string; ambiguous: boolean } | null {
+  const found: string[] = [];
+  const visit = (node: t.Expression): boolean => {
+    if (node.type === "ConditionalExpression") return visit(node.consequent) && visit(node.alternate);
+    if (node.type === "LogicalExpression") return visit(node.left as t.Expression) && visit(node.right);
+    const api = reactExportOfExpression(node, scope);
+    if (!api || !EFFECT_HOOKS.includes(api)) return false;
+    found.push(api);
+    return true;
+  };
+  if (!visit(init) || !found.length) return null;
+  const earliest = found.reduce((a, b) => (EFFECT_HOOKS.indexOf(a) <= EFFECT_HOOKS.indexOf(b) ? a : b));
+  return { api: earliest, ambiguous: found.some((api) => api !== found[0]) };
 }
 
 /**
@@ -177,12 +228,21 @@ interface HookRef {
   react: boolean;
   /** Written as `object.useX(...)`. */
   namespaced: boolean;
+  /** Resolved through a module-level alias whose branches named different hooks. */
+  aliased?: { local: string; ambiguous: boolean };
 }
 
 function hookNameOf(callee: t.Expression | t.V8IntrinsicIdentifier, scope: ReactScope): HookRef | null {
   if (callee.type === "Identifier") {
     const api = reactExportOf(callee.name, scope);
     if (api && REACT_API[api]?.kind === "hook") return { name: api, react: true, namespaced: false };
+    // A module-level alias of an effect hook is still that effect hook. Without
+    // this the call is an unrecognized bare statement, and every library that
+    // wraps `useLayoutEffect`/`useEffect` behind one name bails out.
+    const alias = scope.effectAliases.get(callee.name);
+    if (alias) {
+      return { name: alias.api, react: true, namespaced: false, aliased: { local: callee.name, ambiguous: alias.ambiguous } };
+    }
     return /^use[A-Z]/.test(callee.name) ? { name: callee.name, react: false, namespaced: false } : null;
   }
   if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
@@ -1521,6 +1581,18 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   const name = ref.name;
   if (name !== "useEffect" && name !== "useLayoutEffect" && name !== "useInsertionEffect") return null;
 
+  // An alias whose branches named different hooks resolved to the earliest of
+  // them. That is a semantic choice, not a deduction, so it is reported: the
+  // unit compiles `compat` and the warning names the timing it was given.
+  if (ref.aliased?.ambiguous) {
+    ctx.warn(
+      "effect-alias",
+      `\`${ref.aliased.local}\` names more than one effect hook; compiled as \`${name}\`, the earliest. ` +
+        "Verify anything that depends on running before paint.",
+      expression,
+    );
+  }
+
   const env = ctx.env;
   const fn = expression.arguments[0];
   if (!fn || (fn.type !== "ArrowFunctionExpression" && fn.type !== "FunctionExpression")) {
@@ -1764,7 +1836,11 @@ function analyzeHook(
 
   const signature = hookSignature(name, result.returned, env, ctx);
 
-  const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error") ? "bailout" : "native";
+  const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")
+    ? "bailout"
+    : diagnostics.some((d) => d.severity === "warning")
+      ? "compat"
+      : "native";
 
   return {
     name,

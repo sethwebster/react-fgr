@@ -1421,7 +1421,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   }
 
   const needsReact = reactSide.size > 0;
-  pruneReactImports(program, e);
+  pruneReactImports(program, e, new Set(scope.effectAliases.keys()));
 
   // Hoisted templates go directly under the imports: one parse per shape.
   if (e.templates.size) {
@@ -1617,7 +1617,12 @@ const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
  * "react-fgr/runtime"`), which lowering re-emits itself. Whatever a
  * React-side unit still reads (an aliased hook, `Component`) stays.
  */
-function pruneReactImports(program: t.Program, e: Emitter) {
+function pruneReactImports(program: t.Program, e: Emitter, aliases: ReadonlySet<string>) {
+  // An effect-hook alias that every call site resolved is dead: the calls became
+  // runtime helpers, so the declaration is unreferenced and exists only to hold
+  // React imports. Dropping it is what keeps a module with no island from
+  // importing React at all, which is the point of the whole boundary.
+  dropResolvedAliases(program, aliases);
   const referenced = freeReferences(program);
   program.body = program.body.filter((statement) => {
     if (statement.type !== "ImportDeclaration") return true;
@@ -1626,6 +1631,28 @@ function pruneReactImports(program: t.Program, e: Emitter) {
       (specifier) => referenced.has(specifier.local.name) && !e.bindsHelper(specifier.local.name),
     );
     return statement.specifiers.length > 0;
+  });
+}
+
+/**
+ * Removes a module-level effect-hook alias that every call site resolved away.
+ *
+ * Deliberately not general dead-code elimination: only names the analyzer
+ * recorded as aliases are considered, and only while nothing still refers to
+ * them. A broader rule would have to reason about member access on the
+ * right-hand side, which can run a getter — worth nothing here, since the one
+ * declaration this exists to remove is `const useIso = cond ? a : b`.
+ */
+function dropResolvedAliases(program: t.Program, aliases: ReadonlySet<string>) {
+  if (!aliases.size) return;
+  const used = freeReferences(program);
+  program.body = program.body.filter((statement) => {
+    if (statement.type !== "VariableDeclaration") return true;
+    statement.declarations = statement.declarations.filter(
+      (declarator) =>
+        declarator.id.type !== "Identifier" || !aliases.has(declarator.id.name) || used.has(declarator.id.name),
+    );
+    return statement.declarations.length > 0;
   });
 }
 

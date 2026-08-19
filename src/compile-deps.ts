@@ -145,11 +145,17 @@ function compileOne(
   return { package: name, source: entry, out: target, entryFile: relative(directory, entry), files: graph.length, units, manifest, fatal };
 }
 
-/** Every unit the entry produced, each islanded one carrying the codes that stopped it. */
+/**
+ * Every unit the entry produced, each carrying the codes that shaped it: the
+ * errors that stopped a bailout, or the warnings a `compat` unit compiled
+ * despite. A `compat` unit *is* compiled — it is lowered with a semantic
+ * warning — so its codes are things to test, not reasons it stayed on React.
+ */
 function unitsOf(report: Array<{ name: string; kind: "component" | "hook"; mode: string }>, diagnostics: Diagnostic[]): CompiledUnit[] {
   const blame = new Map<string, Set<string>>();
   for (const diagnostic of diagnostics) {
-    if (diagnostic.severity !== "error" || !diagnostic.component) continue;
+    const wanted = diagnostic.severity === "error" || diagnostic.severity === "warning";
+    if (!wanted || !diagnostic.component) continue;
     const codes = blame.get(diagnostic.component) ?? new Set<string>();
     codes.add(diagnostic.code);
     blame.set(diagnostic.component, codes);
@@ -303,16 +309,26 @@ export function packageManifestOf(entry: string, siblings: SiblingResolver): Pac
 /** Human-readable form of one package's outcome, for the CLI and the plugin's log. */
 export function describeDependency(report: DependencyReport): string {
   const lines: string[] = [];
+  // Three outcomes, not two. `compat` is compiled — counting it as "stayed on
+  // React" understates coverage and hides the warning that is the whole point
+  // of the mode.
   const native = report.units.filter((unit) => unit.mode === "native");
-  const islanded = report.units.filter((unit) => unit.mode !== "native");
+  const compat = report.units.filter((unit) => unit.mode === "compat");
+  const islanded = report.units.filter((unit) => unit.mode === "bailout");
   if (report.fatal.length) {
     lines.push(`${report.package}: not written — ${report.fatal.map((d) => d.code).join(", ")}`);
     return lines.join("\n");
   }
+  const compiled = native.length + compat.length;
   lines.push(
     `${report.package} -> ${report.out} (${report.files} file(s)); ` +
-      `${native.length} of ${report.units.length} unit(s) compiled, ${islanded.length} stayed on React`,
+      `${compiled} of ${report.units.length} unit(s) compiled` +
+      (compat.length ? ` (${compat.length} with a semantic warning)` : "") +
+      `, ${islanded.length} stayed on React`,
   );
+  for (const unit of compat) {
+    lines.push(`  compat  ${unit.kind} ${unit.name}${unit.because.length ? ` — ${unit.because.join(", ")}` : ""}`);
+  }
   for (const unit of islanded) {
     lines.push(`  react   ${unit.kind} ${unit.name}${unit.because.length ? ` — ${unit.because.join(", ")}` : ""}`);
   }

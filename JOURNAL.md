@@ -3,6 +3,37 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 1a: a module-level alias is still the hook it names
+
+- Learned: `reactive-statement` is two idioms, not one, and STATUS.md described
+  only the first. (a) A module-level alias of an effect hook —
+  `useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect :
+  useEffect` — which `hookNameOf` never resolved, so the call was an
+  unrecognized bare statement. (b) `ref.current = reactiveValue` written during
+  setup, the latest-ref pattern, which needs to become a derived effect. Only
+  (a) is done. usehooks-ts: 7 of 32 units compiled -> 11, `reactive-statement`
+  19 -> 12; the rest of that 12 is mostly (b).
+- Decided: an alias whose branches name different hooks binds to the *earliest*,
+  and says so. That is the branch a browser evaluates for the `typeof window`
+  idiom and the one that measure-before-paint code depends on, but it is a
+  choice rather than a deduction — so the unit compiles `compat` with an
+  `effect-alias` warning naming the timing, and `test/effect-alias.test.ts`
+  exists because something has to test a stated semantic.
+- Decided: resolve only when *every* branch is an effect hook. An alias of
+  `useMemo`, or of a local function, stays unknown. Guessing there would move
+  real work into a commit phase silently.
+- Learned: `compat` was being counted as "stayed on React". `describeDependency`
+  split on `mode !== "native"`, so the four newly-compiled units read as
+  failures and the warning that is the entire point of the mode was invisible.
+  The vendored manifest had always included them. Three outcomes now.
+- Learned: the alias declaration survived lowering. Every call site became
+  `layoutEffect(...)`, but `const useIso = ...` stayed and kept `import {
+  useEffect, useLayoutEffect } from "react"` alive — pulling React into a module
+  with no island, which is the boundary this project exists to hold. Pruned now.
+  The first attempt dropped any unused inert declarator; narrowed to names the
+  analyzer recorded as aliases, because a member expression on the right can run
+  a getter and general DCE is not worth that for one statement shape.
+
 ## 2026-08-18 — The realm is a build fact; the 95 ms was never there
 
 - Learned: the "95 ms LCP render delay" was trace overhead, and the control is
