@@ -160,13 +160,21 @@ Three fixes, the first of which was the root cause the phase was written from:
   them back on the page, and re-enters `claiming` with exactly those nodes on
   the retry. The frame *stack* need not survive; one slot's run is enough.
 
-Still open, and narrower than the phase began: the same boundary does not
-hydrate when React's **streaming swap** is what delivered the markup — the RSC
-path, where content arrives in a hidden element and a script moves it into the
-boundary. It fails with `expected <p>, found nothing` from the retry's claim.
-Reproduced only in a browser so far (`npm run demo:rsc` with a promise passed
-across the seam), which is why `examples/rsc` passes resolved props instead.
-Closed when that shape hydrates clean.
+Still open, and much narrower than the phase began: it fails when the boundary
+is the **root of the bridged component**, with no element between it and the
+bridge. Reproduced in `test/differential/hydrate-streamed.test.ts` (skipped;
+remove the `.skip`), which also rules out two suspects — React's streaming swap
+is faithfully simulated there and is *not* the cause, and the same fixture
+passes as soon as the component wraps its boundary in an element.
+
+What instrumenting that fixture showed: the bridge does adopt (its container
+holds the server's nodes and `hydrating` is true underneath), but the content
+slot's stash comes back **empty** — `marker()` did not lift the server's `<p>`
+under the boundary's end anchor, so there is nothing to defer and nothing for
+the retry to claim. That points at how a boundary's three comments claim when
+the boundary is a host slot with no element around it, not at the deferral.
+`examples/rsc` passes resolved props across the seam meanwhile.
+Closed when that test passes without `.skip`.
 
 **Phase 4 — The two untested RSC cases.** A `"use server"` function declared
 inside a compiled module (plain async functions already work through

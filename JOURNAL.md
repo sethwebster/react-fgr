@@ -23,12 +23,20 @@ in AGENTS.md for what belongs here.
   server's markup already said what the assertion wanted. The test now settles
   the promise and then clicks — an update only a live client render can produce.
   Both earlier versions fail against that.
-- Deferred: the RSC path still fails. When React's streaming swap is what
-  delivered the markup — content in a hidden element, moved by a script — the
-  retry's claim finds nothing. The unit tests cover innerHTML and a bridge, and
-  neither reproduces it; only the browser does. `examples/rsc` passes resolved
-  props across the seam for this reason, which is the canonical RSC shape
-  anyway. Recorded with its symptom rather than left as "Suspense is broken".
+- Deferred, with the suspect list cut down. The remaining failure is *not* the
+  streaming swap: simulating React's `$RC`/`$RV` faithfully in
+  `test/differential/hydrate-streamed.test.ts` reproduces the end state and the
+  fixture passes — until the compiled component stops wrapping its boundary in
+  an element. The trigger is a boundary that is the *root* of the bridged
+  component. There the bridge adopts normally (container full, `hydrating` true
+  underneath) but the content slot's stash comes back empty: `marker()` never
+  lifted the server's `<p>` under the end anchor, so there is nothing to defer
+  and nothing to claim. Next look belongs at how a boundary's three comments
+  claim when nothing surrounds them, not at the deferral machinery.
+- Learned the hard way, again: I kept editing while the picture was still
+  incomplete — added a catcher hook on a hunch, and two tests that had been
+  passing went red. Reverted to the last verified commit and kept only the
+  reproduction. The instrumentation was worth more than any of the edits.
 
 ## 2026-08-18 — Phase 2: streaming was half-there, and the half that was not is hydration
 
