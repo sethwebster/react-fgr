@@ -358,10 +358,16 @@ to watch, because hydration, native context and class support all add runtime:
 | 2026-08-16 | `f007fee` | 5.9 KB | 51.7 KB |
 | 2026-08-17 | `d2412bf` | 5.9 KB | 51.7 KB |
 | 2026-08-18 | `34b35a6` | 6.2 KB | 51.7 KB |
+| 2026-08-19 | `70aefeb` | 6.2 KB | 51.7 KB |
 
 The runtime roughly doubled while React semantics were filled in, and held flat
 through the 2026-08-17 work (a regression to 6.8 KB was found by the benchmark
 and fixed in `d2412bf`).
+
+Phase 8 added no runtime at all, which is why it holds flat again: every piece
+of it is analysis or a rewrite into lowerings that already existed. The bundle
+was measured rather than assumed (`node bench/driver/build.mjs`), and no
+benchmark was run — there is nothing in the runtime for it to measure.
 
 **Interaction speed** is a tie on small operations and a win where React
 re-checks work it does not need to. Measured again on 2026-08-18 at `34b35a6`
