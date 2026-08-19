@@ -3,6 +3,26 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — WP-4: the guard reuses the latest-ref lowering, renamed
+
+- Decided: `RefWriteBinding` becomes `RenderEffectBinding` and takes any
+  statement. Both shapes want the same thing — a statement React re-runs every
+  render, kept eager and re-run on change — and the old name described one
+  caller rather than the mechanism. One binding kind, two callers, no new
+  lowering.
+- Learned: the divergence is narrower than "throws later". Mount is exact,
+  because the effect sits at the guard's original position and runs before
+  anything below it. On update the guard has no dependency edge to the bindings
+  below it, so a derived value can recompute against the invalid argument first;
+  if that recomputation throws, the boundary sees its error instead of the
+  guard's. Both errors reach the same boundary and the subtree is torn down
+  either way, which is why this is a README line and not a refusal.
+- Result: `usehooks-ts` 23 to 24 of 32, `@uidotdev` 33 to 34 of 39. `useBoolean`
+  and `useCounter` both compile.
+- Deferred: no dependency edge from a guard to the bindings below it. It is the
+  fix if a real case turns up where the wrong error wins, and it is a large
+  mechanism for a difference nothing has yet demonstrated.
+
 ## 2026-08-19 — WP-3: a pre-pass on the block, not a new binding kind
 
 - Decided: fold `let x = INIT; if (T) { x = V }` into `const x = T ? V : INIT`

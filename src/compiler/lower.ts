@@ -400,10 +400,10 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       return [t.variableDeclaration("const", [t.variableDeclarator(binding.pattern, call)])];
     }
 
-    case "ref-write":
-      // Eager at setup and re-run on change, like the render-phase assignment
-      // it replaces — not a commit-phase effect, which would land too late for
-      // anything reading the ref during the same commit.
+    case "render-effect":
+      // Eager at setup and re-run on change, like the render-phase statement it
+      // replaces — not a commit-phase effect, which would land too late for
+      // anything reading the result during the same commit.
       return [
         t.expressionStatement(
           t.callExpression(e.helper("effectOwned"), [

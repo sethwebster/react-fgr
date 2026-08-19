@@ -522,7 +522,15 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   unmount match React's order (`test/differential/bridge.test.ts`);
 - fixtures must be render-count-agnostic: React re-runs a no-dependency Effect
   and re-attaches an inline ref callback on every parent render; there are no
-  re-renders here.
+  re-renders here;
+- an argument guard (`if (typeof x !== "boolean") throw ...`) becomes a render
+  effect: eager at setup, re-checked when its test changes. It reaches the same
+  error boundary React's throw would, but React throws during the render and
+  never reaches the lines below the guard, while here the guard has no
+  dependency edge to them. On a later change a derived value can therefore
+  recompute against the invalid argument first, and if that recomputation
+  throws, the boundary sees its error rather than the guard's. The subtree is
+  torn down either way (`test/throw-guard.test.ts`).
 
 ## Server rendering
 

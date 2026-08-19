@@ -32,7 +32,7 @@ export type Binding =
   | StableBinding
   | FunctionBinding
   | RefBinding
-  | RefWriteBinding
+  | RenderEffectBinding
   | HookBinding
   | RawBinding;
 
@@ -120,14 +120,20 @@ export interface RawBinding {
 }
 
 /**
- * `ref.current = <something reactive>`, written during setup — React's
- * "latest ref" pattern, where the assignment re-runs on every render so the
- * ref always holds the newest value. There are no renders here, so it becomes a
- * render effect: eager at setup, re-run whenever the value changes.
+ * A statement React would re-run on every render, kept as one: eager at setup
+ * and re-run whenever what it reads changes. Two shapes need it.
+ *
+ * `ref.current = <something reactive>` is React's "latest ref" pattern, where
+ * the assignment re-runs so the ref always holds the newest value.
+ *
+ * `if (typeof x !== "boolean") throw new Error(...)` is an argument guard, and
+ * React checks it on every render. A compiled body runs once, so a guard whose
+ * test reads a reactive value has to re-check; one whose test does not is an
+ * ordinary setup statement and never becomes this.
  */
-export interface RefWriteBinding {
-  kind: "ref-write";
-  statement: t.ExpressionStatement;
+export interface RenderEffectBinding {
+  kind: "render-effect";
+  statement: t.Statement;
 }
 
 /* ------------------------------------------------------------------ */

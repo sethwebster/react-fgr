@@ -920,6 +920,14 @@ interface BodyResult {
 }
 
 
+/** `if (test) throw ...` with nothing else in it and no `else`. */
+function isThrowGuard(statement: t.IfStatement): boolean {
+  if (statement.alternate) return false;
+  const consequent = statement.consequent;
+  if (consequent.type === "ThrowStatement") return true;
+  return consequent.type === "BlockStatement" && consequent.body.length === 1 && consequent.body[0].type === "ThrowStatement";
+}
+
 /* ------------------------------------------------------------------ */
 /* Guarded `let` -> conditional const                                  */
 /* ------------------------------------------------------------------ */
@@ -1114,7 +1122,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
         // value. Nothing re-renders here, so it becomes a render effect
         // instead — which is the same guarantee, arrived at differently.
         if (isLatestRefWrite(statement.expression, env)) {
-          bindings.push({ kind: "ref-write", statement });
+          bindings.push({ kind: "render-effect", statement });
           break;
         }
         // A custom hook called for its effects — `useEventListener("click", h)`
@@ -1137,6 +1145,18 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
         const early = earlyReturn(statement);
         if (early) {
           tail.push({ test: statement.test, value: early });
+          break;
+        }
+        // An argument guard: `if (typeof x !== "boolean") throw new Error(...)`.
+        // React checks it on every render, so a guard reading a reactive value
+        // becomes a render effect and re-checks on change. One reading nothing
+        // reactive can only ever fire at setup, so it stays a plain statement.
+        if (isThrowGuard(statement)) {
+          bindings.push(
+            isReactive(statement.test, env)
+              ? { kind: "render-effect", statement }
+              : { kind: "raw", statement },
+          );
           break;
         }
         ctx.bail(
