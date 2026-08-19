@@ -201,6 +201,7 @@ registerClaims({
   container: adoptContainer,
   checkpoint,
 
+
   /**
    * An island's container, claimed whole. Unlike a template instance, nothing
    * is lifted out of it and no frame is opened: everything inside belongs to
@@ -291,12 +292,12 @@ registerClaims({
     let first = true;
     return () => {
       const claim = first && adopts;
-      first = false;
       const previous = hydrating;
       hydrating = claim;
       try {
         run();
       } finally {
+        first = false;
         hydrating = previous;
       }
     };

@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 3 attempted: two fixes, and a defect that needs a redesign
+
+- Learned: `comment()` never claimed. It returned `doc.createComment("")`
+  unconditionally, so a boundary's own start and end markers were always fresh
+  nodes on the client and never the server's — and every claim after them in
+  that subtree was reading a document the server had not written. Fixed. This
+  was the actual root cause behind the symptom Phase 3 recorded, and I only
+  found it after building two wrong fixes on top of the symptom.
+- Learned: the remaining defect is not a patch. React does not hydrate a
+  boundary whose content suspends; it leaves the server's DOM alone until the
+  content can render. Doing that here means claim state — a synchronous stack of
+  frames consumed in one pass — has to survive until an async retry and be
+  re-entered for one slot. I built the deferral (keep the slot's one adopting
+  run, take the frame's remaining nodes, put them back before the anchor) and it
+  preserved the server's nodes and then threw from the retry as an *unhandled
+  rejection*, because the frames were gone by then. Reverted.
+- Learned (the trap worth recording): with that half-fix in place the
+  reproduction test *passed*. The content had never rendered; the assertions
+  looked satisfied because the server's own markup already read `done`. A test
+  that reads the server's HTML cannot tell you the client rendered. It now
+  stands as `it.fails`, which goes red the day the defect is fixed.
+- Decided: ship the two real fixes and leave the third. `comment()` and
+  `Claims.checkpoint` are correct on their own and the suite is green with them.
+  Shipping the deferral would have traded a loud, accurate mismatch for a
+  silently empty subtree and an unhandled rejection.
+
 ## 2026-08-18 — Phase 2: streaming was half-there, and the half that was not is hydration
 
 - Learned: half of "streaming: not started" was already false. A compiled

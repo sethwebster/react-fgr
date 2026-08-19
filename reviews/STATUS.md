@@ -148,12 +148,19 @@ and one open:
 - Fixed: a discarded first content render left the claim cursor advanced over
   nodes it did not keep, so the retry claimed from the wrong place.
   `Claims.checkpoint` snapshots and restores it.
-- Open: when the server streamed settled markup but the client's promise is
-  still pending, the compiled boundary renders its fallback and tries to claim
-  it against the server's content — `expected text "Looking for a
-  recommendation…", found text "Buyers also liked "`. React defers hydrating a
-  boundary in that position; the compiled runtime claims eagerly. Closed when a
-  compiled `Suspense` hydrates against settled server markup without a mismatch.
+- Fixed: `comment()` always created a fresh node, so a boundary's own start and
+  end markers were never the server's. Every later claim in that subtree was
+  then out of step with markup describing a different document. It claims now.
+- Open, and larger than it looks: React does not hydrate a boundary whose
+  content suspends — the server's DOM stays untouched until the content can
+  render. The compiled runtime claims eagerly, so the fallback is claimed
+  against the server's content and throws. Claim state is a synchronous stack of
+  frames consumed in one pass; deferring a subtree means keeping that state
+  alive until an async retry and re-entering it for one slot. An attempt at
+  this (2026-08-18) preserved the server's nodes and then threw from the retry,
+  by which time the frames were gone. Reproduced by `it.fails` in
+  `test/differential/hydrate-suspense.test.ts`, which goes red when it is fixed.
+  Closed when that test passes without `.fails`.
 
 **Phase 4 — The two untested RSC cases.** A `"use server"` function declared
 inside a compiled module (plain async functions already work through

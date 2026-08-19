@@ -717,11 +717,25 @@ export function Suspense(props: SuspenseProps): Child {
             const restore = claimCheckpoint();
             // Tracked: a sole conditional child arrives as an accessor and the
             // slot must follow it.
-            const content = props.children();
+            //
+            // Setup that suspends leaves by throwing, so the deferral has to be
+            // arranged here rather than after the call: the catcher below
+            // handles the thenable, but only this frame is still inside the
+            // slot's adopting run.
+            let content: Child;
+            try {
+              content = props.children();
+            } catch (thrown) {
+              if (isThenable(thrown)) restore();
+              throw thrown;
+            }
             if (pendingCount === 0) revealed = true;
             if (revealed) return content;
             // An incomplete first render commits nothing, as in React; the
-            // settled thenable re-runs this slot from scratch.
+            // settled thenable re-runs this slot from scratch. While hydrating
+            // that means the boundary has not hydrated at all: the server's
+            // nodes stay exactly where they are, and the retry — not this
+            // attempt — is the one that adopts them.
             disposeOwner(root);
             restore();
             return null;

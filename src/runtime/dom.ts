@@ -52,9 +52,16 @@ export function hostElement(tag: string): HTMLElement {
   return element;
 }
 
-/** An empty comment marker, from whichever document is in use. */
+/**
+ * A structural comment — a boundary's own start/end markers, not a slot anchor.
+ *
+ * While hydrating it claims the server's comment rather than making a new one.
+ * Creating one unconditionally put every later claim out of step with the
+ * markup: a boundary's markers are part of what the server wrote, so a client
+ * that invents its own is describing a different document.
+ */
 export function comment(): Comment {
-  return doc.createComment("");
+  return claims?.active() ? claims.marker() : doc.createComment("");
 }
 
 const UNSET = Symbol("unset");
