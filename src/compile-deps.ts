@@ -162,7 +162,7 @@ function unitsOf(report: Array<{ name: string; kind: "component" | "hook"; mode:
   }
   return report.map((unit) => ({
     ...unit,
-    because: unit.mode === "native" ? [] : [...(blame.get(unit.name) ?? [])].sort(),
+    because: unit.mode === "native" || unit.mode === "plain" ? [] : [...(blame.get(unit.name) ?? [])].sort(),
   }));
 }
 
@@ -309,12 +309,17 @@ export function packageManifestOf(entry: string, siblings: SiblingResolver): Pac
 /** Human-readable form of one package's outcome, for the CLI and the plugin's log. */
 export function describeDependency(report: DependencyReport): string {
   const lines: string[] = [];
-  // Three outcomes, not two. `compat` is compiled — counting it as "stayed on
+  // Four outcomes, not two. `compat` is compiled — counting it as "stayed on
   // React" understates coverage and hides the warning that is the whole point
-  // of the mode.
+  // of the mode. `plain` is not a unit at all: a function the `use*` convention
+  // swept up that calls no hook and is only ever handed to one. It is listed
+  // rather than dropped, because the rule that finds it reads the module rather
+  // than the function, and a listed misclassification is visible while a silent
+  // one reads as coverage.
   const native = report.units.filter((unit) => unit.mode === "native");
   const compat = report.units.filter((unit) => unit.mode === "compat");
   const islanded = report.units.filter((unit) => unit.mode === "bailout");
+  const plain = report.units.filter((unit) => unit.mode === "plain");
   if (report.fatal.length) {
     lines.push(`${report.package}: not written — ${report.fatal.map((d) => d.code).join(", ")}`);
     return lines.join("\n");
@@ -322,15 +327,19 @@ export function describeDependency(report: DependencyReport): string {
   const compiled = native.length + compat.length;
   lines.push(
     `${report.package} -> ${report.out} (${report.files} file(s)); ` +
-      `${compiled} of ${report.units.length} unit(s) compiled` +
+      `${compiled} of ${compiled + islanded.length} unit(s) compiled` +
       (compat.length ? ` (${compat.length} with a semantic warning)` : "") +
-      `, ${islanded.length} stayed on React`,
+      `, ${islanded.length} stayed on React` +
+      (plain.length ? `, ${plain.length} not hooks` : ""),
   );
   for (const unit of compat) {
     lines.push(`  compat  ${unit.kind} ${unit.name}${unit.because.length ? ` — ${unit.because.join(", ")}` : ""}`);
   }
   for (const unit of islanded) {
     lines.push(`  react   ${unit.kind} ${unit.name}${unit.because.length ? ` — ${unit.because.join(", ")}` : ""}`);
+  }
+  for (const unit of plain) {
+    lines.push(`  plain   function ${unit.name} — passed to a hook, never called`);
   }
   const reasons = new Map<string, number>();
   for (const unit of islanded) for (const code of unit.because) reasons.set(code, (reasons.get(code) ?? 0) + 1);

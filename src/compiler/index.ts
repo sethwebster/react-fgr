@@ -144,14 +144,21 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     ...ir.components.flatMap((component) => component.diagnostics),
   ];
 
-  const report = [
+  const units = [
     ...ir.hooks.map((hook) => ({ name: hook.name, kind: "hook" as const, mode: hook.mode })),
     ...ir.components.map((component) => ({ name: component.name, kind: "component" as const, mode: component.mode })),
+  ];
+  // A plain function is not a unit and must not reach the HMR gate, which
+  // refuses a module holding anything it cannot swap. It is reported so the
+  // denominator of a coverage number is hooks and not names.
+  const report = [
+    ...units,
+    ...ir.plainFunctions.map((name) => ({ name, kind: "hook" as const, mode: "plain" })),
   ];
 
   // Before generation, so one pass produces both the code and its map.
   if (options.hmr) {
-    injectViteHmr(program, { ...options.hmr, units: report });
+    injectViteHmr(program, { ...options.hmr, units });
   }
 
   const generated = generate(

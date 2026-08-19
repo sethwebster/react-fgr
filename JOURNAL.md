@@ -3,6 +3,33 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — WP-1: "calls a hook" was the wrong test, twice over
+
+- Learned: React's rule (a function is a hook when it calls one) is necessary
+  and not sufficient here. `function useDoubled(v) { return { doubled: v * 2 } }`
+  calls nothing, and a compiled caller still hands it an accessor, so it has to
+  be lowered to match the calling convention. Shipping that rule alone turned 17
+  tests red, and the first failure was exactly that fixture in
+  `test/compile.test.ts`.
+- Learned: the repaired rule has to rest on positive evidence, not absence. My
+  second attempt was "not called and not exported", which broke two more tests
+  on fixtures that declare a hook and never use it — the harness re-exports
+  every top-level name, so `export` is not in the source. A module that declares
+  a `use*` function and does nothing with it says nothing about which it is. The
+  rule that holds is: called anywhere means hook; only ever handed to a call as
+  a bare argument means plain; neither signal means hook.
+- Learned: `useHistoryStateReducer` in `@uidotdev/usehooks` is a reducer,
+  `(state, action) => next`, handed to `useReducer`. I had grouped it under
+  render-phase state adjustment in the plan from the name alone. The rule read
+  the body and got it right, so Shape D is four units and not five. Six plain
+  functions there, not the five the plan predicted.
+- Decided: keep the plain outcome in the report rather than dropping it, as
+  planned — and the two wrong rules above are the argument for it. Both would
+  have silently removed real hooks from the denominator, and the report is where
+  that shows.
+- Result: `@uidotdev/usehooks` reads 33 of 39 compiled, 6 stayed on React, 6 not
+  hooks. `usehooks-ts` is unchanged at 16 of 32; it has none of this shape.
+
 ## 2026-08-19 — Four decisions on the coverage plan, one of them reversed
 
 Supersedes the "refusal of their own" decision in the entry below: the

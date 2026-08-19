@@ -324,6 +324,12 @@ export interface ModuleIR {
   hooks: HookIR[];
   /** Local class components (kept on React, mounted as islands). */
   classComponents: string[];
+  /**
+   * `use*` functions that call no hook. Not units: they are ordinary functions
+   * the name convention swept up, and they are reported so a coverage number is
+   * measured against hooks rather than against everything named like one.
+   */
+  plainFunctions: string[];
   /** Every identifier the source occupies plus the names analysis synthesised; lowering allocates against it. */
   names: Set<string>;
   diagnostics: Diagnostic[];

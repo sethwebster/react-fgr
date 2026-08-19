@@ -2071,6 +2071,8 @@ interface ModuleSurvey {
   candidates: Candidate[];
   /** Class components (and forwardRef units the unwrap pass could not reach): React code, kept as islands. */
   reactUnits: string[];
+  /** `use*` functions that call no hook: ordinary functions, emitted untouched. */
+  plainFunctions: string[];
   /** `const X = lazy(...)`: compiled-convention components from the runtime. */
   lazyComponents: string[];
 }
@@ -2078,11 +2080,17 @@ interface ModuleSurvey {
 function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagnostic[]): ModuleSurvey {
   const candidates: Candidate[] = [];
   const reactUnits: string[] = [];
+  const plainFunctions: string[] = [];
   const lazyComponents: string[] = [];
 
+  // A `use*` function that calls no hook is decided after the walk: whether it
+  // is a hook depends on the rest of the module, not on its own body.
+  const undecided: Candidate[] = [];
+
   const consider = (name: string, fn: t.Function) => {
-    if (/^use[A-Z]/.test(name)) candidates.push({ name, fn, kind: "hook" });
-    else if (/^[A-Z]/.test(name) && containsJSX(fn)) candidates.push({ name, fn, kind: "component" });
+    if (/^use[A-Z]/.test(name)) {
+      (callsAHook(fn) ? candidates : undecided).push({ name, fn, kind: "hook" });
+    } else if (/^[A-Z]/.test(name) && containsJSX(fn)) candidates.push({ name, fn, kind: "component" });
   };
 
   /** The React export a call's callee resolves to (`memo`, `React.memo`, `memo as m`). */
@@ -2150,7 +2158,54 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
     }
   }
 
-  return { candidates, reactUnits, lazyComponents };
+  // React's rule — a function is a hook when it calls one — is necessary here
+  // and not sufficient. `function useDoubled(v) { return { doubled: v * 2 } }`
+  // calls nothing, yet a compiled caller hands it an accessor, so it has to be
+  // lowered to match the calling convention.
+  //
+  // So the remaining question is not whether it looks like a hook but whether
+  // anything treats it as one, and it takes positive evidence either way. A
+  // name that is called is a hook. A name that is only ever *handed to* a call
+  // is a value that call will invoke on its own terms: `useThingSubscribe`, the
+  // argument `useSyncExternalStore` takes, or `useHistoryStateReducer`, the
+  // reducer `useReducer` takes. Counting those as units that stayed on React
+  // measures a coverage number against names instead of against hooks.
+  //
+  // Anything with neither signal stays a hook. A module that declares one and
+  // does nothing with it says nothing about which it is, and the direction that
+  // costs less when wrong is the one that still publishes a manifest entry.
+  const called = new Set<string>();
+  const passed = new Set<string>();
+  surveyUses(program, called, passed);
+  for (const candidate of undecided) {
+    if (!called.has(candidate.name) && passed.has(candidate.name)) plainFunctions.push(candidate.name);
+    else candidates.push(candidate);
+  }
+
+  return { candidates, reactUnits, plainFunctions, lazyComponents };
+}
+
+/** Names this module calls, and names it hands to a call as a bare argument. */
+function surveyUses(program: t.Program, called: Set<string>, passed: Set<string>): void {
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current) return;
+    if (current.type === "CallExpression") {
+      const callee = current.callee;
+      if (callee.type === "Identifier") called.add(callee.name);
+      else if (callee.type === "MemberExpression" && callee.property.type === "Identifier" && !callee.computed) {
+        called.add(callee.property.name);
+      }
+      for (const argument of current.arguments) {
+        if (argument.type === "Identifier") passed.add(argument.name);
+      }
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  program.body.forEach(visit);
 }
 
 /**
@@ -2265,6 +2320,31 @@ function sameSignature(a: HookSignature, b: HookSignature): boolean {
   return same(a.fields, b.fields) && same(a.setterOf, b.setterOf);
 }
 
+/** Whether a function calls anything named like a hook, at any depth. */
+function callsAHook(node: t.Node): boolean {
+  let found = false;
+  const hookName = (callee: t.Node): boolean =>
+    callee.type === "Identifier"
+      ? /^use[A-Z]/.test(callee.name)
+      : callee.type === "MemberExpression" && callee.property.type === "Identifier" && !callee.computed
+        ? /^use[A-Z]/.test(callee.property.name)
+        : false;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (current.type === "CallExpression" && hookName(current.callee)) {
+      found = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
+}
+
 function containsJSX(node: t.Node): boolean {
   let found = false;
   const visit = (current: t.Node | null | undefined) => {
@@ -2357,5 +2437,12 @@ export function analyzeModule(
     .filter((candidate) => candidate.kind === "component")
     .map((candidate) => analyzeComponent(candidate.name, candidate.fn, signatures, module));
 
-  return { components, hooks: hookResults, classComponents: survey.reactUnits, names, diagnostics };
+  return {
+    components,
+    hooks: hookResults,
+    classComponents: survey.reactUnits,
+    plainFunctions: survey.plainFunctions,
+    names,
+    diagnostics,
+  };
 }
