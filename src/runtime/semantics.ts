@@ -676,6 +676,10 @@ export function Suspense(props: SuspenseProps): Child {
     const contentOwner = scope(() => {
       setCatcher((thrown, node) => {
         if (!isThenable(thrown)) return false;
+        // The same deferral the setup path arranges, for content that arrives
+        // as an accessor: the throw then happens inside the slot's own run and
+        // reaches the boundary here rather than at `props.children()`.
+        if (!revealed && claimsActive()) deferringHydration = true;
         register(thrown, node);
         return true;
       });

@@ -49,7 +49,7 @@ export function Page({ category, page }: { category: Category; page: number }) {
           fallback in place, and streams the compiled subtree in when the
           lookup settles. */}
       <Suspense fallback={<p className="pick" id="pick-pending">Looking for a recommendation…</p>}>
-        <Recommendation category={category} />
+        <PickPanel pick={recommendationFor(category)} />
       </Suspense>
 
       <ul className="grid" id="grid">

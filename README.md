@@ -314,9 +314,9 @@ compatibility runtime automatically.
 - The runtime renders on the client, to HTML on the server (`react-fgr/server`),
   and adopts that HTML again on the client (`react-fgr/runtime/hydrate`).
   A compiled subtree inside a React server render emits its markup inline.
-  A compiled subtree that is not ready is streamed in behind React's fallback;
-  a compiled `Suspense` that suspends again on the client cannot yet hydrate
-  against settled server markup.
+  A compiled subtree that is not ready is streamed in behind React's fallback,
+  and a compiled `Suspense` that suspends again on the client hydrates against
+  the markup that arrived rather than rebuilding it.
 - Transitions stage their state commit, preserve revealed Suspense content, and
   track React 19 async Actions, but an individual fine-grained commit is still
   synchronous rather than Fiber-style time-sliced and interruptible.
@@ -715,9 +715,7 @@ Chromium.
 npm run demo:rsc
 ```
 
-Not yet: hydrating a compiled `Suspense` that suspends again on the client (pass
-resolved props across the seam, as `examples/rsc` does, rather than a promise),
-`"use server"` functions declared inside a compiled module
+Not yet: `"use server"` functions declared inside a compiled module
 (they are plain async functions and work through `useActionState`, but the
 directive-in-a-compiled-module case is untested), and a compiled module that
 re-exports a component from a sibling across the `"use client"` boundary.

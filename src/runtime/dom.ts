@@ -351,7 +351,7 @@ function hyphenate(name: string) {
  * parent's subtree along when it flips. Drained once the markers are in the
  * document and a parent is therefore known.
  */
-let pendingSlots: Array<{ marker: Comment; fn: () => Child; owner: unknown }> = [];
+let pendingSlots: Array<{ marker: Comment; fn: () => Child; owner: unknown; hostAnchor?: boolean }> = [];
 
 /**
  * The React compatibility layer registers a mounter here; a foreign island
@@ -570,10 +570,22 @@ function materialize(value: Child, out: Node[] = []): Node[] {
     return out;
   }
   if (typeof value === "function") {
-    const marker = claims?.active() ? claims.marker() : doc.createComment("");
+    // A host slot manages its own range, and on the server it writes its own
+    // markers *before* the end marker this anchor becomes — content goes before
+    // the end. But `materialize` runs before the host mounts, so claiming here
+    // would bind this anchor to the first of the server's comments and shift
+    // every one after it by one. Position with a fresh comment instead and
+    // consume the server's after the mount, in the order the server wrote them.
+    const hostAnchor = (claims?.active() ?? false) && (value as { [HOST_SLOT]?: HostMount })[HOST_SLOT] !== undefined;
+    const marker = claims?.active() && !hostAnchor ? claims.marker() : doc.createComment("");
     out.push(marker);
     const tagged = (value as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
-    pendingSlots.push({ marker, fn: value as () => Child, owner: tagged === undefined ? getOwner() : tagged });
+    pendingSlots.push({
+      marker,
+      fn: value as () => Child,
+      owner: tagged === undefined ? getOwner() : tagged,
+      hostAnchor,
+    });
     return out;
   }
   if (typeof value === "object" && (value as Node).nodeType) {
@@ -595,6 +607,10 @@ function drain() {
         const parent = slot.marker.parentNode as Element | null;
         if (!parent) throw new Error("react-fgr: a reactive slot was materialized outside any parent");
         runWithOwner(slot.owner, () => insert(parent, slot.fn, slot.marker));
+        // The host has claimed its own markers now, so the server's anchor is
+        // next in the frame. Taking it keeps the claim aligned for whatever the
+        // server wrote after this slot.
+        if (slot.hostAnchor && claims?.active()) claims.marker();
       }
     }
   } catch (error) {

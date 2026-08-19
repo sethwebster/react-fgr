@@ -1,23 +1,28 @@
 "use client";
 
+import { Suspense, use } from "react";
 import { money } from "../lib/money";
 import { setupRan } from "../lib/instrument";
 
-/**
- * Compiled, and streamed. Its props arrive already resolved: the Server
- * Component above awaited the lookup, so this subtree is sent only once there
- * is something to send, and nothing here suspends on the client.
- *
- * Passing the promise across the seam instead — with the `Suspense` below owned
- * by this module — is the shape Phase 3 is still short of. It hydrates
- * correctly on its own and inside a bridge (`test/differential/hydrate-suspense.test.ts`),
- * but not when React's streaming swap is what delivered the markup.
- */
-export function PickPanel({ name, price }: { name: string; price: number }) {
-  setupRan("PickPanel");
+/** Suspends on a promise handed across the seam unresolved. Not exported: an
+ *  export across a `"use client"` boundary is a React component, and `PickPanel`
+ *  calls this one directly. */
+function Recommendation({ pick }: { pick: Promise<{ name: string; price: number }> }) {
+  setupRan("Recommendation");
+  const chosen = use(pick);
   return (
     <p className="pick" id="pick">
-      Buyers also liked <b id="pick-name">{name}</b> at <b id="pick-price">{money(price)}</b>
+      Buyers also liked <b id="pick-name">{chosen.name}</b> at <b id="pick-price">{money(chosen.price)}</b>
     </p>
+  );
+}
+
+/** The compiled runtime's own boundary, and the root of this component. */
+export function PickPanel({ pick }: { pick: Promise<{ name: string; price: number }> }) {
+  setupRan("PickPanel");
+  return (
+    <Suspense fallback={<p className="pick" id="pick-pending">Looking for a recommendation…</p>}>
+      <Recommendation pick={pick} />
+    </Suspense>
   );
 }

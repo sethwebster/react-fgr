@@ -42,10 +42,10 @@ is right and this file is stale; fix it.
 
 - **Server rendering, hydration and the bridge seam** work together, so a
   compiled tree renders and hydrates on its own *and* inside a React tree.
-  What is missing around them: a compiled `Suspense` that suspends again on the
-  client cannot hydrate against settled server markup (Phase 3). Streaming
-  works — a compiled subtree that is not ready is streamed in behind React's
-  fallback. A React island now renders too, given
+  What is missing around them: nothing named. Streaming works — a compiled
+  subtree that is not ready is streamed in behind React's fallback — and a
+  compiled `Suspense` that suspends again on the client hydrates against the
+  markup that arrived. A React island now renders too, given
   `react-fgr/runtime/react-server` in the server entry — without it the island
   is refused by name, since `react-dom/server` costs a browser bundle a great
   deal and buys it nothing. Hydration needs the build compiled `hydratable`; a build without it
@@ -140,55 +140,35 @@ React's, not the compiled boundary's, and the retry re-renders the whole bridged
 subtree rather than the one boundary that waited. The compiled runtime hands
 React a single string, so that is the finest seam available here.
 
-**Phase 3 — Hydrating a compiled `Suspense` that suspends again on the client.**
-Mostly closed 2026-08-18. A compiled boundary now holds the server's markup
-untouched while its content is still in flight, and adopts those same nodes when
-it can render — standalone and inside a bridge, asserted in
-`test/differential/hydrate-suspense.test.ts` by node identity, a single copy, and
-an update only a live client render could produce.
+**Phase 3 — Hydrating a compiled `Suspense` that suspends again on the client.
+DONE 2026-08-18.** A compiled boundary holds the server's markup untouched while
+its content is in flight and adopts those same nodes when it can render —
+standalone, inside a bridge, and with markup delivered by React's streaming
+swap. Asserted in `test/differential/hydrate-suspense.test.ts` and
+`test/differential/hydrate-streamed.test.ts` by node identity, a single copy, and
+an update only a live client render could produce. `examples/rsc` now passes a
+promise across the `"use client"` seam again — the shape Phase 2 had to abandon —
+and hydrates with no console error in dev and in the production build.
 
-Three fixes, the first of which was the root cause the phase was written from:
+Four fixes, and the order in which they were found is the story:
 
 - `comment()` returned a fresh node unconditionally, so a boundary's own start
   and end markers were never the server's, and every claim after them in that
-  subtree was reading a document the server had not written.
+  subtree read a document the server had not written.
 - A discarded first content render left the claim cursor advanced over nodes it
   had not kept (`Claims.checkpoint`).
 - A boundary that cannot render defers: it keeps its slot's one adopting run,
   takes the server nodes its slot would have claimed — bounded by its own end
-  anchor, since what is left in the frame runs on into a sibling's markup — puts
-  them back on the page, and re-enters `claiming` with exactly those nodes on
-  the retry. The frame *stack* need not survive; one slot's run is enough.
-
-Still open, and much narrower than the phase began: it fails when the boundary
-is the **root of the bridged component**, with no element between it and the
-bridge. Reproduced in `test/differential/hydrate-streamed.test.ts` (skipped;
-remove the `.skip`), which also rules out two suspects — React's streaming swap
-is faithfully simulated there and is *not* the cause, and the same fixture
-passes as soon as the component wraps its boundary in an element.
-
-The cause is now exact, and it is an ordering fault, not a deferral one.
-`insert` recognizes a host slot (`HOST_SLOT`) and mounts it directly;
-`materialize` does not, so a boundary that reaches a slot as a *value* — which
-is what a root-level boundary does — is given a generic anchor, claimed at
-materialize time. The host then mounts with that anchor as its `end`, so it
-never creates one of its own. Server and client therefore disagree about which
-comment is which:
-
-    server DOM:      contentStart(c1)   <p>   contentEnd(c2)   marker(c3)
-    client claims:   marker             contentStart          contentEnd
-    binding:         marker<-c1         contentStart<-c2      contentEnd<-c3
-
-Off by one, so `slotContent.get(contentEnd)` is empty and there is nothing to
-defer or claim. Both orders are forced: the server must write `end` last because
-content goes before it, and the client must claim the marker first because
-`materialize` runs before the host mounts. The fix is therefore to delay the
-host anchor's *claim* until after the host's own comments have claimed — which
-touches how every host slot is anchored (`materialize`/`drain`/`insert`
-positioning), and is why it is not a patch.
-
-`examples/rsc` passes resolved props across the seam meanwhile.
-Closed when `test/differential/hydrate-streamed.test.ts` passes without `.skip`.
+  anchor — puts them back on the page, and re-enters `claiming` with exactly
+  those nodes on the retry. The frame *stack* need not survive; one slot's run
+  is enough, which is what `claiming` already rebuilds.
+- The last one was an ordering fault, not a deferral one. `insert` recognizes a
+  host slot and mounts it directly; `materialize` did not, so a boundary
+  reaching a slot as a *value* — what a root-level boundary does — was given an
+  anchor claimed *before* the host mounted, while the server writes that anchor
+  *last*. Every comment after it bound one early. `materialize` now positions
+  with a fresh anchor and the server's is consumed after the mount, in the order
+  the server wrote them.
 
 **Phase 4 — The two untested RSC cases.** A `"use server"` function declared
 inside a compiled module (plain async functions already work through

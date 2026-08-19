@@ -10,27 +10,18 @@ import { declareServerEnvironment } from "../../src/runtime/server.js";
 import { tick } from "../harness.js";
 
 /**
- * The one shape a compiled `Suspense` still cannot hydrate: when its markup was
- * delivered by React's *streaming swap*, and the boundary is the root of the
- * bridged component.
+ * A compiled `Suspense` hydrating markup that React's *streaming swap* delivered,
+ * with the boundary as the root of the bridged component — no element between
+ * it and the bridge.
  *
- * Skipped rather than `it.fails`: the failure arrives as an unhandled rejection
- * from the runtime's async retry, which fails the run whichever way the
- * assertion is written. Remove the `.skip` to see it.
+ * It is the shape `examples/rsc` uses: a promise handed across the `"use client"`
+ * seam, with the compiled boundary as the root of the bridged component.
  *
- * What is known, from instrumenting this exact fixture:
- *
- * - The swap is not the cause. `applyReactSwap` below reproduces what React's
- *   `$RC`/`$RV` do, and the same fixture *passes* when the compiled component
- *   wraps its boundary in an element (`<div><Suspense/></div>`).
- * - The bridge does adopt: at mount its container holds the server's nodes and
- *   `hydrating` is true for the slots underneath.
- * - The content slot's stash comes back **empty**. `marker()` should have
- *   lifted the server's `<p>` under the boundary's end anchor and did not, so
- *   there is nothing to defer and nothing for the retry to claim.
- *
- * That points at how a boundary's three comments claim when the boundary is a
- * host slot with no element around it, not at the deferral machinery.
+ * The fault was an ordering one. `insert` recognizes a host slot and mounts it
+ * directly; `materialize` did not, so a boundary reaching a slot as a *value* —
+ * which is what a root-level one does — was given an anchor claimed before the
+ * host mounted, while the server writes that anchor last. Everything after it
+ * bound one comment early, and the content slot's stash came back empty.
  */
 
 const injected = { ...runtime, ...reactCompat, React };
@@ -91,7 +82,7 @@ function applyReactSwap(root: Element): void {
 }
 
 describe("a compiled Suspense whose markup arrived by React's streaming swap", () => {
-  it.skip("adopts the server's nodes when its content can render", async () => {
+  it("adopts the server's nodes when its content can render", async () => {
     let settleServer: (value: string) => void = () => {};
     (globalThis as any).pending = new Promise<string>((resolve) => {
       settleServer = resolve;

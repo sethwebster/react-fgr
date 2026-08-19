@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 3 closed: the last one was an ordering fault
+
+- Learned: the residue was never about streaming or about the deferral. `insert`
+  recognizes a host slot (`HOST_SLOT`) and mounts it directly; `materialize` did
+  not. A boundary reaching a slot as a *value* — which is exactly what a
+  root-level boundary does — was therefore given a generic anchor claimed at
+  materialize time, and the host adopted that anchor as its `end` instead of
+  making its own. The server writes `end` last, because content precedes it, so
+  the two sides bound different comments:
+
+      server DOM:      contentStart(c1)   <p>   contentEnd(c2)   marker(c3)
+      client claims:   marker             contentStart          contentEnd
+
+  Off by one, and the content slot's stash came back empty. `materialize` now
+  positions a host slot with a fresh anchor and `drain` consumes the server's
+  after the mount, which restores the order the server wrote.
+- Learned: both orders were forced, which is what made the fix findable. The
+  server cannot write `end` first and the client cannot claim it late, so the
+  only free variable was *when the claim happens* — after the host's own
+  comments. Writing the binding table out is what made that obvious; three
+  earlier attempts had been guesses at the deferral.
+- Learned: the catcher path is needed as well as the setup-throw path. Content
+  that arrives as an accessor throws inside the slot's own run, so the boundary
+  hears about it at `setCatcher` and not at `props.children()`. Without that the
+  fallback still claimed, which is what the last mismatch in `examples/rsc` was.
+- Decided: `examples/rsc` goes back to passing a promise across the seam, with
+  the compiled boundary at the root. It is the shape Phase 2 had to abandon and
+  the one that exercises all of this; it hydrates clean in dev and production.
+- Method note: the reproduction was worth more than any single fix. Every
+  attempt before I had `hydrate-streamed.test.ts` running in the fast suite was
+  a guess, and two of them "passed" without rendering anything.
+
 ## 2026-08-18 — Phase 3: the deferral works; the streamed-swap path does not
 
 - Learned: `comment()` never claimed — `doc.createComment("")` unconditionally.
