@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 7: Rollup took the plugin as-is; esbuild took fifteen lines
+
+- Learned: Rollup accepts the plugin object unchanged. It ignores `config`,
+  `configEnvironment` and `enforce` rather than rejecting unknown properties, so
+  no wrapper was needed at all — the first Rollup run compiled the module and
+  failed only on extensionless relative imports, which is ordinary Rollup setup.
+- Learned: the esbuild adapter is one `onLoad` handler calling the same
+  `transform`, and returning `null` for a file the plugin does not claim so
+  esbuild's own loader takes it. That null is the entire ownership handoff, and
+  it is what an `unplugin` wrapper would generate.
+- Decided: prove it under *two* bundlers. Vite builds with Rollup, so Rollup
+  alone would have shown almost nothing about portability; esbuild shares none
+  of that API surface.
+- Learned: the TypeScript handoff is the real per-bundler work, as recorded.
+  Neither bundler strips TS, and the compiler deliberately leaves it in for the
+  toolchain — so the first Rollup attempt failed on `(globalThis as any)` in our
+  own output *and* on a plain `.ts` module we never claimed. One esbuild
+  transform after this plugin covers both.
+- Learned: a bundle with several entry points is several chunks, and reading
+  `output[0]` silently misses whichever component landed elsewhere. My assertion
+  passed for one component and failed for another purely on chunking.
+- Learned: `expect(code).not.toContain("createElement")` is the wrong assertion
+  for a bundle — the runtime contains it for islands. The right one is positive:
+  the markup appears as a hoisted `template("<nav class=…")`, which is the one
+  thing a JSX transform never produces.
+
 ## 2026-08-18 — Phase 6: the map was empty because a comment said it would be
 
 - Learned: `rewrite`'s deep clone passed `withoutLoc: true`, with a comment

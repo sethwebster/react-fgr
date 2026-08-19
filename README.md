@@ -309,7 +309,10 @@ compatibility runtime automatically.
 
 - The supported build integration is Vite. That now includes a React Server
   Components graph through `@vitejs/plugin-rsc` — see
-  [React Server Components](#react-server-components).
+  [React Server Components](#react-server-components). The plugin also runs
+  under Rollup unchanged and under esbuild through a small `onLoad` adapter
+  (`test/non-vite.test.ts`); outside Vite there is no HMR, and the consumer
+  supplies the TypeScript step and the `react-fgr` resolve condition.
 - Source maps are emitted by the Vite transform, and by `rfx --source-maps`.
 - The runtime renders on the client, to HTML on the server (`react-fgr/server`),
   and adopts that HTML again on the client (`react-fgr/runtime/hydrate`).

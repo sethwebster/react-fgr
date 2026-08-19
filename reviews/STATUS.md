@@ -89,7 +89,10 @@ is right and this file is stale; fix it.
   behind `experimentalTransparentIntegration` and backed only by the spike in
   `prototype/transparent-integration`, whose own VERDICT says the linker is not
   production shape yet.
-- **Vite only**. Both the Vite transform and `rfx --source-maps` emit maps.
+- **Vite is the supported integration**, and the only one with HMR and the
+  `react-fgr` resolve condition. The plugin also runs under Rollup unchanged and
+  under esbuild through a small adapter (Phase 7). Both the Vite transform and
+  `rfx --source-maps` emit maps.
 
 ## Not started
 
@@ -232,12 +235,25 @@ output and points the code at it by bare file name — a map is read relative to
 the file naming it, so an absolute path would not survive being moved. Output
 going to stdout has no file to name, so the map rides along inline.
 
-**Phase 7 — Non-Vite.** The sibling resolver already reads from disk rather than
-the bundler graph, so transform order is a non-issue and an `unplugin` wrapper
-reaches Rollup, Rspack and webpack cheaply; the per-bundler work is the JSX
-ownership handoff and the HMR codegen. Next.js stays blocked on SWC rather than
-on anything here. Closed by one bundler other than Vite running the
-`examples/rsc` component set.
+**Phase 7 — Non-Vite. DONE 2026-08-18.** Rollup and esbuild both compile the
+`examples/rsc` client component set, and the Rollup bundle is executed and
+mounted into a DOM rather than only inspected (`test/non-vite.test.ts`). Two
+bundlers rather than one because Vite builds *with* Rollup, so Rollup alone
+would not have shown the plugin is portable; esbuild shares none of that API.
+
+What it took was less than expected. Rollup accepts the plugin object unchanged
+— it ignores `config`, `configEnvironment` and `enforce` rather than rejecting
+them — and the sibling resolver reads relative imports off disk, so transform
+order never arises. esbuild needs an adapter, and it is one `onLoad` handler
+calling the same `transform`: about fifteen lines, which is what an `unplugin`
+wrapper would generate.
+
+The per-bundler work is the ownership handoff, exactly as recorded. Neither
+bundler strips TypeScript on its own, and the compiler deliberately leaves TS in
+its output for the toolchain to remove, so a consumer supplies that step after
+this plugin — and a file the plugin does not claim falls through to it. Not
+done: an actual `unplugin` package, HMR outside Vite, and the resolve conditions
+a compiled dependency needs (`react-fgr`), which Vite contributes today.
 
 **Unphased — Class components.** `reviews/plans/2026-08-17-class-components.md`.
 The `state` + `render` + `componentDidMount`/`WillUnmount` subset is mechanical;
