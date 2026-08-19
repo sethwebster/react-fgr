@@ -3,6 +3,26 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — WP-2: the lowering already existed, and the pattern was the only thing in the way
+
+- Learned: nothing about the hook call needed new machinery. `declareHookCall`
+  already lowers `const x = useThing(a)` with arguments crossing as accessors;
+  the only reason a statement-position call could not use it was that it read
+  `declarator.id` and every path branched on the binding shape. Making
+  `HookBinding.pattern` nullable and passing the node separately was the change.
+- Learned: my unit estimate was wrong in the safe direction. The plan predicted
+  the 15 `reactive-statement` units, but a unit that carries several codes does
+  not compile when one of them is fixed. `usehooks-ts` moved 16 to 20 of 32 and
+  `reactive-statement` dropped from 10 to 1; the other six were already carrying
+  `destructure-shape` or `control-flow` too. `@uidotdev` did not move at all —
+  all five of its `reactive-statement` units were the subscribe functions WP-1
+  had already reclassified.
+- Decided: `declareHookStatement` reports "handled" only when the callee is a
+  hook this module can name (declared here or imported). An unknown call in
+  statement position falls through to the existing checks, so `console.log(n)`
+  still refuses. The test holds that, because the tempting version of this
+  change swallows every reactive statement.
+
 ## 2026-08-19 — WP-1: "calls a hook" was the wrong test, twice over
 
 - Learned: React's rule (a function is a hook when it calls one) is necessary

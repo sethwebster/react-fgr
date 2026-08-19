@@ -976,6 +976,10 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
           bindings.push({ kind: "ref-write", statement });
           break;
         }
+        // A custom hook called for its effects — `useEventListener("click", h)`
+        // — is a hook call whose result is discarded, not a bare expression.
+        // React's own hooks in this position are Effects and were taken above.
+        if (declareHookStatement(statement.expression, bindings, ctx)) break;
         if (isReactive(statement.expression, env)) {
           ctx.bail(
             "reactive-statement",
@@ -1090,7 +1094,7 @@ function analyzeDeclarator(
     }
 
     if (!ref.react) {
-      declareHookCall(declarator, init, hook, bindings, ctx);
+      declareHookCall(declarator, declarator.id as t.LVal, init, hook, bindings, ctx);
       return;
     }
 
@@ -1348,7 +1352,8 @@ function declareMemo(
  * accessor at call time.
  */
 function declareHookIsland(
-  declarator: t.VariableDeclarator,
+  node: t.Node,
+  pattern: t.LVal | null,
   init: t.CallExpression,
   hook: string,
   bindings: Binding[],
@@ -1401,7 +1406,7 @@ function declareHookIsland(
     if (pattern.type === "ObjectPattern") {
       for (const property of pattern.properties) {
         if (property.type === "RestElement") {
-          ctx.bail("hook-pattern", "Rest patterns on a hook island result are not supported.", declarator);
+          ctx.bail("hook-pattern", "Rest patterns on a hook island result are not supported.", node);
           return false;
         }
         const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
@@ -1422,13 +1427,15 @@ function declareHookIsland(
       return true;
     }
     if (pattern.type === "AssignmentPattern") {
-      ctx.bail("hook-pattern", "Default values in a hook island destructuring are not supported.", declarator);
+      ctx.bail("hook-pattern", "Default values in a hook island destructuring are not supported.", node);
       return false;
     }
-    ctx.bail("hook-pattern", "Unsupported destructuring of a hook island result.", declarator);
+    ctx.bail("hook-pattern", "Unsupported destructuring of a hook island result.", node);
     return false;
   };
-  bindPattern(declarator.id as t.LVal, t.identifier(resultName), roleOf("value"));
+  // A statement-position call has nothing to bind: the island still runs the
+  // hook, and there is no result anyone reads.
+  if (pattern) bindPattern(pattern, t.identifier(resultName), roleOf("value"));
 }
 
 /** Binds a built-in hook's result, with the reactivity its signature declares. */
@@ -1473,8 +1480,23 @@ function declareBuiltinHook(
   bindings.push({ kind: "hook", pattern, call: init, hook, accessors, setters: {}, builtin: { helper: builtin.helper, args: builtin.args } });
 }
 
+/**
+ * A hook called in statement position. Reported as handled only when the callee
+ * really is a hook this module can name — anything else falls through to the
+ * checks that follow it, so an ordinary call is still an ordinary call.
+ */
+function declareHookStatement(expression: t.Expression, bindings: Binding[], ctx: Ctx): boolean {
+  if (expression.type !== "CallExpression") return false;
+  const ref = hookNameOf(expression.callee, ctx.module);
+  if (!ref || ref.react) return false;
+  if (!ctx.hooks.has(ref.name) && !ctx.module.imports.has(ref.name)) return false;
+  declareHookCall(expression, null, expression, ref.name, bindings, ctx);
+  return true;
+}
+
 function declareHookCall(
-  declarator: t.VariableDeclarator,
+  node: t.Node,
+  pattern: t.LVal | null,
   init: t.CallExpression,
   hook: string,
   bindings: Binding[],
@@ -1490,7 +1512,7 @@ function declareHookCall(
       ctx.bail(
         "unknown-hook",
         `\`${hook}\` is not defined in this module or imported, so its reactive shape is unknown.`,
-        declarator,
+        node,
       );
       return;
     }
@@ -1508,7 +1530,7 @@ function declareHookCall(
         ctx.bail(
           "cross-module-hook",
           `\`${hook}\` is imported from "${source}", which has not been compiled yet (or does not export it). Under the Vite plugin, sibling modules resolve automatically once compiled; otherwise emit its manifest with \`rfx --emit-manifest\` and pass it, or wrap the call in useReactHook().`,
-          declarator,
+          node,
         );
         return;
       }
@@ -1520,7 +1542,7 @@ function declareHookCall(
         // Called directly, so the package has to speak this compiler's convention.
         const mismatch = abiMismatch(source, ctx.module.manifests?.[source]);
         if (mismatch) {
-          ctx.bail("manifest-abi", mismatch, declarator);
+          ctx.bail("manifest-abi", mismatch, node);
           return;
         }
         signature = external.signature;
@@ -1533,7 +1555,7 @@ function declareHookCall(
         ctx.note(
           "hook-adapter",
           `\`${hook}\` from "${source}" is a React hook with a known shape (${external.source}); it runs in a hook island with per-field reactivity.`,
-          declarator,
+          node,
         );
       } else {
         // Unknown shape from a foreign package: run it as a hook island. The
@@ -1544,7 +1566,7 @@ function declareHookCall(
         ctx.warn(
           "hook-island",
           `\`${hook}\` from "${source}" has no declared reactive shape; it will run inside a React hook island (re-running on argument change). Ship a manifest to compile it natively.`,
-          declarator,
+          node,
         );
       }
     }
@@ -1552,10 +1574,9 @@ function declareHookCall(
 
   const accessors: string[] = [];
   const setters: Record<string, string> = {};
-  const pattern = declarator.id;
 
   if (island) {
-    declareHookIsland(declarator, init, hook, bindings, ctx, signature);
+    declareHookIsland(node, pattern, init, hook, bindings, ctx, signature);
     return;
   }
 
@@ -1567,10 +1588,17 @@ function declareHookCall(
     }
   };
 
+  // A call in statement position binds nothing, so no shape has to match: the
+  // hook runs for its effects and its result is discarded, exactly as written.
+  if (!pattern) {
+    bindings.push({ kind: "hook", pattern: null, call: init, hook, accessors, setters });
+    return;
+  }
+
   if (pattern.type === "ObjectPattern" && signature.shape === "object") {
     for (const property of pattern.properties) {
       if (property.type === "RestElement" || property.value.type !== "Identifier") {
-        ctx.bail("hook-pattern", "Only simple destructuring of a hook result is supported.", declarator);
+        ctx.bail("hook-pattern", "Only simple destructuring of a hook result is supported.", node);
         return;
       }
       const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
@@ -1580,7 +1608,7 @@ function declareHookCall(
     pattern.elements.forEach((element, index) => {
       if (!element) return;
       if (element.type !== "Identifier") {
-        ctx.bail("hook-pattern", "Only simple destructuring of a hook result is supported.", declarator);
+        ctx.bail("hook-pattern", "Only simple destructuring of a hook result is supported.", node);
         return;
       }
       bind(String(index), element.name);
@@ -1591,12 +1619,12 @@ function declareHookCall(
       ctx.bail(
         "hook-pattern",
         `\`${hook}\` returns a ${signature.shape}; bind it with matching destructuring so field reactivity is known.`,
-        declarator,
+        node,
       );
       return;
     }
   } else {
-    ctx.bail("hook-pattern", `The binding shape does not match what \`${hook}\` returns.`, declarator);
+    ctx.bail("hook-pattern", `The binding shape does not match what \`${hook}\` returns.`, node);
     return;
   }
 

@@ -394,6 +394,9 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         call = t.callExpression(t.identifier(binding.hook), args);
       }
       for (const name of binding.accessors) env.accessors.add(name);
+      // A call in statement position stays one: the hook runs for its effects
+      // and there is no result to name.
+      if (!binding.pattern) return [t.expressionStatement(call)];
       return [t.variableDeclaration("const", [t.variableDeclarator(binding.pattern, call)])];
     }
 

@@ -101,7 +101,8 @@ export interface RefBinding {
 /** A call to a compiled custom hook, or a built-in lowered to a runtime helper. */
 export interface HookBinding {
   kind: "hook";
-  pattern: t.LVal;
+  /** Null for a call in statement position: the hook runs, nothing binds it. */
+  pattern: t.LVal | null;
   call: t.CallExpression;
   hook: string;
   /** Names bound by the pattern that are reactive accessors. */
