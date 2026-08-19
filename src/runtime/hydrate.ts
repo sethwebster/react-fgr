@@ -156,6 +156,23 @@ function lift(proto: Node, actual: Node, slots: Node[][]): void {
   }
 }
 
+/**
+ * How much of each frame has been consumed, and how to put it back. Restoring
+ * also drops frames opened since the snapshot, because the elements that opened
+ * them belong to the render being discarded.
+ */
+function checkpoint(): () => void {
+  const depth = frames.length;
+  const marks = frames.map((frame) => ({ frame, slot: frame.slot, index: frame.index }));
+  return () => {
+    frames.length = Math.min(frames.length, depth);
+    for (const mark of marks) {
+      mark.frame.slot = mark.slot;
+      mark.frame.index = mark.index;
+    }
+  };
+}
+
 /** Runs `fn` with `nodes` as the only content to claim from. */
 function claiming<T>(nodes: Node[], fn: () => T): T {
   frames.push({ slots: [nodes], slot: 0, index: 0 });
@@ -182,6 +199,7 @@ function adoptContainer(container: Element, run: () => void): void {
 registerClaims({
   active: () => hydrating,
   container: adoptContainer,
+  checkpoint,
 
   /**
    * An island's container, claimed whole. Unlike a template instance, nothing

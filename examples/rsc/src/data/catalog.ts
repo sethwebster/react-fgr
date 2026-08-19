@@ -55,6 +55,17 @@ export function isCategory(value: string | null): value is Category {
   return value !== null && (CATEGORIES as readonly string[]).includes(value);
 }
 
+/**
+ * A recommendation, deliberately slow. The promise crosses the `"use client"`
+ * seam unresolved — which is the point: the page's first chunk can be sent
+ * before this settles, and the compiled boundary's fallback goes with it.
+ */
+export function recommendationFor(category: Category, delayMs = 120): Promise<Product> {
+  const pool = category === "all" ? PRODUCTS : PRODUCTS.filter((product) => product.category === category);
+  const pick = pool[pool.length - 1] ?? PRODUCTS[0];
+  return new Promise((resolve) => setTimeout(() => resolve(pick), delayMs));
+}
+
 /** One page of a category, with the page number clamped into range. */
 export function pageOf(category: Category, requested: number): CatalogPage {
   const matching = category === "all" ? PRODUCTS : PRODUCTS.filter((product) => product.category === category);

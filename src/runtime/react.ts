@@ -505,6 +505,16 @@ function scheduleMount(mount: () => void): void {
   });
 }
 
+/** The element the compiled subtree's markup lives in, server side and client side alike. */
+function serverHost(ref: React.Ref<HTMLElement> | null, html: string): React.ReactElement {
+  return React.createElement("fgr-children", {
+    ref: ref ?? undefined,
+    style: { display: "contents" },
+    suppressHydrationWarning: true,
+    dangerouslySetInnerHTML: { __html: html },
+  });
+}
+
 function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner: unknown }) {
   const ref = React.useRef<HTMLElement | null>(null);
   const [nested, setNested] = React.useState<Nested[]>([]);
@@ -525,15 +535,28 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
    * the tree. On the server the markup is the compiled subtree itself; on the
    * client it is empty, because the DOM already holds what the server sent.
    */
-  const host = React.useMemo(() => {
-    const html = bridgeServerHtml();
-    return React.createElement("fgr-children", {
-      ref,
-      style: { display: "contents" },
-      suppressHydrationWarning: true,
-      dangerouslySetInnerHTML: { __html: html ? html(() => accessor() as never) : "" },
-    });
-  }, []);
+  // A server render is one synchronous pass, so a compiled boundary inside this
+  // subtree can only emit its fallback. Suspending *here* hands the wait to the
+  // application's own React boundary, which has the streaming machinery: it
+  // shows its fallback, and streams this subtree in once the thenables settle.
+  //
+  // Deliberately not a boundary of our own making. React hydration matches the
+  // element tree, so a boundary the server emitted and the client did not is a
+  // mismatch — and the client cannot know whether this particular subtree
+  // waited. Suspending adds no structure, so both sides stay identical.
+  // `use` is the one hook that may be called in a loop, which is what resolves
+  // a chain of thenables rather than one wave.
+  let markup = "";
+  const render = bridgeServerHtml();
+  if (render) {
+    let rendered = render(() => accessor() as never);
+    while (rendered.pending.length) {
+      React.use(Promise.all(rendered.pending) as unknown as Promise<unknown>);
+      rendered = render(() => accessor() as never);
+    }
+    markup = rendered.html;
+  }
+  const host = React.useMemo(() => serverHost(ref, markup), []);
 
   // React's context values exist only while React is rendering, and the
   // compiled subtree below sets up after the commit — so take the reading here

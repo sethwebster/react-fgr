@@ -405,6 +405,12 @@ export interface Claims {
   host(tagName: string): Element;
   /** Runs `run` adopting the markup already inside `container`. */
   container(container: Element, run: () => void): void;
+  /**
+   * Snapshots how much has been claimed, returning a function that puts it
+   * back. A boundary whose first content render is discarded has already moved
+   * the cursor over nodes it did not keep; the retry has to claim the same ones.
+   */
+  checkpoint(): () => void;
 }
 
 let claims: Claims | null = null;
@@ -443,11 +449,17 @@ export function claimContainer(container: Element): (run: () => void) => void {
  * injects into server-environment modules only. A bundle holding both halves
  * still has `renderBridged` to be explicit with.
  */
-let serverHtml: ((view: () => Child) => string) | null = null;
+/** A server render of a bridged subtree: its markup, and what it is still waiting on. */
+export interface ServerRender {
+  html: string;
+  pending: PromiseLike<unknown>[];
+}
+
+let serverHtml: ((view: () => Child) => ServerRender) | null = null;
 let bridgingOnServer = false;
 let serverEnvironment = false;
 
-export function registerServerHtml(render: (view: () => Child) => string): void {
+export function registerServerHtml(render: (view: () => Child) => ServerRender): void {
   serverHtml = render;
 }
 
@@ -484,13 +496,21 @@ export function islandHtml(): ((view: unknown) => Node) | null {
   return islandHtmlRenderer;
 }
 
+/**
+ * Marks the claim position so a discarded render can be undone. A no-op when
+ * nothing is hydrating, which is every client-only build.
+ */
+export function claimCheckpoint(): () => void {
+  return claims?.active() ? claims.checkpoint() : () => {};
+}
+
 /** Claims an island's server-rendered container, or null when not hydrating. */
 export function claimHost(tagName: string): Element | null {
   return claims?.active() ? claims.host(tagName) : null;
 }
 
 /** The renderer to use for a bridged subtree, or null when not server-rendering. */
-export function bridgeServerHtml(): ((view: () => Child) => string) | null {
+export function bridgeServerHtml(): ((view: () => Child) => ServerRender) | null {
   if (!serverHtml) return null;
   // Four sufficient conditions, none of which can be true in a browser. The
   // first is the most direct: this renderer is already running, which is the

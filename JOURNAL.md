@@ -3,6 +3,44 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-18 — Phase 2: streaming was half-there, and the half that was not is hydration
+
+- Learned: half of "streaming: not started" was already false. A compiled
+  subtree with no boundary of its own has always streamed — its thenable
+  propagates out of the server renderer and React suspends on it. A ten-line
+  probe showed React's exact protocol (`<!--$?-->`, `<template id="B:0">`, the
+  content in a later chunk) before I wrote anything. What did not stream was a
+  compiled `Suspense`, which caught the thenable and emitted a fallback nothing
+  could reveal.
+- Decided: the bridge suspends *outward* rather than making a boundary of its
+  own. I built the self-made boundary first — `<Suspense fallback={thisPass}>`
+  around a component that re-renders once the thenables settle — and it streamed
+  correctly and broke hydration, because React matches the element tree and the
+  client cannot know whether a given subtree waited. Wrapping unconditionally to
+  make both sides agree broke `bridge-server` instead. Suspending adds no
+  structure, so the trees stay identical; the cost is that the browser sees
+  React's fallback, not the compiled one.
+- Learned: `use` is the only hook callable in a loop, which is what resolves a
+  *chain* of thenables — a second wave only exists once the first has settled.
+  Asserted in `test/differential/stream.test.ts` rather than assumed.
+- Learned (the real find): a compiled `Suspense` cannot hydrate against settled
+  server markup. Two defects behind one error message. The claim cursor was left
+  advanced by a discarded first render — fixed with `Claims.checkpoint`. Under
+  that sits an open one: when the server streamed content but the client's
+  promise is still pending, the boundary renders its fallback and claims it
+  against the server's content. React defers hydrating a boundary in that
+  position; this runtime claims eagerly. Recorded as Phase 3 rather than worked
+  around.
+- Decided: `examples/rsc` uses an async Server Component and passes *resolved*
+  props across the seam. Not to dodge the defect — that is the canonical RSC
+  shape, and a promise crossing the boundary is what drags the unfixed case in.
+  The example streams either way: shell at 0 ms, recommendation at ~120 ms, dev
+  and production alike.
+- Learned: `PickPanel` remounts per category, like `AddToCart` per page, because
+  the async Server Component above it re-runs. Kept out of the persistent-setups
+  set for the same reason — an assertion that accepted growth everywhere would
+  assert nothing.
+
 ## 2026-08-18 — Phase 1c: hook parameters, and Phase 1 closed
 
 - Learned: the shape that mattered was not "a default value". 13 of the 16

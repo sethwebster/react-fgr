@@ -3,12 +3,24 @@
  * compiled and never shipped — it runs in the `react-server` graph, reads the
  * catalog there, and sends the browser markup plus a few props.
  */
-import { CATEGORIES, pageOf, type Category } from "../data/catalog";
+import { Suspense } from "react";
+import { CATEGORIES, pageOf, recommendationFor, type Category } from "../data/catalog";
 import { money } from "../lib/money";
 import { AddToCart } from "../client/AddToCart";
 import { Cart } from "../client/Cart";
 import { CategoryTabs } from "../client/CategoryTabs";
+import { PickPanel } from "../client/PickPanel";
 import { Pager } from "../client/Pager";
+
+/**
+ * An async Server Component: it awaits the lookup and hands the compiled
+ * component plain, resolved props. Nothing crosses the seam unsettled, so the
+ * streamed markup and the client's own render agree exactly.
+ */
+async function Recommendation({ category }: { category: Category }) {
+  const pick = await recommendationFor(category);
+  return <PickPanel name={pick.name} price={pick.price} />;
+}
 
 export function Page({ category, page }: { category: Category; page: number }) {
   const slice = pageOf(category, page);
@@ -31,6 +43,14 @@ export function Page({ category, page }: { category: Category; page: number }) {
       </header>
 
       <CategoryTabs categories={CATEGORIES} active={category} />
+
+      {/* The shell does not wait for this. `Recommendation` is an async Server
+          Component, so React sends everything above it immediately with the
+          fallback in place, and streams the compiled subtree in when the
+          lookup settles. */}
+      <Suspense fallback={<p className="pick" id="pick-pending">Looking for a recommendation…</p>}>
+        <Recommendation category={category} />
+      </Suspense>
 
       <ul className="grid" id="grid">
         {slice.items.map((product) => (

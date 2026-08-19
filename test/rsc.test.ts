@@ -191,9 +191,10 @@ describe("the storefront example", () => {
         setups: (globalThis as any).__fgrSetups,
       }));
 
-    // The three components that stay mounted are set up once and never again.
-    // `AddToCart` is deliberately not among them: each page shows different
-    // products, so those are real mounts, not re-renders.
+    // The components that stay mounted are set up once and never again.
+    // `AddToCart` and `PickPanel` are deliberately not among them: each page
+    // shows different products, and each category streams a different
+    // recommendation, so those are real mounts rather than re-renders.
     const persistent = { Cart: 1, CategoryTabs: 1, Pager: 1 };
 
     expect(await read()).toMatchObject({
@@ -209,8 +210,33 @@ describe("the storefront example", () => {
       lines: [],
       adopted: "1",
       query: "",
-      setups: { ...persistent, AddToCart: 4 },
+      setups: { ...persistent, AddToCart: 4, PickPanel: 1 },
     });
+
+    // 1b. Streaming. The shell is sent before the recommendation resolves, so
+    //     the first chunk carries a fallback and the whole catalog, and the
+    //     compiled markup arrives in a later one. A server render is a single
+    //     synchronous pass, so a compiled boundary cannot reveal itself there —
+    //     the bridge suspends to React's boundary, which streams.
+    const chunks: Array<{ at: number; fallback: boolean; settled: boolean }> = [];
+    const streamed = await fetch(`${origin}/`);
+    const decoder = new TextDecoder();
+    const started = Date.now();
+    for await (const chunk of streamed.body as unknown as AsyncIterable<Uint8Array>) {
+      const text = decoder.decode(chunk, { stream: true });
+      chunks.push({
+        at: Date.now() - started,
+        fallback: text.includes('id="pick-pending"'),
+        settled: text.includes('id="pick-name"'),
+      });
+    }
+    // The claim is the ordering, not which chunk boundary each lands on: the
+    // fallback ships first and the content follows it, later in time.
+    const fallbackAt = chunks.findIndex((chunk) => chunk.fallback);
+    const settledAt = chunks.findIndex((chunk) => chunk.settled);
+    expect(fallbackAt).toBeGreaterThanOrEqual(0);
+    expect(settledAt).toBeGreaterThan(fallbackAt);
+    expect(chunks[settledAt].at).toBeGreaterThan(chunks[fallbackAt].at);
 
     // 2. Two adds, from two different cards.
     await page.click('[data-add="lamp"]');
@@ -289,6 +315,14 @@ describe("the storefront example", () => {
       adopted: "1",
       setups: persistent,
     });
+
+    // 6b. The streamed subtree is live after hydration: the category change
+    //     re-ran the async Server Component, and the compiled component it
+    //     streams received the new pick.
+    await page.waitForFunction(
+      () => document.querySelector("#pick-name")?.textContent === "Keyed Label Sheets",
+      { timeout: 20_000 },
+    );
 
     // 7. Removing the last of a line drops the row, and the totals follow.
     await page.click('[aria-label="one fewer Boundary Tape"]');

@@ -14,7 +14,7 @@
 
 import { type Child, declareServerEnvironment, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
 import { serialize, serverDocument, serverRoot } from "./server-dom.js";
-import { batch, createRoot, setServerRendering } from "./signal.js";
+import { batch, collectServerPending, createRoot, setServerRendering } from "./signal.js";
 
 /**
  * Renders a compiled component to HTML. `component` is called once, as in the
@@ -22,18 +22,35 @@ import { batch, createRoot, setServerRendering } from "./signal.js";
  * leaks no subscriptions into the next one.
  */
 export function renderToString(component: () => unknown): string {
+  return renderToStringPending(component).html;
+}
+
+/**
+ * The same render, plus whatever it never got to finish.
+ *
+ * A Suspense boundary on the server emits its fallback: there is no later flush
+ * to reveal into. `pending` is what it was waiting on, so a caller that *can*
+ * render again — a bridge inside React's streaming renderer — knows both that
+ * it should and when.
+ */
+export function renderToStringPending(component: () => unknown): {
+  html: string;
+  pending: PromiseLike<unknown>[];
+} {
   const previous = (globalThis as { document?: unknown }).document;
   setDocument(serverDocument);
   setServerRendering(true);
   const root = serverRoot();
   try {
-    const html = createRoot((dispose) => {
-      batch(() => insert(root as never, component as never));
-      const rendered = serialize(root);
-      dispose();
-      return rendered;
-    });
-    return html;
+    const { result, pending } = collectServerPending(() =>
+      createRoot((dispose) => {
+        batch(() => insert(root as never, component as never));
+        const rendered = serialize(root);
+        dispose();
+        return rendered;
+      }),
+    );
+    return { html: result, pending };
   } finally {
     setServerRendering(false);
     setDocument(previous);
@@ -64,7 +81,7 @@ export function renderBridged(render: () => string): string {
   }
 }
 
-registerServerHtml((view: () => Child) => renderToString(view as () => unknown));
+registerServerHtml((view: () => Child) => renderToStringPending(view as () => unknown));
 
 /**
  * Declares this graph a server one, so a bridge inside React's server render

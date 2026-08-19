@@ -596,6 +596,34 @@ function isHiddenOwner(node: OwnerNode | null): boolean {
  */
 let serverRendering = false;
 
+/**
+ * Thenables a server render is waiting on.
+ *
+ * A Suspense boundary on the server shows its fallback and, without this, the
+ * content it was waiting for had nowhere to go: the render is one synchronous
+ * pass and there is no second one. Collecting what it waited on lets the caller
+ * render again once those settle, which is what lets React stream the result in
+ * behind its own boundary.
+ */
+let serverPending: Set<PromiseLike<unknown>> | null = null;
+
+/** Runs `fn` as a server render, reporting everything it suspended on. */
+export function collectServerPending<T>(fn: () => T): { result: T; pending: PromiseLike<unknown>[] } {
+  const outer = serverPending;
+  const found = new Set<PromiseLike<unknown>>();
+  serverPending = found;
+  try {
+    return { result: fn(), pending: [...found] };
+  } finally {
+    serverPending = outer;
+  }
+}
+
+/** Reported by a boundary that showed its fallback rather than its content. */
+export function reportServerPending(thenable: PromiseLike<unknown>): void {
+  serverPending?.add(thenable);
+}
+
 export function setServerRendering(on: boolean): void {
   serverRendering = on;
 }

@@ -47,8 +47,10 @@ import {
   untrack,
   writeSource,
   writeSourceValue,
+  isServerRendering,
+  reportServerPending,
 } from "./signal.js";
-import { type Child, applyProp, comment, hostSlot, insert, ownSlots, setNodeHidden } from "./dom.js";
+import { type Child, applyProp, claimCheckpoint, comment, hostSlot, insert, ownSlots, setNodeHidden } from "./dom.js";
 
 /**
  * Projects an accessor-backed object into the calling convention of a compiled
@@ -677,6 +679,11 @@ export function Suspense(props: SuspenseProps): Child {
       }
       const targets = new Set([node]);
       waiting.set(key, targets);
+      // On a server there is no later flush to reveal into, so the boundary
+      // reports what it is waiting on and the caller decides whether to render
+      // again. Everything below still runs: the fallback is what this pass
+      // emits either way.
+      if (isServerRendering()) reportServerPending(thenable);
       const transition = isTransitionCommit();
       const priority = captureTransitionState();
       const preserve = revealed && transition;
@@ -703,6 +710,11 @@ export function Suspense(props: SuspenseProps): Child {
           contentEffect = getOwner();
           return scope(() => {
             const root = getOwner();
+            // Where the claim had reached before this attempt. An incomplete
+            // render commits nothing, but it has already walked over server
+            // nodes — and the retry has to claim those same ones, so the
+            // position is put back with the rest of the attempt.
+            const restore = claimCheckpoint();
             // Tracked: a sole conditional child arrives as an accessor and the
             // slot must follow it.
             const content = props.children();
@@ -711,6 +723,7 @@ export function Suspense(props: SuspenseProps): Child {
             // An incomplete first render commits nothing, as in React; the
             // settled thenable re-runs this slot from scratch.
             disposeOwner(root);
+            restore();
             return null;
           });
         },

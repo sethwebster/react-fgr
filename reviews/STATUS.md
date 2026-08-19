@@ -42,8 +42,10 @@ is right and this file is stale; fix it.
 
 - **Server rendering, hydration and the bridge seam** work together, so a
   compiled tree renders and hydrates on its own *and* inside a React tree.
-  What is missing around them: streaming, and a Suspense boundary, which renders
-  its fallback. A React island now renders too, given
+  What is missing around them: a compiled `Suspense` that suspends again on the
+  client cannot hydrate against settled server markup (Phase 3). Streaming
+  works — a compiled subtree that is not ready is streamed in behind React's
+  fallback. A React island now renders too, given
   `react-fgr/runtime/react-server` in the server entry — without it the island
   is refused by name, since `react-dom/server` costs a browser bundle a great
   deal and buys it nothing. Hydration needs the build compiled `hydratable`; a build without it
@@ -116,13 +118,44 @@ What the fix uncovered, previously masked by `hook-params` erroring first:
 `control-flow` (6) in `@uidotdev/usehooks`. Those are the next coverage target,
 and this is the second time the report has named its own successor.
 
-**Phase 2 — Streaming.** A Suspense boundary renders its fallback on the server
-and stops there, and the RSC integration inherits that limit. This is the
-largest genuinely RSC-shaped gap; everything else about RSC works.
-Closed when a boundary's content arrives after its fallback in a real
-`@vitejs/plugin-rsc` stream, asserted in `test/rsc.test.ts`.
+**Phase 2 — Streaming. DONE 2026-08-18.** A compiled subtree that is not ready
+ships React's fallback with the shell and is streamed in when it settles —
+measured in `examples/rsc` at 0 ms for the shell and ~120 ms for the
+recommendation, in dev and in the production build, and asserted in
+`test/rsc.test.ts` (chunk ordering) and `test/differential/stream.test.ts`
+(the runtime, including a chain of thenables and the no-cost case).
 
-**Phase 3 — The two untested RSC cases.** A `"use server"` function declared
+The premise recorded here was half wrong. A compiled subtree with *no* boundary
+of its own already streamed before any of this work: its thenable propagated out
+of the server renderer and React suspended on it. What did not stream was a
+compiled `Suspense`, which caught the thenable and emitted its fallback with
+nothing to reveal it later. The server renderer now reports what a pass waited
+on (`renderToStringPending`), and the bridge suspends outward to React's nearest
+boundary rather than making one of its own — a boundary the server emits and the
+client does not is a hydration mismatch, and the client cannot know whether a
+given subtree waited.
+
+The cost is stated rather than hidden: the fallback that reaches the browser is
+React's, not the compiled boundary's, and the retry re-renders the whole bridged
+subtree rather than the one boundary that waited. The compiled runtime hands
+React a single string, so that is the finest seam available here.
+
+**Phase 3 — Hydrating a compiled `Suspense` that suspends again on the client.**
+Found while closing Phase 2, and the reason `examples/rsc` uses an async Server
+Component rather than passing a promise across the seam. Two defects, one fixed
+and one open:
+
+- Fixed: a discarded first content render left the claim cursor advanced over
+  nodes it did not keep, so the retry claimed from the wrong place.
+  `Claims.checkpoint` snapshots and restores it.
+- Open: when the server streamed settled markup but the client's promise is
+  still pending, the compiled boundary renders its fallback and tries to claim
+  it against the server's content — `expected text "Looking for a
+  recommendation…", found text "Buyers also liked "`. React defers hydrating a
+  boundary in that position; the compiled runtime claims eagerly. Closed when a
+  compiled `Suspense` hydrates against settled server markup without a mismatch.
+
+**Phase 4 — The two untested RSC cases.** A `"use server"` function declared
 inside a compiled module (plain async functions already work through
 `useActionState`; the directive-in-a-compiled-module case has never been run),
 and a compiled module that re-exports a component across the `"use client"`
@@ -130,17 +163,17 @@ boundary — a re-export has no local value to bridge, so it is reported as
 React's and islanded. Both are cheap; both are currently claims rather than
 facts. Closed by two tests.
 
-**Phase 4 — waku, and frameworks that own their SSR entry.** The plugin-side
+**Phase 5 — waku, and frameworks that own their SSR entry.** The plugin-side
 registration fixed the case where the *application* owns the server entry.
 waku does not, so it still ships an empty host. Now that the realm is declared
 by the build rather than inferred, this may already work — it has not been
 re-checked since. Closed by a browser pass on the waku harness.
 
-**Phase 5 — Source maps.** The transform emits `map: null`. This bites hardest
+**Phase 6 — Source maps.** The transform emits `map: null`. This bites hardest
 in RSC, where three graphs are in play and the generated code reads as
 `_$tmpl0`. Closed when a compiled component's stack frame names its source line.
 
-**Phase 6 — Non-Vite.** The sibling resolver already reads from disk rather than
+**Phase 7 — Non-Vite.** The sibling resolver already reads from disk rather than
 the bundler graph, so transform order is a non-issue and an `unplugin` wrapper
 reaches Rollup, Rspack and webpack cheaply; the per-bundler work is the JSX
 ownership handoff and the HMR codegen. Next.js stays blocked on SWC rather than

@@ -151,3 +151,6 @@ body {
 .pager button:disabled { opacity: .4; cursor: default; }
 .pager .page.current { background: var(--accent); border-color: var(--accent); color: #fff; }
 .pager .step { color: var(--ink); }
+
+.pick { margin: 1.25rem 0 0; padding: .6rem .8rem; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: .85rem; background: #fff; }
+.pick b { color: var(--ink); }

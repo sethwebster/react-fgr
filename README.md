@@ -314,7 +314,9 @@ compatibility runtime automatically.
 - The runtime renders on the client, to HTML on the server (`react-fgr/server`),
   and adopts that HTML again on the client (`react-fgr/runtime/hydrate`).
   A compiled subtree inside a React server render emits its markup inline.
-  Streaming is absent: a Suspense boundary renders its fallback.
+  A compiled subtree that is not ready is streamed in behind React's fallback;
+  a compiled `Suspense` that suspends again on the client cannot yet hydrate
+  against settled server markup.
 - Transitions stage their state commit, preserve revealed Suspense content, and
   track React 19 async Actions, but an individual fine-grained commit is still
   synchronous rather than Fiber-style time-sliced and interruptible.
@@ -585,8 +587,16 @@ server render, as it does in the browser. Without that import an island is
 refused by name rather than dropped: a page missing a section is worse than a
 build that stopped.
 
-Not yet: streaming, and Suspense renders its fallback. See
-`reviews/plans/2026-08-16-rsc-ssr-followup.md` for the rest.
+A server render is one synchronous pass, so a compiled `Suspense` can only emit
+its fallback there — nothing reveals it later. The renderer reports what the
+pass waited on, and a bridge suspends outward to React's nearest boundary, which
+does stream: the shell ships with React's fallback and the compiled markup
+arrives behind it. Two consequences worth knowing. The fallback the browser sees
+is React's rather than the compiled boundary's, and the retry re-renders the
+whole bridged subtree rather than the one boundary that waited — the runtime
+hands React a single string, so that is the finest seam available.
+
+See `reviews/plans/2026-08-16-rsc-ssr-followup.md` for the rest.
 
 ## Hydration
 
@@ -705,7 +715,9 @@ Chromium.
 npm run demo:rsc
 ```
 
-Not yet: streaming, `"use server"` functions declared inside a compiled module
+Not yet: hydrating a compiled `Suspense` that suspends again on the client (pass
+resolved props across the seam, as `examples/rsc` does, rather than a promise),
+`"use server"` functions declared inside a compiled module
 (they are plain async functions and work through `useActionState`, but the
 directive-in-a-compiled-module case is untested), and a compiled module that
 re-exports a component from a sibling across the `"use client"` boundary.
