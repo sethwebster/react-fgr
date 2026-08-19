@@ -6,6 +6,7 @@ import {
   COMPILED_ABI,
   type ManifestSet,
   type PackageManifest,
+  type RawSourceMap,
   type SiblingResolver,
 } from "./compiler/index.js";
 import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
@@ -37,6 +38,9 @@ options
   --hydratable                 number slot anchors so server output can be hydrated
   --client-boundary            treat a leading "use client" as a React seam and
                                publish this module's components as bridges
+  --source-maps                emit a source map beside each output file, so a
+                               stack frame names the line it was written on
+                               (inlined when the code goes to stdout)
 
 exit status: 1 when the output cannot execute (e.g. an unresolved component)
 `;
@@ -65,9 +69,10 @@ export function main(argv: string[]): number {
   const strict = args.includes("--strict");
   const hydratable = args.includes("--hydratable");
   const clientBoundary = args.includes("--client-boundary");
+  const sourceMaps = args.includes("--source-maps");
 
   if (positional[0] === "build") {
-    return buildTree(positional[1], options, manifests, strict, hydratable, clientBoundary);
+    return buildTree(positional[1], options, manifests, strict, hydratable, clientBoundary, sourceMaps);
   }
 
   if (positional[0] === "compile-deps") return compileDeps(positional.slice(1), options, manifests, hydratable);
@@ -85,6 +90,7 @@ export function main(argv: string[]): number {
     reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
     hydratable,
     clientBoundary,
+    sourceMaps,
     manifests,
     resolveLocalHook: siblings.forImporter(resolvePath(file)),
     resolveLocalComponent: siblings.componentsFor(resolvePath(file)),
@@ -104,8 +110,10 @@ export function main(argv: string[]): number {
     process.stdout.write(`${describeGraph(result.ir)}\n`);
   } else {
     const out = options["-o"];
-    if (out) writeFileSync(out, result.code);
-    else process.stdout.write(`${result.code}\n`);
+    if (out) writeFileSync(out, writeMapBeside(out, result.code, result.map));
+    // Nothing on disk to point a `.map` file at, so it rides along inline —
+    // otherwise the map would name a file that does not exist.
+    else process.stdout.write(`${withInlineMap(result.code, result.map)}\n`);
   }
 
   // A bailout is a reported outcome, not a failure (the component keeps running
@@ -128,6 +136,7 @@ function buildTree(
   strict: boolean,
   hydratable: boolean,
   clientBoundary: boolean,
+  sourceMaps: boolean,
 ): number {
   if (!dir) {
     process.stderr.write("rfx build: no source directory\n");
@@ -155,6 +164,7 @@ function buildTree(
       reactCompatModule: options["--react-compat"] ?? "react-fgr/runtime/react",
       hydratable,
       clientBoundary,
+      sourceMaps,
       manifests,
       resolveLocalHook: siblings.forImporter(file),
       resolveLocalComponent: siblings.componentsFor(file),
@@ -165,7 +175,7 @@ function buildTree(
     if (result.diagnostics.some(strict ? (d) => d.severity === "error" : isFatal)) failed = true;
     const target = join(resolvePath(out), relative(root, file));
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, result.code);
+    writeFileSync(target, writeMapBeside(target, result.code, result.map));
   }
 
   const entry = options["--entry"] ? resolvePath(options["--entry"]) : entryOf(root, files);
@@ -187,6 +197,25 @@ function buildTree(
       `${Object.keys(manifest.hooks).length} hook(s)${bailouts ? `; ${bailouts} unit(s) stayed on React` : ""}\n`,
   );
   return failed ? 1 : 0;
+}
+
+/**
+ * Writes `<target>.map` and returns the code with the comment pointing at it.
+ * The reference is the bare file name: a map is read relative to the file that
+ * names it, and an absolute path from this machine would not survive being
+ * moved anywhere else.
+ */
+function writeMapBeside(target: string, code: string, map: RawSourceMap | null): string {
+  if (!map) return code;
+  writeFileSync(`${target}.map`, `${JSON.stringify(map)}\n`);
+  return `${code}\n//# sourceMappingURL=${basename(target)}.map\n`;
+}
+
+/** The same map, carried in the code itself, for output that has no file. */
+function withInlineMap(code: string, map: RawSourceMap | null): string {
+  if (!map) return code;
+  const encoded = Buffer.from(JSON.stringify(map), "utf8").toString("base64");
+  return `${code}\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,${encoded}`;
 }
 
 /** Every compilable source file under `root`, depth first, skipping dependencies. */

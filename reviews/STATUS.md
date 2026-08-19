@@ -89,7 +89,7 @@ is right and this file is stale; fix it.
   behind `experimentalTransparentIntegration` and backed only by the spike in
   `prototype/transparent-integration`, whose own VERDICT says the linker is not
   production shape yet.
-- **Vite only**. The Vite transform emits a source map; the `rfx` CLI does not.
+- **Vite only**. Both the Vite transform and `rfx --source-maps` emit maps.
 
 ## Not started
 
@@ -227,8 +227,10 @@ Three things had to change:
   index is a delta, so only the first segment carrying one changes.
 
 The plugin's injected registrations push the code down, and the map is shifted
-by the same number of rows. Not done: the `rfx` CLI has no `--source-maps` flag,
-and `rfx build` writes none.
+by the same number of rows. `rfx --source-maps` writes `<file>.map` beside each
+output and points the code at it by bare file name — a map is read relative to
+the file naming it, so an absolute path would not survive being moved. Output
+going to stdout has no file to name, so the map rides along inline.
 
 **Phase 7 — Non-Vite.** The sibling resolver already reads from disk rather than
 the bundler graph, so transform order is a non-issue and an `unplugin` wrapper

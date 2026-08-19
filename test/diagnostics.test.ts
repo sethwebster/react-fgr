@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,6 +78,91 @@ describe("diagnostic policy", () => {
     expect(main(["node", "rfx", file("bail.jsx", BAILOUT)])).toBe(0);
     expect(main(["node", "rfx", file("bail.jsx", BAILOUT), "--strict"])).toBe(1);
     expect(main(["node", "rfx", file("native.jsx", NATIVE), "--strict"])).toBe(0);
+  });
+});
+
+describe("cli: source maps", () => {
+  const SOURCE = `import { useState } from "react";
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  const bump = () => {
+    throw new Error("boom");
+  };
+  return <button onClick={bump}>{count}</button>;
+}
+`;
+
+  it("writes a map beside the output and points the code at it", () => {
+    silence();
+    dir = mkdtempSync(join(tmpdir(), "rfx-map-"));
+    const input = join(dir, "Counter.tsx");
+    const output = join(dir, "out.js");
+    writeFileSync(input, SOURCE);
+
+    expect(main(["node", "rfx", input, "--source-maps", "-o", output])).toBe(0);
+
+    const code = readFileSync(output, "utf8");
+    // The reference is the bare file name: a map is read relative to the file
+    // naming it, so an absolute path from this machine would not travel.
+    expect(code).toContain("//# sourceMappingURL=out.js.map");
+    expect(code).not.toContain(dir + "/out.js.map");
+
+    const map = JSON.parse(readFileSync(`${output}.map`, "utf8"));
+    expect(map.sources).toEqual([input]);
+    expect(map.sourcesContent?.[0]).toContain("throw new Error");
+    expect(map.mappings.length).toBeGreaterThan(0);
+  });
+
+  it("inlines the map when the code goes to stdout, where there is no file to name", () => {
+    silence();
+    dir = mkdtempSync(join(tmpdir(), "rfx-map-inline-"));
+    const input = join(dir, "Counter.tsx");
+    writeFileSync(input, SOURCE);
+
+    const printed: string[] = [];
+    const write = process.stdout.write;
+    (process.stdout as unknown as { write: (chunk: string) => boolean }).write = (chunk: string) => {
+      printed.push(chunk);
+      return true;
+    };
+    try {
+      expect(main(["node", "rfx", input, "--source-maps"])).toBe(0);
+    } finally {
+      process.stdout.write = write;
+    }
+
+    const out = printed.join("");
+    const inline = out.match(/sourceMappingURL=data:application\/json;charset=utf-8;base64,([A-Za-z0-9+/=]+)/);
+    expect(inline).not.toBeNull();
+    const map = JSON.parse(Buffer.from(inline![1], "base64").toString("utf8"));
+    expect(map.sources).toEqual([input]);
+  });
+
+  it("writes nothing extra without the flag", () => {
+    silence();
+    dir = mkdtempSync(join(tmpdir(), "rfx-map-off-"));
+    const input = join(dir, "Counter.tsx");
+    const output = join(dir, "out.js");
+    writeFileSync(input, SOURCE);
+
+    expect(main(["node", "rfx", input, "-o", output])).toBe(0);
+    expect(readFileSync(output, "utf8")).not.toContain("sourceMappingURL");
+    expect(existsSync(`${output}.map`)).toBe(false);
+  });
+
+  it("writes one beside every file of a package build", () => {
+    silence();
+    dir = mkdtempSync(join(tmpdir(), "rfx-map-build-"));
+    const src = join(dir, "src");
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@demo/maps" }));
+    writeFileSync(join(src, "index.tsx"), SOURCE);
+
+    const out = join(dir, "dist");
+    expect(main(["node", "rfx", "build", src, "--out", out, "--source-maps"])).toBe(0);
+    expect(readFileSync(join(out, "index.tsx"), "utf8")).toContain("//# sourceMappingURL=index.tsx.map");
+    expect(JSON.parse(readFileSync(join(out, "index.tsx.map"), "utf8")).sources).toEqual([join(src, "index.tsx")]);
   });
 });
 

@@ -23,6 +23,10 @@ in AGENTS.md for what belongs here.
   so `sources.indexOf(null)` returns -1 and the obvious guard silently does
   nothing. Removing it means shifting each segment's source index down by one,
   and since that index is a delta only the first segment carrying one changes.
+- Deferred then done: `rfx --source-maps`. The file path writes `<file>.map` and
+  references it by *bare name*, because a map is read relative to the file that
+  names it and an absolute path from this machine would not survive being moved.
+  stdout has no file to name, so there the map is inlined as a data URI.
 - Learned: a runtime stack string carries *generated* positions; the consumer
   applies the map. Puppeteer showed `Boom.tsx:12:15` and I nearly recorded the
   mapping as two lines off — decoding the served map showed line 12 resolving to
