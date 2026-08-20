@@ -25,7 +25,7 @@ import {
   untrack,
   isServerRendering,
 } from "./signal.js";
-import { PROPERTY_PROPS, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { PROPERTY_PROPS, attributeName, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -415,9 +415,19 @@ function setProp(el: Element, key: string, value: any) {
     if ((el as any)[key] !== value) (el as any)[key] = value;
     return;
   }
-  if (value == null || value === false) el.removeAttribute(key);
-  else if (value === true) el.setAttribute(key, "");
-  else el.setAttribute(key, sanitizeUrlAttribute(key, String(value)));
+  // An HTML attribute name is case-insensitive, so writing the React spelling
+  // happened to work; an SVG one is not, and `strokeWidth` is not an attribute
+  // SVG knows.
+  const name = attributeName(key);
+  const namespace = attributeNamespace(name);
+  if (value == null || value === false) {
+    if (namespace) el.removeAttributeNS(namespace, name.slice(name.indexOf(":") + 1));
+    else el.removeAttribute(name);
+    return;
+  }
+  const text = value === true ? "" : sanitizeUrlAttribute(key, String(value));
+  if (namespace) el.setAttributeNS(namespace, name, text);
+  else el.setAttribute(name, text);
 }
 
 function hyphenate(name: string) {

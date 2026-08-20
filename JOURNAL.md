@@ -3,6 +3,36 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — #21: SVG attribute names, and why HTML never showed the bug
+
+- Learned: the reason this was invisible in HTML is that HTML attribute names
+  are **case-insensitive**. `setAttribute("crossOrigin", …)` lowercases itself,
+  so writing React's spelling happened to work and the surface sweep found
+  `htmlFor`, `className`, `srcSet` and `crossOrigin` all matching. SVG attribute
+  names are case-sensitive, so the identical code path that was fine for a
+  `<div>` silently produced nothing for a `<path>`.
+- Decided: extract React's table from `react-dom` rather than transcribe it. 87
+  entries, and a hand-written version of that is a list of near-misses waiting
+  to happen. The namespaced ones — `xlinkHref` and the `xml:` family — are not
+  in React's map at all; they live in a switch, so they had to be collected
+  separately.
+- Learned: two emission paths, and fixing one is invisible in half the cases. A
+  static attribute is baked into the `template()` string by the compiler; a
+  bound one goes through `setProp` at runtime. The test drives both, with a
+  click that changes `strokeWidth` to prove the second.
+- Learned: `server-dom.ts` implements only the DOM calls the runtime happened to
+  use, so `setAttributeNS` did not exist and the server test failed on it. The
+  server does not need the namespace itself — serialized markup carries the
+  qualified name, which is what a parser reads back.
+- Verified in Chromium rather than happy-dom, given the week: `stroke-width`
+  computes `2px` where it computed `1px`, `stroke-linecap` is `round`, and
+  `getAttributeNS(xlink, "href")` returns `#p`.
+- Learned: the table costs nothing where it is not used. `setProp` tree-shakes
+  out of the keyed-rows benchmark entirely — the bundle is byte-identical at
+  19403 — because a static attribute is resolved at compile time and that app
+  has no dynamic ones. Checked by grepping the built bundle rather than assuming
+  the identical size meant a stale build.
+
 ## 2026-08-20 — Which claims have React as their oracle, and which only had us
 
 The systemic follow-up to `onChange`: three tests in `test/app.test.ts` were

@@ -114,6 +114,19 @@ Client and server both. No diagnostic. This is the highest-impact item after `on
 because camelCase SVG attributes are how every icon set and chart library is
 written, and the failure is visual rather than thrown.
 
+**Fixed 2026-08-20.** React's own 87-entry mapping now lives in
+`src/shared/dom-tables.ts`, extracted from `react-dom` rather than transcribed,
+and both emission paths use it — the compiler for a static attribute, `setProp`
+for a bound one. Namespaced names go through `setAttributeNS`, which
+`server-dom.ts` gained. Chromium confirms `stroke-width` computes `2px` and
+`xlink:href` resolves. `test/differential/svg-attributes.test.ts`.
+
+Worth keeping: the reason HTML never showed this is that HTML attribute names
+are case-insensitive, so `setAttribute("crossOrigin", …)` lowercases itself and
+the mistake is invisible. SVG names are case-sensitive. One table now answers
+both, and the HTML cases are asserted alongside the SVG ones so a future change
+cannot fix one by breaking the other.
+
 ### 3. A controlled `<select value>` selects the wrong option
 
 `<select value="b">` leaves `select.value === "a"`. The emitted order is

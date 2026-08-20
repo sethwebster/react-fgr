@@ -47,6 +47,129 @@ export function sanitizeUrlAttribute(name: string, value: string): string {
 export const FORM_ACTION_SENTINEL =
   "javascript:throw new Error('react-fgr: this form was submitted before its Action was attached.')";
 
+/**
+ * The DOM attribute name for a React prop, where the two differ.
+ *
+ * Taken from `react-dom`'s own table so the spellings match rather than being
+ * transcribed. Most entries are SVG presentation attributes, and SVG is why
+ * this has to exist: an HTML attribute name is case-insensitive, so
+ * `setAttribute("crossOrigin", …)` lowercases itself and nobody notices, while
+ * an SVG one is case-sensitive and `strokeWidth="2"` is simply not an attribute
+ * SVG knows. The stroke does not render and nothing is thrown.
+ *
+ * `className`, `defaultValue` and `defaultChecked` are React's own names rather
+ * than SVG's, and are folded in here so one table answers the question.
+ */
+export const ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
+  className: "class",
+  defaultValue: "value",
+  defaultChecked: "checked",
+  accentHeight: "accent-height",
+  acceptCharset: "accept-charset",
+  alignmentBaseline: "alignment-baseline",
+  arabicForm: "arabic-form",
+  baselineShift: "baseline-shift",
+  capHeight: "cap-height",
+  clipPath: "clip-path",
+  clipRule: "clip-rule",
+  colorInterpolation: "color-interpolation",
+  colorInterpolationFilters: "color-interpolation-filters",
+  colorProfile: "color-profile",
+  colorRendering: "color-rendering",
+  crossOrigin: "crossorigin",
+  dominantBaseline: "dominant-baseline",
+  enableBackground: "enable-background",
+  fillOpacity: "fill-opacity",
+  fillRule: "fill-rule",
+  floodColor: "flood-color",
+  floodOpacity: "flood-opacity",
+  fontFamily: "font-family",
+  fontSize: "font-size",
+  fontSizeAdjust: "font-size-adjust",
+  fontStretch: "font-stretch",
+  fontStyle: "font-style",
+  fontVariant: "font-variant",
+  fontWeight: "font-weight",
+  glyphName: "glyph-name",
+  glyphOrientationHorizontal: "glyph-orientation-horizontal",
+  glyphOrientationVertical: "glyph-orientation-vertical",
+  horizAdvX: "horiz-adv-x",
+  horizOriginX: "horiz-origin-x",
+  htmlFor: "for",
+  httpEquiv: "http-equiv",
+  imageRendering: "image-rendering",
+  letterSpacing: "letter-spacing",
+  lightingColor: "lighting-color",
+  markerEnd: "marker-end",
+  markerMid: "marker-mid",
+  markerStart: "marker-start",
+  overlinePosition: "overline-position",
+  overlineThickness: "overline-thickness",
+  paintOrder: "paint-order",
+  pointerEvents: "pointer-events",
+  renderingIntent: "rendering-intent",
+  shapeRendering: "shape-rendering",
+  stopColor: "stop-color",
+  stopOpacity: "stop-opacity",
+  strikethroughPosition: "strikethrough-position",
+  strikethroughThickness: "strikethrough-thickness",
+  strokeDasharray: "stroke-dasharray",
+  strokeDashoffset: "stroke-dashoffset",
+  strokeLinecap: "stroke-linecap",
+  strokeLinejoin: "stroke-linejoin",
+  strokeMiterlimit: "stroke-miterlimit",
+  strokeOpacity: "stroke-opacity",
+  strokeWidth: "stroke-width",
+  textAnchor: "text-anchor",
+  textDecoration: "text-decoration",
+  textRendering: "text-rendering",
+  transformOrigin: "transform-origin",
+  underlinePosition: "underline-position",
+  underlineThickness: "underline-thickness",
+  unicodeBidi: "unicode-bidi",
+  unicodeRange: "unicode-range",
+  unitsPerEm: "units-per-em",
+  vAlphabetic: "v-alphabetic",
+  vHanging: "v-hanging",
+  vIdeographic: "v-ideographic",
+  vMathematical: "v-mathematical",
+  vectorEffect: "vector-effect",
+  vertAdvY: "vert-adv-y",
+  vertOriginX: "vert-origin-x",
+  vertOriginY: "vert-origin-y",
+  wordSpacing: "word-spacing",
+  writingMode: "writing-mode",
+  xHeight: "x-height",
+  xlinkActuate: "xlink:actuate",
+  xlinkArcrole: "xlink:arcrole",
+  xlinkHref: "xlink:href",
+  xlinkRole: "xlink:role",
+  xlinkShow: "xlink:show",
+  xlinkTitle: "xlink:title",
+  xlinkType: "xlink:type",
+  xmlBase: "xml:base",
+  xmlLang: "xml:lang",
+  xmlSpace: "xml:space",
+  xmlnsXlink: "xmlns:xlink",
+};
+
+/** The attribute name to write for a React prop. */
+export function attributeName(prop: string): string {
+  return ATTRIBUTE_NAMES[prop] ?? prop;
+}
+
+/** Namespace a prefixed attribute belongs to, or null for an ordinary one. */
+const NAMESPACES: Readonly<Record<string, string>> = {
+  xlink: "http://www.w3.org/1999/xlink",
+  xml: "http://www.w3.org/XML/1998/namespace",
+  xmlns: "http://www.w3.org/2000/xmlns/",
+};
+
+export function attributeNamespace(name: string): string | null {
+  const colon = name.indexOf(":");
+  return colon === -1 ? null : (NAMESPACES[name.slice(0, colon)] ?? null);
+}
+
 export function isEventAttributeName(name: string): boolean {
   return name.length > 2 && (name[0] === "o" || name[0] === "O") && (name[1] === "n" || name[1] === "N");
 }

@@ -497,7 +497,7 @@ filed, and none is a limit of the fine-grained model:
 | what | where | issue |
 | --- | --- | --- |
 | `onChange` fires on blur, so a controlled text input ignores typing | client | #26, fixed |
-| SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21 |
+| SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21, fixed |
 | a controlled `<select value>` selects the wrong option | client only | #22 |
 | an unrecognised React export compiles clean, costing semantics or the bundle | any | #23 |
 | `suppressHydrationWarning` rendered as an attribute, and inert | any | #24 |
@@ -519,6 +519,20 @@ other handler name agrees with React. `onFocus`, `onBlur`, `onMouseEnter` and
 `onMouseLeave` differ from React's mapping on purpose and work: React rewrites
 them to bubbling equivalents because it delegates at a root, and the compiler
 attaches non-bubbling handlers directly to the element instead.
+
+**#21 is fixed.** `ATTRIBUTE_NAMES` in `src/shared/dom-tables.ts` now carries
+React's own 87-entry mapping, extracted from `react-dom` rather than
+transcribed, and both emission paths use it: the compiler for a static
+attribute baked into the `template()` string, and `setProp` for a bound one.
+Namespaced names go through `setAttributeNS`, which the server DOM gained too.
+Verified in Chromium: `stroke-width` computes `2px` where it computed `1px`, and
+`xlink:href` resolves through the xlink namespace
+(`test/differential/svg-attributes.test.ts`, five cases against React 19
+including the server markup).
+
+It costs nothing where it is not used. A static attribute is resolved at compile
+time, and `setProp` tree-shakes out of an application with no dynamic
+attributes — the keyed-rows benchmark bundle is byte-identical at 19403.
 
 `dangerouslySetInnerHTML` (#20) was found the day before and belongs to the same
 class: a prop React gives meaning to, with no entry here, reaching the DOM as if

@@ -181,6 +181,18 @@ export class ServerElement extends ServerNode {
     this.attributes.delete(name);
   }
 
+  // Serialized markup carries the qualified name, so the namespace itself is
+  // not stored: `xlink:href` is what a parser needs to read it back.
+  setAttributeNS(_namespace: string, qualified: string, value: string): void {
+    this.attributes.set(qualified, value);
+  }
+
+  removeAttributeNS(_namespace: string, local: string): void {
+    for (const name of this.attributes.keys()) {
+      if (name === local || name.endsWith(`:${local}`)) this.attributes.delete(name);
+    }
+  }
+
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
   }
