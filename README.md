@@ -537,9 +537,11 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   for reacting to a changed prop — compare it to state, call a setter in the
   body, and let React discard the in-flight render and start over — has no
   in-flight render to discard here, because a compiled body runs once. The
-  `control-flow` diagnostic names it. `usePrevious` and `useIsFirstRender` are
-  the shape, and the second returns a render *count*, which follows from the
-  entry above it.
+  `control-flow` diagnostic names it, in a message chosen by the shape the
+  analyzer matched (`test/throw-guard.test.ts`, "what control-flow says").
+  `usePrevious` and `useIsFirstRender` are the shape, and the second returns a
+  render *count*, which follows from the entry above it. Both have a rewrite
+  that compiles; the `JOURNAL.md` entry of 2026-08-19 gives it.
 
 ## Server rendering
 

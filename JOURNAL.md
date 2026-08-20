@@ -3,6 +3,36 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — Auditing what I published, since a lot of it needed correcting
+
+Seth asked what he should be concerned about before moving on. The honest answer
+was my own claim accuracy, so I audited today's durable artifacts rather than
+just listing the worry.
+
+- Learned: issue #19 still described the option the experiment had replaced. Its
+  title and body said "export the script for a consumer to place" while its own
+  comment recorded the decision to emit it. An agent picking it up would have
+  built the wrong thing from a ticket that contradicted itself. Rewritten, with
+  the supersession noted in the body rather than only in a comment.
+- Learned: the `useId` collision in #18 was asserted from reading `ownerPath()`
+  and never run. It reproduces: two roots rendering the same component give
+  `:fgr0-0:` both times, sequential or concurrent. Recorded on the ticket,
+  because the fix needs a concrete before-value to check the
+  default-preserves-today's-ids criterion against.
+- Learned: the benchmark question answers itself with bytes. The keyed-rows
+  bundle is identical across Phase 8 — 18624 raw, sha256 `006692e847e3`, at
+  `07afba3` and at HEAD. The phase is analysis only and the bench app uses none
+  of the shapes it taught, so there is nothing for a run to measure. `ab.mjs`
+  refuses two identical arms by design, which is the same reasoning STATUS
+  already records for the bridge server seam.
+- Learned: every `test/...` citation in README and STATUS now resolves to a file
+  that exists. That check took one command and would have caught the false
+  throw-guard citation hours earlier. Worth running whenever either document
+  gains a claim.
+- Decided: the README's adjust-state-during-render entry cites its test now.
+  It was the one new divergence with no evidence named, and the rule STATUS sets
+  for itself is worth applying to its sibling.
+
 ## 2026-08-20 — Phase 8 gets differential coverage, and the guard divergence was wrong too
 
 Phase 8's five test files asserted compiled behaviour against my expectation of
