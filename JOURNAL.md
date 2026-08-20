@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — Withdrawn: the script-child divergence was mine, not React's
+
+Supersedes the two `<script>{expr}</script>` bullets in the entry below. There
+is no divergence. React does not execute it either.
+
+- Learned: measured with real React 19.2.8 in real Chromium, `<script>{code}</script>`
+  runs **zero** times. The element is in the DOM with the right content and it
+  never fires. That matches our behaviour exactly, so the renderers agree and
+  there is nothing to fix or to diagnose. `#20` is now only about
+  `dangerouslySetInnerHTML`.
+- Learned how I got it wrong, which is the part worth keeping. I compared our
+  *real* path against a *hand-written* version of React's — `createElement`, set
+  `textContent`, `appendChild` — and set-then-append does execute. react-dom
+  does not do that: the element is already inserted by the time its text is set,
+  and an already-inserted script whose text changes does not run. I measured a
+  guess about React and reported it as React.
+- Learned: I wrote "happy-dom reports the opposite of Chromium on both sides"
+  and warned the next person off it. Half of that is now withdrawn. happy-dom
+  had React right and only our side wrong, and I dismissed the one signal that
+  disagreed with me because the other side of the same test was wrong. The
+  advice to assert in a real browser stands; I took it for one side only.
+- Decided: when a measurement contradicts an expectation, re-measure the
+  *expectation* before writing off the tool. The pattern this session has been
+  wrong premises caught late; this one was a wrong premise I built a table
+  around and published.
+
 ## 2026-08-19 — The form-replay experiment: we can emit a script after all
 
 Ran it because the whole WP-3 option set rested on one unverified belief, and
