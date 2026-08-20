@@ -3,6 +3,45 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-19 — The form-replay experiment: we can emit a script after all
+
+Ran it because the whole WP-3 option set rested on one unverified belief, and
+Seth asked for the experiment rather than the argument. The belief was wrong.
+
+- Learned: a `<script>` inside a compiled subtree's server markup executes. It
+  lands in the `<fgr-children>` host, `react-dom/server` serializes it into the
+  stream, and the browser parses it as ordinary HTML. Measured in
+  `examples/rsc`, dev server and production build alike: it runs **once**, at
+  `document.readyState === "loading"` with the application bundle not yet
+  defined, and it still runs with every script request aborted by request
+  interception. Running once is the load-bearing half — it confirms the client
+  host never re-assigns `innerHTML`, so hydration does not replay it.
+- Learned: "React can inject that script because it owns the document" is true
+  of the *head* and false of the markup we already emit. Our script can sit
+  immediately before the form it protects, and a `submit` listener on `window`
+  catches that form and every later one. Same guarantee, no precondition, no
+  integration step for the consumer.
+- Learned: `dangerouslySetInnerHTML` is not supported by the compiler and is
+  silently dropped. My first probe used it and produced `<script></script>` with
+  an empty body and no diagnostic, which is why claim A came back false and sent
+  me looking. `grep -rn dangerouslySetInnerHTML src/compiler` returns nothing.
+  Same shape as Phase 4's dropped `"use server"`: silent where it should be
+  visible. Filed separately.
+- Learned: a `{expression}` child of a `<script>` becomes a runtime slot, so its
+  text is assigned after parse and never executes. Only a literal text child
+  reaches the static template. Irrelevant to the fix, since the server renderer
+  builds the string programmatically, and a trap for anyone hand-writing one.
+- Learned: `npm run demo:rsc:build` has been broken from the repository root.
+  Rollup resolves an `input` against `process.cwd()` rather than against `root`,
+  so the relative entry paths in `examples/rsc/vite.config.ts` only built when
+  the command ran from that directory. Confirmed on a clean tree before blaming
+  my patch. `demo:rsc:preview` was broken with it. Fixed by making the entries
+  absolute.
+- Decided: WP-3 becomes "emit it", with manual placement kept as the escape
+  hatch for a strict CSP or a framework that refuses inline scripts. Two
+  placements of one script, which is worth it because the alternative is a
+  consumer step that works in development and loses submissions in production.
+
 ## 2026-08-19 — Read the implementation before framing the choice
 
 Standing note for whoever works here next, prompted by getting it wrong in the

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import rsc from "@vitejs/plugin-rsc";
@@ -40,10 +41,14 @@ export default defineConfig({
     // One JSX owner per file: everything outside the compiled set is React's.
     react({ exclude: compiled }),
     rsc({
+      // Absolute, because Rollup resolves an input against `process.cwd()`
+      // rather than against `root`. A relative path here builds only when the
+      // command runs from this directory, and `npm run demo:rsc:build` runs
+      // from the repository root.
       entries: {
-        rsc: "./src/framework/entry.rsc.tsx",
-        ssr: "./src/framework/entry.ssr.tsx",
-        client: "./src/framework/entry.browser.tsx",
+        rsc: join(__dirname, "src/framework/entry.rsc.tsx"),
+        ssr: join(__dirname, "src/framework/entry.ssr.tsx"),
+        client: join(__dirname, "src/framework/entry.browser.tsx"),
       },
     }),
   ],
