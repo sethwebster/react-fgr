@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — An adversarial pass on Phase 8 found two shipped divergences
+
+Nothing in Phase 8 was reviewed by anyone but me, so I read my own diff looking
+for what a reviewer would attack. Two guesses, both right, and neither could
+have been caught by comparing values.
+
+- Learned: folding `let x = INIT; if (T) { x = V }` into `T ? V : INIT` made an
+  initializer React always evaluates conditional. With `options` null and the
+  guard taken, React threw and we returned the guard's value — hiding a caller's
+  mistake React surfaces. Now `guarded(INIT, T, () => V)`: `INIT` is a value so
+  it evaluates either way, `V` is a thunk so it does not.
+- Learned: the destructuring default emitted
+  `access === undefined ? d : access`, which reads the property twice. A getter
+  that counts saw two reads where React makes one. Now
+  `defaulted(access, () => d)`, one read.
+- Learned: an analyzer that names a helper cannot bind it. Both fixes emitted
+  bare identifiers and nine tests failed with "guarded is not defined", because
+  `analyze.ts` has no emitter. The binding belongs in `rewrite`, which is the
+  one place that knows both the emitter and whether the name is shadowed —
+  `ANALYZER_HELPERS`, checked against the scope chain so a developer's own
+  `guarded` still wins.
+- Learned: my first probe for both of these was useless and I nearly believed
+  it. It wrapped the whole differential in one `.catch`, so a throw from either
+  arm looked like a throw from the second, and it fed the getter `undefined`,
+  which short-circuits before the second read. Both bugs made the divergences
+  look absent. Per-arm isolation found them immediately.
+- Learned: two helpers is still a byte-identical benchmark bundle, 18624 /
+  `006692e847e3`, because keyed-rows uses neither shape and they tree-shake. The
+  claim in STATUS that the phase "added no runtime at all" is now wrong and is
+  corrected rather than left standing on a convenient measurement.
+- Result: coverage unchanged at 30 of 32 and 36 of 39, 445 tests.
+
 ## 2026-08-20 — Auditing what I published, since a lot of it needed correcting
 
 Seth asked what he should be concerned about before moving on. The honest answer

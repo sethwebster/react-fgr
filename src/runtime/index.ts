@@ -128,6 +128,25 @@ export function ref<T>(initial: T): { current: T } {
   return { current: initial };
 }
 
+/**
+ * Emitted for a default in a destructuring of a reactive value. React reads the
+ * property once; a `value === undefined ? d : value` expression would read it
+ * twice, and a property can be a getter that counts.
+ */
+export function defaulted<T>(value: T | undefined, fallback: () => T): T {
+  return value === undefined ? fallback() : value;
+}
+
+/**
+ * Emitted for `let x = init; if (test) { x = value }`. React evaluates `init`
+ * whether or not the guard fires, so it is a value here rather than a thunk:
+ * folding the guard into a conditional would otherwise skip an initializer that
+ * throws, hiding a caller's mistake React would have surfaced.
+ */
+export function guarded<T>(init: T, test: unknown, value: () => T): T {
+  return test ? value() : init;
+}
+
 /** Emitted for a destructured prop with a default value, matching React's `undefined` check. */
 export function prop<T>(accessor: Input<T> | undefined, fallback: () => T): Accessor<T> {
   return () => {

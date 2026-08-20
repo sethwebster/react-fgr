@@ -1030,15 +1030,15 @@ function soleBinding(declarator: t.VariableDeclarator): { name: string; value: t
   if (target.type === "Identifier") return { name: target.name, value: read };
   if (target.type === "AssignmentPattern" && target.left.type === "Identifier") {
     // A destructuring default applies to `undefined` only, so `??` would be
-    // wrong for an explicit `null`. The read happens twice; it is a property
-    // access inside a thunk, and exactness is worth more than one read.
+    // wrong for an explicit `null`. `defaulted` reads the property once, which
+    // a conditional expression could not do: a getter that counts would see
+    // two reads where React makes one.
     return {
       name: target.left.name,
-      value: t.conditionalExpression(
-        t.binaryExpression("===", read, t.identifier("undefined")),
-        target.right as t.Expression,
-        t.memberExpression(t.cloneNode(init, true), t.identifier(key)),
-      ),
+      value: t.callExpression(t.identifier("defaulted"), [
+        read,
+        t.arrowFunctionExpression([], target.right as t.Expression),
+      ]),
     };
   }
   return null;
@@ -1099,9 +1099,18 @@ function foldGuardedLets(body: t.BlockStatement): t.Statement[] {
       continue;
     }
 
-    // Later guards win, so the last one is tested first.
+    // Later guards win, so each wraps the value built so far. `guarded` rather
+    // than a conditional expression because React evaluates the initializer
+    // whether or not the guard fires: a conditional would skip an initializer
+    // that throws and hide a mistake React would have surfaced.
     let value = single.value;
-    for (const guard of guards) value = t.conditionalExpression(guard.test, guard.value, value);
+    for (const guard of guards) {
+      value = t.callExpression(t.identifier("guarded"), [
+        value,
+        guard.test,
+        t.arrowFunctionExpression([], guard.value),
+      ]);
+    }
     folded.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(single.name), value)]));
     i = next - 1;
   }
@@ -1451,7 +1460,7 @@ function declareDestructuredDerived(
   // applies a default to `undefined` only, so an explicit `null` survives.
   const withDefault = (access: t.Expression, fallback: t.Expression | null): t.Expression =>
     fallback
-      ? t.conditionalExpression(t.binaryExpression("===", access, t.identifier("undefined")), fallback, t.cloneNode(access, true))
+      ? t.callExpression(t.identifier("defaulted"), [access, t.arrowFunctionExpression([], fallback)])
       : access;
   const named = (target: t.Node): { name: string; fallback: t.Expression | null } | null => {
     if (target.type === "Identifier") return { name: target.name, fallback: null };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { differential } from "./engines.js";
+import { differential, runFgr, runReact } from "./engines.js";
 import { build } from "../harness.js";
 
 /**
@@ -159,6 +159,77 @@ describe("useState destructuring its value", () => {
     });
     expect(fgr).toEqual(react);
     expect(react).toEqual({ initial: "1x2", after: "10x20" });
+  });
+});
+
+/**
+ * Two things Phase 8 shipped that only differed from React in the presence of a
+ * side effect, so no value comparison could have caught them. Both are fixed;
+ * these hold the fix.
+ */
+describe("evaluation, not just values", () => {
+  /** The outcome only, so the two engines' results are directly comparable. */
+  const arm = async (factory: () => Promise<any>) => {
+    try {
+      const engine = await factory();
+      const out = engine.query("#out")?.textContent ?? "(none)";
+      await engine.unmount();
+      return out;
+    } catch {
+      return "threw";
+    }
+  };
+
+  const FOLD = `
+    function useLevel(options) {
+      let { level = 10 } = options;
+      if (capped) { level = 1; }
+      return { level };
+    }
+    function App() {
+      const { level } = useLevel(source);
+      return <p id="out">{String(level)}</p>;
+    }
+  `;
+
+  it("evaluates a folded initializer even when the guard is taken", async () => {
+    // React runs the destructuring whether or not the guard fires. A fold to a
+    // plain conditional skipped it, so `options` being null returned the
+    // guard's value where React threw — hiding a caller's mistake.
+    Object.assign(globalThis, { capped: true, source: null });
+    expect(await arm(() => runFgr(FOLD))).toBe(await arm(() => runReact(FOLD)));
+    expect(await arm(() => runFgr(FOLD))).toBe("threw");
+
+    Object.assign(globalThis, { capped: true, source: { level: 7 } });
+    expect(await arm(() => runFgr(FOLD))).toBe(await arm(() => runReact(FOLD)));
+    expect(await arm(() => runFgr(FOLD))).toBe("1");
+  });
+
+  it("reads a defaulted property once, as React does", async () => {
+    const SOURCE = `
+      function useBox(options) {
+        const { size = "medium" } = options;
+        return { size };
+      }
+      function App() {
+        const { size } = useBox(probe);
+        return <p id="out">{String(size)}</p>;
+      }
+    `;
+    // A getter that counts. `value === undefined ? d : value` reads twice.
+    const counted = () => {
+      let reads = 0;
+      return { obj: { get size() { reads++; return "big"; } }, reads: () => reads };
+    };
+    const r = counted();
+    (globalThis as any).probe = r.obj;
+    const reactOut = await arm(() => runReact(SOURCE));
+    const f = counted();
+    (globalThis as any).probe = f.obj;
+    expect(await arm(() => runFgr(SOURCE))).toBe(reactOut);
+    expect(reactOut).toBe("big");
+    expect(f.reads()).toBe(r.reads());
+    expect(f.reads()).toBe(1);
   });
 });
 

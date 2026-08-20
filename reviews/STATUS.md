@@ -403,11 +403,11 @@ The runtime roughly doubled while React semantics were filled in, and held flat
 through the 2026-08-17 work (a regression to 6.8 KB was found by the benchmark
 and fixed in `d2412bf`).
 
-Phase 8 added no runtime at all, and the bundle is not merely the same size but
-the same bytes: 18624 raw, sha256 `006692e847e3`, identical at `07afba3` (the
-commit before the phase) and after it. Every piece of the phase is analysis or a
-rewrite into lowerings that already existed, and the benchmark app uses none of
-the shapes it taught, so the generated code did not move either.
+Phase 8 added two runtime helpers, `guarded` and `defaulted`, both a few lines
+and both reached only by the shapes it taught. The keyed-rows bundle uses
+neither, so they tree-shake out and it is not merely the same size but the same
+bytes: 18624 raw, sha256 `006692e847e3`, identical at `07afba3` (the commit
+before the phase) and after every correction to it.
 
 No benchmark was run, deliberately. Identical bytes settle this more firmly than
 a statistical A/B could, and `ab.mjs` refuses two identical arms by design — the

@@ -308,6 +308,18 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
 
       if (env.bindDeferred && current.type === "CallExpression") wrapDeferredArguments(current, env.bindDeferred, scope);
 
+      // A helper the analyzer named rather than the developer. It is bound to
+      // the runtime import here, at the one place that knows both the emitter
+      // and whether the name is shadowed by something in scope.
+      if (
+        current.type === "CallExpression" &&
+        current.callee.type === "Identifier" &&
+        ANALYZER_HELPERS.has(current.callee.name) &&
+        !scope.has(current.callee.name)
+      ) {
+        current.callee = env.helper(current.callee.name);
+      }
+
       if (current.type === "CallExpression" && current.callee.type === "Identifier" && !scope.has(current.callee.name)) {
         const target = env.setterTarget(current.callee.name);
         if (target) {
@@ -370,6 +382,13 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
   });
   return result;
 }
+
+/**
+ * Calls the analyzer emits by name, which lowering binds to the runtime import.
+ * A developer's own `guarded` shadows these, which is why the check consults
+ * the scope chain.
+ */
+const ANALYZER_HELPERS = new Set(["guarded", "defaulted"]);
 
 /** Functions whose callbacks run after the current turn, where React would have captured a snapshot. */
 const DEFERRED_CALLEES = new Set([
