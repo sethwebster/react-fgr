@@ -27,10 +27,17 @@ Seth asked for the experiment rather than the argument. The belief was wrong.
   me looking. `grep -rn dangerouslySetInnerHTML src/compiler` returns nothing.
   Same shape as Phase 4's dropped `"use server"`: silent where it should be
   visible. Filed separately.
-- Learned: a `{expression}` child of a `<script>` becomes a runtime slot, so its
-  text is assigned after parse and never executes. Only a literal text child
-  reaches the static template. Irrelevant to the fix, since the server renderer
-  builds the string programmatically, and a trap for anyone hand-writing one.
+- Learned: a `{expression}` child of a `<script>` becomes a runtime slot, and I
+  first recorded that as a trap for anyone hand-writing one. Measured afterwards
+  in real Chromium, it is a divergence: React's path (`createElement`, set text,
+  append) executes, and a node cloned out of a `<template>` does not, whichever
+  order it is filled and inserted in. Nothing reports it. No contradiction with
+  the finding above — the script that runs there is inserted by the HTML parser
+  on initial load, which is a different path from a template clone.
+- Learned: happy-dom reports the opposite of Chromium on both sides of that
+  comparison, claiming React does not execute and we do. A first probe there
+  nearly had me record the reverse. Script execution semantics are not something
+  to assert from happy-dom.
 - Learned: `npm run demo:rsc:build` has been broken from the repository root.
   Rollup resolves an `input` against `process.cwd()` rather than against `root`,
   so the relative entry paths in `examples/rsc/vite.config.ts` only built when
