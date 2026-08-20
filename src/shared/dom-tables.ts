@@ -59,6 +59,11 @@ export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
 /** React handler names whose DOM event type is not the lowercased suffix. */
 const EVENT_TYPES: Record<string, string> = {
   DoubleClick: "dblclick",
+  // Real event names that end in "Capture". Without an entry each one is read
+  // as a capture-phase handler for an event that does not exist, so
+  // `onGotPointerCapture` listened for `gotpointer` and never fired.
+  GotPointerCapture: "gotpointercapture",
+  LostPointerCapture: "lostpointercapture",
 };
 
 /**
@@ -68,6 +73,10 @@ const EVENT_TYPES: Record<string, string> = {
 export function reactEventName(prop: string): { type: string; capture: boolean } | null {
   if (prop.length < 3 || !prop.startsWith("on") || prop[2] < "A" || prop[2] > "Z") return null;
   let name = prop.slice(2);
+  // A name that *is* an event ending in "Capture" is matched whole, before the
+  // suffix could be mistaken for the phase. Its capture-phase form doubles the
+  // suffix, `onGotPointerCaptureCapture`, and falls through to the strip below.
+  if (EVENT_TYPES[name]) return { type: EVENT_TYPES[name], capture: false };
   const capture = name.length > 7 && name.endsWith("Capture");
   if (capture) name = name.slice(0, -7);
   return { type: EVENT_TYPES[name] ?? name.toLowerCase(), capture };

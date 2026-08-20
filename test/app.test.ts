@@ -52,7 +52,10 @@ describe("the example app", () => {
     expect(view.find(".legacy").textContent).toContain("3 left");
 
     const before = counts["legacy (React)"];
-    view.find('li:nth-child(2) input[type="checkbox"]').dispatchEvent(new Event("change", { bubbles: true }));
+    // A checkbox's `onChange` is React's, and React dispatches it on `click`,
+    // not on the DOM `change` event. `.click()` performs the activation
+    // behaviour, so the box toggles and the event carries the new value.
+    view.find('li:nth-child(2) input[type="checkbox"]').click();
     await tick();
     expect(view.find(".legacy").textContent).toContain("2 left");
     // The island re-renders on a prop change, as a React component does.
@@ -77,7 +80,10 @@ describe("the example app", () => {
     const before = { ...counts };
     const rows = [...view.container.querySelectorAll("li")];
 
-    view.find('li:nth-child(2) input[type="checkbox"]').dispatchEvent(new Event("change", { bubbles: true }));
+    // A checkbox's `onChange` is React's, and React dispatches it on `click`,
+    // not on the DOM `change` event. `.click()` performs the activation
+    // behaviour, so the box toggles and the event carries the new value.
+    view.find('li:nth-child(2) input[type="checkbox"]').click();
 
     expect(view.find(".stats").textContent).toBe("2 items left of 4");
     expect([...view.container.querySelectorAll("li")][1]).toBe(rows[1]);
@@ -133,7 +139,7 @@ describe("the example app", () => {
     // Filtering does not change how many are left.
     expect(document.title).toBe("3 left");
 
-    view.find('li input[type="checkbox"]').dispatchEvent(new Event("change", { bubbles: true }));
+    view.find('li input[type="checkbox"]').click();
     expect(document.title).toBe("2 left");
     view.dispose();
   });

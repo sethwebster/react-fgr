@@ -3,6 +3,45 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — onChange aligned, and the alias sweep found one more
+
+- Decided: `onChange` cannot be a static name-to-event mapping, because React's
+  is not one. React listens on `input`, `change` and `click` and chooses per
+  target at dispatch: text input and textarea while typing, checkbox and radio
+  on click, select and file input on `change`, custom element on `change`,
+  everything else never. `<input type={t}>` makes the choice dynamic, so the
+  runtime has to decide too. `delegate` installs the three listeners when a
+  `change` handler is registered and the walk consults the rules.
+- Learned: React's value tracker is load-bearing, not an optimisation. Without
+  it a click on a checkbox that toggles nothing still fires `onChange`, and an
+  `input` event that changed no text fires too. Following it needs the value
+  *before* the event, which is gone by the time a handler runs — so writes are
+  intercepted with a property descriptor, as React does, rather than polled.
+- Learned: `onChange` must not be stored under `$$change`. It was, and a DOM
+  `change` event then found it directly, so a text input fired twice — once from
+  `input`, once from the `change` that follows. Its own key, `$$onChange`,
+  reachable only through the target rules.
+- Learned: a node can answer twice for one native event. React dispatches
+  `onInput` and then `onChange` for the same `input`, and my first walk picked
+  one or the other.
+- Learned: three tests in `test/app.test.ts` were asserting the divergence. They
+  dispatched a bare `change` event at a checkbox and expected `onChange`, which
+  React would never fire. They click now. A test written against our behaviour
+  rather than React's is how a divergence becomes invisible.
+- Learned: `onGotPointerCapture` and `onLostPointerCapture` never fired. The
+  phase-suffix rule strips a trailing `Capture`, so they resolved to listeners
+  for `gotpointer` and `lostpointer`. Matched whole now, before the strip; the
+  doubled form still means the capture phase.
+- Learned, and nearly filed wrongly: `onFocus`, `onBlur`, `onMouseEnter` and
+  `onMouseLeave` are correct. React rewrites them to `focusin`, `focusout` and a
+  synthesised enter/leave pair because none of them bubble and React delegates at
+  a root. Chromium confirms a document listener sees zero `focus` and zero
+  `mouseenter`. The compiler already attaches non-bubbling handlers directly, so
+  ours work — and happy-dom had shown them firing under delegation too, which
+  would have been the wrong reason to believe it.
+- Result: every remaining React handler name, around eighty, agrees with React.
+  457 tests.
+
 ## 2026-08-20 — Auditing React's whole surface: five silent faults, no new model breaks
 
 `reviews/correctness/2026-08-20-react-surface-audit.md`. Two sweeps: React

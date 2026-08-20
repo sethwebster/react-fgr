@@ -181,30 +181,113 @@ function bindStyle(el: HTMLElement, value: () => unknown): void {
 // would otherwise make the second appear already covered.
 const DELEGATED = new WeakMap<object, Set<string>>();
 
+/**
+ * React's `onChange` is a semantic event, not the DOM one. It fires while the
+ * user types, which the DOM `change` event does not do, and React reaches that
+ * by listening on three native events and choosing per target:
+ *
+ *   text input and textarea   `input` or `change`, when the value changed
+ *   checkbox and radio        `click`, when the checked state changed
+ *   select and input[file]    `change`
+ *   custom element            `change`
+ *   anything else             never
+ *
+ * Mapping it to the DOM `change` event instead — which is what lowercasing the
+ * handler name produces — leaves every controlled text input updating on blur.
+ */
+const CHANGE_SOURCES = ["input", "change", "click"];
+
+/** Input types React treats as text, so `onChange` follows keystrokes. */
+const TEXT_INPUT_TYPES = new Set([
+  "color", "date", "datetime", "datetime-local", "email", "month", "number",
+  "password", "range", "search", "tel", "text", "time", "url", "week",
+]);
+
+const TRACKED = Symbol("tracked-value");
+
+/**
+ * React only dispatches `onChange` when the value really changed, so a click
+ * that toggles nothing stays quiet. Following that needs the value *before* the
+ * event, and by the time a handler runs the DOM already holds the new one — so
+ * writes are intercepted rather than polled, as React's own tracker does.
+ */
+function trackValue(el: Element): void {
+  const node = el as any;
+  if (node[TRACKED] !== undefined) return;
+  const property = node.nodeName === "INPUT" && (node.type === "checkbox" || node.type === "radio") ? "checked" : "value";
+  const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), property);
+  if (!descriptor?.get || !descriptor.set) return;
+  node[TRACKED] = String(descriptor.get.call(node));
+  Object.defineProperty(node, property, {
+    configurable: true,
+    enumerable: descriptor.enumerable,
+    get: descriptor.get,
+    set(value: unknown) {
+      node[TRACKED] = String(value);
+      descriptor.set!.call(node, value);
+    },
+  });
+}
+
+/** Whether this native event should reach the target's `onChange`. */
+function firesChange(node: any, type: string): boolean {
+  if (!node.$$onChange) return false;
+  const name = node.nodeName;
+  if (name === "SELECT" || (name === "INPUT" && node.type === "file")) return type === "change";
+  const text = name === "TEXTAREA" || (name === "INPUT" && TEXT_INPUT_TYPES.has(node.type || "text"));
+  if (text) return (type === "input" || type === "change") && changed(node, "value");
+  if (name === "INPUT" && (node.type === "checkbox" || node.type === "radio")) {
+    return type === "click" && changed(node, "checked");
+  }
+  // A custom element reports its own `change`; nothing else has an `onChange`.
+  return name.includes("-") && type === "change";
+}
+
+function changed(node: any, property: string): boolean {
+  const current = String(node[property]);
+  if (node[TRACKED] === current) return false;
+  node[TRACKED] = current;
+  return true;
+}
+
 export function delegate(el: Element, event: string, handler: unknown): void {
-  (el as any)[`$$${event}`] = handler;
+  // `onChange` is stored under its own key, never `$$change`: it is reached
+  // only through the target rules below, so a DOM `change` event cannot find it
+  // directly and fire a text input a second time after `input` already did.
+  (el as any)[event === "change" ? "$$onChange" : `$$${event}`] = handler;
+  if (event === "change") trackValue(el);
   let installed = DELEGATED.get(doc);
   if (!installed) DELEGATED.set(doc, (installed = new Set()));
-  if (installed.has(event)) return;
-  installed.add(event);
-  doc.addEventListener(event, (e: Event) => {
-    let node = e.target as any;
-    let current: Element | null = null;
-    Object.defineProperty(e, "currentTarget", { configurable: true, get: () => current });
-    try {
-      while (node) {
-        const handlerAt = node[`$$${e.type}`];
-        if (handlerAt) {
-          current = node;
-          handlerAt(e);
-          if (e.cancelBubble) return;
-        }
-        node = node.parentNode;
+  // `onChange` is not the DOM `change` event; it listens on three of them and
+  // decides per target. Everything else is one listener for one type.
+  for (const type of event === "change" ? CHANGE_SOURCES : [event]) {
+    if (installed.has(type)) continue;
+    installed.add(type);
+    doc.addEventListener(type, (e: Event) => walk(e));
+  }
+}
+
+function walk(e: Event): void {
+  let node = e.target as any;
+  let current: Element | null = null;
+  Object.defineProperty(e, "currentTarget", { configurable: true, get: () => current });
+  try {
+    while (node) {
+      // A node can answer twice for one native event: `onInput` and `onChange`
+      // both fire for `input`, and React dispatches both, in that order.
+      const direct = node[`$$${e.type}`];
+      const asChange = firesChange(node, e.type) ? node.$$onChange : null;
+      for (const handlerAt of [direct, asChange]) {
+        if (!handlerAt) continue;
+        current = node;
+        handlerAt(e);
+        if (e.cancelBubble) return;
       }
-    } finally {
-      delete (e as any).currentTarget;
+      node = node.parentNode;
     }
-  });
+  } finally {
+    delete (e as any).currentTarget;
+  }
 }
 
 /**

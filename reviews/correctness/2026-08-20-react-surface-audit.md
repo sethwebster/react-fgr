@@ -71,6 +71,38 @@ It went unnoticed because the ecosystem tests that mention `onChange` pass it as
 a *component* prop — react-select's own callback — and never as a DOM handler.
 Nothing in the suite types into a compiled input.
 
+**Fixed 2026-08-20.** `delegate` now listens on `input`, `change` and `click`
+and chooses per target the way React does, with React's value tracker so a click
+that toggles nothing stays quiet. Held by
+`test/differential/change-events.test.ts`, six cases against React 19.
+
+Three tests in `test/app.test.ts` had to change, and that is worth recording:
+they dispatched a bare `change` event at a checkbox and expected `onChange`,
+which React would never fire. The suite was asserting the divergence.
+
+### 1b. `onGotPointerCapture` listened for an event that does not exist
+
+Found by auditing every React handler name against its DOM event, which #26
+asked for. `reactEventName` strips a trailing `Capture` to mean the capture
+phase, so `onGotPointerCapture` resolved to a capture-phase listener for
+`gotpointer`. Same for `onLostPointerCapture`. Both never fired.
+
+Fixed by matching an event whose own name ends in `Capture` before the suffix
+can be read as the phase; the doubled form, `onGotPointerCaptureCapture`, still
+means that event's capture phase. `test/event-names.test.ts`.
+
+The rest of the sweep came back clean. Every other React handler name — around
+eighty of them, across animation, drag, media, pointer, touch, transition and
+composition events — lowercases to exactly the DOM event React registers.
+
+**`onFocus`, `onBlur`, `onMouseEnter` and `onMouseLeave` are fine, and I nearly
+filed them.** React maps them to `focusin`/`focusout` and synthesises the enter
+and leave pair, because none of those bubble and React delegates at a root. A
+document-level listener in Chromium sees zero `focus` and zero `mouseenter`
+events. The compiler already attaches non-bubbling handlers directly to the
+element rather than delegating them, so they work; only `click` and its kind are
+delegated.
+
 ### 2. SVG camelCase attributes are emitted verbatim
 
 `<path strokeWidth={2} />` compiles `native` and emits `strokeWidth="2"`. SVG
