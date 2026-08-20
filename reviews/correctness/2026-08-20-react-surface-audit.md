@@ -146,10 +146,21 @@ browser's default; Chromium confirms both halves.
 `test/differential/select-value.test.ts` covers static, bound, list-built,
 `defaultValue`, `multiple`, and no-match, and reads `select.value` throughout.
 
+**Fixed 2026-08-20, and it was worse than this says.** Not dropped — serialised
+as `dangerouslysetinnerhtml="[object Object]"`. It writes the HTML verbatim now,
+matching React on the client and in server markup, and sanitizes nothing,
+because that is what the name promises and quietly differing from React on an
+explicit escape hatch would be its own surprise.
+
 ### 4. `dangerouslySetInnerHTML` is dropped
 
 Absent from `src/compiler` and from the runtime's prop handling, so it is
 discarded for any element and nothing reports it. Filed as issue #20.
+
+**Markup fixed 2026-08-20**; honouring the flag during hydration is narrowed on
+#24, because the claim walker compares a template clone against the server's
+nodes before any prop is applied, so there is nowhere left for the information
+to live without a reserved attribute in everyone's output.
 
 ### 5. `suppressHydrationWarning` is rendered, and does nothing
 
@@ -194,6 +205,11 @@ unhandled is reported under `react-import-unknown` or `react-import-inert`,
 depending on whether the cost is the bundle or the call doing nothing. Both are
 derived from `REACT_API`. `test/react-imports.test.ts`,
 `test/differential/start-transition.test.ts`.
+
+**Closed 2026-08-20**, as measured rather than assumed: Chromium reports the
+same attribute name and the same behaviour for `contentEditable="true"` and
+`contenteditable="true"`. Ours is lowercased because our markup is parsed from a
+template and React's is concatenated. The values now agree in every case.
 
 ### 8. `contentEditable` markup differs, harmlessly
 

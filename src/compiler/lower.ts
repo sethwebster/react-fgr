@@ -12,7 +12,7 @@ import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from 
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
-import { FORM_ACTION_SENTINEL, PROPERTY_PROPS, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -502,14 +502,17 @@ interface TplPlan {
 }
 
 /** A literal the serializer can place directly in the HTML string. */
-function staticAttrText(value: t.Expression): string | true | null | undefined {
+function staticAttrText(value: t.Expression): string | boolean | null | undefined {
   switch (value.type) {
     case "StringLiteral":
       return value.value;
     case "NumericLiteral":
       return String(value.value);
     case "BooleanLiteral":
-      return value.value ? true : undefined;
+      // `false` is returned rather than folded into "omit it", because an
+      // enumerated attribute has to write the word: a missing `spellcheck`
+      // inherits from the parent where `spellcheck="false"` does not.
+      return value.value;
     case "NullLiteral":
       return undefined;
     default:
@@ -589,6 +592,16 @@ function serializeElement(
     // Resolve the alias before deciding property-or-attribute: `defaultValue`
     // is React's spelling of `value`, and `value` is a property on the elements
     // whose markup carries it as text rather than as an attribute.
+    // A prop React gives meaning to is never an attribute, and baking it into
+    // the template is how `suppressHydrationWarning` came to be both rendered
+    // and ignored.
+    if (RESERVED_PROPS.has(prop.name)) continue;
+    // Raw HTML is a runtime write, not template text: escaping it here would
+    // defeat the one prop whose whole purpose is to go in unescaped.
+    if (prop.name === "dangerouslySetInnerHTML") {
+      plan.ops.push({ kind: "set", path, name: prop.name, value: expr(prop.value, env, e) });
+      continue;
+    }
     const named = attributeName(prop.name);
     const literal = staticAttrText(prop.value);
     if (literal === null || PROPERTY_PROPS.has(named) || prop.name === "style") {
@@ -596,13 +609,22 @@ function serializeElement(
       continue;
     }
     if (literal === undefined) continue;
+    if (literal === false && !ENUMERATED_ATTRIBUTES.has(prop.name) && !/^(data|aria)-/.test(named)) continue;
     // A literal baked into the template never passes the runtime's guards, so
     // the same two rules apply here: a handler-shaped name is not written at
     // all, and a script-bearing URL is neutralized.
     if (isEventAttributeName(prop.name) && !reactEventName(prop.name)) continue;
     const attr = named;
-    if (literal === true) {
-      plan.html.push(` ${attr}=""`);
+    // The same three rules `setProp` applies, because a literal baked into the
+    // template never reaches it: an enumerated attribute carries the word, a
+    // `data-`/`aria-` boolean carries the word, a known boolean carries its
+    // presence, and any other boolean-valued prop is not written at all.
+    if (literal === true || literal === false) {
+      if (ENUMERATED_ATTRIBUTES.has(prop.name) || /^(data|aria)-/.test(attr)) {
+        plan.html.push(` ${attr}="${literal}"`);
+      } else if (literal === true && BOOLEAN_ATTRIBUTES.has(prop.name)) {
+        plan.html.push(` ${attr}=""`);
+      }
       continue;
     }
     plan.html.push(` ${attr}="${escapeAttr(sanitizeUrlAttribute(prop.name, literal))}"`);

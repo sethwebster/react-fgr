@@ -26,7 +26,7 @@ import {
   untrack,
   isServerRendering,
 } from "./signal.js";
-import { PROPERTY_PROPS, attributeName, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, attributeName, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -399,6 +399,15 @@ function setProp(el: Element, key: string, value: any) {
   // A name that looks like a handler but was not routed as one would become an
   // inline script attribute; React drops these and so do we.
   if (isEventAttributeName(key) && !reactEventName(key)) return;
+  if (RESERVED_PROPS.has(key)) return;
+  if (key === "dangerouslySetInnerHTML") {
+    // React writes the HTML verbatim and sanitizes nothing — the name is the
+    // warning. The injection protections elsewhere guard markup this compiler
+    // generates; this is the developer's explicit escape hatch from them.
+    const html = value == null ? "" : (value.__html ?? "");
+    if (el.innerHTML !== html) el.innerHTML = String(html);
+    return;
+  }
   if (key === "style") {
     if (value && typeof value === "object") {
       const style = (el as HTMLElement).style;
@@ -425,12 +434,26 @@ function setProp(el: Element, key: string, value: any) {
   // SVG knows.
   const name = attributeName(key);
   const namespace = attributeNamespace(name);
-  if (value == null || value === false) {
+  // `contentEditable={false}` has to say "false": a missing attribute inherits
+  // from the parent, so absence and false are different states.
+  if (ENUMERATED_ATTRIBUTES.has(key) && (value === true || value === false)) {
+    el.setAttribute(name, String(value));
+    return;
+  }
+  // React writes no other boolean-valued prop. `foo={true}` was meant as a
+  // flag, and `foo=""` is a string the DOM reports as truthy either way, so
+  // writing it says something the author did not.
+  if (value === true && !BOOLEAN_ATTRIBUTES.has(key) && !/^(data|aria)-/.test(name)) return;
+  if (value == null || (value === false && !/^(data|aria)-/.test(name))) {
     if (namespace) el.removeAttributeNS(namespace, name.slice(name.indexOf(":") + 1));
     else el.removeAttribute(name);
     return;
   }
-  const text = value === true ? "" : sanitizeUrlAttribute(key, String(value));
+  const boolean = value === true || value === false;
+  const text = boolean
+    ? // `data-`/`aria-` carry the word, every other boolean attribute its presence.
+      (/^(data|aria)-/.test(name) ? String(value) : "")
+    : sanitizeUrlAttribute(key, String(value));
   if (namespace) el.setAttributeNS(namespace, name, text);
   else el.setAttribute(name, text);
 }

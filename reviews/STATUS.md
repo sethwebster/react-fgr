@@ -500,7 +500,7 @@ filed, and none is a limit of the fine-grained model:
 | SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21, fixed |
 | a controlled `<select value>` selects the wrong option | client only | #22, fixed |
 | an unrecognised React export compiles clean, costing semantics or the bundle | any | #23, fixed |
-| `suppressHydrationWarning` rendered as an attribute, and inert | any | #24 |
+| `suppressHydrationWarning` rendered as an attribute, and inert | any | #24, half fixed |
 | a numeric style value serialises without units | server only | #25 |
 
 **#26 is fixed.** `delegate` listens on `input`, `change` and `click` and chooses
@@ -564,6 +564,33 @@ says the export resolves and does nothing, because it acts on React's tree or
 scheduler. Both are read off `REACT_API`, so supporting a construct removes its
 diagnostic by adding one entry, and a test imports every name in that table at
 once to hold it (`test/react-imports.test.ts`).
+
+**#20 is fixed and #24 half is.** `dangerouslySetInnerHTML` was worse than
+recorded — not dropped but serialised as
+`dangerouslysetinnerhtml="[object Object]"` — and now writes the HTML verbatim,
+matching React on the client and in server markup, sanitizing nothing because
+that is what the name promises. `suppressHydrationWarning`,
+`suppressContentEditableWarning` and `innerHTML` no longer reach the DOM at all.
+
+The sweep those prompted found four more rules, all boolean-shaped and all now
+matching React: an unknown boolean-valued prop is dropped rather than written as
+`name=""`, `data-` and `aria-` booleans carry the word `"true"`/`"false"`, a
+known boolean attribute carries its presence, and eight enumerated attributes
+(`contentEditable`, `spellCheck`, `draggable` and the SVG four) carry the word
+including `false` — a missing `spellcheck` inherits from the parent where
+`spellcheck="false"` does not (`test/differential/react-only-props.test.ts`).
+
+What is left of #24 is honouring the flag during hydration, which is a design
+question rather than a fix: the claim walker compares a pristine template clone
+against the server's nodes *before* any prop is applied, so removing the prop
+from markup also removed the only place that information could live. Marking it
+in the template means a reserved attribute in everyone's output. Narrowed on the
+issue rather than guessed at.
+
+Audit item 8, the `contentEditable` markup casing, is closed with it: React
+spells it `contentEditable` and ours is lowercased by the template parse, and
+Chromium reports the same attribute name and the same behaviour for both, so the
+difference exists only in the raw string.
 
 `dangerouslySetInnerHTML` (#20) was found the day before and belongs to the same
 class: a prop React gives meaning to, with no entry here, reaching the DOM as if

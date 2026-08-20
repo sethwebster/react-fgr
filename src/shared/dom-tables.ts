@@ -153,6 +153,52 @@ export const ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
   xmlnsXlink: "xmlns:xlink",
 };
 
+/**
+ * Props React gives meaning to and never writes as an attribute.
+ *
+ * Without this they reach the DOM as themselves, which is wrong twice: the
+ * markup carries an attribute React never emits, so it cannot match React's
+ * server output, and whatever the prop was supposed to do does not happen.
+ * `suppressHydrationWarning` was the clearest case — rendered *and* ignored.
+ *
+ * `dangerouslySetInnerHTML` is not here because it is not dropped; it is
+ * handled, and handling it is the point. `children`, `key` and `ref` never
+ * reach this path.
+ */
+export const RESERVED_PROPS: ReadonlySet<string> = new Set([
+  "suppressHydrationWarning",
+  "suppressContentEditableWarning",
+  // React refuses `innerHTML` outright: the escape hatch is spelled
+  // `dangerouslySetInnerHTML` so that writing raw HTML is deliberate.
+  "innerHTML",
+]);
+
+/**
+ * Attributes React writes as the literal string "true" or "false" rather than
+ * as a boolean attribute, because for these the absence of the attribute and
+ * the value `false` mean different things: `contentEditable={false}` must say
+ * so, where a missing `contenteditable` inherits from the parent.
+ */
+export const ENUMERATED_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "contentEditable", "spellCheck", "draggable",
+  "autoReverse", "externalResourcesRequired", "focusable", "preserveAlpha",
+]);
+
+/**
+ * Attributes a boolean belongs to, written as `name=""` when true and dropped
+ * when false. React writes no other boolean-valued prop at all: an unknown
+ * name with a boolean value is dropped, on the reasoning that `foo={true}` was
+ * meant as a flag and `foo=""` is a string the DOM would report as truthy
+ * either way. `data-` and `aria-` are the exception and take "true"/"false".
+ */
+export const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "allowFullScreen", "async", "autoFocus", "autoPlay", "capture", "controls",
+  "default", "defer", "disabled", "disablePictureInPicture",
+  "disableRemotePlayback", "download", "formNoValidate", "hidden", "inert",
+  "itemScope", "loop", "multiple", "noModule", "noValidate", "open",
+  "playsInline", "readOnly", "required", "reversed", "scoped", "seamless",
+]);
+
 /** The attribute name to write for a React prop. */
 export function attributeName(prop: string): string {
   return ATTRIBUTE_NAMES[prop] ?? prop;

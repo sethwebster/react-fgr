@@ -3,6 +3,43 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — #20 and #24: one bug wearing two hats, and four more behind it
+
+- Learned: `dangerouslySetInnerHTML` was worse than #20 recorded. Not dropped —
+  serialised as `dangerouslysetinnerhtml="[object Object]"`. The earlier probe
+  that made it look dropped had used a `<script>`, whose children the template
+  path handles separately, so I had generalised from the one case where the
+  damage was invisible.
+- Decided: support it rather than refuse it, and sanitize nothing. The
+  injection protections guard markup this compiler generates; this prop is the
+  developer's explicit escape hatch from them, the name says so, and quietly
+  differing from React on an escape hatch is its own kind of surprise. A test
+  asserts a `javascript:` payload passes through exactly as React passes it.
+- Learned: the sweep #24 asked for found four more rules, none of them about a
+  named prop. React drops an unknown boolean-valued prop entirely rather than
+  writing `name=""`; `data-` and `aria-` booleans carry the word; eight
+  attributes are enumerated and carry the word including `false`, because a
+  missing `spellcheck` inherits from the parent where `spellcheck="false"` does
+  not. That last one is the reason `staticAttrText` had to start returning
+  `false` instead of folding it into "omit".
+- Learned: every one of these needed fixing twice, in `setProp` and in the
+  compiler's static template path. My first pass fixed only the runtime and the
+  probe did not move at all, because a literal prop never reaches `setProp`.
+- Decided: stop at the markup and narrow #24 rather than force the rest.
+  Honouring the flag during hydration has nowhere to put the information: the
+  claim walker compares a pristine template clone against the server's nodes
+  *before* any prop is applied, so removing the prop from markup removed the
+  only carrier. A template marker would work — hydration reads no attributes at
+  all, zero occurrences in `hydrate.ts` — but it means a reserved attribute in
+  everyone's output, which is a decision and not a fix.
+- Learned: audit item 8 closes with this, measured. Chromium reports the same
+  attribute name and the same behaviour for `contentEditable="true"` and
+  `contenteditable="true"`; ours is lowercased because our markup is parsed from
+  a template and React's is concatenated. Values agree everywhere now.
+- Result: 500 tests. Bundle 19403 to 19507 raw, still 6.5 KB brotli — the tables
+  are reachable from `setProp` now that more of it is, and the keyed-rows app
+  pays 104 bytes for it.
+
 ## 2026-08-20 — #23: lower what can be lowered, report the rest, and say the cost
 
 - Learned: `startTransition` did not need refusing, it needed extracting.
