@@ -15,14 +15,22 @@
  * module has to know hydration exists.
  *
  * A mismatch throws. Silently rebuilding would turn a server/client divergence
- * into a page that merely renders slowly, which is how such bugs survive.
+ * into a page that merely renders slowly, which is how such bugs survive. The
+ * server's markup is put back before the throw, so the failure is loud without
+ * also being blank: what the server sent stays on screen, inert.
+ *
+ * `suppressHydrationWarning` is the one exception, and it is the developer
+ * saying the divergence is intended — a clock, a locale-formatted number. There
+ * the server's text is kept and nothing is reported, which is what React does
+ * with the same flag. The mark is read off the template prototype, so it
+ * reaches neither the server's markup nor the client's DOM.
  *
  * This is a separate module so a client-only application never carries it: the
  * DOM backend calls through hooks registered here, and a build that never
  * imports `hydrate` shakes the whole file out.
  */
 
-import { type Child, insert, registerClaims } from "./dom.js";
+import { type Child, insert, isSuppressed, registerClaims } from "./dom.js";
 import { batch, commitEffects, createRoot } from "./signal.js";
 
 let hydrating = false;
@@ -38,6 +46,10 @@ let hydrating = false;
 interface Frame {
   /** One entry per slot of the element that opened this frame. */
   slots: Node[][];
+  /** Whether each slot sits under a `suppressHydrationWarning`. */
+  suppressed: boolean[];
+  /** Whether the element that opened this frame carries the mark. */
+  marked: boolean;
   slot: number;
   index: number;
 }
@@ -78,6 +90,20 @@ function open(): Frame | null {
   return null;
 }
 
+/**
+ * Whether what is being claimed sits under a `suppressHydrationWarning`.
+ *
+ * Read off the frame stack rather than the node, because by claim time the node
+ * may be detached: a slot's content is lifted out of its parent, and a sole
+ * text child needs no anchor at all. Every frame between the marked element and
+ * here is still on the stack, so a mark anywhere on it applies.
+ */
+function suppressedClaim(): boolean {
+  const frame = open();
+  if (frame && frame.suppressed[frame.slot] === true) return true;
+  return frames.some((entry) => entry.marked);
+}
+
 function peek(): Node | null {
   const frame = open();
   return frame ? frame.slots[frame.slot][frame.index] : null;
@@ -94,7 +120,9 @@ function take(): Node | null {
  * has the pristine shape, so generated navigation hits the same nodes it would
  * on a fresh clone.
  */
-function lift(proto: Node, actual: Node, slots: Node[][]): void {
+function lift(proto: Node, actual: Node, slots: Node[][], suppressed: boolean[], within = false): void {
+  // A mark applies to everything under it, as React's does.
+  const here = within || isSuppressed(proto);
   let expected = proto.firstChild;
   let found = actual.firstChild;
   while (expected) {
@@ -109,6 +137,7 @@ function lift(proto: Node, actual: Node, slots: Node[][]): void {
       if (!found) throw mismatch(`slot anchor ${id}`, null);
       for (const node of content) actual.removeChild(node);
       slots.push(content);
+      suppressed.push(here);
       expected = expected.nextSibling;
       found = found.nextSibling;
       continue;
@@ -130,7 +159,7 @@ function lift(proto: Node, actual: Node, slots: Node[][]): void {
       const have = (found as Text).data;
       // Static text adjacent to a slot is one node after parsing; split off the
       // part that belongs to the slot so it can be claimed as that slot's own.
-      if (have !== want) {
+      if (have !== want && !here) {
         if (!have.startsWith(want)) throw mismatch(`text ${JSON.stringify(want)}`, found);
         (found as Text).splitText(want.length);
       }
@@ -140,7 +169,7 @@ function lift(proto: Node, actual: Node, slots: Node[][]): void {
       }
       // A nested element's slots belong to the same frame: the generated code
       // fills every slot of one template instance in a single sequence.
-      lift(expected, found, slots);
+      lift(expected, found, slots, suppressed, here);
     }
     expected = expected.nextSibling;
     found = found.nextSibling;
@@ -174,8 +203,8 @@ function checkpoint(): () => void {
 }
 
 /** Runs `fn` with `nodes` as the only content to claim from. */
-function claiming<T>(nodes: Node[], fn: () => T): T {
-  frames.push({ slots: [nodes], slot: 0, index: 0 });
+function claiming<T>(nodes: Node[], fn: () => T, suppressed = false): T {
+  frames.push({ slots: [nodes], suppressed: [suppressed], marked: false, slot: 0, index: 0 });
   try {
     return fn();
   } finally {
@@ -265,9 +294,11 @@ registerClaims({
       throw mismatch(`<${proto.tagName.toLowerCase()}>`, node);
     }
     take();
+
     const slots: Node[][] = [];
-    lift(proto, node as Element, slots);
-    frames.push({ slots, slot: 0, index: 0 });
+    const suppressed: boolean[] = [];
+    lift(proto, node as Element, slots, suppressed);
+    frames.push({ slots, suppressed, marked: isSuppressed(proto), slot: 0, index: 0 });
     return node as Element;
   },
 
@@ -276,6 +307,13 @@ registerClaims({
     const node = peek();
     if (!node || node.nodeType !== 3) throw mismatch(`text ${JSON.stringify(text)}`, node);
     const found = node as Text;
+    // The developer said this subtree may differ, so the server's text stays
+    // and the client's is not written over it. React keeps the server's value
+    // here too; without the flag it keeps the client's and reports.
+    if (suppressedClaim()) {
+      take();
+      return found;
+    }
     if (found.data !== text) {
       if (!found.data.startsWith(text)) throw mismatch(`text ${JSON.stringify(text)}`, found);
       // The remainder belongs to whatever the server wrote next; leave it in
@@ -371,10 +409,20 @@ export function hydrate(component: () => Child, container: Element): () => void 
     // The container's own children are the outermost slot: nothing above them
     // opened a frame, so hydration starts by opening one for them.
     const server = [...container.childNodes];
+    const original = container.innerHTML;
     for (const node of server) container.removeChild(node);
     hydrating = true;
     try {
       claiming(server, () => batch(() => insert(container, component)));
+    } catch (error) {
+      // The children came out before claiming began, so a refusal would
+      // otherwise leave a blank page rather than a loud one. The markup goes
+      // back — inert, but readable — and the error still propagates, which is
+      // the part the policy above is about.
+      // Re-parsed rather than re-appended: `lift` empties the nodes it keeps,
+      // so the originals are no longer what the server sent.
+      container.innerHTML = original;
+      throw error;
     } finally {
       hydrating = false;
       frames.length = 0;

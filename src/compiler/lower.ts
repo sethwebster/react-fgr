@@ -12,7 +12,7 @@ import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from 
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
-import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -592,9 +592,19 @@ function serializeElement(
     // Resolve the alias before deciding property-or-attribute: `defaultValue`
     // is React's spelling of `value`, and `value` is a property on the elements
     // whose markup carries it as text rather than as an attribute.
-    // A prop React gives meaning to is never an attribute, and baking it into
-    // the template is how `suppressHydrationWarning` came to be both rendered
-    // and ignored.
+    // `suppressHydrationWarning` is the developer saying a divergence here is
+    // intended. It is written into the template under a private name that
+    // `template()` records and strips, so hydration can read it while neither
+    // the server's markup nor the client's DOM carries it.
+    if (prop.name === "suppressHydrationWarning") {
+      // Only a build that will hydrate has anything to suppress, so a
+      // client-only one carries no marker and nothing to strip.
+      if (e.hydratable && staticAttrText(prop.value) === true) plan.html.push(` ${SUPPRESS_HYDRATION_ATTR}=""`);
+      continue;
+    }
+    // Any other prop React gives meaning to is never an attribute, and baking
+    // it into the template is how this one came to be both rendered and
+    // ignored.
     if (RESERVED_PROPS.has(prop.name)) continue;
     // Raw HTML is a runtime write, not template text: escaping it here would
     // defeat the one prop whose whole purpose is to go in unescaped.

@@ -3,6 +3,46 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — #24: measuring the impact changed what the fix had to be
+
+I had narrowed this to "honour a flag" and called the blocker a reserved
+attribute. Seth asked what the impact ultimately was, and measuring it made both
+the severity and the shape of the work different.
+
+- Learned: without the flag a legitimately different subtree does not warn, it
+  **throws**, and `hydrate()` removes the container's children before claiming —
+  so the page goes blank. Under React the flag's absence costs a console
+  warning; here the feature's absence cost the page. Measured side by side:
+  React with no flag keeps the client's value and reports, React with the flag
+  keeps the server's and is silent, ours threw with an empty container.
+- Learned: the acceptance criterion I had written was backwards. It said "the
+  client's value wins as React's does". React keeps the **server's** when
+  suppressed and the **client's** when not, so the flag is the switch between
+  them and implementing it needs both halves.
+- Decided: the blank container is its own fix, and a smaller one. The refusal
+  stays loud — the reasoning at the top of `hydrate.ts` is right — but the
+  markup goes back before the rethrow, re-parsed rather than re-appended because
+  `lift` empties the nodes it keeps. Loud was the policy; blank was collateral.
+- Learned: the marker cannot be read off the node. By claim time it may be
+  detached — a slot's content is lifted out of its parent — and a sole text
+  child needs no anchor at all, so it never becomes a slot. Two attempts failed
+  on that before I read it off the frame stack, where every frame between the
+  marked element and the claim is still present.
+- Decided: the mark lives on the template *prototype*. `lift` walks the
+  prototype rather than a clone, so recording the marked elements at parse time
+  and stripping the attribute there means it appears in neither the server's
+  markup nor the client's DOM, and no `server-dom` change was needed.
+- Learned: `server-dom.ts` has no `querySelectorAll`. Rewriting the strip to use
+  one turned 58 tests red. It implements the handful of calls the runtime uses
+  and a selector query is not among them, which is worth remembering before
+  reaching for a DOM convenience in shared code.
+- Decided: only a `hydratable` build emits the marker, since only a build that
+  will hydrate has anything to suppress. That caught its own bug — the new test
+  built without `hydratable` and correctly saw no marker.
+- Cost: 6.5 to 6.6 KB brotli. `recordSuppressed` runs in `template()` for every
+  application, hydrating or not, because a template first instantiated after
+  hydration would otherwise leak the attribute into the DOM.
+
 ## 2026-08-20 — #20 and #24: one bug wearing two hats, and four more behind it
 
 - Learned: `dangerouslySetInnerHTML` was worse than #20 recorded. Not dropped —

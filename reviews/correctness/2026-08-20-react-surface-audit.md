@@ -157,10 +157,12 @@ explicit escape hatch would be its own surprise.
 Absent from `src/compiler` and from the runtime's prop handling, so it is
 discarded for any element and nothing reports it. Filed as issue #20.
 
-**Markup fixed 2026-08-20**; honouring the flag during hydration is narrowed on
-#24, because the claim walker compares a template clone against the server's
-nodes before any prop is applied, so there is nowhere left for the information
-to live without a reserved attribute in everyone's output.
+**Fixed 2026-08-20**, and measuring it first changed what the fix had to be.
+The gap was not a missing warning-suppressor: without recovery a subtree whose
+text legitimately differs *threw*, and `hydrate()` empties the container before
+claiming, so the page went blank. React recovers either way — client's value and
+a report, or with the flag the server's value and silence. Both halves hold now,
+and a refusal restores the server's markup before rethrowing.
 
 ### 5. `suppressHydrationWarning` is rendered, and does nothing
 

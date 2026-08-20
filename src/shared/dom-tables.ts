@@ -165,6 +165,14 @@ export const ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
  * handled, and handling it is the point. `children`, `key` and `ref` never
  * reach this path.
  */
+/**
+ * How `suppressHydrationWarning` reaches hydration. The compiler writes it into
+ * the template string; `template()` records which prototype elements carry it
+ * and strips it before anything is cloned or serialized, so it appears in
+ * neither the server's markup nor the client's DOM.
+ */
+export const SUPPRESS_HYDRATION_ATTR = "data-fgr-suppress-hydration";
+
 export const RESERVED_PROPS: ReadonlySet<string> = new Set([
   "suppressHydrationWarning",
   "suppressContentEditableWarning",

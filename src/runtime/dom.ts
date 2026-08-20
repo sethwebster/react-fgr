@@ -26,7 +26,7 @@ import {
   untrack,
   isServerRendering,
 } from "./signal.js";
-import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, attributeName, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -388,11 +388,38 @@ export function template(html: string): () => Element {
       host.innerHTML = html;
       proto = host.content.firstChild as Element;
       parsedBy = doc;
+      recordSuppressed(proto);
     }
     // Hydrating, the server already built this instance: take its node and
     // empty its slots rather than cloning a second one.
     return claims?.active() ? claims.template(proto) : (proto.cloneNode(true) as Element);
   };
+}
+
+/**
+ * Elements whose subtree may legitimately differ between server and client.
+ * Recorded off the parsed prototype and stripped from it, so the marker itself
+ * is never cloned into the DOM or serialized into the server's markup — the
+ * prototype is the one copy hydration compares against and nothing else reads.
+ */
+const SUPPRESSED = new WeakSet<object>();
+
+export function isSuppressed(node: object): boolean {
+  return SUPPRESSED.has(node);
+}
+
+function recordSuppressed(node: Element | null): void {
+  // Walked by hand rather than with `querySelectorAll`: the server DOM in
+  // `server-dom.ts` implements only the handful of calls the runtime uses, and
+  // a selector query is not one of them.
+  if (node?.nodeType !== 1) return;
+  if (node.getAttribute(SUPPRESS_HYDRATION_ATTR) !== null) {
+    SUPPRESSED.add(node);
+    node.removeAttribute(SUPPRESS_HYDRATION_ATTR);
+  }
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    recordSuppressed(child as Element);
+  }
 }
 
 function setProp(el: Element, key: string, value: any) {

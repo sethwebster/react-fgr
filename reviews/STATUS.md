@@ -399,6 +399,7 @@ to watch, because hydration, native context and class support all add runtime:
 | 2026-08-18 | `34b35a6` | 6.2 KB | 51.7 KB |
 | 2026-08-19 | `70aefeb` | 6.2 KB | 51.7 KB |
 | 2026-08-20 | `e0ac322` | 6.5 KB | 51.7 KB |
+| 2026-08-20 | `8b269f1`+ | 6.6 KB | 51.7 KB |
 
 The runtime roughly doubled while React semantics were filled in, and held flat
 through the 2026-08-17 work (a regression to 6.8 KB was found by the benchmark
@@ -500,7 +501,7 @@ filed, and none is a limit of the fine-grained model:
 | SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21, fixed |
 | a controlled `<select value>` selects the wrong option | client only | #22, fixed |
 | an unrecognised React export compiles clean, costing semantics or the bundle | any | #23, fixed |
-| `suppressHydrationWarning` rendered as an attribute, and inert | any | #24, half fixed |
+| `suppressHydrationWarning` rendered as an attribute, and inert | any | #24, fixed |
 | a numeric style value serialises without units | server only | #25 |
 
 **#26 is fixed.** `delegate` listens on `input`, `change` and `click` and chooses
@@ -580,12 +581,25 @@ known boolean attribute carries its presence, and eight enumerated attributes
 including `false` — a missing `spellcheck` inherits from the parent where
 `spellcheck="false"` does not (`test/differential/react-only-props.test.ts`).
 
-What is left of #24 is honouring the flag during hydration, which is a design
-question rather than a fix: the claim walker compares a pristine template clone
-against the server's nodes *before* any prop is applied, so removing the prop
-from markup also removed the only place that information could live. Marking it
-in the template means a reserved attribute in everyone's output. Narrowed on the
-issue rather than guessed at.
+**#24 is fixed, and measuring it changed what the fix had to be.** The gap was
+not a missing warning-suppressor. Without recovery a subtree whose text
+legitimately differs — a clock, a locale-formatted number — *threw*, and
+`hydrate()` removes the container's children before claiming, so the page went
+blank. React recovers either way: it keeps the client's value and reports, or
+with the flag keeps the server's and says nothing.
+
+Both halves now hold. A refusal restores the server's markup before rethrowing,
+so an unintended divergence is loud without also being blank, which the policy
+at the top of `hydrate.ts` never asked for. And a marked subtree keeps the
+server's text and reports nothing, as React's does
+(`test/differential/suppress-hydration.test.ts`, both cases against React 19).
+
+The mark reaches hydration without appearing anywhere: the compiler writes a
+private attribute into the template string, `template()` records which prototype
+elements carry it and strips it before anything is cloned or serialized, and
+suppression is read off the frame stack rather than the node — by claim time the
+node may be detached, and a sole text child needs no anchor at all. Only a
+`hydratable` build emits it, so a client-only one carries no marker.
 
 Audit item 8, the `contentEditable` markup casing, is closed with it: React
 spells it `contentEditable` and ours is lowercased by the template parse, and
