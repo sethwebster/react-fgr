@@ -41,6 +41,11 @@ in AGENTS.md for what belongs here.
   would have been the wrong reason to believe it.
 - Result: every remaining React handler name, around eighty, agrees with React.
   457 tests.
+- Learned: this is the first change in a while to move the bundle, 6.2 to 6.5 KB
+  brotli. React's `onChange` chooses its native event per target, so the rules
+  and the value tracker sit inside `delegate` and cannot tree-shake out of an
+  application with no inputs. Recorded in the trend table rather than left for
+  the next benchmark to discover — Risk 2 exists for exactly this.
 
 ## 2026-08-20 — Auditing React's whole surface: five silent faults, no new model breaks
 

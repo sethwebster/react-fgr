@@ -398,6 +398,7 @@ to watch, because hydration, native context and class support all add runtime:
 | 2026-08-17 | `d2412bf` | 5.9 KB | 51.7 KB |
 | 2026-08-18 | `34b35a6` | 6.2 KB | 51.7 KB |
 | 2026-08-19 | `70aefeb` | 6.2 KB | 51.7 KB |
+| 2026-08-20 | `e0ac322` | 6.5 KB | 51.7 KB |
 
 The runtime roughly doubled while React semantics were filled in, and held flat
 through the 2026-08-17 work (a regression to 6.8 KB was found by the benchmark
@@ -408,6 +409,13 @@ and both reached only by the shapes it taught. The keyed-rows bundle uses
 neither, so they tree-shake out and it is not merely the same size but the same
 bytes: 18624 raw, sha256 `006692e847e3`, identical at `07afba3` (the commit
 before the phase) and after every correction to it.
+
+The `onChange` fix is the first thing in a while that moved it, 6.2 to 6.5 KB
+brotli (18624 to 19403 raw). React's `onChange` chooses its native event per
+target, so the rules and the value tracker live inside `delegate` and every
+application pays for them whether or not it has an input. Worth naming as Risk 2
+below rather than shrugging at: this is a semantic feature costing runtime, and
+it is 5% of the bundle for correctness on a pattern almost every form has.
 
 No benchmark was run, deliberately. Identical bytes settle this more firmly than
 a statistical A/B could, and `ab.mjs` refuses two identical arms by design — the
