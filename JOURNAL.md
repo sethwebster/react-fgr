@@ -3,6 +3,42 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — Which claims have React as their oracle, and which only had us
+
+The systemic follow-up to `onChange`: three tests in `test/app.test.ts` were
+*asserting* that divergence and passed for months, so the question is how much
+else rests on our own output.
+
+- Learned: of the 23 Ready claims with test evidence, 8 are differential, 5
+  mixed, 10 ours-only. Most of the 10 is fine — React is not the oracle for
+  cross-module compilation, HMR, packaging, `compile-deps`, the ABI, the RSC
+  wiring, or the ecosystem suites, which run real libraries. Two were pure React
+  semantics with nothing comparing them to React.
+- Learned: the core hook surface was one of them, and it holds up. Nine
+  differential cases — batching, lazy initializers, nested providers,
+  `forwardRef` with `useImperativeHandle`, `useSyncExternalStore`, memo and
+  callback, `useId` — and only one difference, which is inherent.
+- Learned: a `useCallback`'s identity is stable for the life of the component,
+  so an Effect keyed on it runs once here and twice in React. Not a bug and not
+  worth "fixing": React changes the identity to stop a stale closure being
+  called, and a compiled callback reads through the graph so it is never stale.
+  The test asserts that bound rather than just recording the difference — a
+  divergence with no upper bound is an admission, not documentation.
+- Learned, and this is the sharper finding: **form Actions cannot be tested
+  against React in happy-dom at all.** React's machinery is wired there — it
+  renders its own `javascript:throw` sentinel into the form — but neither
+  `requestSubmit()` nor a button click reaches it, so React's arm runs nothing
+  and any comparison passes vacuously. Our runtime responds to a plain
+  dispatched `submit`, which is why `test/semantics.test.ts` passes. Filed #27;
+  it needs Chromium.
+- Learned twice, from my own test code: a fixture whose `<button id="b">`
+  collided with a component's `slot="b"` made `useId` look like it produced
+  duplicates, and a `record()` in a component body is a bare reactive statement,
+  so the fixture bailed and the comparison compared React with React. Print the
+  values before believing a structural assertion.
+- Decided: STATUS now says which claims have React as their oracle, and the
+  form-Actions row is marked ours-only rather than left to look equivalent.
+
 ## 2026-08-20 — onChange aligned, and the alias sweep found one more
 
 - Decided: `onChange` cannot be a static name-to-event mapping, because React's

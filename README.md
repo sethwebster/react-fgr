@@ -523,6 +523,13 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
 - fixtures must be render-count-agnostic: React re-runs a no-dependency Effect
   and re-attaches an inline ref callback on every parent render; there are no
   re-renders here;
+- a `useCallback`'s identity is stable for the life of the component, where
+  React returns a new function when its dependencies change. An Effect keyed on
+  the callback therefore runs once here and again in React. The reason React
+  changes the identity is to stop a stale closure being called, and a compiled
+  callback reads its inputs through the graph, so it is never stale: calling it
+  gives the same answer either way, and only the Effect count differs
+  (`test/differential/core-hooks.test.ts`);
 - an argument guard (`if (typeof x !== "boolean") throw ...`) becomes a render
   effect: eager at setup, re-checked when its test changes. The guard's error
   reaches the same boundary React's would, and reaches it *first*, so the error

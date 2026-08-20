@@ -12,14 +12,14 @@ is right and this file is stale; fix it.
 
 | Capability | Evidence |
 | --- | --- |
-| State, context, refs, `useReducer`, `useMemo`/`useCallback`, `useSyncExternalStore`, `useId`, `useImperativeHandle` | `test/semantics.test.ts`, `test/compile.test.ts` |
+| State, context, refs, `useReducer`, `useMemo`/`useCallback`, `useSyncExternalStore`, `useId`, `useImperativeHandle` | `test/differential/core-hooks.test.ts` (asserted against React 19), plus `test/semantics.test.ts`, `test/compile.test.ts` |
 | Effect phases and commit ordering: insertion → refs → layout → passive, on mount, update, deletion and remount | `test/differential/lifecycle.test.ts` |
 | Lazy `useState` initializers, `useEffectEvent`, and the `React.` namespace forms | `test/differential/hooks.test.ts` |
 | Suspense, `use()`, `lazy`, error boundaries, portals, `memo` | `test/semantics.test.ts`, `test/differential/async.test.ts`, `test/differential/boundary.test.ts` |
 | Transitions, `useOptimistic`, `useActionState`, React 19 async Actions | `test/transition.test.ts`, `test/differential/hooks.test.ts`, `test/differential/async.test.ts` |
 | Ordering guarantees under deletion and re-entrancy (the "zombie child" class of bug) | `test/differential/zombie.test.ts`, `test/differential/lifecycle.test.ts` |
 | `forwardRef` compiles natively — ref as a prop, callback refs, imperative handles, `memo(forwardRef(…))` | `test/differential/forward-ref.test.ts`, `test/compile.test.ts` |
-| `<form action={fn}>` / `formAction` as Actions: FormData, Transition-shaped writes, error-boundary routing, reset on settle | `test/semantics.test.ts` (form Actions) |
+| `<form action={fn}>` / `formAction` as Actions: FormData, Transition-shaped writes, error-boundary routing, reset on settle | `test/semantics.test.ts` (form Actions) — **ours only**, and not checkable in happy-dom: React renders its own sentinel there but no submission reaches it, so this claim needs a Chromium differential |
 | React interop both directions: React component inside compiled code (island), compiled component inside React (bridge), including reactive children and presence changes | `test/react-island.test.ts`, `test/differential/bridge.test.ts` |
 | Real ecosystem libraries end to end — zustand, jotai, valtio, Redux Toolkit, immer, TanStack Query/Table, SWR, react-hook-form, react-router, react-select, Radix, react-hot-toast, framer-motion (incl. `AnimatePresence` exit animations), react-use, usehooks-ts, react-i18next, date-fns | `test/ecosystem-*.test.ts` |
 | Cross-module compilation: relative hooks and components resolve by analysis, in any transform order | `test/cross-module.test.ts` |
@@ -450,6 +450,40 @@ passes even under machine load, which is what makes within-run comparisons
 trustworthy. `ab.mjs` runs two builds of the runtime as arms of a single run,
 rotating them per sample; that is the measurement that answers "did this change
 cost anything", and it is the one to run before claiming no regression.
+
+## Which claims have React as their oracle
+
+Audited 2026-08-20. Of the 23 Ready claims carrying test evidence, 8 rest on
+`test/differential/`, which runs the fixture under React 19 and under the
+compiled runtime and compares; 5 are mixed; 10 rested on our own output alone.
+
+Most of that 10 is fine, because React is not the oracle for it: cross-module
+compilation, HMR, package publishing, `compile-deps`, the calling convention,
+the RSC plugin wiring and the demo app are all claims about this toolchain, and
+the ecosystem suites run real libraries whose own behaviour is the standard.
+
+Two were pure React semantics with nothing comparing them to React, which is the
+shape the `onChange` fault had:
+
+- **The core hook surface** now has `test/differential/core-hooks.test.ts`:
+  state and reducers under batching, lazy initializers, nested context
+  providers, `forwardRef` with `useImperativeHandle`, `useSyncExternalStore`,
+  `useMemo`/`useCallback`, and `useId`. Everything matches React except one
+  inherent difference, now in the README's divergence list and bounded by a
+  test: a `useCallback`'s identity is stable for the life of the component, so
+  an Effect keyed on it runs once here and twice in React. Calling it gives the
+  same answer, which is the whole reason React changes the identity.
+- **Form Actions cannot be checked in happy-dom at all.** React's machinery is
+  wired there — it renders its own `javascript:throw` sentinel into the form —
+  but neither `requestSubmit()` nor a button click reaches it, so React's arm
+  runs nothing and any comparison is vacuous. Verifying this claim needs one of
+  the repository's Chromium harnesses. Until then it rests on our behaviour and
+  is marked so in the table above.
+
+The lesson underneath is narrower than "write more tests". A test written
+against our own output is not neutral: three in `test/app.test.ts` were
+*asserting* the `onChange` divergence, and they passed for months. When React is
+the oracle, run React.
 
 ## Where the React surface breaks
 

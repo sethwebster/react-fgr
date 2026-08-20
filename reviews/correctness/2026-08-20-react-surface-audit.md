@@ -190,6 +190,41 @@ keyed lists, `defaultValue`, `defaultChecked`, and `<textarea value>` on the
 server. Fifteen of seventeen in the first sweep, and the two that differed are
 items 6 and 8.
 
+## Follow-up: which claims have React as their oracle
+
+Run the same day, after `onChange` showed that a test can assert our divergence
+and pass for months. Of the 23 Ready claims in `reviews/STATUS.md` carrying test
+evidence: 8 rest on `test/differential/`, 5 are mixed, 10 rested on our own
+output alone.
+
+Most of that 10 is fine, because React is not the oracle for it — cross-module
+compilation, HMR, package publishing, `compile-deps`, the calling convention,
+the RSC plugin wiring, the demo app, and the ecosystem suites, which run real
+libraries whose own behaviour is the standard. Two were pure React semantics:
+
+**The core hook surface** now has `test/differential/core-hooks.test.ts`. Nine
+cases: batching in a handler, lazy initializers, nested context providers,
+`forwardRef` with `useImperativeHandle`, `useSyncExternalStore`, `useMemo` and
+`useCallback`, and `useId`. Everything matches React except one inherent
+difference — a `useCallback`'s identity is stable for the life of the component,
+so an Effect keyed on it runs once here and twice in React. Documented, and
+bounded by an assertion that calling it still gives React's answer, which is the
+whole reason React changes the identity.
+
+**Form Actions cannot be checked here at all**, and that is worse than a gap.
+React's machinery is wired in happy-dom — it renders its own `javascript:throw`
+sentinel into the form — but neither `requestSubmit()` nor a button click
+reaches it, so React's arm runs nothing. A comparison written against it would
+pass vacuously. Filed as #27; it needs one of the repository's Chromium
+harnesses.
+
+Two things I got wrong while writing that suite, both my own tests rather than
+the product: a fixture whose `<button id="b">` collided with a component's
+`slot="b"` made `useId` look like it produced duplicates, and a `record()` call
+in a component body is a bare reactive statement, so the fixture bailed to React
+and the comparison compared React with React. Print the values before believing
+a structural assertion.
+
 ## Two lessons about the harness, not the compiler
 
 **happy-dom disagreed with Chromium twice**, both times in the direction that
