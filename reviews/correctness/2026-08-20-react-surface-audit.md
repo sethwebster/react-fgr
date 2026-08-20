@@ -46,18 +46,43 @@ Everything below this line is a defect, not a limit.
 
 ## Silent faults, ranked by what a consumer loses
 
-### 1. SVG camelCase attributes are emitted verbatim
+### 1. `onChange` fires on blur, not while typing
+
+React aliases `onChange` to the DOM **`input`** event. `reactEventName` in
+`src/shared/dom-tables.ts` lowercases the handler suffix, and `EVENT_TYPES` holds
+exactly one entry, `DoubleClick: "dblclick"`. So `onChange` becomes the DOM
+`change` event, which fires on commit.
+
+Measured against React 19 with the value tracker defeated, which is how a test
+simulates typing:
+
+```
+REACT  typing: onChange fired, state -> "typed"    then a change event: nothing
+FGR    typing: nothing fired, state stayed "a"     then a change event: onChange fired
+```
+
+Every controlled text input written the React way stops updating as the user
+types. The field keeps the typed characters, because nothing re-syncs it, so it
+does not look frozen — it looks like the application ignores input until you
+click away. Search-as-you-type, live validation, character counters and filtered
+lists all break, with a clean console.
+
+It went unnoticed because the ecosystem tests that mention `onChange` pass it as
+a *component* prop — react-select's own callback — and never as a DOM handler.
+Nothing in the suite types into a compiled input.
+
+### 2. SVG camelCase attributes are emitted verbatim
 
 `<path strokeWidth={2} />` compiles `native` and emits `strokeWidth="2"`. SVG
 does not recognise that name. Chromium computes `stroke-width` as `1px` against
 `2px` for React's `stroke-width="2"`, so the drawing is wrong. `xlinkHref`
 likewise stays `xlinkHref` where React writes `xlink:href`.
 
-Client and server both. No diagnostic. This is the highest-impact item here
+Client and server both. No diagnostic. This is the highest-impact item after `onChange`,
 because camelCase SVG attributes are how every icon set and chart library is
 written, and the failure is visual rather than thrown.
 
-### 2. A controlled `<select value>` selects the wrong option
+### 3. A controlled `<select value>` selects the wrong option
 
 `<select value="b">` leaves `select.value === "a"`. The emitted order is
 `applyProp(select, "value", "b")` before the options are given their values, and
@@ -68,18 +93,18 @@ populated before reports `"b"`.
 Client only. The server markup is correct: it emits `<option selected="">` on
 the right option, differing from React's only in attribute order.
 
-### 3. `dangerouslySetInnerHTML` is dropped
+### 4. `dangerouslySetInnerHTML` is dropped
 
 Absent from `src/compiler` and from the runtime's prop handling, so it is
 discarded for any element and nothing reports it. Filed as issue #20.
 
-### 4. `suppressHydrationWarning` is rendered, and does nothing
+### 5. `suppressHydrationWarning` is rendered, and does nothing
 
 It reaches the markup as a literal `suppresshydrationwarning=""` attribute,
 which React never writes. The directive is also ignored, so a mismatch React
 tolerates by design throws here. Two faults from one unrecognised prop.
 
-### 5. A numeric style value is invalid in server markup
+### 6. A numeric style value is invalid in server markup
 
 `style={{ marginTop: 4 }}` serialises to `margin-top:4` where React writes
 `margin-top:4px`. The browser drops the declaration on parse, so a
@@ -91,7 +116,7 @@ assignment is rejected too, and I recorded it as a client bug. Chromium coerces
 the server path is wrong. React has a unitless-property table; this codebase has
 none, and the browser has been standing in for it.
 
-### 6. An unrecognised React export passes through with no diagnostic
+### 7. An unrecognised React export passes through with no diagnostic
 
 `startTransition`, `flushSync`, `cache`, `preload` and `requestFormReset` all
 compile `native` with nothing reported. Their imports survive, so the calls
@@ -110,7 +135,7 @@ and `useDebugValue` become hook islands, `Activity` and `Profiler` become
 foreign components, and `createPortal` refuses as `jsx-expression`. The gap is
 specifically the plain function exports.
 
-### 7. `contentEditable` markup differs, harmlessly
+### 8. `contentEditable` markup differs, harmlessly
 
 React writes `contenteditable="true"`, we write `contenteditable=""`. Chromium
 reports `isContentEditable === true` for both, so this is cosmetic — except
@@ -118,12 +143,20 @@ against React's own server markup, where the strings must match.
 
 ## What was checked and matches
 
+Events and refs came through clean, which narrows where the remaining risk is.
+Bubbling, `stopPropagation` across the delegation boundary, `currentTarget`
+identity, `onDoubleClick`, and the non-bubbling `focus`, `blur` and
+`mouseEnter` all match React exactly. So does React 19's ref-cleanup form: a
+`ref` callback returning a function has that function called on removal rather
+than being re-invoked with `null`, in both engines.
+
+
 `htmlFor`, `className`, `aria-*`, `data-*`, boolean attributes true and false,
 `tabIndex`, `colSpan`, `srcSet`, `crossOrigin`, a null prop, an undefined prop, a
 numeric child, a false child, unitless style properties, CSS custom properties,
 keyed lists, `defaultValue`, `defaultChecked`, and `<textarea value>` on the
 server. Fifteen of seventeen in the first sweep, and the two that differed are
-items 5 and 7.
+items 6 and 8.
 
 ## Two lessons about the harness, not the compiler
 
@@ -143,6 +176,7 @@ rather than `build`.
 
 ## Suggested order
 
-Items 1 and 2 are visible breakage a consumer would hit without knowing why.
-Item 6 is one diagnostic and closes a whole class. Items 4, 5 and 7 are
-server-markup and hydration correctness. Item 3 is already tracked.
+Items 1, 2 and 3 are visible breakage a consumer hits without knowing why, and
+item 1 breaks a pattern present in almost every form. Item 7 is one diagnostic
+and closes a whole class. Items 5, 6 and 8 are server-markup and hydration
+correctness. Item 4 is already tracked.

@@ -448,16 +448,24 @@ cost anything", and it is the one to run before claiming no regression.
 A full audit of React 19.2.8's exports and DOM prop surface against what the
 compiler and runtime deliver ran on 2026-08-20:
 `reviews/correctness/2026-08-20-react-surface-audit.md`. Fifteen of seventeen
-DOM prop cases match React exactly. Five silent faults came out of it, all
+DOM prop cases match React exactly, and events and refs come through clean,
+including React 19's ref-cleanup form. Six silent faults came out of it, all
 filed, and none is a limit of the fine-grained model:
 
 | what | where | issue |
 | --- | --- | --- |
+| `onChange` fires on blur, so a controlled text input ignores typing | client | #26 |
 | SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21 |
 | a controlled `<select value>` selects the wrong option | client only | #22 |
 | an unrecognised React export compiles clean, costing semantics or the bundle | any | #23 |
 | `suppressHydrationWarning` rendered as an attribute, and inert | any | #24 |
 | a numeric style value serialises without units | server only | #25 |
+
+#26 is the one to fix first: React aliases `onChange` to the DOM `input` event
+and we map it to `change`, so search-as-you-type, live validation and character
+counters all stop working with a clean console. It survived this long because
+the ecosystem tests that mention `onChange` pass it as a component prop and
+never as a DOM handler — nothing in the suite types into a compiled input.
 
 `dangerouslySetInnerHTML` (#20) was found the day before and belongs to the same
 class: a prop React gives meaning to, with no entry here, reaching the DOM as if

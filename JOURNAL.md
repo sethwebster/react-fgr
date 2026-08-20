@@ -37,8 +37,24 @@ element by element between React and the compiled runtime.
   real module compile does not produce. I had written both down as findings
   before checking. Assert DOM behaviour in Chromium; assert module shape with
   `compileModule`.
+- Learned, and it outranks everything else here: **`onChange` fires on blur, not
+  while typing.** React aliases it to the DOM `input` event; `reactEventName`
+  lowercases the suffix and `EVENT_TYPES` holds one entry, `DoubleClick`. So a
+  controlled text input written the React way ignores keystrokes until the field
+  is left. Measured with the value tracker defeated: React fires per keystroke
+  and the state follows, we fire nothing and the state stays put. Search-as-you-
+  type, live validation, character counters — all silently dead.
+- Learned why it survived this long. Every test in the suite that mentions
+  `onChange` passes it as a *component* prop, react-select's own callback.
+  Nothing types into a compiled input. A whole category of behaviour had no
+  coverage and the API-shaped tests all passed over it.
+- Learned: events and refs are otherwise clean. Bubbling, `stopPropagation`
+  across the delegation boundary, `currentTarget` identity, and the
+  non-bubbling `focus`/`blur`/`mouseEnter` all match React, as does React 19's
+  ref-cleanup form — a `ref` callback returning a function has it called on
+  removal rather than being re-invoked with `null`.
 - Decided: file each fault rather than leave them in a document — #21 through
-  #25, plus #20 from the day before, which is the same class.
+  #26, plus #20 from the day before, which is the same class.
 
 ## 2026-08-20 — An adversarial pass on Phase 8 found two shipped divergences
 
