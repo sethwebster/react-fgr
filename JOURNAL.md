@@ -3,6 +3,43 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — Auditing React's whole surface: five silent faults, no new model breaks
+
+`reviews/correctness/2026-08-20-react-surface-audit.md`. Two sweeps: React
+19.2.8's exports diffed against `REACT_API`, then the DOM prop surface compared
+element by element between React and the compiled runtime.
+
+- Learned: the model is in better shape than the tables around it. Fifteen of
+  seventeen DOM prop cases match React exactly, and every fault found is a
+  missing table entry or an ordering mistake. Nothing new joined the README's
+  divergence list, which is the result I did not expect going in.
+- Learned: SVG camelCase attributes are emitted verbatim, so `strokeWidth="2"`
+  reaches the DOM and SVG ignores it. Chromium computes `1px` against React's
+  `2px`. Client and server, no diagnostic, and the failure is visual rather than
+  thrown — the worst combination, and the most common idiom in the ecosystem.
+- Learned: a controlled `<select value="b">` leaves `select.value === "a"`. The
+  emitted order gives the select its value before the options have theirs, and
+  Chromium confirms a select populated after the assignment keeps the first
+  option. The *server* markup is correct, which is why this was invisible: every
+  markup-shaped assertion passes.
+- Learned: an unrecognised React export compiles `native` with nothing said. Its
+  import survives, so the call reaches React. `startTransition` therefore
+  succeeds and does nothing, since the runtime has no free version for
+  `writeSource` to consult, and `flushSync` pulls react-dom into a build that
+  had no React in it. Risk 1 firing with no signal, and the compiler already
+  knows the name is absent from its own table.
+- Learned twice over that the harness lies in different directions.
+  happy-dom rejects `element.style.marginTop = 4` where Chromium coerces it to
+  `4px`, so I recorded a client fault that does not exist; only the server path,
+  which has no browser to lean on, is wrong. And `build`'s `inject: true` mode
+  destructures every name from the runtime object instead of emitting imports,
+  which manufactured a `ReferenceError: startTransition is not defined` that a
+  real module compile does not produce. I had written both down as findings
+  before checking. Assert DOM behaviour in Chromium; assert module shape with
+  `compileModule`.
+- Decided: file each fault rather than leave them in a document — #21 through
+  #25, plus #20 from the day before, which is the same class.
+
 ## 2026-08-20 — An adversarial pass on Phase 8 found two shipped divergences
 
 Nothing in Phase 8 was reviewed by anyone but me, so I read my own diff looking

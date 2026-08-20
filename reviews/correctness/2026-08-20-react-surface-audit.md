@@ -1,0 +1,148 @@
+# Audit: React's surface against what the compiler and runtime deliver
+
+Date: 2026-08-20, against `5ea8889`. Every claim below was run, and the
+environment is named where it changes the answer.
+
+## Method, and why it is stated
+
+Two sweeps. First a mechanical diff of React 19.2.8's public exports against
+`REACT_API` in `src/compiler/react-api.ts`, then a differential comparison of
+the DOM prop surface: the same source rendered by React and by the compiled
+runtime, with the resulting elements normalised and compared attribute by
+attribute.
+
+Anything that reported `native` with no diagnostic got looked at anyway. That is
+the dangerous category and the reason for this audit: a bailout is visible and a
+`compat` unit carries a warning, but "compiled, no diagnostic" is a claim of
+correctness, and three faults found in the last two days all lived there.
+
+Findings that depend on DOM behaviour were re-checked in real Chromium. Two of
+them changed when I did, which is recorded below rather than quietly dropped.
+
+## Where the model actually breaks
+
+These are consequences of fine-grained execution, not defects. A component body
+runs once, so anything whose meaning comes from running it again has no
+translation.
+
+- **Adjusting state during render.** React's idiom compares a prop to state,
+  writes state in the body, and relies on the in-flight render being discarded
+  and restarted. There is no in-flight render. Refused by name, and four units
+  across the two audited hook libraries are this shape.
+- **Render counts.** `useIsFirstRender` and `useRenderInfo` return a number of
+  renders. The number is always one. No rewrite exists; the use case behind
+  them, skipping work on mount, has a direct expression that compiles.
+- **A guard has no dependency edge to the bindings below it.** React abandons a
+  render at a throwing guard and never evaluates the rest; here the rest still
+  evaluates against the invalid argument and can throw on its own, so one bad
+  update can report to an error boundary twice. Measured, bounded, documented.
+- **Commit shape.** Commits are synchronous rather than time-sliced, and passive
+  Effects coalesce per flush: the same end state, fewer invocations. A fixture
+  that counts invocations sees a different number.
+- **The bridge seam's mount ordering.** A compiled subtree inside React mounts
+  from a microtask after the React commit that created its host.
+
+Everything below this line is a defect, not a limit.
+
+## Silent faults, ranked by what a consumer loses
+
+### 1. SVG camelCase attributes are emitted verbatim
+
+`<path strokeWidth={2} />` compiles `native` and emits `strokeWidth="2"`. SVG
+does not recognise that name. Chromium computes `stroke-width` as `1px` against
+`2px` for React's `stroke-width="2"`, so the drawing is wrong. `xlinkHref`
+likewise stays `xlinkHref` where React writes `xlink:href`.
+
+Client and server both. No diagnostic. This is the highest-impact item here
+because camelCase SVG attributes are how every icon set and chart library is
+written, and the failure is visual rather than thrown.
+
+### 2. A controlled `<select value>` selects the wrong option
+
+`<select value="b">` leaves `select.value === "a"`. The emitted order is
+`applyProp(select, "value", "b")` before the options are given their values, and
+setting `select.value` before its options exist does not stick — confirmed in
+Chromium, where a select populated after the assignment reports `"a"` and one
+populated before reports `"b"`.
+
+Client only. The server markup is correct: it emits `<option selected="">` on
+the right option, differing from React's only in attribute order.
+
+### 3. `dangerouslySetInnerHTML` is dropped
+
+Absent from `src/compiler` and from the runtime's prop handling, so it is
+discarded for any element and nothing reports it. Filed as issue #20.
+
+### 4. `suppressHydrationWarning` is rendered, and does nothing
+
+It reaches the markup as a literal `suppresshydrationwarning=""` attribute,
+which React never writes. The directive is also ignored, so a mismatch React
+tolerates by design throws here. Two faults from one unrecognised prop.
+
+### 5. A numeric style value is invalid in server markup
+
+`style={{ marginTop: 4 }}` serialises to `margin-top:4` where React writes
+`margin-top:4px`. The browser drops the declaration on parse, so a
+server-rendered page has no margin until the client takes over.
+
+**This one changed when I checked it in Chromium.** In happy-dom the client-side
+assignment is rejected too, and I recorded it as a client bug. Chromium coerces
+`element.style.marginTop = 4` to `4px` on its own, so the client is fine and only
+the server path is wrong. React has a unitless-property table; this codebase has
+none, and the browser has been standing in for it.
+
+### 6. An unrecognised React export passes through with no diagnostic
+
+`startTransition`, `flushSync`, `cache`, `preload` and `requestFormReset` all
+compile `native` with nothing reported. Their imports survive, so the calls
+resolve to React's own implementations. Two costs, neither signalled:
+
+- **Semantics.** The runtime has no free `startTransition` — it exists only
+  inside `useTransition` — so React's ambient version cannot mark a compiled
+  signal write as a transition. The call succeeds and does nothing.
+- **The bundle.** `import { flushSync } from "react-dom"` pulls react-dom into a
+  build that may have had no React in it. That is Risk 1 in `reviews/STATUS.md`
+  firing invisibly, and it is the single strongest argument for a diagnostic
+  here: the compiler already knows the name is not in `REACT_API`.
+
+The named cases behave correctly by contrast: `useFormStatus`, `useFormState`
+and `useDebugValue` become hook islands, `Activity` and `Profiler` become
+foreign components, and `createPortal` refuses as `jsx-expression`. The gap is
+specifically the plain function exports.
+
+### 7. `contentEditable` markup differs, harmlessly
+
+React writes `contenteditable="true"`, we write `contenteditable=""`. Chromium
+reports `isContentEditable === true` for both, so this is cosmetic — except
+against React's own server markup, where the strings must match.
+
+## What was checked and matches
+
+`htmlFor`, `className`, `aria-*`, `data-*`, boolean attributes true and false,
+`tabIndex`, `colSpan`, `srcSet`, `crossOrigin`, a null prop, an undefined prop, a
+numeric child, a false child, unitless style properties, CSS custom properties,
+keyed lists, `defaultValue`, `defaultChecked`, and `<textarea value>` on the
+server. Fifteen of seventeen in the first sweep, and the two that differed are
+items 5 and 7.
+
+## Two lessons about the harness, not the compiler
+
+**happy-dom disagreed with Chromium twice**, both times in the direction that
+made a fault look worse than it is. It rejects a numeric style assignment
+Chromium accepts. Earlier the same day it reported the opposite of Chromium on
+whether React executes `<script>{code}</script>`.
+
+**The `inject: true` harness mode fabricates a failure.** It destructures every
+name from the runtime object rather than emitting imports, so an unrecognised
+React export appears as `ReferenceError: startTransition is not defined`. A real
+module compile keeps the import and the call works. I recorded the
+`ReferenceError` as a finding before checking, and it was wrong.
+
+Assert DOM behaviour in Chromium, and assert module shape with `compileModule`
+rather than `build`.
+
+## Suggested order
+
+Items 1 and 2 are visible breakage a consumer would hit without knowing why.
+Item 6 is one diagnostic and closes a whole class. Items 4, 5 and 7 are
+server-markup and hydration correctness. Item 3 is already tracked.

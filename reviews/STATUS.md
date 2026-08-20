@@ -443,6 +443,32 @@ trustworthy. `ab.mjs` runs two builds of the runtime as arms of a single run,
 rotating them per sample; that is the measurement that answers "did this change
 cost anything", and it is the one to run before claiming no regression.
 
+## Where the React surface breaks
+
+A full audit of React 19.2.8's exports and DOM prop surface against what the
+compiler and runtime deliver ran on 2026-08-20:
+`reviews/correctness/2026-08-20-react-surface-audit.md`. Fifteen of seventeen
+DOM prop cases match React exactly. Five silent faults came out of it, all
+filed, and none is a limit of the fine-grained model:
+
+| what | where | issue |
+| --- | --- | --- |
+| SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21 |
+| a controlled `<select value>` selects the wrong option | client only | #22 |
+| an unrecognised React export compiles clean, costing semantics or the bundle | any | #23 |
+| `suppressHydrationWarning` rendered as an attribute, and inert | any | #24 |
+| a numeric style value serialises without units | server only | #25 |
+
+`dangerouslySetInnerHTML` (#20) was found the day before and belongs to the same
+class: a prop React gives meaning to, with no entry here, reaching the DOM as if
+it were an attribute.
+
+What the audit did *not* find is as much the point. Every case above is a table
+entry or an ordering fix. The genuine model breaks are the ones already in the
+README's divergence list — a body that runs once cannot express a render count,
+cannot discard a render, and cannot give a guard an edge to the bindings below
+it.
+
 ## Risks
 
 1. **The bundle win is a threshold, not a gradient.** React ships the moment one
