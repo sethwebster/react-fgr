@@ -3,6 +3,39 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — Phase 8 gets differential coverage, and the guard divergence was wrong too
+
+Phase 8's five test files asserted compiled behaviour against my expectation of
+React rather than against React: none imports React, none uses the differential
+engines. Every semantic change it made was therefore checked by the same process
+that produced the withdrawn script-child claim.
+
+- Learned: the README's throw-guard divergence was wrong in its specifics, and
+  the differential test found it on the first run. It said "a derived value can
+  recompute against the invalid argument first, and if that recomputation
+  throws, the boundary sees its error rather than the guard's". It does not. The
+  guard wins the race, so the error a boundary sees is React's.
+  What actually diverges is the *count*: React abandons the render at the guard
+  and never evaluates the lines below, while here they still evaluate against
+  the invalid argument and throw on their own, so one bad update calls `onError`
+  twice. Measured: React `["caught:guard"]`, compiled
+  `["caught:guard", "caught:value(...).toFixed is not a function"]`, same
+  fallback both.
+- Learned: the README cited `test/throw-guard.test.ts` as the evidence for that
+  divergence, and the file only mentioned it in a header comment. A false
+  evidence citation, in the same session I was enforcing STATUS's rule that a
+  claim is ready only when something proves it and the evidence is named on the
+  same line.
+- Decided: bound the divergence with a second fixture where nothing below the
+  guard touches the bad value. It reports once, matching React exactly, which
+  proves the extra report comes from the binding below rather than from the
+  guard firing twice. A divergence with no upper bound is not documented, it is
+  just admitted.
+- Learned: the other four Phase 8 shapes match React exactly, first try —
+  statement-position hook calls, the guarded-`let` fold including the
+  `undefined`-only default, destructuring defaults, and destructured `useState`.
+  So the coverage gap was real and the code underneath it was right.
+
 ## 2026-08-19 — Withdrawn: the script-child divergence was mine, not React's
 
 Supersedes the two `<script>{expr}</script>` bullets in the entry below. There

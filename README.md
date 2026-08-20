@@ -524,13 +524,15 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   and re-attaches an inline ref callback on every parent render; there are no
   re-renders here;
 - an argument guard (`if (typeof x !== "boolean") throw ...`) becomes a render
-  effect: eager at setup, re-checked when its test changes. It reaches the same
-  error boundary React's throw would, but React throws during the render and
-  never reaches the lines below the guard, while here the guard has no
-  dependency edge to them. On a later change a derived value can therefore
-  recompute against the invalid argument first, and if that recomputation
-  throws, the boundary sees its error rather than the guard's. The subtree is
-  torn down either way (`test/throw-guard.test.ts`);
+  effect: eager at setup, re-checked when its test changes. The guard's error
+  reaches the same boundary React's would, and reaches it *first*, so the error
+  a boundary sees is React's. What differs is how many times it hears about it:
+  React abandons the render at the guard and never evaluates the lines below,
+  while the guard here has no dependency edge to them, so a binding that reads
+  the now-invalid argument still evaluates and can throw on its own. One bad
+  update can therefore call `onError` more than once. The fallback and the torn
+  down subtree are the same either way
+  (`test/differential/compiler-coverage.test.ts`, asserted against React 19);
 - adjusting state during render is not supported and will not be. React's idiom
   for reacting to a changed prop — compare it to state, call a setter in the
   body, and let React discard the in-flight render and start over — has no

@@ -9,11 +9,12 @@ import { build, mount } from "./harness.js";
  * guard on every render; a compiled body runs once, so a guard whose test reads
  * a reactive value becomes a render effect and re-checks on change.
  *
- * The divergence this leaves is which error wins, not whether one does. React
- * throws during render and never reaches the lines below the guard; here the
- * guard has no dependency edge to them, so on a later change a derived value
- * can recompute against the invalid argument first. Both reach the same
- * boundary, and the subtree is torn down either way.
+ * The divergence this leaves is measured in
+ * `test/differential/compiler-coverage.test.ts`, against React 19, and it is
+ * not the one first recorded here. The guard's error wins the race, as React's
+ * does. What differs is that the bindings below the guard still evaluate
+ * against the invalid argument, so one bad update can report to the boundary
+ * more than once. Same fallback, same teardown.
  */
 
 const SOURCE = `

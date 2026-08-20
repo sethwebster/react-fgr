@@ -1,0 +1,246 @@
+import { describe, expect, it } from "vitest";
+import { differential } from "./engines.js";
+import { build } from "../harness.js";
+
+/**
+ * Phase 8 changed what compiled code does, and its own tests asserted the
+ * result against an expectation rather than against React. That is the gap this
+ * file closes: every shape Phase 8 taught the compiler is run under React 19
+ * and under the compiled runtime, and the two are compared.
+ *
+ * The distinction matters because a Phase 8 claim was already withdrawn for
+ * exactly this reason — a divergence I measured against a hand-written version
+ * of React's behaviour rather than against React.
+ *
+ * Each case also asserts the unit compiled `native`. Without that a bailout
+ * would run the fixture on React in both engines and every comparison would
+ * pass while proving nothing.
+ */
+
+const native = (source: string, ...names: string[]) => {
+  const { report } = build(source);
+  for (const name of names) {
+    const unit = report.find((u) => u.name === name);
+    expect(`${name}=${unit?.mode}`).toBe(`${name}=native`);
+  }
+};
+
+describe("a hook called in statement position", () => {
+  const SOURCE = `
+    function useReporter(label, value) {
+      useEffect(() => { record(label + ":" + value); });
+    }
+    function App() {
+      const [n, setN] = useState(0);
+      useReporter("n", n);
+      return <button id="go" onClick={() => setN(n + 1)}>{n}</button>;
+    }
+  `;
+
+  it("runs its effect on the same schedule React does", async () => {
+    native(SOURCE, "useReporter", "App");
+    const { react, fgr } = await differential(SOURCE, async (engine, trace) => {
+      const mount = trace.take();
+      await engine.click("#go");
+      const afterClick = trace.take();
+      await engine.click("#go");
+      return { mount, afterClick, then: trace.take(), text: engine.text };
+    });
+    expect(fgr).toEqual(react);
+  });
+});
+
+describe("a let narrowed by a guard", () => {
+  const SOURCE = `
+    function useLevel(options) {
+      let { level = 10 } = options;
+      if (capped) { level = 1; }
+      return { level };
+    }
+    function App() {
+      const [from, setFrom] = useState(undefined);
+      const { level } = useLevel({ level: from });
+      return (
+        <div>
+          <button id="set" onClick={() => setFrom(5)}>set</button>
+          <button id="null" onClick={() => setFrom(null)}>null</button>
+          <p id="out">{String(level)}</p>
+        </div>
+      );
+    }
+  `;
+
+  it("folds to the same values React computes, guard off", async () => {
+    native(SOURCE, "useLevel", "App");
+    const { react, fgr } = await differential(
+      SOURCE,
+      async (engine) => {
+        const initial = engine.find("#out").textContent;
+        await engine.click("#set");
+        const set = engine.find("#out").textContent;
+        await engine.click("#null");
+        return { initial, set, nulled: engine.find("#out").textContent };
+      },
+      { globals: () => ({ capped: false }) },
+    );
+    expect(fgr).toEqual(react);
+    // The default is undefined-only, so an explicit null survives. Named here
+    // rather than left implicit, because it is the part a `??` would break.
+    expect(react).toEqual({ initial: "10", set: "5", nulled: "null" });
+  });
+
+  it("folds to the same values React computes, guard on", async () => {
+    const { react, fgr } = await differential(
+      SOURCE,
+      async (engine) => {
+        const initial = engine.find("#out").textContent;
+        await engine.click("#set");
+        return { initial, set: engine.find("#out").textContent };
+      },
+      { globals: () => ({ capped: true }) },
+    );
+    expect(fgr).toEqual(react);
+    expect(react).toEqual({ initial: "1", set: "1" });
+  });
+});
+
+describe("a default in a destructuring of a reactive value", () => {
+  const SOURCE = `
+    function useBox(options) {
+      const { size = "medium", tone } = options;
+      return { size, tone };
+    }
+    function App() {
+      const [size, setSize] = useState(undefined);
+      const { size: out, tone } = useBox({ size, tone: "warm" });
+      return (
+        <div>
+          <button id="set" onClick={() => setSize("large")}>set</button>
+          <button id="null" onClick={() => setSize(null)}>null</button>
+          <p id="out">{String(out)}/{tone}</p>
+        </div>
+      );
+    }
+  `;
+
+  it("re-checks the default exactly when React does", async () => {
+    native(SOURCE, "useBox", "App");
+    const { react, fgr } = await differential(SOURCE, async (engine) => {
+      const initial = engine.find("#out").textContent;
+      await engine.click("#set");
+      const set = engine.find("#out").textContent;
+      await engine.click("#null");
+      return { initial, set, nulled: engine.find("#out").textContent };
+    });
+    expect(fgr).toEqual(react);
+    expect(react).toEqual({ initial: "medium/warm", set: "large/warm", nulled: "null/warm" });
+  });
+});
+
+describe("useState destructuring its value", () => {
+  const SOURCE = `
+    function App() {
+      const [{ width, height }, setSize] = useState({ width: 1, height: 2 });
+      return (
+        <div>
+          <button id="go" onClick={() => setSize({ width: 10, height: 20 })}>go</button>
+          <p id="out">{width}x{height}</p>
+        </div>
+      );
+    }
+  `;
+
+  it("moves both fields together, as React does", async () => {
+    native(SOURCE, "App");
+    const { react, fgr } = await differential(SOURCE, async (engine) => {
+      const initial = engine.find("#out").textContent;
+      await engine.click("#go");
+      return { initial, after: engine.find("#out").textContent };
+    });
+    expect(fgr).toEqual(react);
+    expect(react).toEqual({ initial: "1x2", after: "10x20" });
+  });
+});
+
+describe("a throwing argument guard", () => {
+  const SOURCE = `
+    function useChecked(value) {
+      if (typeof value !== "number") {
+        throw new Error("guard");
+      }
+      const scaled = value.toFixed(2);
+      return { scaled };
+    }
+    function Panel() {
+      const [value, setValue] = useState(1);
+      const { scaled } = useChecked(value);
+      return <button id="go" onClick={() => setValue("bad")}>{scaled}</button>;
+    }
+    function App() {
+      return (
+        <ErrorBoundary fallback={<p id="fb">refused</p>} onError={(e) => record("caught:" + e.message)}>
+          <Panel />
+        </ErrorBoundary>
+      );
+    }
+  `;
+
+  it("reaches the boundary with the same error React reports, when the argument goes bad after setup", async () => {
+    native(SOURCE, "useChecked", "Panel");
+    const { react, fgr } = await differential(SOURCE, async (engine, trace) => {
+      trace.take();
+      await engine.click("#go");
+      return { caught: trace.take(), fallback: engine.query("#fb")?.textContent ?? null };
+    });
+    // The guard wins the race, which the README's first version of this
+    // divergence got wrong: it claimed a derived value could recompute first
+    // and hand the boundary a different error. It cannot. React's error is the
+    // first one here too.
+    expect(fgr.caught[0]).toBe("caught:guard");
+    expect(react.caught).toEqual(["caught:guard"]);
+
+    // What does diverge is how many times the boundary hears about it. The
+    // guard has no dependency edge to the bindings below it, so those still
+    // evaluate against the invalid argument and throw on their own. React
+    // abandons the render at the guard and never reaches them.
+    expect(fgr.caught).toEqual(["caught:guard", "caught:value(...).toFixed is not a function"]);
+
+    // The end state a user sees is the same, which is why this is a line in the
+    // README rather than a defect: same fallback, subtree torn down either way.
+    expect(fgr.fallback).toBe(react.fallback);
+    expect(fgr.fallback).toBe("refused");
+  });
+
+  it("does not fire the boundary twice when nothing below the guard touches the bad value", async () => {
+    const SAFE = `
+      function useChecked(value) {
+        if (typeof value !== "number") {
+          throw new Error("guard");
+        }
+        return { label: "ok" };
+      }
+      function Panel() {
+        const [value, setValue] = useState(1);
+        const { label } = useChecked(value);
+        return <button id="go" onClick={() => setValue("bad")}>{label}</button>;
+      }
+      function App() {
+        return (
+          <ErrorBoundary fallback={<p id="fb">refused</p>} onError={(e) => record("caught:" + e.message)}>
+            <Panel />
+          </ErrorBoundary>
+        );
+      }
+    `;
+    native(SAFE, "useChecked", "Panel");
+    const { react, fgr } = await differential(SAFE, async (engine, trace) => {
+      trace.take();
+      await engine.click("#go");
+      return { caught: trace.take(), fallback: engine.query("#fb")?.textContent ?? null };
+    });
+    // Bounds the divergence above: the extra report comes from the binding
+    // below the guard, not from the guard being reported twice.
+    expect(fgr).toEqual(react);
+    expect(react.caught).toEqual(["caught:guard"]);
+  });
+});
