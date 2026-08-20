@@ -334,7 +334,8 @@ the runtime drops it), `useId` collides between two roots mounted from the same
 component at the same position, and a form submitted before hydration throws
 rather than being replayed. Small and unrelated to each other. Worth a phase
 because every other difference from React here is in the README's list with a
-reason, and these are gaps rather than divergences.
+reason, and these are gaps rather than divergences. Sliced into three
+independent issues on 2026-08-19: #17, #18, #19, all `ready-for-agent`.
 
 **Phase 10 — Non-Vite adoptability.** An `unplugin` package, HMR outside Vite,
 and the `react-fgr` resolve condition a compiled dependency needs, which Vite
