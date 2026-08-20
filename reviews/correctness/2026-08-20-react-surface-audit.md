@@ -176,11 +176,32 @@ tolerates by design throws here. Two faults from one unrecognised prop.
 `margin-top:4px`. The browser drops the declaration on parse, so a
 server-rendered page has no margin until the client takes over.
 
-**This one changed when I checked it in Chromium.** In happy-dom the client-side
-assignment is rejected too, and I recorded it as a client bug. Chromium coerces
-`element.style.marginTop = 4` to `4px` on its own, so the client is fine and only
-the server path is wrong. React has a unitless-property table; this codebase has
-none, and the browser has been standing in for it.
+**Fixed 2026-08-20, and the entry below was wrong — this was never server-only.**
+
+The audit recorded the client as fine because Chromium coerced
+`element.style.marginTop = 4` to `4px`. That measurement was taken in
+`about:blank`, which is **quirks mode**. With a doctype, which every real page
+has, Chromium rejects it outright: `setProperty("margin-top", "4")` and
+`style.marginTop = 4` both leave the attribute absent and the computed value
+`0px`, and `style="margin-top:4"` parsed from markup computes `0px` too.
+
+So `style={{ marginTop: 4 }}` was dropped on the client as well as the server —
+a common React idiom producing no margin at all, silently. React's
+unitless-property table is now in `src/shared/dom-tables.ts`, taken from
+`react-dom` rather than transcribed, and `cssValue` applies it at both call
+sites. `test/differential/style-units.test.ts`.
+
+The exceptions matter as much as the rule: 71 properties take a bare number, and
+`lineHeight`, `flexGrow`, `zIndex` and `opacity` were all already correct, so a
+naive "append px to every number" would have been a regression. A CSS custom
+property is exempt too — `--gap: 4` is whatever the author's `var()` makes of
+it, not a length.
+
+**Original entry, wrong in the direction of understating it:** In happy-dom the
+client-side assignment is rejected too, and I recorded it as a client bug.
+Chromium coerces `element.style.marginTop = 4` to `4px` on its own, so the
+client is fine and only the server path is wrong. React has a unitless-property
+table; this codebase has none, and the browser has been standing in for it.
 
 ### 7. An unrecognised React export passes through with no diagnostic
 
@@ -273,8 +294,11 @@ a structural assertion.
 
 ## Two lessons about the harness, not the compiler
 
-**happy-dom disagreed with Chromium twice**, both times in the direction that
-made a fault look worse than it is. It rejects a numeric style assignment
+**A probe environment has now misled me three times.** happy-dom twice, both in
+the direction that made a fault look worse than it is — and once the other way,
+which was more costly: `about:blank` is quirks mode, so the numeric-style
+measurement said the client was fine when a real page's client was broken too.
+Set a doctype before measuring CSS. It rejects a numeric style assignment
 Chromium accepts. Earlier the same day it reported the opposite of Chromium on
 whether React executes `<script>{code}</script>`.
 

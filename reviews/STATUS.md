@@ -502,7 +502,7 @@ filed, and none is a limit of the fine-grained model:
 | a controlled `<select value>` selects the wrong option | client only | #22, fixed |
 | an unrecognised React export compiles clean, costing semantics or the bundle | any | #23, fixed |
 | `suppressHydrationWarning` rendered as an attribute, and inert | any | #24, fixed |
-| a numeric style value serialises without units | server only | #25 |
+| a numeric style value serialises without units | client and server | #25, fixed |
 
 **#26 is fixed.** `delegate` listens on `input`, `change` and `click` and chooses
 per target as React does — text input and textarea while typing, checkbox and
@@ -605,6 +605,21 @@ Audit item 8, the `contentEditable` markup casing, is closed with it: React
 spells it `contentEditable` and ours is lowercased by the template parse, and
 Chromium reports the same attribute name and the same behaviour for both, so the
 difference exists only in the raw string.
+
+**#25 is fixed, and it was never server-only.** The audit recorded the client as
+fine because Chromium coerced `style.marginTop = 4` to `4px` — measured in
+`about:blank`, which is quirks mode. With a doctype Chromium rejects it: the
+attribute is absent and the computed value is `0px`, on both the property setter
+and `setProperty`. So `style={{ marginTop: 4 }}` produced no margin at all, on
+either side, silently. React's unitless-property table now lives in
+`src/shared/dom-tables.ts` and `cssValue` applies it at both call sites
+(`test/differential/style-units.test.ts`). The exceptions are the point: 71
+properties take a bare number, `lineHeight`, `flexGrow`, `zIndex` and `opacity`
+were already correct, and a custom property is exempt because `--gap: 4` is not
+a length.
+
+That closes the audit. All six findings are fixed, and the two behind them —
+`dangerouslySetInnerHTML` and the `contentEditable` casing — with them.
 
 `dangerouslySetInnerHTML` (#20) was found the day before and belongs to the same
 class: a prop React gives meaning to, with no entry here, reaching the DOM as if

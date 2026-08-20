@@ -26,7 +26,7 @@ import {
   untrack,
   isServerRendering,
 } from "./signal.js";
-import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, cssValue, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -146,7 +146,7 @@ function bindStyle(el: HTMLElement, value: () => unknown): void {
     if (next && typeof next === "object") {
       const properties = new Map<string, string>();
       for (const name in next) {
-        properties.set(hyphenate(name), String((next as Record<string, unknown>)[name]));
+        properties.set(hyphenate(name), cssValue(name, (next as Record<string, unknown>)[name]));
       }
 
       if (previousProperties) {
@@ -154,8 +154,8 @@ function bindStyle(el: HTMLElement, value: () => unknown): void {
           if (!properties.has(name)) el.style.removeProperty(name);
         }
       }
-      for (const [name, cssValue] of properties) {
-        if (previousProperties?.get(name) !== cssValue) el.style.setProperty(name, cssValue);
+      for (const [name, text] of properties) {
+        if (previousProperties?.get(name) !== text) el.style.setProperty(name, text);
       }
 
       previousValue = next;
@@ -438,7 +438,7 @@ function setProp(el: Element, key: string, value: any) {
   if (key === "style") {
     if (value && typeof value === "object") {
       const style = (el as HTMLElement).style;
-      for (const name in value) style.setProperty(hyphenate(name), String(value[name]));
+      for (const name in value) style.setProperty(hyphenate(name), cssValue(name, value[name]));
     } else {
       el.setAttribute("style", value == null ? "" : String(value));
     }

@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — #25: the client was broken too, and quirks mode hid it
+
+- Learned: the audit's "the client is fine, only the server is wrong" was
+  wrong, and wrong because I measured in `about:blank`, which is **quirks
+  mode**. With a doctype Chromium rejects a unitless length outright:
+  `setProperty("margin-top", "4")` and `style.marginTop = 4` both leave the
+  attribute absent and the computed value `0px`, and `style="margin-top:4"`
+  parsed from markup computes `0px`. So `style={{ marginTop: 4 }}` produced no
+  margin at all, on either side, silently — a much more common idiom than the
+  server-only framing suggested.
+- Learned: I nearly repeated the mistake. The audit's measurement used
+  `style.marginTop = 4`, the property setter, while the runtime uses
+  `setProperty(name, "4")` — a different code path. Checking the path we
+  actually take is what led to checking the mode.
+- Decided: extract React's 71-name unitless list rather than transcribe it, as
+  with the SVG table. The exceptions are the whole difficulty: `lineHeight`,
+  `flexGrow`, `zIndex` and `opacity` were already correct, so "append px to
+  every number" would have been a regression, and the test asserts them.
+- Learned: a CSS custom property is exempt. React leaves `--gap: 4` bare,
+  because it is whatever the author's `var()` makes of it and not a length. My
+  first version added `px` and the differential caught it on the sixth case.
+- Learned: a local `const [name, cssValue] of properties` shadowed the imported
+  helper of the same name. Renaming the loop variable was the fix; TypeScript
+  said nothing because the shadow was well-typed.
+- Result: 512 tests. Bundle byte-identical at 19727 — the table tree-shakes out
+  of the keyed-rows app, checked by grepping the built bundle rather than
+  trusting the unchanged size.
+- **This closes the surface audit.** All six findings fixed, plus the two behind
+  them. Three separate probe environments misled me across it: happy-dom twice,
+  quirks mode once. Set a doctype before measuring CSS; assert DOM behaviour in
+  Chromium; assert module shape with `compileModule`.
+
 ## 2026-08-20 — #24: measuring the impact changed what the fix had to be
 
 I had narrowed this to "honour a flag" and called the blocker a reserved

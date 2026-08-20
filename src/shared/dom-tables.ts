@@ -166,6 +166,47 @@ export const ATTRIBUTE_NAMES: Readonly<Record<string, string>> = {
  * reach this path.
  */
 /**
+ * Style properties whose number needs no unit. Every other numeric value gets
+ * `px`, which is what React does and what the CSS parser requires: in standards
+ * mode `margin-top: 4` is invalid and simply does not apply, so leaving the
+ * number bare is not a shorthand, it is a dropped declaration.
+ *
+ * Taken from `react-dom`'s own list rather than transcribed, vendor prefixes
+ * included.
+ */
+export const UNITLESS_STYLE_PROPERTIES: ReadonlySet<string> = new Set([
+  "animationIterationCount", "aspectRatio", "borderImageOutset", "borderImageSlice", "borderImageWidth", "boxFlex",
+  "boxFlexGroup", "boxOrdinalGroup", "columnCount", "columns", "flex", "flexGrow",
+  "flexPositive", "flexShrink", "flexNegative", "flexOrder", "gridArea", "gridRow",
+  "gridRowEnd", "gridRowSpan", "gridRowStart", "gridColumn", "gridColumnEnd", "gridColumnSpan",
+  "gridColumnStart", "fontWeight", "lineClamp", "lineHeight", "opacity", "order",
+  "orphans", "scale", "tabSize", "widows", "zIndex", "zoom",
+  "fillOpacity", "floodOpacity", "stopOpacity", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit",
+  "strokeOpacity", "strokeWidth", "MozAnimationIterationCount", "MozBoxFlex", "MozBoxFlexGroup", "MozLineClamp",
+  "msAnimationIterationCount", "msFlex", "msZoom", "msFlexGrow", "msFlexNegative", "msFlexOrder",
+  "msFlexPositive", "msFlexShrink", "msGridColumn", "msGridColumnSpan", "msGridRow", "msGridRowSpan",
+  "WebkitAnimationIterationCount", "WebkitBoxFlex", "WebKitBoxFlexGroup", "WebkitBoxOrdinalGroup", "WebkitColumnCount", "WebkitColumns",
+  "WebkitFlex", "WebkitFlexGrow", "WebkitFlexPositive", "WebkitFlexShrink", "WebkitLineClamp",
+]);
+
+/**
+ * The CSS text for a style value. A number becomes `4px` unless the property
+ * takes a bare number, the value is zero, or the property is a custom one —
+ * `--gap: 4` is whatever the author's own `var()` makes of it, not a length.
+ */
+export function cssValue(property: string, value: unknown): string {
+  if (
+    typeof value !== "number" ||
+    value === 0 ||
+    property.startsWith("--") ||
+    UNITLESS_STYLE_PROPERTIES.has(property)
+  ) {
+    return String(value);
+  }
+  return `${value}px`;
+}
+
+/**
  * How `suppressHydrationWarning` reaches hydration. The compiler writes it into
  * the template string; `template()` records which prototype elements carry it
  * and strips it before anything is cloned or serialized, so it appears in
