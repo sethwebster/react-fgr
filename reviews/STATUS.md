@@ -498,7 +498,7 @@ filed, and none is a limit of the fine-grained model:
 | --- | --- | --- |
 | `onChange` fires on blur, so a controlled text input ignores typing | client | #26, fixed |
 | SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21, fixed |
-| a controlled `<select value>` selects the wrong option | client only | #22 |
+| a controlled `<select value>` selects the wrong option | client only | #22, fixed |
 | an unrecognised React export compiles clean, costing semantics or the bundle | any | #23 |
 | `suppressHydrationWarning` rendered as an attribute, and inert | any | #24 |
 | a numeric style value serialises without units | server only | #25 |
@@ -533,6 +533,21 @@ including the server markup).
 It costs nothing where it is not used. A static attribute is resolved at compile
 time, and `setProp` tree-shakes out of an application with no dynamic
 attributes — the keyed-rows benchmark bundle is byte-identical at 19403.
+
+**#22 is fixed.** A `<select>`'s value names one of its options, so it cannot be
+applied before they exist — and compiled setup fills a parent's props before its
+children's, with list-built options arriving later still. The assignment is
+retried in the insertion phase, after the DOM is placed and before paint, which
+is where React does the same thing in `postMountWrapper`. A value naming no
+option is left alone rather than clearing the selection, because assigning it
+sets `selectedIndex` to -1 where React leaves the browser's default
+(`test/differential/select-value.test.ts`, seven cases: static, bound and
+updated, list-built options, `defaultValue`, `multiple` with an array, and the
+no-match case).
+
+Those tests read `select.value` and which options report `selected`, never the
+markup. The markup was already right — it carried `selected=""` on the correct
+option — which is why an attribute-shaped sweep passed straight over this.
 
 `dangerouslySetInnerHTML` (#20) was found the day before and belongs to the same
 class: a prop React gives meaning to, with no entry here, reaching the DOM as if

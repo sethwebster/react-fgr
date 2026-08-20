@@ -138,6 +138,14 @@ populated before reports `"b"`.
 Client only. The server markup is correct: it emits `<option selected="">` on
 the right option, differing from React's only in attribute order.
 
+**Fixed 2026-08-20.** The assignment is retried in the insertion phase, after
+the DOM is placed and before paint — React's own timing for this, in
+`postMountWrapper`. A value naming no option is now left alone rather than
+assigned, because assigning it sets `selectedIndex` to -1 where React leaves the
+browser's default; Chromium confirms both halves.
+`test/differential/select-value.test.ts` covers static, bound, list-built,
+`defaultValue`, `multiple`, and no-match, and reads `select.value` throughout.
+
 ### 4. `dangerouslySetInnerHTML` is dropped
 
 Absent from `src/compiler` and from the runtime's prop handling, so it is

@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — #22: a select's value cannot be set before its options exist
+
+- Learned: reordering the compiler's emission would not have fixed this. The
+  static case looks like a simple ordering problem — the select's `value` binding
+  is emitted before the options' — but options built from a list are inserted
+  later still, by `insert`, long after any prop. Both cases were broken and only
+  a deferral fixes both.
+- Decided: retry in the insertion phase. It runs after the DOM is placed and
+  before paint, and it is where React does the same thing in `postMountWrapper`
+  — so this is not a workaround for the compiled model, it is the same
+  observation React made. Retried only when the first attempt found nothing, so
+  an update after mount costs one assignment.
+- Learned: assigning a value that names no option is not a no-op. It sets
+  `selectedIndex` to -1, where React leaves the browser's default of 0. My first
+  version cleared the selection and the differential caught it immediately.
+  Finding the option first is the fix, and it also gives the retry its exit
+  condition.
+- Learned: `multiple` cannot go through `.value` at all — it takes a list, and
+  `select.value` reports only the first selected option. Each option's
+  `selected` is set by membership instead, which is what React does.
+- Verified the three DOM facts in Chromium rather than trusting happy-dom, given
+  the week: a non-matching assignment gives `index: -1`, a matching one sticks,
+  and a `multiple` select reports `value: "a"` with `selectedOptions` `["a","c"]`.
+  happy-dom agreed on all three, which is worth recording — it has been wrong
+  about `style` numbers, `<script>` execution and event delegation, and being
+  right here is not something to assume from that record.
+- Learned: the markup was already correct, carrying `selected=""` on the right
+  option. That is why yesterday's attribute-shaped sweep passed over it, and why
+  every assertion in the new test reads `select.value` and `option.selected`.
+- Bundle unchanged at 19403 / 6.5 KB: the keyed-rows app has no `<select>`, so
+  `setProp` still tree-shakes out of it entirely.
+
 ## 2026-08-20 — #21: SVG attribute names, and why HTML never showed the bug
 
 - Learned: the reason this was invisible in HTML is that HTML attribute names

@@ -17,6 +17,7 @@ import {
   createRoot,
   effectOwned,
   getOwner,
+  insertionEffect,
   onCleanup,
   runWithOwner,
   source,
@@ -411,6 +412,10 @@ function setProp(el: Element, key: string, value: any) {
     el.setAttribute("class", value == null || value === false ? "" : String(value));
     return;
   }
+  if ((key === "value" || key === "defaultValue") && el.nodeName === "SELECT") {
+    setSelectValue(el as HTMLSelectElement, value);
+    return;
+  }
   if (PROPERTY_PROPS.has(key)) {
     if ((el as any)[key] !== value) (el as any)[key] = value;
     return;
@@ -428,6 +433,39 @@ function setProp(el: Element, key: string, value: any) {
   const text = value === true ? "" : sanitizeUrlAttribute(key, String(value));
   if (namespace) el.setAttributeNS(namespace, name, text);
   else el.setAttribute(name, text);
+}
+
+/**
+ * A `<select>`'s value names one of its options, so it cannot be applied before
+ * they exist — and at setup they do not. Compiled code fills a parent's props
+ * before its children's, so the options have no `value` yet, and options built
+ * from a list are inserted later still. Assigning then selects nothing and the
+ * select keeps showing its first option.
+ *
+ * So the assignment is retried in the insertion phase, after the DOM is in
+ * place and before paint. React does the same thing for the same reason, in
+ * `postMountWrapper`; this is not a workaround for the compiled model.
+ */
+function setSelectValue(el: HTMLSelectElement, value: unknown): void {
+  const apply = () => {
+    if (Array.isArray(value)) {
+      // A `multiple` select takes a list, and `.value` cannot express it.
+      const wanted = new Set(value.map((entry) => String(entry)));
+      for (const option of el.options) option.selected = wanted.has(option.value);
+      return el.selectedOptions.length === wanted.size;
+    }
+    const text = value == null ? "" : String(value);
+    // Assigning a value that names no option clears the selection to -1, where
+    // React leaves the browser's default alone. So the option is found first:
+    // no match means nothing to do, not a selection to erase.
+    let found = false;
+    for (const option of el.options) if (option.value === text) found = true;
+    if (found && el.value !== text) el.value = text;
+    return found;
+  };
+  // Retried only when the first attempt found nothing to select, so an update
+  // after mount — where the options already exist — costs one assignment.
+  if (!apply()) insertionEffect(() => void apply(), false);
 }
 
 function hyphenate(name: string) {
