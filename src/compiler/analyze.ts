@@ -8,7 +8,7 @@
 import * as t from "@babel/types";
 import { defersWork, freeIdentifiers, identifierNames, patternNames, uniqueName } from "./ast.js";
 import { abiMismatch, resolveExternalHook, type ManifestSet } from "./manifest.js";
-import { REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
+import { INERT_REACT_EXPORTS, KNOWN_REACT_EXPORTS, REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
 import { isEventAttributeName, reactEventName } from "../shared/dom-tables.js";
 import type {
   Binding,
@@ -2373,6 +2373,46 @@ interface ModuleSurvey {
   lazyComponents: string[];
 }
 
+/**
+ * A React or react-dom export the compiler does not lower stays imported, so the
+ * call reaches React's implementation. That is silent twice over: the semantics
+ * may be wrong, and React is now in a bundle that might have had none of it.
+ *
+ * Two messages, because the fixes differ. An `inert` export resolves and does
+ * nothing, so the fix is to stop calling it. An unknown one may work perfectly
+ * and the cost is the bundle. Both are read off `REACT_API`, so supporting a
+ * construct removes its diagnostic by adding one entry.
+ */
+function reportUnhandledReactImports(program: t.Program, diagnostics: Diagnostic[]): void {
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration") continue;
+    const source = statement.source.value;
+    if (!REACT_SOURCES.has(source)) continue;
+    for (const specifier of statement.specifiers) {
+      if (specifier.type !== "ImportSpecifier") continue;
+      const exported =
+        specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
+      const line = specifier.loc?.start.line;
+      if (INERT_REACT_EXPORTS.has(exported)) {
+        diagnostics.push({
+          severity: "warning",
+          code: "react-import-inert",
+          message: `\`${exported}\` from "${source}" acts on React's own tree, which compiled code never enters, so the call resolves and changes nothing here. Remove it, or keep this unit on React if it genuinely needs React's scheduler.`,
+          ...(line ? { line } : {}),
+        });
+        continue;
+      }
+      if (KNOWN_REACT_EXPORTS.has(exported)) continue;
+      diagnostics.push({
+        severity: "warning",
+        code: "react-import-unknown",
+        message: `\`${exported}\` from "${source}" is not an export this compiler lowers, so the import survives and the call reaches React's own. It may behave correctly; the cost is that "${source}" stays in the bundle, which for a module that otherwise compiles is the whole saving.`,
+        ...(line ? { line } : {}),
+      });
+    }
+  }
+}
+
 function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagnostic[]): ModuleSurvey {
   const candidates: Candidate[] = [];
   const reactUnits: string[] = [];
@@ -2732,6 +2772,8 @@ export function analyzeModule(
   const components = survey.candidates
     .filter((candidate) => candidate.kind === "component")
     .map((candidate) => analyzeComponent(candidate.name, candidate.fn, signatures, module));
+
+  reportUnhandledReactImports(program, diagnostics);
 
   return {
     components,

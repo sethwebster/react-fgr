@@ -188,6 +188,13 @@ and `useDebugValue` become hook islands, `Activity` and `Profiler` become
 foreign components, and `createPortal` refuses as `jsx-expression`. The gap is
 specifically the plain function exports.
 
+**Fixed 2026-08-20.** `startTransition` is lowered — the runtime exports
+`useTransition`'s second element without the pending flag — and everything else
+unhandled is reported under `react-import-unknown` or `react-import-inert`,
+depending on whether the cost is the bundle or the call doing nothing. Both are
+derived from `REACT_API`. `test/react-imports.test.ts`,
+`test/differential/start-transition.test.ts`.
+
 ### 8. `contentEditable` markup differs, harmlessly
 
 React writes `contenteditable="true"`, we write `contenteditable=""`. Chromium

@@ -23,6 +23,13 @@ export interface ReactApiEntry {
   provider: ReactApiProvider;
   /** True for react-fgr additions React itself does not export. */
   fgr?: true;
+  /**
+   * Resolves to React's implementation and has no effect on compiled state,
+   * because it acts on React's own tree or scheduler. Listed rather than left
+   * unknown so the diagnostic can say "this does nothing" instead of "this is
+   * unrecognised" — the two have different fixes.
+   */
+  inert?: true;
 }
 
 const hook = (provider: ReactApiProvider, fgr?: true): ReactApiEntry =>
@@ -30,6 +37,7 @@ const hook = (provider: ReactApiProvider, fgr?: true): ReactApiEntry =>
 const component = (provider: ReactApiProvider, fgr?: true): ReactApiEntry =>
   fgr ? { kind: "component", provider, fgr } : { kind: "component", provider };
 const fn = (provider: ReactApiProvider): ReactApiEntry => ({ kind: "function", provider });
+const inert = (): ReactApiEntry => ({ kind: "function", provider: "react", inert: true });
 
 export const REACT_API: Readonly<Record<string, ReactApiEntry>> = {
   useState: hook("lowered"),
@@ -52,10 +60,21 @@ export const REACT_API: Readonly<Record<string, ReactApiEntry>> = {
   // Explicit hook island: `useReactHook(useThing, a, b)`.
   useReactHook: hook("compat", true),
 
+  // React's own would compile cleanly and do nothing: it marks an update by
+  // setting a flag React's scheduler reads, and a compiled write never reaches
+  // that scheduler.
+  startTransition: fn("runtime"),
+
   use: fn("runtime"),
   memo: fn("runtime"),
   lazy: fn("runtime"),
   createContext: fn("runtime"),
+  // Flushes React's own pending work. A compiled commit is already synchronous
+  // and never enters React's scheduler, so the call succeeds and changes
+  // nothing here.
+  flushSync: inert(),
+  unstable_batchedUpdates: inert(),
+
   forwardRef: fn("react"),
   createElement: fn("react"),
   cloneElement: fn("react"),
@@ -74,6 +93,12 @@ export const REACT_API: Readonly<Record<string, ReactApiEntry>> = {
 
 const entries = Object.entries(REACT_API);
 const names = (test: (entry: ReactApiEntry) => boolean) => new Set(entries.filter(([, e]) => test(e)).map(([n]) => n));
+
+/** React exports that resolve to React and do nothing for compiled state. */
+export const INERT_REACT_EXPORTS = names((e) => e.inert === true);
+
+/** Every React export this compiler knows about, handled or deliberately not. */
+export const KNOWN_REACT_EXPORTS = new Set(entries.filter(([, e]) => !e.fgr).map(([n]) => n));
 
 /** React's own hooks. */
 export const REACT_HOOKS = names((e) => e.kind === "hook" && !e.fgr);

@@ -3,6 +3,39 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — #23: lower what can be lowered, report the rest, and say the cost
+
+- Learned: `startTransition` did not need refusing, it needed extracting.
+  `useTransition`'s whole body was one closure over `pending` and `owner`, and a
+  free `startTransition` is that body without the pending flag — which is the
+  only difference between the two in React as well. Factoring it into a shared
+  `transitionRunner` gave a real one for about ten lines of movement.
+- Learned: this is why it could not resolve to React's. React's marks an update
+  by setting a flag its own scheduler reads, and a compiled write never reaches
+  that scheduler, so the call succeeded and the update stayed urgent. Compiling
+  clean and doing nothing is the worst of the three outcomes and it was the one
+  we had.
+- Decided: two diagnostic codes, not one, because the fixes differ.
+  `react-import-unknown` means the call reaches React's own and may work
+  perfectly — the cost is React staying in a bundle that might have had none of
+  it. `react-import-inert` means it resolves and changes nothing. Telling a
+  consumer "unrecognised" when the truth is "does nothing" sends them looking
+  for the wrong thing.
+- Decided: the inert marking lives in `REACT_API` as a flag rather than a second
+  list, which is the rule that file states for itself — every registry derived
+  from the one table. So `flushSync` is *known* and reported as inert, while
+  `cache` is unknown and reported as a bundle cost, and both fall out of the
+  same lookup.
+- Learned: the test that will actually keep this honest is the one that imports
+  every non-`fgr` name in `REACT_API` at once and asserts silence. A name added
+  to the table without the check learning about it surfaces there rather than in
+  whichever fixture happened to use it.
+- Deferred: a namespace import (`import React from "react"; React.flushSync(…)`)
+  is not checked. That path is already the bailout path and reports differently,
+  and chasing member access on a namespace is a different piece of analysis.
+- Result: 489 tests, bundle unchanged at 19403 — the diagnostic is compile-time
+  only and the benchmark app uses no transition.
+
 ## 2026-08-20 — #22: a select's value cannot be set before its options exist
 
 - Learned: reordering the compiler's emission would not have fixed this. The

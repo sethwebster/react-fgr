@@ -499,7 +499,7 @@ filed, and none is a limit of the fine-grained model:
 | `onChange` fires on blur, so a controlled text input ignores typing | client | #26, fixed |
 | SVG camelCase attributes emitted verbatim, so the drawing is wrong | client and server | #21, fixed |
 | a controlled `<select value>` selects the wrong option | client only | #22, fixed |
-| an unrecognised React export compiles clean, costing semantics or the bundle | any | #23 |
+| an unrecognised React export compiles clean, costing semantics or the bundle | any | #23, fixed |
 | `suppressHydrationWarning` rendered as an attribute, and inert | any | #24 |
 | a numeric style value serialises without units | server only | #25 |
 
@@ -548,6 +548,22 @@ no-match case).
 Those tests read `select.value` and which options report `selected`, never the
 markup. The markup was already right — it carried `selected=""` on the correct
 option — which is why an attribute-shaped sweep passed straight over this.
+
+**#23 is fixed**, in two parts. `startTransition` is lowered rather than
+reported: React's marks an update by setting a flag its own scheduler reads, and
+a compiled write never reaches that scheduler, so importing React's compiled
+cleanly and did nothing. The runtime exports its own now — `useTransition`'s
+second element without the pending flag, which is the only difference between
+the two in React either (`test/differential/start-transition.test.ts`).
+
+Everything else unhandled is reported, with two codes because the fixes differ.
+`react-import-unknown` says the call reaches React's own and may work, and the
+cost is that React or react-dom stays in a bundle that might have had none of
+it — Risk 1 below, which used to fire with nothing said. `react-import-inert`
+says the export resolves and does nothing, because it acts on React's tree or
+scheduler. Both are read off `REACT_API`, so supporting a construct removes its
+diagnostic by adding one entry, and a test imports every name in that table at
+once to hold it (`test/react-imports.test.ts`).
 
 `dangerouslySetInnerHTML` (#20) was found the day before and belongs to the same
 class: a prop React gives meaning to, with no entry here, reaching the DOM as if

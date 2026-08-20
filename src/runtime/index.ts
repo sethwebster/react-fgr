@@ -75,6 +75,7 @@ export {
 export {
   useReducer,
   useSyncExternalStore,
+  startTransition,
   useTransition,
   useOptimistic,
   useActionState,

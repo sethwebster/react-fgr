@@ -248,6 +248,14 @@ the boundary.
 4. Review every compiler diagnostic. A graph mode of `compat` or `bailout`, or
    a warning such as `foreign-component` or `hook-island`, names code that did
    not take the fully native path.
+   Two warnings are about the module rather than a unit, and both are worth
+   acting on even when every component reports `native`.
+   `react-import-unknown` means a React or react-dom export the compiler does
+   not lower stayed imported: the call reaches React's own and may behave
+   correctly, but React stays in the bundle, which for an otherwise compiled
+   module is the whole saving. `react-import-inert` means the export resolves
+   and does nothing, because it acts on React's tree or scheduler and compiled
+   code never enters either.
 5. Run the application's production build before expanding the `include` set.
 
 Disable `logGraph` after the initial audit; diagnostics are still reported as

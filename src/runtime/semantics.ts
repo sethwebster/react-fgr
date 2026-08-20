@@ -164,7 +164,27 @@ function onActionsSettled(fn: () => void): void {
 
 export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLike<void>) => void] {
   const pending = source(false);
-  const owner = getOwner();
+  return [() => readSource(pending), transitionRunner(getOwner(), (on) => writeSourceValue(pending, on))];
+}
+
+/**
+ * React's free `startTransition`, which is `useTransition`'s second element
+ * without the pending flag — React's own has no pending flag either, and that
+ * is the only difference between them.
+ *
+ * It has to exist here rather than resolve to React's. React's marks an update
+ * as a Transition by setting a flag its own scheduler reads, and a compiled
+ * write goes nowhere near that scheduler, so importing React's would compile
+ * cleanly and do nothing.
+ */
+export function startTransition(fn: () => void | PromiseLike<void>): void {
+  transitionRunner(getOwner(), () => {})(fn);
+}
+
+function transitionRunner(
+  owner: ReturnType<typeof getOwner>,
+  setPending: (on: boolean) => void,
+): (fn: () => void | PromiseLike<void>) => void {
   let active = 0;
   /**
    * React 19 surfaces an Action's failure — a synchronous throw or a rejection
@@ -173,13 +193,13 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
    * Returns false when the caller must surface it itself.
    */
   const deliver = (error: unknown): boolean => isDisposed(owner) || routeError(owner, error);
-  const startTransition = (fn: () => void | PromiseLike<void>) => {
+  return (fn: () => void | PromiseLike<void>) => {
     beginAction();
-    if (active++ === 0) writeSourceValue(pending, true);
+    if (active++ === 0) setPending(true);
     // Pending clears in the same Transition that settles the Actions.
     const finish = () =>
       batch(() => {
-        if (--active === 0) writeSourceValue(pending, false);
+        if (--active === 0) setPending(false);
         endAction();
       });
     let action: {
@@ -259,7 +279,6 @@ export function useTransition(): [Accessor<boolean>, (fn: () => void | PromiseLi
       );
     });
   };
-  return [() => readSource(pending), startTransition];
 }
 
 /**
