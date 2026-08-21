@@ -20,9 +20,13 @@
  *   - the browser graph — compiled, plus the hydration registration so the
  *     bridge adopts that markup instead of rebuilding it.
  *
- * webpack only. Turbopack cannot tell a loader which layer a module is in, and
- * without that the compiler would eat Server Components; `withReactFgr` refuses
- * rather than building a silently uncompiled app.
+ * Under webpack the loader reads the layer directly. Turbopack exposes no
+ * layer to a loader — but it does not need to: rule *conditions* split browser
+ * from node, a `content` condition limits the rule to `"use client"` files,
+ * and the rsc-graph copy of a client module only ever contributes its
+ * directive and export names to the client-reference proxy, both of which
+ * compiled output preserves. So the node rule compiles the rsc and ssr copies
+ * identically, and the rsc one is inert by construction.
  */
 
 import { readFileSync } from "node:fs";
@@ -236,14 +240,29 @@ function compileForNext(
 export function withReactFgr(nextConfig: Record<string, any> = {}, options: NextFgrOptions = {}): Record<string, any> {
   const enabled = options.enabled ?? process.env.REACT_FGR !== "0";
   if (!enabled) return nextConfig;
-  if (process.env.TURBOPACK) {
-    throw new Error(
-      "react-fgr: Next is running under Turbopack, which cannot tell a loader which module layer it is in. " +
-        "Run with --webpack, or set REACT_FGR=0 to build on mainline React.",
-    );
-  }
+
+  // Turbopack: two rules per extension, split by graph. The content condition
+  // keeps everything without a `"use client"` directive — Server Components,
+  // plain utilities — out of the loader entirely.
+  const loader = (isServer: boolean) => ({ loader: "react-fgr/next/loader", options: { isServer } });
+  const directive = { content: /^['"]use client['"]/ };
+  const path = options.include instanceof RegExp ? [{ path: options.include }] : [];
+  const graphs = [
+    { condition: { all: ["browser", directive, ...path] }, loaders: [loader(false)] },
+    { condition: { all: ["node", directive, ...path] }, loaders: [loader(true)] },
+  ];
+
   return {
     ...nextConfig,
+    turbopack: {
+      ...nextConfig.turbopack,
+      rules: {
+        ...nextConfig.turbopack?.rules,
+        "*.tsx": graphs,
+        "*.ts": graphs,
+        "*.jsx": graphs,
+      },
+    },
     webpack(config: any, context: any) {
       const base = nextConfig.webpack ? nextConfig.webpack(config, context) : config;
       base.module.rules.unshift({

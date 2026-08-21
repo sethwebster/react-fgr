@@ -805,7 +805,8 @@ re-exports a component from a sibling across the `"use client"` boundary.
 ## Next.js
 
 Next 16 App Router works end to end — Server Components, SSR, hydration,
-server actions — through one wrapper in `next.config.mjs`:
+server actions — on both of Next's bundlers, Turbopack (the default) and
+webpack, through one wrapper in `next.config.mjs`:
 
 ```js
 import { withReactFgr } from "react-fgr/next";
@@ -824,10 +825,13 @@ builds of `examples/next-store` and holds every observable equal.
 
 The rules that fall out of Next's constraints:
 
-- **webpack only** (`next dev --webpack`, `next build --webpack`). Turbopack —
-  Next 16's default — cannot tell a loader which module layer it is in, and
-  without that the compiler would eat Server Components. `withReactFgr` throws
-  under Turbopack rather than building a silently uncompiled app.
+- **Both bundlers, differently informed.** Under webpack the loader reads the
+  module layer directly. Turbopack gives a loader no layer — instead the
+  wrapper installs rules whose *conditions* split the browser graph from the
+  node one and match only files that open with `"use client"`. The rsc-graph
+  copy of a client module compiles too, harmlessly: Turbopack's
+  client-reference proxy takes only the directive and the export names, and
+  compiled output preserves both.
 - **A module holding a hook island stays on React, whole.** Next
   server-renders every client component, and a hook island is client-only, so
   the loader leaves such a module — `useRouter`, `useSearchParams`,

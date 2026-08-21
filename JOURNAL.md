@@ -39,10 +39,26 @@ the differential's second arm.
 - Learned: vitest's happy-dom default silently breaks node-side `fetch` to a
   real port — the readiness probe got ECONNREFUSED against a listening server.
   `// @vitest-environment node` on the e2e file.
-- Deferred: Turbopack (no layer information for loaders; `withReactFgr` throws
-  rather than silently not compiling), dev HMR, pages router, edge runtime,
-  `next/navigation` manifests. All named in
-  `reviews/plans/2026-08-21-next-integration.md`.
+- Deferred: dev HMR, pages router, edge runtime, `next/navigation` manifests.
+  All named in `reviews/plans/2026-08-21-next-integration.md`.
+
+- **Superseded within the day: Turbopack is in, not out.** I had recorded it as
+  blocked on layer information for loaders, and the probe confirmed the gap is
+  real — the `node` condition fires twice per client module (rsc and ssr
+  copies) with nothing to tell them apart. What dissolved the blocker is that
+  telling them apart is unnecessary: the rsc copy only feeds the
+  client-reference proxy its directive and export names, both of which compiled
+  output preserves, so compiling both node copies identically is inert by
+  construction. Rule conditions (`browser`/`node` + `content` on the directive)
+  do the rest. The lesson is the phase-premise lesson again: "Turbopack cannot
+  tell a loader its layer" was true and was not the question. The question was
+  whether the loader needed to know.
+- Learned: `npm init -y` writes `"type": "commonjs"`, which Turbopack honors
+  for `.ts` sources and webpack ignores — every module in the app failed with a
+  format mismatch that read as a Turbopack incompatibility. Also learned:
+  Turbopack's `as: "*.tsx"` renames rather than annotates (it produced
+  `add-to-cart.tsx.tsx`), and vitest's happy-dom default breaks node `fetch` to
+  real ports.
 
 ## 2026-08-21 — #27, #28 and #19 together: the harness was the finding
 

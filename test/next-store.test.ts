@@ -56,10 +56,10 @@ interface FlowResult {
   errors: string[];
 }
 
-async function buildAndStart(compiled: boolean, port: number): Promise<void> {
+async function buildAndStart(compiled: boolean, port: number, bundler: "turbopack" | "webpack" = "turbopack"): Promise<void> {
   const env = { ...process.env, REACT_FGR: compiled ? "1" : "0" };
   rmSync(join(appRoot, ".next"), { recursive: true, force: true });
-  await run("npx", ["next", "build", "--webpack"], { cwd: appRoot, env, timeout: 300_000 });
+  await run("npx", ["next", "build", `--${bundler}`], { cwd: appRoot, env, timeout: 300_000 });
   server = execFile("npx", ["next", "start", "-p", String(port)], { cwd: appRoot, env });
   const output: string[] = [];
   server.stdout?.on("data", (chunk) => output.push(String(chunk)));
@@ -162,30 +162,39 @@ const observable = (flow: FlowResult) => ({
 });
 
 describe.skipIf(!installed)("the Next store, compiled against mainline React", () => {
-  it("runs the same purchase flow identically under both engines", async () => {
+  it("runs the same purchase flow identically under Turbopack, webpack and mainline React", async () => {
     browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
 
-    await buildAndStart(true, 4361);
-    const compiled = await purchase(await browser.newPage(), 4361);
+    // Compiled, on both bundlers Next ships. Turbopack first because it is
+    // Next 16's default, so it is what a `next build` with no flags produces.
+    await buildAndStart(true, 4361, "turbopack");
+    const turbopack = await purchase(await browser.newPage(), 4361);
+    server?.kill();
+
+    await buildAndStart(true, 4363, "webpack");
+    const webpack = await purchase(await browser.newPage(), 4363);
     server?.kill();
 
     // Compiled means compiled: bridge hosts in the DOM, and hydration adopted
     // the server's own nodes rather than rebuilding them.
-    expect(compiled.bridgeHosts).toBeGreaterThan(0);
-    expect(compiled.serverNodesAdopted).toBe(true);
-    expect(compiled.errors).toEqual([]);
+    for (const arm of [turbopack, webpack]) {
+      expect(arm.bridgeHosts).toBeGreaterThan(0);
+      expect(arm.serverNodesAdopted).toBe(true);
+      expect(arm.errors).toEqual([]);
+    }
 
     await buildAndStart(false, 4362);
     const react = await purchase(await browser.newPage(), 4362);
     server?.kill();
 
     expect(react.bridgeHosts).toBe(0);
-    expect(observable(compiled)).toEqual(observable(react));
+    expect(observable(turbopack)).toEqual(observable(react));
+    expect(observable(webpack)).toEqual(observable(react));
 
-    // The flow did what a purchase does, in both.
+    // The flow did what a purchase does, in all three.
     expect(react.quantity).toBe("3");
     expect(react.cartTotal).toBe("$747.00");
     expect(react.searchResults).toEqual(["tarn-nas"]);
     expect(react.orderId).toMatch(/^Order NS-\d+$/);
-  }, 600_000);
+  }, 900_000);
 });

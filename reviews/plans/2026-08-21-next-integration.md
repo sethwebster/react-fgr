@@ -63,14 +63,35 @@ and `delegate` blew up with an invalid WeakMap key. Same latent bug for the
 (`currentDocument()` in `src/runtime/dom.ts`). Next was merely the first
 integration to nest that deeply.
 
-## Explicitly out of this slice
+## Turbopack, resolved the same day
 
-- **Turbopack**, which is Next 16's default. Its loader interface cannot say
-  which layer a module is in, and without that the compiler would eat Server
-  Components. `withReactFgr` throws under Turbopack rather than building a
-  silently uncompiled app; the example's scripts pass `--webpack`. Lifting this
-  needs either a Turbopack condition surface for layers or a different
-  detection, and is the phase's next real problem.
+The first version of this plan called Turbopack out of scope because its loader
+interface exposes no module layer. The investigation Seth ordered dissolved the
+premise in three steps, each measured with a probe loader:
+
+1. Turbopack rules take **conditions** — `browser`/`node` builtins plus `path`
+   and `content` regexes, composable — so browser-vs-server is expressible in
+   the rule, and a `content: /^["']use client/` condition keeps everything else
+   out of the loader entirely.
+2. The `node` condition fires twice per client module: the rsc copy and the
+   ssr copy, indistinguishable from inside the loader. That is the layer gap,
+   confirmed real.
+3. It does not matter. The rsc copy only ever contributes its directive and
+   export names to the client-reference proxy, and compiled output preserves
+   both — so compiling it identically to the ssr copy is inert by construction.
+   Verified by running the real loader under `next build` (no flags) and
+   driving the full purchase flow.
+
+`withReactFgr` now emits both halves — the webpack function and the Turbopack
+rules — and whichever bundler runs uses its own. `test/next-store.test.ts` has
+three arms: compiled-Turbopack, compiled-webpack, mainline React, all equal.
+
+One found along the way: `npm init -y` writes `"type": "commonjs"`, which
+Turbopack honors for `.ts` sources where webpack does not, and every module in
+the app fails with a format mismatch. The example's package.json drops the
+field.
+
+## Explicitly out of this slice
 - **Dev-mode HMR semantics.** `next dev --webpack` works (verified serving
   compiled markup), but editing a compiled module goes through React Refresh's
   full-reload path rather than the Vite plugin's targeted HMR.

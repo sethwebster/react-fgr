@@ -396,8 +396,14 @@ flips the same source to mainline React, and `test/next-store.test.ts` runs one
 purchase flow through both production builds of `examples/next-store` and holds
 every observable equal while requiring the machinery to differ. Plan and
 decisions: `reviews/plans/2026-08-21-next-integration.md`. Explicitly out:
-Turbopack (refused loudly — it cannot tell a loader its layer), dev-mode HMR
-semantics, pages router, edge runtime.
+dev-mode HMR semantics, pages router, edge runtime. Turbopack — Next 16's
+default — was out for a day and is now in: its rule *conditions*
+(`browser`/`node` plus a `content` match on the `"use client"` directive) carry
+everything the loader needs, and the rsc-graph copy of a compiled client module
+is inert by construction, since the client-reference proxy takes only the
+directive and export names. `withReactFgr` emits both bundlers' wiring;
+`test/next-store.test.ts` runs three arms — compiled-Turbopack,
+compiled-webpack, mainline React — and holds them equal.
 
 It also flushed out a latent runtime bug no Vite harness had reached: a nested
 server render — a bridge inside a React island inside a bridged subtree —
