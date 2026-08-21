@@ -3,6 +3,24 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — The same crash again, and the cache that served it
+
+Seth re-ran the app on v0.2.1 and got the identical crash. Both packages were
+verified current on disk, and his installed loader compiled his Nav cleanly in
+both graphs — so the fix was present and working, and the running app was
+executing *stale transform output*: `.next/dev` is Turbopack's persistent dev
+cache, and nothing in any bundler's cache key said the loader's implementation
+had changed. `addDependency` covers sibling sources, not the compiler itself.
+
+- Fixed structurally: `withReactFgr` now rides a `cacheTag` — the installed
+  versions of react-fgr and @react-fgr/next — in the loader options, which
+  every bundler folds into its transform cache key. Upgrading either package
+  invalidates every cached transform, on webpack and Turbopack, dev and build.
+- Also bumped @react-fgr/next to 0.1.1: shipping changed content under an
+  unchanged version was asking npm's own caching to hurt someone eventually.
+- The consumer-side remedy for anyone already stuck: stop dev, `rm -rf .next`,
+  restart. With the cacheTag it should never be needed again.
+
 ## 2026-08-21 — First real app: pathname.startsWith, and the two bugs behind it
 
 Seth pointed v0.2.0 at letterstopushkin.com and the Nav crashed with

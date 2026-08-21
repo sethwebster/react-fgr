@@ -30,7 +30,8 @@
  */
 
 import { readFileSync } from "node:fs";
-import { dirname, resolve as resolvePath } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import {
   analyzeModule,
   compileLean,
@@ -111,6 +112,28 @@ function navigationFullyAdapted(source: string): boolean {
       return name === "" || ADAPTED.has(name);
     }),
   );
+}
+
+/** A package's installed version, read off its real package.json — `exports` maps may hide the subpath. */
+function packageVersion(name: string): string {
+  try {
+    const require = createRequire(import.meta.url);
+    const entry = require.resolve(name === "react-fgr" ? "react-fgr/compiler" : name);
+    let directory = dirname(entry);
+    for (let up = 0; up < 6; up++) {
+      const manifest = join(directory, "package.json");
+      try {
+        const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+        if (parsed.name === name) return String(parsed.version);
+      } catch {
+        // keep walking
+      }
+      directory = dirname(directory);
+    }
+  } catch {
+    // fall through
+  }
+  return "unknown";
 }
 
 const isSource = (id: string) => /\.[jt]sx?$/.test(id) && !id.includes("node_modules");
@@ -350,10 +373,17 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
   const enabled = options.enabled ?? process.env.REACT_FGR !== "0";
   if (!enabled) return nextConfig;
 
+  // The versions ride in the loader options, which every bundler folds into
+  // its transform cache key — so upgrading react-fgr or this package can never
+  // serve stale compiled output from a persistent cache. Found the hard way:
+  // a fixed compiler behind an unchanged cache key kept crashing an app that
+  // had installed the fix.
+  const cacheTag = `${packageVersion("react-fgr")}+${packageVersion("@react-fgr/next")}`;
+
   // Turbopack: two rules per extension, split by graph. The content condition
   // keeps everything without a `"use client"` directive — Server Components,
   // plain utilities — out of the loader entirely.
-  const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer } });
+  const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer, cacheTag } });
   const directive = { content: /^['"]use client['"]/ };
   const path = options.include instanceof RegExp ? [{ path: options.include }] : [];
   const graphs = [
@@ -384,7 +414,7 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
         use: [
           {
             loader: "@react-fgr/next/loader",
-            options: { isServer: !!context.isServer, logGraph: !!options.logGraph },
+            options: { isServer: !!context.isServer, cacheTag, logGraph: !!options.logGraph },
           },
         ],
       });
