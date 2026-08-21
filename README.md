@@ -79,11 +79,11 @@ a persistent dependency to the application:
 ```bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.1.1 \
+gh release download v0.2.0 \
   --repo sethwebster/react-fgr \
-  --pattern react-fgr-0.1.1.tgz \
+  --pattern "*.tgz" \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.1.1.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.0.tgz"
 npm ls react-fgr
 ```
 
@@ -91,7 +91,7 @@ For a persistent dependency, install the tagged private repository over SSH.
 The package's `prepare` script builds `dist` after npm clones it:
 
 ```bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.1.1"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.0"
 ```
 
 Do not run `npm install react-fgr`: no package is published under that name in
@@ -105,7 +105,7 @@ Replace the bracketed component name, then paste this into an agent working in
 the consumer application:
 
 ```text
-Integrate the private react-fgr v0.1.1 release into this existing Vite React app
+Integrate the private react-fgr v0.2.0 release into this existing Vite React app
 and convert [COMPONENT_OR_ROUTE] as the first fine-grained boundary.
 
 Before editing, inspect the package manager, Vite config, React root,
@@ -114,10 +114,10 @@ and custom-hook dependency closure. Stop and explain if this is not a
 client-rendered Vite app or if SSR/hydration is required.
 
 Install the pinned private release. For a disposable test, use `gh release
-download v0.1.1 --repo sethwebster/react-fgr --pattern
-react-fgr-0.1.1.tgz` followed by `npm install --no-save <downloaded-tarball>`.
+download v0.2.0 --repo sethwebster/react-fgr --pattern
+react-fgr-0.2.0.tgz` followed by `npm install --no-save <downloaded-tarball>`.
 For a persistent dependency, use `npm install
-"git+ssh://git@github.com/sethwebster/react-fgr.git#v0.1.1"`. Never install
+"git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.0"`. Never install
 `react-fgr` from the npm registry.
 
 Keep the existing React root. Configure `react-fgr/vite` before

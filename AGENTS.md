@@ -20,8 +20,10 @@ Before editing a consumer application:
 1. Identify its package manager and lockfile, Vite and React versions, Vite
    config, JSX plugins, root entry, and available typecheck, lint, test, build,
    and browser-test commands.
-2. Confirm it uses Vite with a client-rendered React root. v0.1.1 has no public
-   SSR, streaming SSR, React Server Component, or hydration integration.
+2. Confirm it is one of the supported shapes: a Vite React app (client-only,
+   SSR, or RSC through `@vitejs/plugin-rsc`/waku), or a Next 15+ App Router app
+   through `@react-fgr/next` (both bundlers). Anything else — pages router,
+   edge runtime, other frameworks — is unsupported.
 3. Establish the existing typecheck, lint, test, and production-build baseline.
    Record pre-existing failures and warnings.
 4. Inspect the selected component's complete relative dependency closure and
@@ -41,11 +43,13 @@ For a disposable integration copy, install the private Release asset:
 ~~~bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.1.1 \
+gh release download v0.2.0 \
   --repo sethwebster/react-fgr \
-  --pattern react-fgr-0.1.1.tgz \
+  --pattern "*.tgz" \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.1.1.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.0.tgz"
+# A Next consumer installs both:
+# npm install --no-save "$REACT_FGR_RELEASE_DIR"/*.tgz
 npm ls react-fgr
 ~~~
 
@@ -53,7 +57,7 @@ For a dependency that should remain in package.json and the lockfile, use the
 exact private Git tag:
 
 ~~~bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.1.1"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.0"
 ~~~
 
 Do not depend on main or another moving branch.
@@ -130,7 +134,7 @@ operations, or internal runtime primitives. Do not remove Strict Mode to hide a
 development failure. Do not broaden compiler coverage merely to remove a
 diagnostic.
 
-Custom hooks must return an analyzable shape. v0.1.1 supports a plain object
+Custom hooks must return an analyzable shape. v0.2.0 supports a plain object
 with explicit properties, an array, or a single value. An object spread in the
 returned object produces a hook-return bailout. Expand a spread to an explicit,
 behavior-equivalent property list only after checking its full type and runtime
@@ -248,10 +252,9 @@ into the same DOM root.
 
 Stop and report the smallest reproducible boundary when:
 
-- The consumer is not Vite-based or requires SSR, hydration, streaming, or
-  React Server Components. `react-fgr/server` can render compiled components to
-  HTML, but nothing hydrates that markup yet, so this stop condition stands for
-  any server-rendered application.
+- The consumer is neither a Vite React app nor a Next App Router app. Within
+  those, SSR, hydration, streaming and RSC are supported; the pages router and
+  the edge runtime are not.
 - The private package cannot be accessed or the requested pinned release does
   not exist.
 - Component, hook, root, import, or JSX-transform ownership is ambiguous.

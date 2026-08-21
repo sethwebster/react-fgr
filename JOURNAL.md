@@ -3,6 +3,26 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — v0.2.0: the Next integration ships as release assets
+
+Seth asked for the existing-app test flow to be fewer steps, which was the
+authorization the earlier offer was waiting on. Tagged v0.2.0 and released both
+tarballs (`react-fgr-0.2.0.tgz`, `react-fgr-next-0.1.0.tgz`) so an existing
+Next app installs with two commands and one config wrapper.
+
+- Verified the actual artifacts before tagging, not the source: the store was
+  rebuilt with both tarballs installed as real copies (not the dev symlinks)
+  and served compiled markup on both bundlers. The dev-layout resolution
+  differences earlier in the day (symlink realpaths) are exactly why testing
+  the packed form mattered.
+- Corrected CLAUDE.md while updating versions: it still said v0.1.1 "has no
+  public SSR/RSC/hydration integration" and told agents to stop on any
+  server-rendered consumer — both false since this week. The preflight and
+  stop conditions now name the two supported shapes (Vite incl. SSR/RSC, Next
+  App Router) and the real exclusions (pages router, edge).
+- Deferred: `examples/next-store/tsconfig.tsbuildinfo` keeps dirtying the tree;
+  needs a gitignore line.
+
 ## 2026-08-21 — useParams and segment hooks: "mechanical now" was almost true
 
 The goal called it mechanical, and the adapter half was — `useParams` is a

@@ -12,3 +12,4 @@ graphify-out
 prototype/**/.out
 .rfx-tmp-*
 *.tgz
+*.tsbuildinfo
