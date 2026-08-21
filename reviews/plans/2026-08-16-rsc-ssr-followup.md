@@ -10,10 +10,11 @@ evidence; read it rather than this file.
 Three items in this plan are open and are not phases. They are listed here
 because nothing else names them:
 
-- `useSyncExternalStore`'s `getServerSnapshot` is still absent (stage 1 says
-  why: nothing can feed it until a store is readable during a server render, and
-  an ignored parameter would be a lie). Confirmed absent from `src/` on
-  2026-08-19.
+- `useSyncExternalStore`'s `getServerSnapshot` — **done 2026-08-20** (#17). The
+  reasoning recorded here, that an ignored parameter would be a lie, had already
+  become true the other way: the compiler declared three arguments for the hook,
+  so a call written with a server snapshot compiled and the runtime discarded
+  it.
 - `useId` is unique per position, so two roots mounted from the same component
   at the same position collide. React scopes ids per root.
 - React's replay script for a form submitted before hydration is not

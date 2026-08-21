@@ -3,6 +3,41 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — The oracle rule, and #17: getServerSnapshot on both sides
+
+Two things, from a grilling session on #27 that ended up changing the rules
+rather than just the ticket.
+
+- Decided: **when React is the oracle, the evidence has to be React.** A claim
+  about React semantics does not reach *ready* on our own output; it sits in
+  Partial with a linked issue naming the plan, and returns when a differential
+  test proves it. Narrow on purpose — a toolchain claim (`rfx build`,
+  `compile-deps`, the calling convention, HMR) has no React to compare against
+  and is ready on its own evidence. A rule demanding otherwise there would be
+  noise people learn to skip.
+- Decided: form Actions moves to Partial *now* rather than when #27 lands. The
+  point of the rule is that "ready with a caveat" reads as ready at a glance,
+  and leaving it in the table while working on something else is the state the
+  rule exists to prevent.
+- Learned while scoping #27: our runtime runs a form Action on a bare dispatched
+  `submit` event, and React does not — it needs a real submission. That is why
+  React's arm ran nothing in happy-dom and why our four existing tests pass. It
+  is a divergence a consumer can hit with a test library, so it is #28 and it is
+  in the README's list rather than only the tracker. It cannot be fixed before
+  #27, because the fix is unprovable in the environment that would assert it.
+- Learned on #17: React throws for a server render with no `getServerSnapshot`
+  — "Missing getServerSnapshot, which is required for server-rendered content".
+  The plan had resolved to refuse by name on the grounds that refusing is
+  louder; it turns out to match React exactly, which is a better reason.
+- Learned: the hydration half is the one that matters and the one that is easy
+  to skip. The client's *first* read has to be the server's value or the markup
+  it is adopting will not match, then it switches in the following commit.
+  Measured React doing exactly that: server markup `server`, DOM after hydration
+  `client`, no mismatch reported. An insertion effect is the first moment the
+  switch can happen without tearing the text the claim just matched.
+- Result: 517 tests. `examples/rsc`'s cart passes `cart.read` as both readers and
+  is now honoured rather than dropped.
+
 ## 2026-08-20 — #25: the client was broken too, and quirks mode hid it
 
 - Learned: the audit's "the client is fine, only the server is wrong" was

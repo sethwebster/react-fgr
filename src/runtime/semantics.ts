@@ -48,6 +48,7 @@ import {
   writeSource,
   writeSourceValue,
   isServerRendering,
+  insertionEffect,
   reportServerPending,
 } from "./signal.js";
 import {
@@ -101,14 +102,44 @@ export function useReducer<S, A>(
   return [() => readSource(state), dispatch];
 }
 
+/**
+ * `getServerSnapshot` is not optional in the way its position suggests. A store
+ * that reads `window` or `localStorage` has nothing to return on a server, so
+ * React takes a third reader for exactly that case — and throws when a server
+ * render reaches a store without one, rather than calling the client's and
+ * surfacing the store's own error as the page.
+ *
+ * Hydration needs it too, and this is the half that is easy to miss: the
+ * client's *first* read must be the server's value or the markup it is adopting
+ * will not match. It switches to the live snapshot in the commit that follows,
+ * which is where React switches as well.
+ */
 export function useSyncExternalStore<T>(
   subscribe: (onChange: () => void) => () => void,
   getSnapshot: () => T,
+  getServerSnapshot?: () => T,
 ): Accessor<T> {
-  const value = source(getSnapshot());
+  if (isServerRendering()) {
+    if (!getServerSnapshot) {
+      throw new Error(
+        "react-fgr: useSyncExternalStore was rendered on a server without a `getServerSnapshot`. " +
+          "A store with no server value needs one — pass a third argument returning what the server should render.",
+      );
+    }
+    // Nothing subscribes on a server: there is no later flush to publish into.
+    const serverValue = getServerSnapshot();
+    return () => serverValue;
+  }
+
+  const adopting = claimsActive() && getServerSnapshot !== undefined;
+  const value = source(adopting ? getServerSnapshot!() : getSnapshot());
   scope(() => {
     const unsubscribe = untrack(() => subscribe(() => writeSourceValue(value, getSnapshot())));
     onCleanup(unsubscribe);
+    // The markup has been adopted by the time an insertion effect runs, so this
+    // is the first moment the client's own value can replace the server's
+    // without tearing the text the claim just matched.
+    if (adopting) insertionEffect(() => writeSourceValue(value, untrack(getSnapshot)), false);
   });
   return () => readSource(value);
 }

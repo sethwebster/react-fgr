@@ -78,9 +78,11 @@ people learn to skip.
   (`useReactHook` throws under `isServerRendering()`).
 
   Three small gaps here are open and are not phases, verified against `src/` on
-  2026-08-19. `useSyncExternalStore` has no `getServerSnapshot`, deliberately:
-  nothing can feed it until a store is readable during a server render, and an
-  ignored parameter would be a lie. `useId` is a bare owner path, so two roots
+  2026-08-19. **`getServerSnapshot` is done** (#17): the server reads it, a
+  server render that finds no server snapshot refuses by name as React's does,
+  and the client adopts the server's value before switching to the live one in
+  the following commit, so the markup it claims matches
+  (`test/differential/server-snapshot.test.ts`). `useId` is a bare owner path, so two roots
   mounted from the same component at the same position collide, where React
   scopes ids per root. And a form submitted before hydration is dropped rather
   than replayed — the inert `action` sentinel keeps it from navigating away and
@@ -363,11 +365,12 @@ units refused *by the library*, not by us.
 
 **Phase 9 — The RSC tail.** `reviews/plans/2026-08-19-rsc-tail.md`. Three items
 the closed RSC follow-up never did, verified against `src/` at `38aa2b2`:
-`useSyncExternalStore` has no `getServerSnapshot` (and the compiler's built-in
-table already declares three arguments, so a call written with one compiles and
-the runtime drops it), `useId` collides between two roots mounted from the same
+`useId` collides between two roots mounted from the same
 component at the same position, and a form submitted before hydration throws
-rather than being replayed. Small and unrelated to each other. Worth a phase
+rather than being replayed. `getServerSnapshot` was the third and is done:
+the compiler already declared three arguments for the hook, so a call written
+with one compiled and the two-parameter runtime dropped it —
+`examples/rsc`'s own cart passes three. Small and unrelated to each other. Worth a phase
 because every other difference from React here is in the README's list with a
 reason, and these are gaps rather than divergences. Sliced into three
 independent issues on 2026-08-19: #17, #18, #19, all `ready-for-agent`.
