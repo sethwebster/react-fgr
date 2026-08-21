@@ -824,6 +824,34 @@ export function ownerPath(): string {
   return parts.reverse().join("-");
 }
 
+/**
+ * The prefix `useId` weaves into every id a root generates.
+ *
+ * It cannot be inferred. `useId` is a position in the owner tree, and nothing
+ * sits above a root to tell two of them apart — so two roots rendering the same
+ * component at the same position produce the same id, and a label ends up
+ * pointing at another root's input. A counter per `render()` would fix that on
+ * the client and break hydration, because the server and the client must agree
+ * on an id and nothing makes them mount their roots in the same order. React
+ * takes an explicit `identifierPrefix` for the same reason.
+ */
+let identifierPrefix = "";
+
+export function currentIdentifierPrefix(): string {
+  return identifierPrefix;
+}
+
+/** Runs `fn` with `prefix` in force, restoring whatever a caller had set. */
+export function withIdentifierPrefix<T>(prefix: string, fn: () => T): T {
+  const previous = identifierPrefix;
+  identifierPrefix = prefix;
+  try {
+    return fn();
+  } finally {
+    identifierPrefix = previous;
+  }
+}
+
 /** Sets a context entry on the current owner; visible to the subtree. */
 export function setContext(key: symbol, value: unknown): void {
   if (!owner) return;

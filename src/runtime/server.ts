@@ -12,17 +12,17 @@
  * `react-dom/server`, and is refused rather than silently dropped).
  */
 
-import { type Child, declareServerEnvironment, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
+import { type Child, type RootOptions, declareServerEnvironment, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
 import { serialize, serverDocument, serverRoot } from "./server-dom.js";
-import { batch, collectServerPending, createRoot, setServerRendering } from "./signal.js";
+import { batch, collectServerPending, createRoot, setServerRendering, withIdentifierPrefix } from "./signal.js";
 
 /**
  * Renders a compiled component to HTML. `component` is called once, as in the
  * browser, and the graph it built is disposed before returning, so a render
  * leaks no subscriptions into the next one.
  */
-export function renderToString(component: () => unknown): string {
-  return renderToStringPending(component).html;
+export function renderToString(component: () => unknown, options: RootOptions = {}): string {
+  return renderToStringPending(component, options).html;
 }
 
 /**
@@ -33,7 +33,10 @@ export function renderToString(component: () => unknown): string {
  * render again — a bridge inside React's streaming renderer — knows both that
  * it should and when.
  */
-export function renderToStringPending(component: () => unknown): {
+export function renderToStringPending(
+  component: () => unknown,
+  options: RootOptions = {},
+): {
   html: string;
   pending: PromiseLike<unknown>[];
 } {
@@ -43,12 +46,17 @@ export function renderToStringPending(component: () => unknown): {
   const root = serverRoot();
   try {
     const { result, pending } = collectServerPending(() =>
-      createRoot((dispose) => {
-        batch(() => insert(root as never, component as never));
-        const rendered = serialize(root);
-        dispose();
-        return rendered;
-      }),
+      // The client hydrating this markup has to pass the same prefix, or every
+      // `useId` in it mismatches. That is the whole reason the server renderer
+      // takes the option at all.
+      withIdentifierPrefix(options.identifierPrefix ?? "", () =>
+        createRoot((dispose) => {
+          batch(() => insert(root as never, component as never));
+          const rendered = serialize(root);
+          dispose();
+          return rendered;
+        }),
+      ),
     );
     return { html: result, pending };
   } finally {

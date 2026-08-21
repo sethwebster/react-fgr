@@ -651,6 +651,30 @@ import { hydrate } from "react-fgr/runtime/hydrate";
 hydrate(() => App({}), document.getElementById("root"));
 ```
 
+### More than one root
+
+`useId` numbers a component by its position in the owner tree, and nothing sits
+above a root to tell two of them apart. Two roots rendering the same component
+at the same position therefore generate the same ids, and a `<label htmlFor>`
+ends up activating the other root's input. Give each root its own prefix:
+
+```ts
+render(() => Cart({}), cartEl, { identifierPrefix: "cart" });
+render(() => Search({}), searchEl, { identifierPrefix: "search" });
+```
+
+`renderToString` and `hydrate` take the same option, and the two sides of a
+hydrated root must be given the same value or the ids the client computes are
+not the ones the server wrote. Nothing refuses that — hydration compares tags
+and text, not attributes, so the client's own bindings quietly replace both the
+`id` and the `htmlFor`, which stay consistent with each other but no longer
+match the markup.
+
+A single-root application needs none of this: the default is empty and the ids
+are what they have always been.
+
+## Hydration options
+
 It needs the build compiled `hydratable` — `reactFgr({ hydratable: true })` in
 Vite, or `rfx --hydratable` — which numbers the anchor comment behind every
 dynamic slot. That number is what lets the client tell the server's *content*

@@ -32,6 +32,7 @@ import {
   isTransitionCommit,
   nearestContext,
   onCleanup,
+  currentIdentifierPrefix,
   ownerPath,
   readSource,
   retryNode,
@@ -407,7 +408,9 @@ export function useId(): string {
   const key = (getOwner() as object | null) ?? ROOTLESS;
   const local = idCounts.get(key) ?? 0;
   idCounts.set(key, local + 1);
-  return `:fgr${ownerPath()}${local ? `_${local.toString(36)}` : ""}:`;
+  // The prefix leads, before the fixed `fgr` marker, so it can never be read as
+  // part of the path: `:1fgr0-0:` and `:fgr1-0-0:` stay distinct.
+  return `:${currentIdentifierPrefix()}fgr${ownerPath()}${local ? `_${local.toString(36)}` : ""}:`;
 }
 
 /* ------------------------------------------------------------------ */

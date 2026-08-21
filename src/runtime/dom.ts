@@ -19,6 +19,7 @@ import {
   getOwner,
   insertionEffect,
   onCleanup,
+  withIdentifierPrefix,
   runWithOwner,
   source,
   readSource,
@@ -1224,18 +1225,33 @@ function createSourceRow<T>(
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
 
-export function render(component: () => Child, container: Element): () => void {
-  return createRoot((dispose) => {
-    // Setup is one batch: nothing queued may run before the DOM is attached.
-    batch(() => insert(container, component));
-    commitEffects();
-    return () => {
-      // Passive deletion cleanup runs after the DOM is gone, as in React.
-      batch(() => {
-        dispose();
-        container.textContent = "";
-      });
+/** Options every root accepts. One field today, and it is `useId`'s. */
+export interface RootOptions {
+  /**
+   * Distinguishes this root's `useId` values from another's. Two roots
+   * rendering the same component at the same position otherwise generate the
+   * same ids, and a `<label htmlFor>` then activates the wrong input. Give each
+   * root its own, and give the matching server render the same one.
+   */
+  identifierPrefix?: string;
+}
+
+export function render(component: () => Child, container: Element, options: RootOptions = {}): () => void {
+  // The prefix is in force only while the root sets up, which is when every
+  // `useId` in it runs. Nothing later needs it.
+  return withIdentifierPrefix(options.identifierPrefix ?? "", () =>
+    createRoot((dispose) => {
+      // Setup is one batch: nothing queued may run before the DOM is attached.
+      batch(() => insert(container, component));
       commitEffects();
-    };
-  });
+      return () => {
+        // Passive deletion cleanup runs after the DOM is gone, as in React.
+        batch(() => {
+          dispose();
+          container.textContent = "";
+        });
+        commitEffects();
+      };
+    }),
+  );
 }

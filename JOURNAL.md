@@ -3,6 +3,33 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-20 — #18: the first public API addition in a while, and why it had to be
+
+- Decided, with Seth: add `identifierPrefix` to `render`, `hydrate` and
+  `renderToString`. Additive — every existing call site compiles unchanged — but
+  it is public surface at 0.1.1, so it was worth asking rather than assuming.
+- Learned the argument splits in two, and only one half is about React. The
+  *addition* is forced: the prefix has to be explicit, because a counter per
+  `render()` fixes the client and breaks hydration (nothing makes the two sides
+  mount their roots in the same order), and it has to be per-root, because two
+  roots in one document need two values. Explicit plus per-root leaves exactly
+  one place to put it. The *naming* mirrors React's `identifierPrefix` by
+  choice, since someone coming from `createRoot(container, { identifierPrefix })`
+  already knows it.
+- Rejected: a global `setIdentifierPrefix()`. Fewer signatures touched and
+  wrong — the prefix is a property of a root, and two roots needing different
+  values is the entire problem.
+- Decided: the prefix leads, before the fixed `fgr` marker, so `:1fgr0-0:` and
+  `:fgr1-0-0:` cannot be confused. Putting it after would have let a prefix
+  imitate a deeper root's path.
+- Learned: a mismatched prefix across the seam does **not** refuse, and does not
+  need to. Hydration compares tag names and text, never attributes, so the
+  claim walker cannot see it — and the client's own bindings then write both the
+  `id` and the `htmlFor`, which stay consistent with each other. My test asserted
+  a throw and was wrong about the product; the behaviour is self-correcting and
+  is now documented rather than asserted away.
+- Result: 523 tests. Bundle 19790 to 19805 raw, still 6.6 KB brotli.
+
 ## 2026-08-20 — The oracle rule, and #17: getServerSnapshot on both sides
 
 Two things, from a grilling session on #27 that ended up changing the rules

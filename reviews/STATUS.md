@@ -82,9 +82,11 @@ people learn to skip.
   server render that finds no server snapshot refuses by name as React's does,
   and the client adopts the server's value before switching to the live one in
   the following commit, so the markup it claims matches
-  (`test/differential/server-snapshot.test.ts`). `useId` is a bare owner path, so two roots
-  mounted from the same component at the same position collide, where React
-  scopes ids per root. And a form submitted before hydration is dropped rather
+  (`test/differential/server-snapshot.test.ts`). **The `useId` collision is done
+  too** (#18): all three root entry points take an `identifierPrefix`, which
+  cannot be inferred — a counter per `render()` would fix the client and break
+  hydration, since nothing makes the two sides mount their roots in the same
+  order (`test/differential/identifier-prefix.test.ts`). And a form submitted before hydration is dropped rather
   than replayed — the inert `action` sentinel keeps it from navigating away and
   losing the page, but React's replay script has no counterpart here.
   `reviews/plans/2026-08-16-rsc-ssr-followup.md` is closed and records where each
@@ -365,9 +367,11 @@ units refused *by the library*, not by us.
 
 **Phase 9 — The RSC tail.** `reviews/plans/2026-08-19-rsc-tail.md`. Three items
 the closed RSC follow-up never did, verified against `src/` at `38aa2b2`:
-`useId` collides between two roots mounted from the same
-component at the same position, and a form submitted before hydration throws
-rather than being replayed. `getServerSnapshot` was the third and is done:
+a form submitted before hydration throws
+rather than being replayed. The `useId` collision between two roots is done
+(#18): `render`, `hydrate` and `renderToString` each take an
+`identifierPrefix`, defaulting to empty so a single-root application's ids are
+unchanged. `getServerSnapshot` was the third and is done:
 the compiler already declared three arguments for the hook, so a call written
 with one compiled and the two-parameter runtime dropped it —
 `examples/rsc`'s own cart passes three. Small and unrelated to each other. Worth a phase

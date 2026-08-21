@@ -30,8 +30,8 @@
  * imports `hydrate` shakes the whole file out.
  */
 
-import { type Child, insert, isSuppressed, registerClaims } from "./dom.js";
-import { batch, commitEffects, createRoot } from "./signal.js";
+import { type Child, type RootOptions, insert, isSuppressed, registerClaims } from "./dom.js";
+import { batch, commitEffects, createRoot, withIdentifierPrefix } from "./signal.js";
 
 let hydrating = false;
 
@@ -404,8 +404,10 @@ registerClaims({
  * exactly as it does on a fresh mount, which is what makes the result
  * indistinguishable from `render` once it returns.
  */
-export function hydrate(component: () => Child, container: Element): () => void {
-  return createRoot((dispose) => {
+export function hydrate(component: () => Child, container: Element, options: RootOptions = {}): () => void {
+  // Must match the prefix the server render used, or every `useId` in this root
+  // mismatches the markup it is adopting.
+  return withIdentifierPrefix(options.identifierPrefix ?? "", () => createRoot((dispose) => {
     // The container's own children are the outermost slot: nothing above them
     // opened a frame, so hydration starts by opening one for them.
     const server = [...container.childNodes];
@@ -435,5 +437,5 @@ export function hydrate(component: () => Child, container: Element): () => void 
       });
       commitEffects();
     };
-  });
+  }));
 }
