@@ -624,6 +624,30 @@ export function reportServerPending(thenable: PromiseLike<unknown>): void {
   serverPending?.add(thenable);
 }
 
+/**
+ * Whether the server render in progress rendered a function Action.
+ *
+ * Only such a page needs the replay script, and a page without one should not
+ * pay a byte for it.
+ */
+let serverFormAction = false;
+
+/** Runs `fn` as a server render, reporting whether it rendered a function Action. */
+export function collectServerFormAction<T>(fn: () => T): { result: T; sawAction: boolean } {
+  const outer = serverFormAction;
+  serverFormAction = false;
+  try {
+    return { result: fn(), sawAction: serverFormAction };
+  } finally {
+    serverFormAction = outer;
+  }
+}
+
+/** Reported by a form or submitter whose Action turned out to be a function. */
+export function reportServerFormAction(): void {
+  if (serverRendering) serverFormAction = true;
+}
+
 export function setServerRendering(on: boolean): void {
   serverRendering = on;
 }

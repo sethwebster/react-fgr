@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../../src/compiler/index.js";
 import * as runtime from "../../src/runtime/index.js";
 import * as reactCompat from "../../src/runtime/react.js";
-import { renderToString } from "../../src/runtime/server.js";
+import { FORM_REPLAY_SCRIPT, renderToString } from "../../src/runtime/server.js";
 
 /**
  * React-vs-FGR differential for server rendering: the same source rendered by
@@ -165,8 +165,9 @@ describe("differential: server rendering", () => {
     // markup reaches a browser before any JavaScript does, so a `<form
     // action={fn}>` with no `action` attribute submits to the current URL and
     // loses the page. React writes an inert sentinel for exactly this; so do
-    // we. Asserted directly rather than differentially, because React pairs its
-    // sentinel with a replay script we do not emit.
+    // we. Asserted directly rather than differentially: React writes its own
+    // sentinel string, and injects its replay script into a document preamble
+    // where this one goes into the markup.
     const html = fgrHtml(
       `
       function App() {
@@ -182,13 +183,39 @@ describe("differential: server rendering", () => {
       "App",
     );
     // Both the form and the submitter that overrides it are covered.
-    expect(html.match(/javascript:throw new Error/g)).toHaveLength(2);
+    expect(html.match(/action="javascript:throw new Error/g)).toHaveLength(2);
     expect(html).toContain('action="javascript:throw new Error');
     expect(html).toContain('formaction="javascript:throw new Error');
+    // And the sentinel is paired with the script that makes a submit against it
+    // recoverable, exactly once, ahead of the form it protects.
+    expect(html.match(/<script data-fgr-form-replay/g)).toHaveLength(1);
+    expect(html.indexOf("<script")).toBeLessThan(html.indexOf("<form"));
     // A literal URL is left alone: that form genuinely does submit somewhere.
-    expect(
-      fgrHtml(`function App() { return <form id="f" action="/save"><button>go</button></form>; }`, "App"),
-    ).toContain('action="/save"');
+    const url = fgrHtml(`function App() { return <form id="f" action="/save"><button>go</button></form>; }`, "App");
+    expect(url).toContain('action="/save"');
+    // And a page with no function Action pays nothing for the machinery.
+    expect(url).not.toContain("<script");
+  });
+
+  it("puts the replay script under a caller's control", () => {
+    const source = `
+      function App() {
+        const save = async (data) => data.get("name");
+        return <form id="f" action={save}><input name="name" /></form>;
+      }
+    `;
+    const result = compile(source, { inject: true });
+    const exports = new Function("__rt", `${result.code}\nreturn { App };`)(injected);
+
+    // A strict CSP needs the nonce; a framework that forbids inline scripts
+    // needs the whole thing gone, and places `FORM_REPLAY_SCRIPT` itself.
+    expect(renderToString(() => exports.App({}), { nonce: "r4nd0m" })).toContain('nonce="r4nd0m"');
+    expect(renderToString(() => exports.App({}), { formReplayScript: false })).not.toContain("<script");
+
+    // Two bridged subtrees in one document each carry a copy. The first one to
+    // run claims the queue and the rest return immediately, so the cost of the
+    // duplicate is bytes rather than a second listener.
+    expect(FORM_REPLAY_SCRIPT).toContain("if(d.$$fgrFormReplay)return;");
   });
 
   it("renders context through a provider that forwards its own children", () => {

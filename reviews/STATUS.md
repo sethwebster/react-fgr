@@ -103,22 +103,23 @@ people learn to skip.
   refused by name instead of having its directive dropped, and a `"use client"`
   re-export of a compiled sibling is rewritten into an import plus a bridged
   export instead of passing the raw compiled function to React.
-- **Form Actions** (`<form action={fn}>`, `formAction`) work, on our own
-  evidence only, which under the rule above is not *ready*. `test/semantics.test.ts`
-  covers FormData with the action's writes and the form's reset, a rejected
-  action routed to an error boundary, a string action left to the platform, and
-  a URL action kept as an attribute — none of it compared against React.
+- **Form Actions** (`<form action={fn}>`, `formAction`) are ready, against React
+  19 in Chromium: `test/form-actions.test.ts` mounts both engines from one
+  fixture source in one Vite app and one page. It refuses to compare unless
+  React's arm recorded something first, which is the point — happy-dom cannot
+  produce a submission at all, so a comparison written there passes against an
+  empty React arm. Covered: `FormData` with the Action's writes, every
+  uncontrolled default surviving the reset, a submitter's `formAction`
+  overriding the form's, a rejection reaching the error boundary, and all three
+  triggers a consumer can use.
 
-  It is not merely untested against React, it is untestable in happy-dom.
-  React's machinery is wired there — it renders its own `javascript:throw`
-  sentinel into the form — but neither `requestSubmit()` nor a submit button's
-  click reaches it, so React's arm of any comparison runs nothing and the
-  comparison passes vacuously. Our own runtime responds to a plain dispatched
-  `submit` event, which is a weaker trigger than a real submission and is why
-  the existing tests pass; that difference is itself a divergence, tracked as
-  #28 and listed in the README because a consumer can hit it today. The plan is
-  #27: a Chromium differential for the two behaviours that need a real
-  submission, with #28 landing on top of it.
+  The harness found three divergences on its first run, all now fixed. Two are
+  the same mistake: `defaultValue` and `defaultChecked` were resolved to the
+  `value`/`checked` *properties* before anything decided property-or-attribute,
+  so `form.reset()` — which restores the attribute — emptied the field, and
+  `defaultChecked={true}` wrote nothing at all. The third is React's rule that a
+  submitter naming an Action is not also a field of the form, so its name and
+  value stay out of the `FormData`.
 
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
@@ -365,19 +366,23 @@ applies to both: React ships the moment one export islands, so neither package
 yet gives a consumer a bundle without React. Closing that needs the render-phase
 units refused *by the library*, not by us.
 
-**Phase 9 — The RSC tail.** `reviews/plans/2026-08-19-rsc-tail.md`. Three items
-the closed RSC follow-up never did, verified against `src/` at `38aa2b2`:
-a form submitted before hydration throws
-rather than being replayed. The `useId` collision between two roots is done
-(#18): `render`, `hydrate` and `renderToString` each take an
-`identifierPrefix`, defaulting to empty so a single-root application's ids are
-unchanged. `getServerSnapshot` was the third and is done:
-the compiler already declared three arguments for the hook, so a call written
-with one compiled and the two-parameter runtime dropped it —
-`examples/rsc`'s own cart passes three. Small and unrelated to each other. Worth a phase
+**Phase 9 — The RSC tail. Done 2026-08-21.** `reviews/plans/2026-08-19-rsc-tail.md`.
+Three items the closed RSC follow-up never did, verified against `src/` at
+`38aa2b2`. `getServerSnapshot` (#17): the compiler already declared three
+arguments for the hook, so a call written with one compiled and the
+two-parameter runtime dropped it — `examples/rsc`'s own cart passes three. The
+`useId` collision between two roots (#18): `render`, `hydrate` and
+`renderToString` each take an `identifierPrefix`, defaulting to empty so a
+single-root application's ids are unchanged. A form submitted before hydration
+(#19): the server renderer now emits an inline replay script, once per pass and
+only when that pass rendered a function Action, and the runtime drains what it
+parked as each Action attaches. Small and unrelated to each other. Worth a phase
 because every other difference from React here is in the README's list with a
-reason, and these are gaps rather than divergences. Sliced into three
-independent issues on 2026-08-19: #17, #18, #19, all `ready-for-agent`.
+reason, and these were gaps rather than divergences.
+
+#19 was finished together with #27 and #28 rather than on its own: all three are
+the same subsystem, and #19 could not be shown to work without the Chromium
+harness #27 built.
 
 **Phase 10 — Non-Vite adoptability.** An `unplugin` package, HMR outside Vite,
 and the `react-fgr` resolve condition a compiled dependency needs, which Vite
@@ -442,6 +447,7 @@ to watch, because hydration, native context and class support all add runtime:
 | 2026-08-19 | `70aefeb` | 6.2 KB | 51.7 KB |
 | 2026-08-20 | `e0ac322` | 6.5 KB | 51.7 KB |
 | 2026-08-20 | `8b269f1`+ | 6.6 KB | 51.7 KB |
+| 2026-08-21 | form Actions | 6.6 KB | 51.7 KB |
 
 The runtime roughly doubled while React semantics were filled in, and held flat
 through the 2026-08-17 work (a regression to 6.8 KB was found by the benchmark
@@ -463,6 +469,12 @@ it is 5% of the bundle for correctness on a pattern almost every form has.
 No benchmark was run, deliberately. Identical bytes settle this more firmly than
 a statistical A/B could, and `ab.mjs` refuses two identical arms by design — the
 same reasoning recorded for the bridge server seam below.
+
+The form-Actions work of 2026-08-21 is byte-identical too: 19805 raw, the same
+content hash before and after. The replay script is a string in
+`src/runtime/server.ts`, which a browser build never imports, and the default-prop
+fix moved work out of the runtime and into the template. Measured by building
+`HEAD` and the working tree separately rather than by reasoning about it.
 
 **Interaction speed** is a tie on small operations and a win where React
 re-checks work it does not need to. Measured again on 2026-08-18 at `34b35a6`
@@ -516,12 +528,15 @@ shape the `onChange` fault had:
   test: a `useCallback`'s identity is stable for the life of the component, so
   an Effect keyed on it runs once here and twice in React. Calling it gives the
   same answer, which is the whole reason React changes the identity.
-- **Form Actions cannot be checked in happy-dom at all.** React's machinery is
-  wired there — it renders its own `javascript:throw` sentinel into the form —
-  but neither `requestSubmit()` nor a button click reaches it, so React's arm
-  runs nothing and any comparison is vacuous. Verifying this claim needs one of
-  the repository's Chromium harnesses. Until then it rests on our behaviour and
-  is marked so in the table above.
+- **Form Actions could not be checked in happy-dom at all**, and the way that
+  read was itself misleading. React's machinery is wired there — it renders its
+  own `javascript:throw` sentinel into the form — but neither `requestSubmit()`
+  nor a button click reaches it, so React's arm ran nothing. That looked like
+  React declining the trigger, and #28 was filed on it. In Chromium React
+  responds to all three triggers, including a bare dispatched `submit` event:
+  its plugin listens at the root container and a bubbling submit reaches it like
+  any other event. Closed on the measurement rather than on a fix. The three
+  real divergences the same harness found are in the table above.
 
 The lesson underneath is narrower than "write more tests". A test written
 against our own output is not neutral: three in `test/app.test.ts` were
@@ -545,6 +560,8 @@ filed, and none is a limit of the fine-grained model:
 | an unrecognised React export compiles clean, costing semantics or the bundle | any | #23, fixed |
 | `suppressHydrationWarning` rendered as an attribute, and inert | any | #24, fixed |
 | a numeric style value serialises without units | client and server | #25, fixed |
+| `defaultValue`/`defaultChecked` written as properties, so `form.reset()` empties the field | client | #27, fixed |
+| a submitter naming an Action is also counted as a field of the form | client | #27, fixed |
 
 **#26 is fixed.** `delegate` listens on `input`, `change` and `click` and chooses
 per target as React does — text input and textarea while typing, checkbox and
@@ -659,6 +676,23 @@ either side, silently. React's unitless-property table now lives in
 properties take a bare number, `lineHeight`, `flexGrow`, `zIndex` and `opacity`
 were already correct, and a custom property is exempt because `--gap: 4` is not
 a length.
+
+**#27 found two more of the same class, and closed #28 without a fix.** Building
+the Chromium harness was the whole finding: on its first run React disagreed
+with us three times, in a file whose happy-dom predecessor had been green for
+weeks. Two are one mistake — `defaultValue` and `defaultChecked` resolved to the
+`value`/`checked` properties before anything decided property-or-attribute, so
+`form.reset()` restored an attribute nobody had written, and
+`defaultChecked={true}` wrote nothing at all. `<select>` and `<textarea>` keep
+the React spelling through to the runtime, because their default is an option
+and a text node rather than an attribute. The third is React's rule that a
+submitter naming an Action is not also a field of the form.
+
+#28 is the one that was not a fault. It was filed on the reading that React
+ignores a dispatched `submit` event where we run the Action. React does not
+ignore it; happy-dom simply could not produce a submission by any means, and an
+empty React arm reads the same as a React that declined. Closed on the
+measurement.
 
 That closes the audit. All six findings are fixed, and the two behind them —
 `dangerouslySetInnerHTML` and the `contentEditable` casing — with them.

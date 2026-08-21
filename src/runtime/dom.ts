@@ -27,7 +27,7 @@ import {
   untrack,
   isServerRendering,
 } from "./signal.js";
-import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, cssValue, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, cssValue, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -451,6 +451,13 @@ function setProp(el: Element, key: string, value: any) {
   }
   if ((key === "value" || key === "defaultValue") && el.nodeName === "SELECT") {
     setSelectValue(el as HTMLSelectElement, value);
+    return;
+  }
+  // A default is a property whose reflection the DOM already defines: on an
+  // input it is the `value`/`checked` attribute, on a textarea it is the text.
+  // Writing `value` instead left `form.reset()` with nothing to restore.
+  if (DEFAULT_PROPS.has(key)) {
+    (el as any)[key] = value == null ? (key === "defaultChecked" ? false : "") : value;
     return;
   }
   if (PROPERTY_PROPS.has(key)) {
@@ -1225,7 +1232,7 @@ function createSourceRow<T>(
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
 
-/** Options every root accepts. One field today, and it is `useId`'s. */
+/** Options every root accepts. */
 export interface RootOptions {
   /**
    * Distinguishes this root's `useId` values from another's. Two roots

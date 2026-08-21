@@ -90,14 +90,16 @@ describe("compiled-module HMR", () => {
     browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
     const page = await browser.newPage();
     const errors = collectErrors(page);
-    await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 5_000 });
-    await page.waitForSelector("[data-ready]", { timeout: 5_000 });
+    // Generous: this fixture forces dependency optimization, and the suite now
+    // runs four Chromium files that compete for the same machine.
+    await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForSelector("[data-ready]", { timeout: 30_000 });
     await new Promise((resolve) => setTimeout(resolve, 500));
 
     expect(
       errors.filter((error) => error.includes("Invalid hook call") || error.includes("reading 'useEffect'")),
     ).toEqual([]);
-  }, 15_000);
+  }, 60_000);
 
   it("updates a compiled leaf without refreshing its React parent or sibling", async () => {
     fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), "react-fgr-hmr-")));

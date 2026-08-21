@@ -30,6 +30,7 @@
  * imports `hydrate` shakes the whole file out.
  */
 
+import { FORM_REPLAY_ATTR } from "../shared/dom-tables.js";
 import { type Child, type RootOptions, insert, isSuppressed, registerClaims } from "./dom.js";
 import { batch, commitEffects, createRoot, withIdentifierPrefix } from "./signal.js";
 
@@ -410,6 +411,12 @@ export function hydrate(component: () => Child, container: Element, options: Roo
   return withIdentifierPrefix(options.identifierPrefix ?? "", () => createRoot((dispose) => {
     // The container's own children are the outermost slot: nothing above them
     // opened a frame, so hydration starts by opening one for them.
+    // The replay script deletes itself as it runs, so it is normally gone before
+    // this. Markup assembled by `innerHTML` never runs it, and then it is still
+    // here — a node the compiled tree has no claim for. Drop it either way.
+    for (const node of [...container.childNodes]) {
+      if ((node as Element).hasAttribute?.(FORM_REPLAY_ATTR)) container.removeChild(node);
+    }
     const server = [...container.childNodes];
     const original = container.innerHTML;
     for (const node of server) container.removeChild(node);

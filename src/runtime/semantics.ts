@@ -51,7 +51,9 @@ import {
   isServerRendering,
   insertionEffect,
   reportServerPending,
+  reportServerFormAction,
 } from "./signal.js";
+import { FORM_REPLAY_QUEUE } from "../shared/dom-tables.js";
 import {
   type Child,
   applyProp,
@@ -563,40 +565,88 @@ export function formAction(el: Element, key: string, action: () => unknown): voi
   // value that is not a function is a URL, which belongs on the element.
   effectOwned(() => {
     const next = action();
-    entry.action = typeof next === "function" ? next : undefined;
-    if (typeof next !== "function") applyProp(el, key === "action" ? "action" : "formaction", next);
+    // The raw value, not just a function: a submitter that carries a URL still
+    // overrides the form's Action, and that is only visible if the entry
+    // remembers it was there at all.
+    entry.action = next;
+    if (typeof next === "function") reportServerFormAction();
+    else applyProp(el, key === "action" ? "action" : "formaction", next);
   });
   const [, startTransition] = useTransition();
+
+  /**
+   * The platform's resolution order: a submitter that carries its own action
+   * supplies it, and then its name and value chose a handler rather than being
+   * a field of the form, so React leaves them out of the `FormData`. This does
+   * the same.
+   */
+  const choose = (form: HTMLFormElement, submitter: HTMLElement | null) => {
+    const override = submitter ? formActions.get(submitter) : undefined;
+    return { action: override ? override.action : formActions.get(form)?.action, own: Boolean(override) };
+  };
+
+  const run = (form: HTMLFormElement, chosen: (data: FormData) => unknown, data: FormData) =>
+    startTransition(async () => {
+      try {
+        await chosen(data);
+      } finally {
+        form.reset();
+      }
+    });
 
   const wire = (form: HTMLFormElement | null) => {
     if (!form || wired.has(form)) return;
     wired.add(form);
     const submit = (event: Event) => {
-      const submitter = (event as SubmitEvent).submitter;
-      const chosen = (submitter && formActions.get(submitter)?.action) || formActions.get(form)?.action;
+      const submitter = (event as SubmitEvent).submitter ?? null;
+      const { action: chosen, own } = choose(form, submitter);
       if (typeof chosen !== "function") return;
       event.preventDefault();
-      const data = formData(form, submitter ?? null);
-      startTransition(async () => {
-        try {
-          await (chosen as (data: FormData) => unknown)(data);
-        } finally {
-          form.reset();
-        }
-      });
+      run(form, chosen as (data: FormData) => unknown, formData(form, own ? null : submitter));
     };
     // No cleanup: the listener belongs to the element, which the compiled DOM
     // owns, and it outlives every rebinding of the action itself.
     form.addEventListener("submit", submit);
+    // Anything submitted before this listener existed is waiting in the queue
+    // the server's inline script filled during parse. Draining it from a commit
+    // Effect rather than here is what lets a submitter's own Action, declared
+    // later in the same template, be found.
+    insertionEffect(() => replay(form, choose, run), false);
   };
 
   if (key === "action") {
     wire(el as HTMLFormElement);
     return;
   }
-  // A submitter is bound before it is in a document, so its form is unknown
-  // until it is clicked — which is always before the submit it causes.
+  // A submitter is bound before it is in a document, so its form is usually
+  // unknown until it is clicked — which is always before the submit it causes.
+  // Hydration is the exception: the node is already in the document, and a form
+  // with no Action of its own would otherwise never drain its queue.
+  wire((el as HTMLButtonElement).form);
   el.addEventListener("click", () => wire((el as HTMLButtonElement).form));
+}
+
+/** A submit the page captured before any Action was attached. */
+interface Replay {
+  form: HTMLFormElement;
+  submitter: HTMLElement | null;
+  data: FormData;
+}
+
+/** Runs whatever was submitted to `form` before its Action existed. */
+function replay(
+  form: HTMLFormElement,
+  choose: (form: HTMLFormElement, submitter: HTMLElement | null) => { action: unknown; own: boolean },
+  run: (form: HTMLFormElement, chosen: (data: FormData) => unknown, data: FormData) => void,
+): void {
+  const queue = (form.ownerDocument as unknown as Record<string, Replay[] | undefined>)[FORM_REPLAY_QUEUE];
+  if (!queue) return;
+  for (let at = 0; at < queue.length; at++) {
+    if (queue[at].form !== form) continue;
+    const [pending] = queue.splice(at--, 1);
+    const { action: chosen } = choose(form, pending.submitter);
+    if (typeof chosen === "function") run(form, chosen as (data: FormData) => unknown, pending.data);
+  }
 }
 
 /** The platform's own submitter rule: its name/value join the entry list in place. */

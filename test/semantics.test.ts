@@ -1071,10 +1071,21 @@ describe("ErrorBoundary", () => {
   });
 });
 
+/**
+ * Our own behaviour, quickly. React is the oracle for form Actions and React
+ * cannot be driven here — happy-dom produces no submission from
+ * `requestSubmit()` or a button click — so the comparison against React 19
+ * lives in `test/form-actions.test.ts`, in Chromium. These stay because they
+ * are cheap and they pin the shapes that file does not repeat.
+ */
 describe("form Actions", () => {
   /**
    * happy-dom parses a `<form>`'s following siblings as its children, so these
    * fixtures keep everything the assertions read inside the form.
+   *
+   * A dispatched event is a real trigger, not a weaker one: React's plugin
+   * listens at the root container and answers a bubbling submit the same way.
+   * Measured in Chromium, which is how #28 came to be closed without a fix.
    */
   const submit = (view: { find(selector: string): HTMLElement }) =>
     view.find("#form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));

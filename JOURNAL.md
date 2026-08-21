@@ -3,6 +3,46 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — #27, #28 and #19 together: the harness was the finding
+
+Folded on Seth's call: three tickets, one subsystem, and #19 could not be shown
+to work without the harness #27 built.
+
+- Learned: the harness paid for itself on its first run. React disagreed three
+  times, in a neighbourhood `test/semantics.test.ts` had reported green for
+  weeks. Two were one mistake — `defaultValue`/`defaultChecked` resolved to the
+  `value`/`checked` properties in `lower.ts` before anything decided
+  property-or-attribute, so `form.reset()` restored an attribute nobody had
+  written and `defaultChecked={true}` wrote nothing at all. Neither has anything
+  to do with forms as such; a Chromium form test is just where a reset happens.
+- Learned: `<select>` and `<textarea>` cannot take the same fix. Their default
+  is an option and a text node, not an attribute, so they keep the React
+  spelling through to the runtime, and `ServerElement` now reflects
+  `defaultValue`/`defaultChecked` the way a live element does. Stating the
+  reflection there is what kept `serialize` free of a special case.
+- **#28 was wrong, and closed without a fix.** It said React ignores a
+  dispatched `submit` where we run the Action. React does not: its plugin
+  listens at the root container and a bubbling submit reaches it like anything
+  else. happy-dom could not produce a submission by *any* means, and an empty
+  React arm reads exactly like a React that declined. Fourth time an environment
+  has lied in this repository — happy-dom twice, quirks mode once, now this.
+- Learned: four Chromium files share one optimizer cache, because each fixture
+  symlinks the repository's `node_modules` and Vite's default `cacheDir` sits
+  inside it. They overwrite each other and a fixture silently never mounts. Each
+  browser fixture needs its own `cacheDir`; `test/hmr.test.ts`'s cold-boot
+  timeouts went up for the same reason.
+- Decided for #19: the replay script deletes itself as it runs
+  (`document.currentScript.remove()`), rather than being something hydration
+  learns to skip. Then what the client adopts — ours, or React's around a
+  bridged subtree — is the markup the server wrote, and no claim walker needs to
+  know it existed. `hydrate` still sweeps a leftover, for markup assembled by
+  `innerHTML`, which never executes it.
+- Deferred: nothing from these three. The `renderBridged` window carries `nonce`
+  and `formReplayScript` for every bridge inside it, which is the only way to
+  reach a bridged render's options.
+- Result: 533 tests. Bundle byte-identical, 19805 raw — measured by building
+  `HEAD` and the working tree separately, not by reasoning about it.
+
 ## 2026-08-20 — #18: the first public API addition in a while, and why it had to be
 
 - Decided, with Seth: add `identifierPrefix` to `render`, `hydrate` and

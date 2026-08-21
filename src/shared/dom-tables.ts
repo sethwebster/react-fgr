@@ -48,6 +48,16 @@ export const FORM_ACTION_SENTINEL =
   "javascript:throw new Error('react-fgr: this form was submitted before its Action was attached.')";
 
 /**
+ * Where a submit that arrived before its Action is parked until hydration can
+ * run it. The server renderer's inline script fills it during parse; the
+ * runtime drains it as each form's Action attaches.
+ */
+export const FORM_REPLAY_QUEUE = "$$fgrFormReplay";
+
+/** Marks the inline script, so hydration can drop one it did not execute. */
+export const FORM_REPLAY_ATTR = "data-fgr-form-replay";
+
+/**
  * The DOM attribute name for a React prop, where the two differ.
  *
  * Taken from `react-dom`'s own table so the spellings match rather than being
@@ -246,7 +256,17 @@ export const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
   "disableRemotePlayback", "download", "formNoValidate", "hidden", "inert",
   "itemScope", "loop", "multiple", "noModule", "noValidate", "open",
   "playsInline", "readOnly", "required", "reversed", "scoped", "seamless",
+  // React's spelling of the initial `checked` attribute, and boolean the same
+  // way. Without it here `defaultChecked={true}` wrote nothing at all.
+  "defaultChecked",
 ]);
+
+/**
+ * React's names for an element's *initial* value. These are attributes, not
+ * properties: `form.reset()` restores what the markup said, so writing the
+ * property instead leaves a reset field empty.
+ */
+export const DEFAULT_PROPS: ReadonlySet<string> = new Set(["defaultValue", "defaultChecked"]);
 
 /** The attribute name to write for a React prop. */
 export function attributeName(prop: string): string {

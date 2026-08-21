@@ -479,7 +479,7 @@ one is implemented natively on the graph:
 | `Suspense` / `use()` / `lazy` | the boundary owns its DOM range and evaluation; after reveal, an urgent suspension hides content in place (React's `display: none`), disconnects layout Effects and refs, keeps state and passive Effects, and retries only the sink that suspended; Transitions retain revealed content |
 | `ErrorBoundary` | a persistent catcher scope owning its DOM range: setup, Effect, cleanup, ref, and Action failures in the subtree route to it, including failures raised while the subtree is being deleted |
 | `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained |
-| `<form action={fn}>` / `formAction` | the submit is intercepted, the action runs as an Action with the form's `FormData`, and the form resets when it settles |
+| `<form action={fn}>` / `formAction` | the submit is intercepted, the action runs as an Action with the form's `FormData`, and the form resets to its defaults when it settles; a `formAction` on the submitter overrides the form's, and then the submitter's own name and value stay out of the `FormData`, as they do in React |
 | `memo` | the identity — there are no re-renders to skip |
 | URL and handler-name protections | a `javascript:` URL in `src`/`href`/`action`/`formAction`/`xlink:href` is neutralized, and an attribute that looks like a handler but is not one (`onclick`, `ONCLICK`) is dropped with a diagnostic instead of becoming inline script — on the client, in static templates, and in server output |
 
@@ -548,13 +548,6 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   update can therefore call `onError` more than once. The fallback and the torn
   down subtree are the same either way
   (`test/differential/compiler-coverage.test.ts`, asserted against React 19);
-- a compiled `<form action={fn}>` runs its Action when a bare `submit` event is
-  dispatched at it, where React responds only to a real submission
-  (`requestSubmit()`, or a submit button's click). So a test library that
-  simulates submission by dispatching the event sees our Action run and React's
-  not. Being fixed (#28); it is listed here because a consumer can hit it today,
-  and it cannot be closed before the Chromium harness in #27 exists to prove the
-  fix matches React;
 - adjusting state during render is not supported and will not be. React's idiom
   for reacting to a changed prop — compare it to state, call a setter in the
   body, and let React discard the in-flight render and start over — has no
@@ -612,9 +605,28 @@ bundle that deliberately holds both halves, and a hand-assembled server entry
 can call `declareServerEnvironment` from `react-fgr/server` itself.
 
 A `<form action={fn}>` rendered on the server carries an inert sentinel in its
-`action`, as React's does, so a submit that arrives before the page has
-hydrated throws instead of navigating away and losing the page. React also
-emits a script that replays such a submission afterwards; this does not.
+`action`, as React's does, so a submit that arrives before the page has hydrated
+cannot navigate away and lose the page. The markup also carries a small inline
+script, once per render pass and only when that pass rendered a function Action,
+which catches such a submit and parks it; the Action runs it when hydration
+attaches it. The submitter's own name and value are in the `FormData`, and a
+form whose action is a real URL is left alone.
+
+The script deletes itself as it runs, so what hydration adopts — this runtime's
+or React's, around a bridged subtree — is the markup the server wrote. React
+does the same job by injecting into a document preamble it owns; this renders a
+subtree inside someone else's document and has no preamble to write to.
+
+Two options on the server renderer cover the awkward cases:
+
+```ts
+renderToString(() => App({}), { nonce });                  // strict CSP
+renderToString(() => App({}), { formReplayScript: false }); // no inline scripts
+```
+
+With the script off, a submit before hydration is lost unless you place
+`FORM_REPLAY_SCRIPT` — exported from `react-fgr/server` — yourself. Both options
+also apply to every bridge inside a `renderBridged(render, options)` window.
 
 A React island — a component the compiler could not lower — renders too, given
 one import in the server entry:

@@ -12,7 +12,7 @@ import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from 
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
-import { BOOLEAN_ATTRIBUTES, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
   ComponentIR,
@@ -614,8 +614,17 @@ function serializeElement(
     }
     const named = attributeName(prop.name);
     const literal = staticAttrText(prop.value);
-    if (literal === null || PROPERTY_PROPS.has(named) || prop.name === "style") {
-      plan.ops.push({ kind: "set", path, name: named, value: expr(prop.value, env, e) });
+    // `defaultValue` and `defaultChecked` name the element's initial
+    // *attribute*, and resolving the alias before this decision turned them
+    // into the `value`/`checked` properties instead — after which
+    // `form.reset()`, which restores what the markup said, emptied the field.
+    // `<select>` and `<textarea>` are the exceptions, because their default is
+    // not an attribute at all: one picks an option and the other is text. Both
+    // keep the React spelling so the runtime can tell a default from a value.
+    const isDefault = DEFAULT_PROPS.has(prop.name);
+    const property = isDefault ? view.tag === "select" || view.tag === "textarea" : PROPERTY_PROPS.has(named);
+    if (literal === null || property || prop.name === "style") {
+      plan.ops.push({ kind: "set", path, name: isDefault ? prop.name : named, value: expr(prop.value, env, e) });
       continue;
     }
     if (literal === undefined) continue;

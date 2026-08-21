@@ -181,6 +181,31 @@ export class ServerElement extends ServerNode {
     this.attributes.delete(name);
   }
 
+  /**
+   * React's `defaultValue`/`defaultChecked`, reflected the way a live element
+   * reflects them: a textarea's default is its text and everything else's is
+   * an attribute. Stating the reflection here is what keeps serialization free
+   * of a special case for it.
+   */
+  get defaultValue(): string {
+    return this.tagName === "textarea" ? this.textContent : (this.attributes.get("value") ?? "");
+  }
+
+  set defaultValue(value: unknown) {
+    const text = value == null ? "" : String(value);
+    if (this.tagName === "textarea") this.textContent = text;
+    else this.setAttribute("value", text);
+  }
+
+  get defaultChecked(): boolean {
+    return this.attributes.has("checked");
+  }
+
+  set defaultChecked(on: unknown) {
+    if (on) this.setAttribute("checked", "");
+    else this.removeAttribute("checked");
+  }
+
   // Serialized markup carries the qualified name, so the namespace itself is
   // not stored: `xlink:href` is what a parser needs to read it back.
   setAttributeNS(_namespace: string, qualified: string, value: string): void {
