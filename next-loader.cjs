@@ -1,0 +1,27 @@
+"use strict";
+/**
+ * The webpack loader shim. CJS because webpack requires loaders; the
+ * implementation lives in the ESM build and is reached with a dynamic import,
+ * which a loader may be async for.
+ */
+module.exports = function reactFgrNextLoader(source, map) {
+  const callback = this.async();
+  const layer = (this._module && this._module.layer) || null;
+  const options = this.getOptions ? this.getOptions() : {};
+  import("./dist/next.js")
+    .then(({ transformForNext }) => {
+      const result = transformForNext(source, {
+        filename: this.resourcePath,
+        layer,
+        isServer: !!options.isServer,
+        logGraph: !!options.logGraph,
+      });
+      if (!result) return callback(null, source, map);
+      for (const dependency of result.dependencies) this.addDependency(dependency);
+      for (const warning of result.warnings) this.emitWarning(new Error(warning));
+      // code null: the module stays React's (a hook island cannot server-render).
+      if (result.code === null) return callback(null, source, map);
+      callback(null, result.code, result.map || undefined);
+    })
+    .catch((error) => callback(error));
+};

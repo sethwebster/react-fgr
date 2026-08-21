@@ -384,11 +384,27 @@ reason, and these were gaps rather than divergences.
 the same subsystem, and #19 could not be shown to work without the Chromium
 harness #27 built.
 
-**Phase 10 — Non-Vite adoptability.** An `unplugin` package, HMR outside Vite,
-and the `react-fgr` resolve condition a compiled dependency needs, which Vite
-contributes today. Phase 7 proved the plugin runs under Rollup unchanged and
-under esbuild through a fifteen-line adapter; this is the difference between
-proven and usable. No plan written yet.
+**Phase 10 — Non-Vite adoptability. First slice done 2026-08-21: Next.js.**
+Redirected by Seth from the original "unplugin, HMR outside Vite" sketch to
+production Next. Next 16.3.2 App Router works end to end under webpack — Server
+Components, SSR, hydration, server actions — through `withReactFgr` in
+`next.config.mjs` and a loader (`src/next.ts`, `next-loader.cjs`) that mirrors
+the `@vitejs/plugin-rsc` shape: the `rsc` layer untouched, `"use client"`
+modules compiled with `clientBoundary`, server/hydrate registrations per layer.
+The application is idiomatic React with no react-fgr imports; `REACT_FGR=0`
+flips the same source to mainline React, and `test/next-store.test.ts` runs one
+purchase flow through both production builds of `examples/next-store` and holds
+every observable equal while requiring the machinery to differ. Plan and
+decisions: `reviews/plans/2026-08-21-next-integration.md`. Explicitly out:
+Turbopack (refused loudly — it cannot tell a loader its layer), dev-mode HMR
+semantics, pages router, edge runtime.
+
+It also flushed out a latent runtime bug no Vite harness had reached: a nested
+server render — a bridge inside a React island inside a bridged subtree —
+restored `globalThis.document` on exit, unbinding the outer pass's document on
+a browserless server. `renderToStringPending` now saves and restores the
+current bindings (`currentDocument()`), for the document and the
+server-rendering flag both.
 
 **Phase 11 — Devtools.** Risk 3 below, and the only one of the three with no
 plan and no work. Compiled components are not React fibers, so React DevTools

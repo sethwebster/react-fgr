@@ -3,6 +3,47 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — Phase 10 opens with Next, and Next found a nesting bug Vite never hit
+
+Seth redirected Phase 10 from the unplugin sketch to "latest production Next,
+RSC e2e, complex ecommerce app, idiomatic React only — swap the compiler out
+and everything still works." That last constraint decided the design: all
+wiring in `withReactFgr`, zero react-fgr imports in the app, `REACT_FGR=0` as
+the differential's second arm.
+
+- Learned: the compiler was already toolchain-free enough. The whole Next
+  integration is ~200 lines (`src/next.ts` + a CJS shim), because the sibling
+  resolver reads disk rather than the bundler graph and the `plugin-rsc` shape
+  transfers verbatim: rsc layer untouched, client modules `clientBoundary`,
+  registrations per layer.
+- **Found a real runtime bug**: `renderToStringPending` restored
+  `globalThis.document` — undefined on a browserless server — so a bridge >
+  island > bridge nesting unbound the outer render's document mid-pass and
+  `delegate` threw an invalid-WeakMap-key error. Same latent bug for the
+  serverRendering flag. Fixed by saving the current bindings. No Vite harness
+  nests that deeply; the store's product page does (AddToCart islands its
+  compiled sibling Quantity).
+- Learned: webpack's filesystem cache poisons any loader that reads sibling
+  files without declaring them — the symptom was a stale hook manifest that
+  looked exactly like a compiler bug and survived rebuilds until `.next` was
+  deleted. `transformForNext` now returns the files it consulted and the shim
+  calls `addDependency` for each.
+- Decided: a module holding a hook island stays on React, whole, automatically
+  — Next SSRs every client component and hook islands are client-only, so
+  compiling such a module can only crash the server. Derived from the file
+  alone so the two graphs agree. And the fallback module importing a compiled
+  sibling's hook is refused by name — the doctrine's forbidden seam, hit in
+  practice by checkout-form (React, `useRouter`) importing `useCart`
+  (compiled). The app-side fix was to remove the hook island instead
+  (`window.location.assign` after purchase), which let the form compile.
+- Learned: vitest's happy-dom default silently breaks node-side `fetch` to a
+  real port — the readiness probe got ECONNREFUSED against a listening server.
+  `// @vitest-environment node` on the e2e file.
+- Deferred: Turbopack (no layer information for loaders; `withReactFgr` throws
+  rather than silently not compiling), dev HMR, pages router, edge runtime,
+  `next/navigation` manifests. All named in
+  `reviews/plans/2026-08-21-next-integration.md`.
+
 ## 2026-08-21 — #27, #28 and #19 together: the harness was the finding
 
 Folded on Seth's call: three tickets, one subsystem, and #19 could not be shown

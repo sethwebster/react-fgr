@@ -1,0 +1,191 @@
+// @vitest-environment node
+//
+// Node, not happy-dom: the DOM in this file is Chromium's, and happy-dom's
+// fetch cannot reach a real TCP port to wait for `next start`.
+/**
+ * The Next.js integration, end to end, with mainline React as the oracle.
+ *
+ * `examples/next-store` is an ecommerce app written in ordinary React and
+ * Next idiom — App Router, Server Components, a server action, `next/link`,
+ * `next/navigation` — with no react-fgr import anywhere in it. The only wiring
+ * is `withReactFgr` in `next.config.mjs`, and `REACT_FGR=0` removes it.
+ *
+ * The same production build and the same browser flow run twice, once per arm,
+ * and every observable — quantities, totals, search results, the order the
+ * server action places — must agree. The arms must also *differ* in machinery:
+ * the compiled arm carries `fgr-children` bridge hosts and adopts the server's
+ * DOM nodes at hydration; the React arm has no hosts at all. Without that
+ * check, a loader that silently stopped compiling would pass as a perfect
+ * differential.
+ *
+ * Gated on the example's install: `npm install` in `examples/next-store` first.
+ * Each arm builds Next from scratch, so this file takes a few minutes.
+ */
+import { execFile } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import puppeteer, { type Browser, type Page } from "puppeteer";
+import { afterAll, describe, expect, it } from "vitest";
+
+const run = promisify(execFile);
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const appRoot = join(repositoryRoot, "examples/next-store");
+const installed = existsSync(join(appRoot, "node_modules/next"));
+
+let browser: Browser | undefined;
+let server: ReturnType<typeof execFile> | undefined;
+
+afterAll(async () => {
+  await browser?.close();
+  server?.kill();
+});
+
+interface FlowResult {
+  quantity: string | null;
+  count: string | null;
+  cartTotal: string | null;
+  swatch: string;
+  countAfterNavigation: string | null;
+  searchResults: string[];
+  orderId: string | null;
+  orderTotal: string | null;
+  bridgeHosts: number;
+  serverNodesAdopted: boolean;
+  errors: string[];
+}
+
+async function buildAndStart(compiled: boolean, port: number): Promise<void> {
+  const env = { ...process.env, REACT_FGR: compiled ? "1" : "0" };
+  rmSync(join(appRoot, ".next"), { recursive: true, force: true });
+  await run("npx", ["next", "build", "--webpack"], { cwd: appRoot, env, timeout: 300_000 });
+  server = execFile("npx", ["next", "start", "-p", String(port)], { cwd: appRoot, env });
+  const output: string[] = [];
+  server.stdout?.on("data", (chunk) => output.push(String(chunk)));
+  server.stderr?.on("data", (chunk) => output.push(String(chunk)));
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/`);
+      if (response.ok) return;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((settle) => setTimeout(settle, 500));
+  }
+  throw new Error(`next start did not come up:\n${output.join("")}`);
+}
+
+/** The purchase flow, identical for both arms. */
+async function purchase(page: Page, port: number): Promise<FlowResult> {
+  const errors: string[] = [];
+  page.on("pageerror", (error: unknown) => errors.push(error instanceof Error ? error.message : String(error)));
+
+  // Tag server-rendered nodes before any script runs, to prove adoption.
+  await page.evaluateOnNewDocument(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      (window as any).__ssrCartButton = document.querySelector("#cart-button");
+    });
+  });
+
+  await page.goto(`http://127.0.0.1:${port}/products/ridge-dac`, { waitUntil: "networkidle0", timeout: 30_000 });
+  const serverNodesAdopted = await page.evaluate(
+    () => (window as any).__ssrCartButton === document.querySelector("#cart-button"),
+  );
+  const bridgeHosts = await page.evaluate(() => document.querySelectorAll("fgr-children").length);
+
+  await page.click(".qty-up");
+  await page.click(".qty-up");
+  const quantity = await page.$eval(".qty-value", (el) => el.textContent);
+  await page.click("#add-to-cart");
+  await page.waitForSelector("#cart-drawer", { timeout: 5_000 });
+  const count = await page.$eval("#cart-count", (el) => el.textContent);
+  const cartTotal = await page.$eval("#cart-total", (el) => el.textContent);
+
+  await page.click('[data-thumb="1"]');
+  const swatch = await page.$eval("#gallery-active", (el) => (el as HTMLElement).style.background);
+
+  // Client-side navigation must keep client state alive in both engines.
+  await page.click("#cart-close");
+  await page.click("#catalog-link");
+  await page.waitForSelector("#listing", { timeout: 10_000 });
+  const countAfterNavigation = await page.$eval("#cart-count", (el) => el.textContent);
+
+  await page.type("#search", "nas");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#listing [data-product]").length === 1,
+    { timeout: 10_000 },
+  );
+  const searchResults = await page.$$eval("#listing [data-product]", (els) =>
+    els.map((el) => el.getAttribute("data-product")),
+  );
+
+  await page.click("#cart-button");
+  await page.waitForSelector("#to-checkout", { timeout: 5_000 });
+  await page.click("#to-checkout");
+  await page.waitForSelector("#checkout", { timeout: 10_000 });
+  await page.type('input[name="name"]', "Ada");
+  await page.type('input[name="email"]', "ada@example.com");
+  await page.click("#place-order");
+  await page.waitForSelector("#order-id", { timeout: 10_000 });
+  const orderId = await page.$eval("#order-id", (el) => el.textContent);
+  const orderTotal = await page.$eval("#order-total", (el) => el.textContent);
+
+  return {
+    quantity,
+    count,
+    cartTotal,
+    swatch,
+    countAfterNavigation,
+    searchResults: searchResults.filter((slug): slug is string => slug !== null),
+    orderId,
+    orderTotal,
+    bridgeHosts,
+    serverNodesAdopted,
+    errors,
+  };
+}
+
+/** Everything both arms must agree on; the machinery fields stay out. */
+const observable = (flow: FlowResult) => ({
+  quantity: flow.quantity,
+  count: flow.count,
+  cartTotal: flow.cartTotal,
+  swatch: flow.swatch,
+  countAfterNavigation: flow.countAfterNavigation,
+  searchResults: flow.searchResults,
+  // The order id increments per order in the in-memory book, so each arm —
+  // a fresh server — sees the same first id.
+  orderId: flow.orderId,
+  orderTotal: flow.orderTotal,
+  errors: flow.errors,
+});
+
+describe.skipIf(!installed)("the Next store, compiled against mainline React", () => {
+  it("runs the same purchase flow identically under both engines", async () => {
+    browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
+
+    await buildAndStart(true, 4361);
+    const compiled = await purchase(await browser.newPage(), 4361);
+    server?.kill();
+
+    // Compiled means compiled: bridge hosts in the DOM, and hydration adopted
+    // the server's own nodes rather than rebuilding them.
+    expect(compiled.bridgeHosts).toBeGreaterThan(0);
+    expect(compiled.serverNodesAdopted).toBe(true);
+    expect(compiled.errors).toEqual([]);
+
+    await buildAndStart(false, 4362);
+    const react = await purchase(await browser.newPage(), 4362);
+    server?.kill();
+
+    expect(react.bridgeHosts).toBe(0);
+    expect(observable(compiled)).toEqual(observable(react));
+
+    // The flow did what a purchase does, in both.
+    expect(react.quantity).toBe("3");
+    expect(react.cartTotal).toBe("$747.00");
+    expect(react.searchResults).toEqual(["tarn-nas"]);
+    expect(react.orderId).toMatch(/^Order NS-\d+$/);
+  }, 600_000);
+});

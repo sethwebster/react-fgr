@@ -15,7 +15,9 @@
     "./vite": "./dist/vite.js",
     "./runtime/react": "./dist/runtime/react.js",
     "./runtime/hydrate": "./dist/runtime/hydrate.js",
-    "./runtime/react-server": "./dist/runtime/react-server.js"
+    "./runtime/react-server": "./dist/runtime/react-server.js",
+    "./next": "./dist/next.js",
+    "./next/loader": "./next-loader.cjs"
   },
   "scripts": {
     "test": "vitest run",
@@ -83,7 +85,8 @@
   "files": [
     "dist",
     "bin",
-    "README.md"
+    "README.md",
+    "next-loader.cjs"
   ],
   "peerDependencies": {
     "react": ">=18",

@@ -1,0 +1,80 @@
+# Plan: Phase 10, Next.js
+
+Date: 2026-08-21. Status: first slice done the same day — production App Router
+with RSC, end to end, on Next 16.3.2 under webpack. Written after the work
+rather than before it; Seth redirected the phase from "unplugin, HMR outside
+Vite" to "pull down the latest production Next.js and get this working there",
+with one constraint that decided the whole architecture: the application must be
+idiomatic React only, so the compiler can be swapped out for mainline React and
+everything still works.
+
+## The shape
+
+Everything mirrors the proven `@vitejs/plugin-rsc` path:
+
+- Server Components are React's and are never compiled. The loader leaves
+  Next's `rsc` layer completely alone — Next's flight loader reads the original
+  `"use client"` files there and must see them unmodified.
+- A `"use client"` module is compiled with `clientBoundary`, so its exports are
+  bridges under the original names. Nothing in application code imports
+  react-fgr; the only wiring is `withReactFgr` in `next.config.mjs`, and
+  `REACT_FGR=0` removes it.
+- The `ssr` layer gets the server-environment registration (bridges emit markup
+  inside React's SSR); the browser layer gets the hydration registration
+  (bridges adopt that markup).
+
+Files: `src/next.ts` (wrapper + transform), `next-loader.cjs` (CJS shim webpack
+requires; the ESM implementation is reached with a dynamic import), package
+exports `./next` and `./next/loader`. The Vite plugin's injection helpers are
+now exported from `src/vite.ts` and shared.
+
+The proof is `examples/next-store` — an ecommerce store using App Router,
+Server Components, a server action, `next/link`, `next/navigation`, Suspense,
+dynamic routes and search params — and `test/next-store.test.ts`, which builds
+the app twice (compiled and `REACT_FGR=0`), drives one purchase flow through
+both in Chromium, and requires every observable to agree while requiring the
+machinery to differ (bridge hosts present in one arm, absent in the other, and
+hydration adopting the server's own DOM nodes).
+
+## Decisions the work forced
+
+- **A module holding a hook island stays on React, whole.** A hook island runs
+  in a hidden React root, which needs a DOM, and Next server-renders every
+  client component — so such a module cannot run compiled there at all. The
+  loader falls back automatically, per module, derived from the file alone so
+  the ssr and browser graphs cannot disagree. `next/navigation` hooks are the
+  common case.
+- **The React-fallback module must not import a compiled sibling's hook.** That
+  is the doctrine's forbidden seam, and the loader now refuses it by name
+  instead of letting an accessor-shaped value fail somewhere later.
+- **Sibling reads are webpack dependencies.** The loader consults sibling files
+  for hook manifests; webpack's filesystem cache knows nothing about them, and
+  the miss produced a stale-manifest bailout that only a cache delete cured.
+  `transformForNext` now reports every file it read and the shim declares each
+  with `addDependency`.
+
+## Found underneath, not Next-specific
+
+`renderToStringPending` restored `globalThis.document` on exit — undefined on a
+browserless server — so a *nested* server render (a bridge inside a React
+island inside a bridged subtree) unbound the outer render's document mid-pass,
+and `delegate` blew up with an invalid WeakMap key. Same latent bug for the
+`serverRendering` flag. Both now save and restore the current binding
+(`currentDocument()` in `src/runtime/dom.ts`). Next was merely the first
+integration to nest that deeply.
+
+## Explicitly out of this slice
+
+- **Turbopack**, which is Next 16's default. Its loader interface cannot say
+  which layer a module is in, and without that the compiler would eat Server
+  Components. `withReactFgr` throws under Turbopack rather than building a
+  silently uncompiled app; the example's scripts pass `--webpack`. Lifting this
+  needs either a Turbopack condition surface for layers or a different
+  detection, and is the phase's next real problem.
+- **Dev-mode HMR semantics.** `next dev --webpack` works (verified serving
+  compiled markup), but editing a compiled module goes through React Refresh's
+  full-reload path rather than the Vite plugin's targeted HMR.
+- **Pages router and the edge runtime.** Untested, undocumented, unclaimed.
+- **Manifests for `next/navigation`**, which would let `useRouter`-holding
+  modules compile instead of falling back. Worth doing once the fallback rule
+  has been in use for a while.

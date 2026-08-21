@@ -13,9 +13,9 @@
  */
 
 import { FORM_ACTION_SENTINEL, FORM_REPLAY_ATTR, FORM_REPLAY_QUEUE } from "../shared/dom-tables.js";
-import { type Child, type RootOptions, declareServerEnvironment, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
+import { type Child, type RootOptions, currentDocument, declareServerEnvironment, insert, registerServerHtml, setBridgingOnServer, setDocument } from "./dom.js";
 import { serialize, serverDocument, serverRoot } from "./server-dom.js";
-import { batch, collectServerFormAction, collectServerPending, createRoot, setServerRendering, withIdentifierPrefix } from "./signal.js";
+import { batch, collectServerFormAction, collectServerPending, createRoot, isServerRendering, setServerRendering, withIdentifierPrefix } from "./signal.js";
 
 export interface ServerOptions extends RootOptions {
   /** `nonce` for the inline replay script, for a page under a strict CSP. */
@@ -98,7 +98,13 @@ export function renderToStringPending(
   html: string;
   pending: PromiseLike<unknown>[];
 } {
-  const previous = (globalThis as { document?: unknown }).document;
+  // The *current* bindings, not the globals: this render may be nested inside
+  // another server render (a bridge inside a React island inside a bridged
+  // subtree), and restoring `globalThis.document` — undefined on a browserless
+  // server — would unbind the outer pass mid-flight. Found by exactly that
+  // nesting under Next.
+  const previousDocument = currentDocument();
+  const wasServerRendering = isServerRendering();
   setDocument(serverDocument);
   setServerRendering(true);
   const root = serverRoot();
@@ -123,8 +129,8 @@ export function renderToStringPending(
     const script = result.sawAction && options.formReplayScript !== false ? replayTag(options.nonce) : "";
     return { html: script + result.result, pending };
   } finally {
-    setServerRendering(false);
-    setDocument(previous);
+    setServerRendering(wasServerRendering);
+    setDocument(previousDocument);
   }
 }
 

@@ -44,6 +44,17 @@ export function setDocument(next: unknown): void {
 }
 
 /**
+ * What `setDocument` last installed. A nested server render — a bridge inside
+ * an island inside a bridge — must restore *this* on exit, not
+ * `globalThis.document`: on a browserless server the global is undefined, and
+ * restoring it mid-pass unbinds the outer render's document while it is still
+ * building.
+ */
+export function currentDocument(): unknown {
+  return doc;
+}
+
+/**
  * A layout-transparent host, from whichever document is in use. Built here
  * rather than against the global `document` so it works on a server, where
  * there is none and the runtime is building into an object tree instead.

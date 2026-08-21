@@ -35,7 +35,7 @@ import { linkReactModule } from "./compiler/react-link.js";
  * decides which module graph a file belongs to, and it only counts as the first
  * statement — so anything injected has to go after it.
  */
-const DIRECTIVE = /^\s*(['"])use (?:client|server)\1;?[^\S\n]*\n?/;
+export const DIRECTIVE = /^\s*(['"])use (?:client|server)\1;?[^\S\n]*\n?/;
 
 /** True for an environment that runs on a server: Vite's `ssr`, an RSC one, or a custom name. */
 function isServerEnvironment(environment: { name?: string; config?: { consumer?: string } } | undefined): boolean {
@@ -77,7 +77,7 @@ function resolvesReactServer(config: { resolve?: { conditions?: readonly string[
  * empty entries — and a map left unshifted points every frame at the wrong row,
  * which is worse than no map at all.
  */
-function shiftMap(map: RawSourceMap | null, atLine: number, lines: number): RawSourceMap | null {
+export function shiftMap(map: RawSourceMap | null, atLine: number, lines: number): RawSourceMap | null {
   if (!map || lines <= 0) return map;
   if (typeof map.mappings !== "string") return map;
   const rows = map.mappings.split(";");
@@ -87,13 +87,13 @@ function shiftMap(map: RawSourceMap | null, atLine: number, lines: number): RawS
 }
 
 /** How many lines an injection added, and where it put them. */
-function injectionShift(before: string, after: string): { atLine: number; lines: number } {
+export function injectionShift(before: string, after: string): { atLine: number; lines: number } {
   const directive = DIRECTIVE.exec(before);
   const atLine = directive ? 1 : 0;
   return { atLine, lines: after.split("\n").length - before.split("\n").length };
 }
 
-function withHydrationRegistration(
+export function withHydrationRegistration(
   code: string,
   environment: { name?: string; config?: { consumer?: string } } | undefined,
   options: PluginOptions,
@@ -105,7 +105,7 @@ function withHydrationRegistration(
   return `${code.slice(0, at)}${line}${code.slice(at)}`;
 }
 
-function withServerRegistration(
+export function withServerRegistration(
   code: string,
   environment: { name?: string; config?: { consumer?: string } } | undefined,
   report: Array<{ mode: string }>,

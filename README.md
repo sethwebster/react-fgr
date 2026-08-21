@@ -802,6 +802,43 @@ Not yet: `"use server"` functions declared inside a compiled module
 directive-in-a-compiled-module case is untested), and a compiled module that
 re-exports a component from a sibling across the `"use client"` boundary.
 
+## Next.js
+
+Next 16 App Router works end to end — Server Components, SSR, hydration,
+server actions — through one wrapper in `next.config.mjs`:
+
+```js
+import { withReactFgr } from "react-fgr/next";
+
+export default withReactFgr({
+  // your Next config
+});
+```
+
+The application itself contains no react-fgr code at all. Server Components
+stay React's; every `"use client"` module compiles, and what it exports is
+already a bridge under the original name, so React's RSC payload renders it
+untouched. Set `REACT_FGR=0` and the same source is a stock Next app on
+mainline React — `test/next-store.test.ts` runs one purchase flow through both
+builds of `examples/next-store` and holds every observable equal.
+
+The rules that fall out of Next's constraints:
+
+- **webpack only** (`next dev --webpack`, `next build --webpack`). Turbopack —
+  Next 16's default — cannot tell a loader which module layer it is in, and
+  without that the compiler would eat Server Components. `withReactFgr` throws
+  under Turbopack rather than building a silently uncompiled app.
+- **A module holding a hook island stays on React, whole.** Next
+  server-renders every client component, and a hook island is client-only, so
+  the loader leaves such a module — `useRouter`, `useSearchParams`,
+  `usePathname` are the usual causes — to SWC in both graphs, with a warning.
+  It behaves exactly as it does in the stock app.
+- A module left on React that imports a compiled sibling's *hook* is refused by
+  name: ordinary React code cannot call a compiled hook. Keep router hooks and
+  compiled hooks in separate modules.
+- Editing a compiled module under `next dev` goes through React Refresh's
+  full-reload path, not the Vite plugin's targeted HMR.
+
 ## Third-party libraries
 
 A dependency's relationship to the compiler depends on what it exports, and

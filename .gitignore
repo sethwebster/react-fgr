@@ -5,6 +5,7 @@ dist
 bench/dist/
 bench/dist-demo/
 bench/dist-market-grid/
+.next/
 bench/results/index.html
 bench/results/.nojekyll
 graphify-out
