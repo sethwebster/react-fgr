@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { compileLean } from "../src/compiler/index.js";
+
+/**
+ * One calling convention per module edge. Found in the wild: a component with
+ * no JSX (`return children`) is emitted verbatim — React-mode — while the
+ * sibling hook it calls compiled to the accessor convention, and the emitted
+ * module handed React code an accessor where the source had a string
+ * (`slug is not a function`, after two silently wrong reads).
+ */
+describe("convention consistency across a module", () => {
+  it("demotes a hook called by a verbatim no-JSX component", () => {
+    const result = compileLean(
+      `
+      function useHasReported(slug) {
+        const [value, setValue] = useState(false);
+        useEffect(() => {
+          setValue(window.localStorage.getItem("reported-" + slug) === "true");
+        }, [slug]);
+        return value;
+      }
+      export default function CanReport({ slug, children, fallback }) {
+        const hasReported = useHasReported(slug);
+        if (hasReported) return fallback;
+        return children;
+      }
+      `,
+      { inject: true, clientBoundary: true, hydratable: true },
+    );
+    const hook = result.report.find((unit) => unit.name === "useHasReported");
+    expect(hook?.mode).toBe("bailout");
+    // The emitted module never calls the parameter as an accessor.
+    expect(result.code).not.toMatch(/slug\(\)/);
+    expect(result.diagnostics.some((d) => d.code === "convention-follows-caller")).toBe(true);
+  });
+
+  it("cascades: a native unit calling a demoted hook goes React-mode too", () => {
+    const result = compileLean(
+      `
+      function useShared(key) {
+        const [v] = useState(key);
+        return v;
+      }
+      function usePanel(key) {
+        return useShared(key) + "!";
+      }
+      export function Panel({ k }) {
+        const label = usePanel(k);
+        return <p>{label}</p>;
+      }
+      export function Verbatim({ k, children }) {
+        useShared(k);
+        return children;
+      }
+      `,
+      { inject: true, clientBoundary: true, hydratable: true },
+    );
+    const modes = Object.fromEntries(result.report.map((unit) => [unit.name, unit.mode]));
+    // Verbatim (no JSX) is React-mode; useShared must bail for it; usePanel
+    // and Panel call into the demoted chain and follow it.
+    expect(modes.useShared).toBe("bailout");
+    expect(modes.usePanel).toBe("bailout");
+    expect(modes.Panel).toBe("bailout");
+  });
+
+  it("leaves unrelated hooks native", () => {
+    const result = compileLean(
+      `
+      function useCount() {
+        const [n, setN] = useState(0);
+        return [n, setN];
+      }
+      function useShared(key) {
+        const [v] = useState(key);
+        return v;
+      }
+      export function Counter() {
+        const [n, setN] = useCount();
+        return <button onClick={() => setN(n + 1)}>{n}</button>;
+      }
+      export function Verbatim({ k, children }) {
+        useShared(k);
+        return children;
+      }
+      `,
+      { inject: true, clientBoundary: true, hydratable: true },
+    );
+    const modes = Object.fromEntries(result.report.map((unit) => [unit.name, unit.mode]));
+    expect(modes.useShared).toBe("bailout");
+    expect(modes.useCount).toBe("native");
+    expect(modes.Counter).toBe("native");
+  });
+});

@@ -3,6 +3,46 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — Two more from the wild: bridged children on the server, and the seam nobody rewrote
+
+Same app, next round. Ran it from a copy in /tmp (his tree untouched), pulled
+real stacks out of Next's error payload and an in-page hook for
+AggregateError.errors — puppeteer's pageerror serialization drops them.
+
+- **Bridged children crashed the server.** `Bridged → childHost → hostElement`
+  with no document bound: a Server Component passing React children into a
+  compiled client component creates the children-portal host outside the
+  server-render window. Fizz never renders portals, so the fix is to skip the
+  portal on the server; children arrive client-side exactly as a portal's do.
+  The store never passes children across that seam, which is why it never saw
+  this. Differential added to `test/differential/bridge-server.test.ts`.
+- **`slug is not a function` was the forbidden seam, same-module edition —
+  and bailed units were never exempt.** `CanReport` returns `children` with no
+  JSX, so it is not a unit at all; it is verbatim React-mode code, and it
+  called a natively compiled sibling hook. Reading `react-compat.ts` while
+  fixing it showed the larger truth: nothing has ever rewritten *any*
+  React-mode caller's calls into compiled sibling hooks — bailed units
+  included. The mixed modules the vendored builds shipped were latently broken
+  on exactly those edges; no test had walked one.
+- The fix is a fixpoint partition in `compile()`
+  (`enforceConventionConsistency`): React-mode callers (bailed units and
+  verbatim top-level functions) demote the local hooks they call — the
+  original source is a perfectly good React hook — and native units calling a
+  demoted hook go React-mode with it. Plain functions are exempt: Phase 8 made
+  them compiled-convention by construction, and forgetting that on the first
+  cut demoted most of usehooks-ts.
+- The honest cost, recorded: usehooks-ts under the consistent partition is 11
+  native + 3 compat + 18 bailout, against the 30/32 the STATUS table counts.
+  The 30 were units that compiled natively in modules whose cross-convention
+  edges were unsound; the runtime tests pass either way because they exercised
+  the clean part. STATUS needs the sharper number.
+- DX rode along: `info:` diagnostics no longer go through `emitWarning`
+  (Next printed every one as a per-layer "Error:" block), warnings carry the
+  `[react-fgr]` prefix with no fake stack, and the flush AggregateError now
+  names its first inner error — the message was all a consumer could see.
+- Open observation: one intermittent React "server text didn't match" on the
+  compiled arm (React arm clean); not reproduced on a second run. Unattributed.
+
 ## 2026-08-21 — The same crash again, and the cache that served it
 
 Seth re-ran the app on v0.2.1 and got the identical crash. Both packages were

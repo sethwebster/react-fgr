@@ -164,3 +164,26 @@ describe("a compiled subtree inside a React server render", () => {
     expect(html).not.toContain('id="compiled"');
   });
 });
+
+describe("a bridge given React children, on the server", () => {
+  it("renders without a document-bound crash; children arrive client-side, as a portal's do", () => {
+    const { exports } = (() => {
+      const result = compile(
+        `function Shell({ title }) { return <section><h2>{title}</h2></section>; }`,
+        { inject: true, hydratable: true },
+      );
+      const factory = new Function("__rt", `${result.code}\nreturn { Shell };`);
+      return { exports: factory(injected) as Record<string, any> };
+    })();
+    const Bridged = reactCompat.bridge(exports.Shell);
+    // The exact shape that crashed the first real Next app: a Server Component
+    // passing children into a compiled client component. Fizz never renders
+    // portals, so the server contract is "no crash, host markup present".
+    const html = renderBridged(() =>
+      reactRenderToString(
+        React.createElement(Bridged, { title: "t" }, React.createElement("em", null, "kid")),
+      ),
+    );
+    expect(html).toContain("<h2>t</h2>");
+  });
+});

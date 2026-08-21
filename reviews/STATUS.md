@@ -361,7 +361,14 @@ Neither package reaches its full count, and neither remainder is work:
   matching a transpiler's output shape, which is not the same thing as
   supporting a React shape.
 
-So the honest ceiling here is 30 of 32 and 36 of 39, and Risk 1 below still
+**Corrected 2026-08-21:** those counts predate the convention-consistency
+partition, which found that no React-mode caller's calls into compiled sibling
+hooks were ever rewritten — the mixed modules were latently unsound on those
+edges. Under the consistent partition usehooks-ts is 11 native + 3 compat + 18
+bailout. The runtime tests pass under both regimes because they exercised the
+clean part of the graph.
+
+So the honest ceiling before that correction was 30 of 32 and 36 of 39, and Risk 1 below still
 applies to both: React ships the moment one export islands, so neither package
 yet gives a consumer a bundle without React. Closing that needs the render-phase
 units refused *by the library*, not by us.

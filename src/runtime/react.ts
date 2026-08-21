@@ -721,7 +721,11 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       null,
       React.createElement(ReactiveChildren, { key: `${hotRevision}:${generation}`, accessor, owner }),
       // The compiled child places `childHost` in the document; React fills it.
-      props.children !== undefined ? createPortal(props.children, current.childHost) : null,
+      // Not on a server: Fizz never renders portals, and creating the host
+      // there touched `document.createElement` with no document bound — found
+      // by the first Server Component that passed children into a bridge.
+      // The children arrive on the client, exactly as a portal's do.
+      props.children !== undefined && !bridgeServerHtml() ? createPortal(props.children, current.childHost) : null,
     );
   };
 }

@@ -6,7 +6,7 @@ import { isClientBoundary, lowerModule } from "./lower.js";
 import { setKeepLocations } from "./ast.js";
 import { injectViteHmr } from "./hmr.js";
 import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
-import type { ComponentIR, Diagnostic, HookSignature, Mode, ModuleIR, View } from "./ir.js";
+import type { ComponentIR, Diagnostic, HookIR, HookSignature, Mode, ModuleIR, View } from "./ir.js";
 
 export * from "./ir.js";
 export { analyzeModule, nameAnonymousDefaults } from "./analyze.js";
@@ -123,6 +123,8 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     resolveLocalComponent: options.resolveLocalComponent,
     allowHookObjectSpread: options.allowHookObjectSpread,
   });
+
+  enforceConventionConsistency(ir, file.program);
 
   // Read the exported modes off the analyzed program before lowering rewrites
   // it: a client boundary republishes its exports through bridges, and the
@@ -278,6 +280,104 @@ function encodeVlq(value: number): string {
 }
 
 /** Manifest entries for the hooks a module compiled natively. */
+/**
+ * One calling convention per module edge.
+ *
+ * A React-mode function — a bailed-out unit, or a verbatim top-level function
+ * the analyzer never claimed (a component with no JSX, `return children`) —
+ * calls hooks the React way; a compiled hook takes and returns accessors. If
+ * React-mode code calls a natively compiled sibling hook, the emitted module
+ * hands React code an accessor where the source had a value — found in the
+ * wild as `slug is not a function`, with two silently wrong reads before the
+ * throw. Nothing rewrites these calls (`react-compat` bridges components
+ * only), so the module must partition cleanly instead:
+ *
+ *   1. every local hook a React-mode caller touches bails with it — its
+ *      original source is a perfectly good React hook;
+ *   2. every native unit that calls a now-bailed hook goes React-mode too;
+ *
+ * to fixpoint. Plain functions are compiled-convention by construction
+ * (Phase 8) and are neither demoted nor demoting.
+ */
+function enforceConventionConsistency(ir: ModuleIR, program: t.Program): void {
+  const hooks = new Map(ir.hooks.map((hook) => [hook.name, hook]));
+  if (!hooks.size) return;
+  const units: Array<{ name: string; mode: Mode; node: t.Function; unit: ComponentIR | HookIR | null }> = [
+    ...ir.components.map((component) => ({ name: component.name, mode: component.mode, node: component.node, unit: component as ComponentIR | HookIR })),
+    ...ir.hooks.map((hook) => ({ name: hook.name, mode: hook.mode, node: hook.node, unit: hook as ComponentIR | HookIR })),
+  ];
+
+  const unitNames = new Set([...units.map((unit) => unit.name), ...ir.plainFunctions]);
+  for (const statement of program.body) {
+    const declaration = statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
+      ? statement.declaration
+      : statement;
+    if (!declaration) continue;
+    if (declaration.type === "FunctionDeclaration" && declaration.id && !unitNames.has(declaration.id.name)) {
+      units.push({ name: declaration.id.name, mode: "bailout", node: declaration, unit: null });
+    }
+    if (declaration.type === "VariableDeclaration") {
+      for (const declarator of declaration.declarations) {
+        if (
+          declarator.id.type === "Identifier" &&
+          !unitNames.has(declarator.id.name) &&
+          declarator.init &&
+          (declarator.init.type === "ArrowFunctionExpression" || declarator.init.type === "FunctionExpression")
+        ) {
+          units.push({ name: declarator.id.name, mode: "bailout", node: declarator.init, unit: null });
+        }
+      }
+    }
+  }
+
+  const callsOf = (node: t.Function): Set<string> => {
+    const called = new Set<string>();
+    t.traverseFast(node, (child) => {
+      if (child.type === "CallExpression" && child.callee.type === "Identifier" && hooks.has(child.callee.name)) {
+        called.add(child.callee.name);
+      }
+    });
+    return called;
+  };
+
+  const demote = (entry: (typeof units)[number], why: string) => {
+    entry.mode = "bailout";
+    if (!entry.unit) return;
+    entry.unit.mode = "bailout";
+    entry.unit.diagnostics.push({
+      severity: "warning",
+      code: "convention-follows-caller",
+      message: why,
+      component: entry.name,
+      line: entry.node.loc?.start.line,
+      column: entry.node.loc?.start.column,
+    });
+  };
+
+  for (let changed = true; changed; ) {
+    changed = false;
+    const bailedHooks = new Set(ir.hooks.filter((hook) => hook.mode === "bailout").map((hook) => hook.name));
+    for (const entry of units) {
+      const called = callsOf(entry.node);
+      if (entry.mode === "bailout") {
+        // React-mode caller: the hooks it touches must be React hooks.
+        for (const name of called) {
+          const hook = units.find((candidate) => candidate.unit === hooks.get(name));
+          if (hook && hook.mode !== "bailout") {
+            demote(hook, `\`${name}\` is called by \`${entry.name}\`, which runs on React, so it stays a React hook.`);
+            changed = true;
+          }
+        }
+      } else if ([...called].some((name) => bailedHooks.has(name))) {
+        // Compiled caller of a React hook: no adapter exists for that call, so
+        // the caller keeps React's execution model too.
+        demote(entry, `\`${entry.name}\` calls a hook that stays on React, so it runs on React as well.`);
+        changed = true;
+      }
+    }
+  }
+}
+
 export function manifestOf(ir: ModuleIR): HookManifest {
   const manifest: HookManifest = {};
   for (const hook of ir.hooks) {

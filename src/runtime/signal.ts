@@ -1552,7 +1552,14 @@ function throwFlushFailures(): void {
   if (!failures) return;
   flushFailures = null;
   if (failures.length === 1) throw failures[0];
-  throw new AggregateError(failures, "react-fgr: multiple effects failed during one flush");
+  // The first failure rides in the message: browsers print an AggregateError's
+  // message and hide `.errors`, and a consumer's console showed nothing but
+  // this line while the real error was `slug is not a function` underneath.
+  const first = failures[0] instanceof Error ? (failures[0] as Error).message : String(failures[0]);
+  throw new AggregateError(
+    failures,
+    `react-fgr: ${failures.length} effects failed during one flush; first: ${first}`,
+  );
 }
 
 export function setBeforeFlush(fn: (() => void) | null): void {

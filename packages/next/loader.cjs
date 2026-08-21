@@ -20,7 +20,14 @@ module.exports = function reactFgrNextLoader(source, map) {
       });
       if (!result) return callback(null, source, map);
       for (const dependency of result.dependencies) this.addDependency(dependency);
-      for (const warning of result.warnings) this.emitWarning(new Error(warning));
+      for (const warning of result.warnings) {
+        // `info:` diagnostics are advice, not problems; surfacing them through
+        // emitWarning made Next print each one as a per-layer "Error:" block.
+        if (warning.startsWith("info:")) continue;
+        const error = new Error("[react-fgr] " + warning);
+        error.stack = ""; // the frame is the diagnostic's file:line, not this shim
+        this.emitWarning(error);
+      }
       // code null: the module stays React's (a hook island cannot server-render).
       if (result.code === null) return callback(null, source, map);
       callback(null, result.code, result.map || undefined);
