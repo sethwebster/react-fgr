@@ -473,6 +473,25 @@ export function createContext<T>(defaultValue?: T): Context<T> {
   return context;
 }
 
+/**
+ * Adopts a context object some other library created with React's own
+ * `createContext`, so compiled `useContext` can read it: through a provider on
+ * this side if one exists, and through the React context seam — seeded and
+ * kept live by the bridge — when the provider lives in a React tree above the
+ * seam. The object is registered like one of ours; its `_currentValue` is what
+ * React itself maintains, on the client and inside its server renderer, which
+ * is exactly what the seam's capture reads.
+ */
+export function adoptReactContext<T>(context: unknown): Context<T> {
+  const foreign = context as Context<T>;
+  if (!foreign.id) {
+    foreign.id = Symbol("adopted-context");
+    foreign.defaultValue = foreign._currentValue;
+    allContexts.push(foreign);
+  }
+  return foreign;
+}
+
 /** An owner-tree context entry: the value, and the context it belongs to. */
 export interface ContextEntry {
   context: Context<unknown>;

@@ -73,6 +73,7 @@ export {
 } from "./dom.js";
 
 export {
+  adoptReactContext,
   useReducer,
   useSyncExternalStore,
   startTransition,

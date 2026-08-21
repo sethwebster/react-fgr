@@ -351,3 +351,56 @@ describe("boundary hygiene", () => {
     expect(code).toContain('import React from "react"');
   });
 });
+
+describe("a discarded React render must not freeze the flush", () => {
+  it("expires the commit hold a thrown-away render leaked", async () => {
+    // The bridge takes a global flush hold per render, released by a layout
+    // effect after commit. A render Suspense discards never commits, so the
+    // effect never runs — and before the task-boundary expiry, that leaked
+    // hold froze every compiled write in the application, permanently: the
+    // Next store's layout cart died the moment a bridge rendered inside a
+    // suspending navigation. Asserted here on an unrelated compiled root,
+    // which is what the leak actually breaks.
+    const { exports } = build(`
+      function Counter() {
+        const [n, setN] = useState(0);
+        return <button id="count" onClick={() => setN(n + 1)}>{n}</button>;
+      }
+      function Leaf() { return <b id="leaf">bridged</b>; }
+    `);
+    const React = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const Bridged = bridge(exports.Leaf);
+
+    const view = mount(exports.Counter);
+    view.click("#count");
+    expect(view.find("#count").textContent).toBe("1");
+
+    // A sibling that never resolves: the attempt containing the bridge is
+    // rendered, then thrown away, and its commit never happens.
+    function Suspender(): null {
+      React.use(new Promise<void>(() => {}));
+      return null;
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(
+      React.createElement(
+        React.Suspense,
+        { fallback: null },
+        React.createElement(Bridged),
+        React.createElement(Suspender),
+      ),
+    );
+    await tick(4);
+
+    // Past the task boundary the leaked hold has expired, and a write to the
+    // unrelated root must still reach the DOM.
+    view.click("#count");
+    await tick(2);
+    expect(view.find("#count").textContent).toBe("2");
+    root.unmount();
+    view.dispose();
+  });
+});

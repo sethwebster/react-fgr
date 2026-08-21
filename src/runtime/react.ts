@@ -524,7 +524,12 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
   const seam = React.useRef<ContextSeam | null>(null);
   // A context asked for by the compiled subtree needs a tap rendering for it,
   // and the asking happens after this host has committed.
-  seam.current ||= contextSeam(requested);
+  seam.current ||= contextSeam(() => {
+    // Taps are liveness, and a server render is one pass: nothing changes
+    // after it, and a state dispatch during it is a render-phase update the
+    // server renderer has no use for.
+    if (!bridgeServerHtml()) requested();
+  });
 
   /**
    * The host is built once and returned by reference on every later render, so
@@ -549,10 +554,20 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
   let markup = "";
   const render = bridgeServerHtml();
   if (render) {
-    let rendered = render(() => accessor() as never);
+    // The server pass needs the seam too, or a compiled `useContext` of a
+    // React-provided context server-renders with the default while the client
+    // renders the real value — a hydration mismatch manufactured by us.
+    // Capture happens before the subtree runs (React's values are live right
+    // now), and the seam is installed on the scope the subtree sets up in.
+    seam.current.capture();
+    const view = () => scope(() => {
+      setContext(REACT_CONTEXT_SEAM, seam.current!.seam);
+      return accessor();
+    }) as never;
+    let rendered = render(view);
     while (rendered.pending.length) {
       React.use(Promise.all(rendered.pending) as unknown as Promise<unknown>);
-      rendered = render(() => accessor() as never);
+      rendered = render(view);
     }
     markup = rendered.html;
   }
@@ -967,7 +982,25 @@ function useCommitHold() {
   const server = useRenderingOnServer();
   const release = React.useRef<(() => void) | null>(null);
   release.current?.();
-  release.current = server ? null : holdFlush();
+  if (server) {
+    release.current = null;
+  } else {
+    // The hold must not outlive the task. A render Suspense discards never
+    // commits, so its layout effect never runs — and a leaked hold freezes
+    // every compiled flush in the application, permanently. A synchronous
+    // commit's layout effects run in the same task, so the timer only ever
+    // fires for a render that was thrown away. (A time-sliced render that
+    // commits in a later task loses its hold early, reopening the narrow
+    // tearing window the hold exists for — a wrong value for a frame, against
+    // a whole app frozen forever. Found when bridges first rendered inside a
+    // suspending Next navigation.)
+    const hold = holdFlush();
+    const timer = setTimeout(hold, 0);
+    release.current = () => {
+      clearTimeout(timer);
+      hold();
+    };
+  }
   React.useLayoutEffect(() => {
     release.current?.();
     release.current = null;

@@ -3,6 +3,42 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — next/navigation compiles; two pre-existing runtime bugs fell out
+
+The "hook island" framing for `next/navigation` was wrong from the start:
+Next's own hooks are `useContext` of three plain-valued contexts
+(`navigation.js` in next 16.3.2 shows it in five lines). So the adapter is
+tiny — `adoptReactContext` registers Next's context objects with our runtime,
+and the existing React-context seam does the rest. The loader ships the
+manifest and rewrites the import in compiled output only, and only when every
+imported binding has an adapter.
+
+- **Found: the server bridge pass never installed the context seam.** A
+  compiled `useContext` of any React-provided context SSR'd the default value,
+  silently. Nothing had noticed because no fixture read a React context from a
+  bridged subtree on the server. Fixed by capturing and installing the seam
+  around the server render in `ReactiveChildren`.
+- **Found: a Suspense-discarded render leaks the bridge's commit hold.** The
+  hold is released in a layout effect; a thrown-away render has no commit, so
+  no release — and `holds` never returns to zero, freezing every compiled
+  flush in the application. The symptom was surreal: after navigating to
+  /products the layout's cart went dead with no errors, while search appeared
+  to work (React's navigation machinery masking the frozen compiled graph).
+  Chased through five wrong theories (runtime duplication, event delegation,
+  overlay geometry) before the flush-hold counter. Fix: the hold expires at
+  the task boundary — a synchronous commit's layout effects run in the same
+  task, so the timer only ever fires for a discarded render. The cost is a
+  reopened tearing window for a time-sliced render that commits in a later
+  task: a wrong value for a frame, against an app frozen forever.
+- Learned: the regression test could not use React's retry (happy-dom never
+  pumps it); it asserts the leak's real harm instead — an unrelated compiled
+  root must keep flushing after a discarded bridge render. Proven failing on
+  the old behavior before keeping it.
+- SSR proof that the seam works: /products?category=audio&q=dac server-renders
+  the compiled search box with `value="dac"` and the audio chip selected.
+- Bundles byte-identical on both bench apps — all of this lives in the compat
+  entry, which client-only builds never import.
+
 ## 2026-08-21 — @react-fgr/next: the integration becomes its own package
 
 Seth decided placement before the navigation-adapter work started: separate

@@ -64,6 +64,40 @@ interface LoaderInput {
   logGraph: boolean;
 }
 
+/**
+ * The reactive shapes of `next/navigation`'s hooks, which are context reads of
+ * plain values (see `navigation.ts`). With these declared, a module using the
+ * router compiles natively instead of falling back to React — and the import
+ * is rewritten to the adapter, whose hooks speak the compiled convention.
+ */
+const NAVIGATION_HOOKS = {
+  useRouter: { shape: "value", fields: { value: "accessor" } },
+  usePathname: { shape: "value", fields: { value: "accessor" } },
+  useSearchParams: { shape: "value", fields: { value: "accessor" } },
+} as const;
+const MANIFESTS: ManifestSet = {
+  "next/navigation": { hooks: NAVIGATION_HOOKS as never, components: {} },
+};
+const ADAPTED = new Set(Object.keys(NAVIGATION_HOOKS));
+
+/**
+ * True when every `next/navigation` binding this module imports has an
+ * adapter. A module reaching for one we do not cover (`useParams`,
+ * `useSelectedLayoutSegment`, …) keeps the real module and the hook-island
+ * fallback, whole — half-rewriting one import would split it across two
+ * runtimes.
+ */
+function navigationFullyAdapted(source: string): boolean {
+  const imports = [...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*(["'])next\/navigation\2/g)];
+  if (!imports.length) return false;
+  return imports.every((m) =>
+    m[1].split(",").every((binding) => {
+      const name = binding.split(" as ")[0].trim();
+      return name === "" || ADAPTED.has(name);
+    }),
+  );
+}
+
 const isSource = (id: string) => /\.[jt]sx?$/.test(id) && !id.includes("node_modules");
 
 /** True when the source opens with `"use client"` — the only modules compiled here. */
@@ -162,12 +196,14 @@ function compileForNext(
   input: LoaderInput,
   reads: Set<string>,
 ): { code: string | null; map: object | null; warnings: string[]; dependencies: string[] } {
+  const adapted = navigationFullyAdapted(source);
   const result = compileLean(source, {
     filename: input.filename,
     runtimeModule: "react-fgr/runtime",
     reactCompatModule: "react-fgr/runtime/react",
     resolveLocalHook: siblings.forImporter(input.filename),
     resolveLocalComponent: resolveComponent(input.filename),
+    manifests: adapted ? MANIFESTS : undefined,
     hydratable: true,
     clientBoundary: true,
     sourceMaps: true,
@@ -220,9 +256,16 @@ function compileForNext(
   const report = input.isServer ? [{ mode: "bailout" }] : result.report;
   const options = { hydratable: true };
 
-  const registered = withServerRegistration(result.code, environment, report, options);
+  // The manifest promised the compiled convention; the adapter is what keeps
+  // it. Rewritten in compiled output only — React code in the same application
+  // keeps resolving the real `next/navigation` it always did.
+  const output = adapted
+    ? result.code.replace(/(from\s*)(["'])next\/navigation\2/g, "$1$2@react-fgr/next/navigation$2")
+    : result.code;
+
+  const registered = withServerRegistration(output, environment, report, options);
   const hydrated = withHydrationRegistration(registered, environment, options);
-  const serverShift = injectionShift(result.code, registered);
+  const serverShift = injectionShift(output, registered);
   const hydrateShift = injectionShift(registered, hydrated);
   let map = shiftMap(result.map, serverShift.atLine, serverShift.lines);
   map = shiftMap(map, hydrateShift.atLine, hydrateShift.lines);

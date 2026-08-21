@@ -101,6 +101,25 @@ field.
   compiled markup), but editing a compiled module goes through React Refresh's
   full-reload path rather than the Vite plugin's targeted HMR.
 - **Pages router and the edge runtime.** Untested, undocumented, unclaimed.
-- **Manifests for `next/navigation`**, which would let `useRouter`-holding
-  modules compile instead of falling back. Worth doing once the fallback rule
-  has been in use for a while.
+- ~~Manifests for `next/navigation`~~ — done the same day, and the investigation
+  dissolved the framing again: these hooks were never hook islands. Next's own
+  `usePathname`/`useSearchParams`/`useRouter` are `useContext` reads of three
+  plain-valued contexts, so `@react-fgr/next/navigation` adopts those context
+  objects (`adoptReactContext`) and reads them through the existing React
+  context seam. The loader ships the manifest and rewrites the import in
+  compiled output only — and only when every imported binding has an adapter;
+  `useParams` et al. still take the fallback. Two runtime bugs surfaced on the
+  way, both pre-existing:
+
+  1. **The server bridge pass had no context seam at all** — a compiled
+     `useContext` of a React-provided context server-rendered the default while
+     the client rendered the real value. The seam is now installed and captured
+     for the server render too, which is what makes the search box
+     server-render `value="dac"` from the URL.
+  2. **A React render discarded by Suspense leaked the bridge's commit hold**,
+     freezing every compiled write in the application permanently — the store's
+     layout cart died the moment a bridge first rendered inside a suspending
+     navigation. The hold now expires at the task boundary; a synchronous
+     commit's layout effect always beats the timer, so only thrown-away renders
+     are affected. `test/react-island.test.ts` holds the shape, proven failing
+     on the old behavior.

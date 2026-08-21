@@ -837,11 +837,18 @@ The rules that fall out of Next's constraints:
   copy of a client module compiles too, harmlessly: Turbopack's
   client-reference proxy takes only the directive and the export names, and
   compiled output preserves both.
-- **A module holding a hook island stays on React, whole.** Next
+- **`useRouter`, `usePathname` and `useSearchParams` compile natively.** Next's
+  own hooks are context reads of plain values, so `@react-fgr/next/navigation`
+  re-expresses them through the bridge's React-context seam — seeded during
+  React's render on the server and the client, kept live by a real consumer, so
+  a navigation re-renders exactly the compiled computations that read the
+  router. The loader ships the manifest and rewrites the import in compiled
+  output only; the application keeps importing `next/navigation`.
+- **A module holding any other hook island stays on React, whole.** Next
   server-renders every client component, and a hook island is client-only, so
-  the loader leaves such a module — `useRouter`, `useSearchParams`,
-  `usePathname` are the usual causes — to SWC in both graphs, with a warning.
-  It behaves exactly as it does in the stock app.
+  the loader leaves such a module — `useParams` and
+  `useSelectedLayoutSegment` are still in this set — to SWC in both graphs,
+  with a warning. It behaves exactly as it does in the stock app.
 - A module left on React that imports a compiled sibling's *hook* is refused by
   name: ordinary React code cannot call a compiled hook. Keep router hooks and
   compiled hooks in separate modules.
