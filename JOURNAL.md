@@ -52,8 +52,23 @@ to work without the harness #27 built.
   fix adds to the runtime. Checking *why* a number did not move is not optional.
 - Learned: the bundle table in `reviews/STATUS.md` measures one app with a
   one-prop surface, so it is structurally blind to most of the DOM prop table.
-  #21 and #25 were both recorded byte-neutral on that evidence. Deferred:
-  promoting `market-grid` to a tracked second row, which is what would fix it.
+  Re-measured #21 and #25 against `market-grid` the same day. #21 cost 1033
+  bytes brotli where it was recorded byte-identical; #25 cost 368 and was never
+  given a number. Both are now in the table with the commit pairs.
+- Learned, and it is the part that outlives this session: **the prop tables are
+  unconditional.** `market-grid` renders no SVG and writes no `style={}` and
+  pays for the 87-entry attribute map and the 71-name unitless list anyway,
+  because `bindProp` references `bindStyle` and `setProp` references
+  `attributeName`. One dynamic prop of any kind links all of it. "Static
+  attributes resolve at compile time" is true and is not the half that matters.
+- Decided: `bench/driver/build.mjs` builds both apps by default now. `keyed-rows`
+  stays because its number is comparable to published React and Solid figures;
+  `market-grid` is only comparable to itself, and is the one that can see a
+  change. Timing runs still measure `keyed-rows` alone — this is a bundle
+  measurement, not a benchmark change.
+- Deferred: making the tables reachable only when a build needs them. That is a
+  design change to how `setProp` dispatches, not a cleanup, and nothing needs it
+  today.
 
 ## 2026-08-20 — #18: the first public API addition in a while, and why it had to be
 

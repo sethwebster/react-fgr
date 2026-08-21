@@ -432,6 +432,15 @@ here, which is the point of recording it — the number looked alarming and was
 not, and the control is the only thing that could show that.
 
 
+**Bundle, brotli.** Two apps, for a reason recorded below the table: `keyed-rows`
+is the one whose number is comparable to published figures, and `market-grid` is
+the one that can see a change at all. `node bench/driver/build.mjs` prints both.
+
+| app | fgr | React |
+| --- | ---: | ---: |
+| keyed-rows | 6.6 KB | 51.7 KB |
+| market-grid | 10.4 KB | 52.9 KB |
+
 **Bundle, keyed-rows app, brotli** — the win is large and the trend is the thing
 to watch, because hydration, native context and class support all add runtime:
 
@@ -470,27 +479,45 @@ No benchmark was run, deliberately. Identical bytes settle this more firmly than
 a statistical A/B could, and `ab.mjs` refuses two identical arms by design — the
 same reasoning recorded for the bridge server seam below.
 
-The form-Actions work of 2026-08-21 is byte-identical here — 19805 raw, sha
-`785c8dd627552e55` at `3631c0e` and its parent, built in two worktrees rather
-than reasoned about — **and that says less than it looks like it says.**
-`keyed-rows` never links `setProp` at all: its one dynamic `className` compiles
-to `selector`, and the bundle contains no `srcObject`, `playbackRate` or
-`allowFullScreen`, which are the giveaways. So a change inside `setProp` is
-invisible to this row by construction.
+**Every zero in the column above is suspect, and two of them were wrong.**
+`keyed-rows` never links `setProp`: its one dynamic prop is a `className` that
+compiles to `selector`, and the bundle contains no `srcObject`, `playbackRate`
+or `allowFullScreen`, which are the giveaways. Most of the DOM prop table lives
+behind `setProp`, so a change to it registers as zero here by construction
+rather than by virtue.
 
-Built against the untracked `bench/apps/market-grid`, which does link it, the
-same commit costs **121 raw bytes and 50 brotli** (31645 to 31766 raw, 10577 to
-10627): the two-name `DEFAULT_PROPS` set, its branch in `setProp`, and
-`defaultChecked` in `BOOLEAN_ATTRIBUTES`. The replay script is free everywhere —
-it is a string in `src/runtime/server.ts`, which a browser build never imports.
+Re-measured on 2026-08-21 against `market-grid`, which does link it. Each pair
+is a commit and its parent, built in worktrees with today's app and driver
+copied in, so the only thing that varies is `src/`:
 
-**The gap is worth naming as a limit of this table.** Every entry above measures
-one app whose prop surface is a single `className`, so an entire class of
-runtime change — anything in `setProp`, which is most of the DOM prop table —
-registers as zero. Two of the six audit findings above (#21, #25) were recorded
-as byte-neutral on exactly this evidence and deserve re-measuring against
-`market-grid` before that is believed. Promoting `market-grid` to a tracked
-second row is the fix; not done.
+| commit | change | raw | brotli |
+| --- | --- | ---: | ---: |
+| `2254388` | before #21 | 25870 | 8651 |
+| `842b81f` | #21, SVG attribute names | 28856 | **9684** (+1033) |
+| `428bc91` | before #25 | 30372 | 10188 |
+| `59645d8` | #25, style units | 31567 | **10556** (+368) |
+| `3631c0e^` | before form Actions | 31645 | 10577 |
+| `3631c0e` | form Actions | 31766 | **10627** (+50) |
+
+#21 was recorded here as "byte-identical at 19403". It cost a kilobyte. #25 was
+never given a number, and the sentence above it — "it costs nothing where it is
+not used" — is false as a reader will take it: `market-grid` renders no SVG and
+writes no `style={}`, and pays for both tables anyway.
+
+That is the finding worth keeping. **The tables are unconditional.**
+`bindProp` references `bindStyle`, which reaches `cssValue` and its 71 unitless
+names; `setProp` reaches `attributeName` and its 87 entries. One dynamic prop of
+any kind links all of it. Resolving static names at compile time was the right
+half of the design and it is not the half that matters here. Making the tables
+reachable only when a build needs them is real work and is not planned.
+
+The form-Actions commit is the small one on that list: `DEFAULT_PROPS`, its
+branch in `setProp`, and `defaultChecked` in `BOOLEAN_ATTRIBUTES`. The replay
+script is free everywhere, being a string in `src/runtime/server.ts` that a
+browser build never imports.
+
+Across the audit the runtime went 8.5 to 10.4 KB brotli on this app, about 23%,
+for six correctness fixes. Worth it and worth seeing.
 
 **Interaction speed** is a tie on small operations and a win where React
 re-checks work it does not need to. Measured again on 2026-08-18 at `34b35a6`
@@ -606,9 +633,13 @@ Verified in Chromium: `stroke-width` computes `2px` where it computed `1px`, and
 (`test/differential/svg-attributes.test.ts`, five cases against React 19
 including the server markup).
 
-It costs nothing where it is not used. A static attribute is resolved at compile
-time, and `setProp` tree-shakes out of an application with no dynamic
-attributes — the keyed-rows benchmark bundle is byte-identical at 19403.
+It costs nothing where it is not used, *if* an application has no dynamic
+attributes at all: a static attribute is resolved at compile time and `setProp`
+then tree-shakes, which is why the keyed-rows bundle is byte-identical at 19403.
+One dynamic prop anywhere and the whole 87-entry table links, SVG or not — 1033
+bytes brotli, measured on `market-grid` and recorded with the bundle table
+above. This paragraph originally stopped at the keyed-rows number and read as
+though the table were free.
 
 **#22 is fixed.** A `<select>`'s value names one of its options, so it cannot be
 applied before they exist — and compiled setup fills a parent's props before its

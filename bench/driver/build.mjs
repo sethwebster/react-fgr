@@ -90,7 +90,26 @@ export async function buildAll({ keepRc = false, outDir = benchDist, app = "keye
   return meta;
 }
 
+/**
+ * Bundle size is measured on two apps, deliberately.
+ *
+ * `keyed-rows` is the comparable one: js-framework-benchmark lineage, so its
+ * number can be read against published React and Solid figures. It is also
+ * blind to most of the runtime — its one dynamic prop compiles to `selector`,
+ * so it never links `setProp`, and a change to the DOM prop table registers as
+ * zero. Two audit fixes were recorded byte-neutral on exactly that evidence and
+ * both had in fact cost a kilobyte (see `reviews/STATUS.md`).
+ *
+ * `market-grid` is the one with a prop surface. Its number is only comparable
+ * to itself, which is the trade: one app to compare outward with, one to see
+ * changes with.
+ */
+export const BUNDLE_APPS = ["keyed-rows", "market-grid"];
+
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
-  const meta = await buildAll();
-  console.log(JSON.stringify(meta, null, 2));
+  // `keyed-rows` goes last, so `bench/dist` ends up holding the build that
+  // `run.mjs --skip-build` expects to read.
+  const grid = await buildAll({ app: "market-grid", outDir: join(root, "bench/dist-market-grid") });
+  const rows = await buildAll();
+  console.log(JSON.stringify({ "keyed-rows": rows, "market-grid": grid }, null, 2));
 }
