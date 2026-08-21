@@ -234,6 +234,25 @@ function compileForNext(
   // the file alone, so the ssr and browser graphs cannot disagree about it, and
   // the observable behavior is exactly the stock app's. `next/navigation` is
   // the common case. A manifest for the hook lifts a module out of this rule.
+  // Convention must follow unit truth. A bailout unit runs on React and calls
+  // hooks the React way — if this module was adapted, that unit would receive
+  // the accessor-convention `next/navigation` and hand React code an accessor
+  // where its source had a string. No half-conventions in one module: the
+  // whole module stays stock, deterministically, like the hook-island rule.
+  if (adapted && result.report.some((unit) => unit.mode === "bailout")) {
+    siblings.registry.delete(input.filename);
+    return {
+      code: null,
+      map: null,
+      dependencies: [...reads],
+      warnings: result.diagnostics
+        .map((diagnostic) => formatDiagnostic(diagnostic, input.filename))
+        .concat(
+          `react-fgr: ${input.filename} uses next/navigation but a unit in it bails out to React, so the whole module stays on React.`,
+        ),
+    };
+  }
+
   if (result.diagnostics.some((diagnostic) => diagnostic.code === "hook-island")) {
     // A module left on React must not consume a compiled sibling's hook — a
     // compiled hook takes and returns accessors, which React code cannot call.

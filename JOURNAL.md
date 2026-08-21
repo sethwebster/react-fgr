@@ -3,6 +3,35 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — First real app: pathname.startsWith, and the two bugs behind it
+
+Seth pointed v0.2.0 at letterstopushkin.com and the Nav crashed with
+`pathname.startsWith is not a function`. Diagnosed read-only against his source
+(no edits there, per instruction). My first theory — a missed unwrap position —
+was wrong; compiling his actual file showed the real pair:
+
+- **Convention followed the module, not the unit.** Nav bailed out to React
+  (see below), but the loader's `next/navigation` rewrite is module-level, so
+  React-mode code called the accessor-convention adapter. Two reads were
+  silently wrong (`===`, `includes`) before `.startsWith` threw — the silent
+  half is the scarier half. Rule now: an adapted module containing any bailout
+  unit stays on React whole, deterministically, like the hook-island rule.
+  Classes don't trigger it (they cannot call hooks, and they never enter
+  `report`); `test/next-loader.test.ts` pins both sides.
+- **Why Nav bailed at all: block-bodied `.map` callbacks didn't lower.**
+  `returnedJSX` demanded exactly one `return` statement, so
+  `links.map((link) => { const isActive = …; return <a/>; })` — the everyday
+  nav idiom — fell to `jsx-expression`. Now leading `const`/`let` declarations
+  become row-scoped bindings: reactive ones are per-row thunks (the active row
+  moves when the route changes), static ones plain consts, each readable by
+  later bindings and the JSX. Differential in
+  `test/differential/compiler-coverage.test.ts` holds React equal on exactly
+  the Nav shape, including the state-driven class flip.
+
+His Nav now compiles native end to end — both map sites, `pathname()`
+unwrapped into string reads everywhere. Bundles byte-identical on both bench
+apps. The consumer app was never edited.
+
 ## 2026-08-21 — v0.2.0: the Next integration ships as release assets
 
 Seth asked for the existing-app test flow to be fewer steps, which was the

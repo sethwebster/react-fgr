@@ -724,8 +724,9 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
   const [callback] = expression.arguments;
   if (!callback || (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression")) return null;
 
-  const returned = returnedJSX(callback);
-  if (!returned) return null;
+  const callbackBody = returnedJSX(callback);
+  if (!callbackBody) return null;
+  const { returned, leading } = callbackBody;
 
   const itemParam = callback.params[0];
   const indexParam = callback.params[1];
@@ -751,6 +752,45 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
     return null;
   }
 
+  // Leading `const name = expr` declarations become row-scoped bindings —
+  // `navLinks.map((link) => { const isActive = pathname === link.href; return … })`
+  // is the everyday idiom, and `isActive` must stay reactive so the active row
+  // moves when the route changes. Anything beyond simple declarations bails
+  // with a diagnostic naming the rewrite.
+  const rowBindings: Array<{ name: string; expr: t.Expression; reactive: boolean }> = [];
+  for (const statement of leading) {
+    if (statement.type !== "VariableDeclaration" || statement.kind === "var") {
+      ctx.bail(
+        "map-body-statement",
+        "Only `const`/`let` declarations may precede the return in a list `.map()` callback; move other logic above the map or into the item expression.",
+        statement,
+      );
+      return null;
+    }
+    for (const declarator of statement.declarations) {
+      if (declarator.id.type !== "Identifier" || !declarator.init) {
+        ctx.bail(
+          "map-body-statement",
+          "A declaration before the return in a list `.map()` callback must bind a plain identifier with an initializer.",
+          declarator,
+        );
+        return null;
+      }
+      const reactive = isReactive(declarator.init, rowEnv);
+      if (statement.kind === "let" && reactive) {
+        ctx.bail(
+          "mutable-reactive",
+          "A reassignable binding cannot hold a reactive value; use a derived const.",
+          declarator,
+        );
+        return null;
+      }
+      rowBindings.push({ name: declarator.id.name, expr: declarator.init, reactive });
+      // Later bindings and the returned JSX read this one reactively.
+      if (reactive) rowEnv.accessors.add(declarator.id.name);
+    }
+  }
+
   const body = analyzeJSX(returned, ctx, rowEnv);
   const key = extractKey(returned, ctx, rowEnv);
 
@@ -761,18 +801,25 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
     item: itemParam,
     index: (indexParam as t.Identifier) ?? null,
     key,
+    bindings: rowBindings,
     body,
   };
 }
 
-function returnedJSX(fn: t.ArrowFunctionExpression | t.FunctionExpression): t.JSXElement | t.JSXFragment | null {
-  if (fn.body.type === "JSXElement" || fn.body.type === "JSXFragment") return fn.body;
+interface CallbackBody {
+  returned: t.JSXElement | t.JSXFragment;
+  /** Leading statements before the return — validated by the caller. */
+  leading: t.Statement[];
+}
+
+function returnedJSX(fn: t.ArrowFunctionExpression | t.FunctionExpression): CallbackBody | null {
+  if (fn.body.type === "JSXElement" || fn.body.type === "JSXFragment") return { returned: fn.body, leading: [] };
   if (fn.body.type !== "BlockStatement") return null;
   const statements = fn.body.body;
   const last = statements[statements.length - 1];
-  if (statements.length !== 1 || !last || last.type !== "ReturnStatement" || !last.argument) return null;
-  if (last.argument.type === "JSXElement" || last.argument.type === "JSXFragment") return last.argument;
-  return null;
+  if (!last || last.type !== "ReturnStatement" || !last.argument) return null;
+  if (last.argument.type !== "JSXElement" && last.argument.type !== "JSXFragment") return null;
+  return { returned: last.argument, leading: statements.slice(0, -1) };
 }
 
 function extractKey(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): t.Expression | null {

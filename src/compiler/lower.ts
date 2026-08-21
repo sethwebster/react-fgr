@@ -1218,10 +1218,32 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
         }
       }
 
+      // Row-scoped bindings from a block-bodied callback: a reactive one is a
+      // thunk (recomputes when its dependencies change, per row), a static one
+      // a plain const. Registered before the body lowers, and each binding may
+      // read the ones before it.
+      const rowDecls: t.Statement[] = [];
+      for (const binding of view.bindings ?? []) {
+        const value = expr(binding.expr, rowEnv, e);
+        rowDecls.push(
+          t.variableDeclaration("const", [
+            t.variableDeclarator(
+              t.identifier(binding.name),
+              binding.reactive ? t.arrowFunctionExpression([], value) : value,
+            ),
+          ]),
+        );
+        if (binding.reactive) rowEnv.accessors.add(binding.name);
+      }
+      const rowBody = emitView(view.body, rowEnv, e);
+      const render = rowDecls.length
+        ? t.arrowFunctionExpression(params, t.blockStatement([...rowDecls, t.returnStatement(rowBody)]))
+        : t.arrowFunctionExpression(params, rowBody);
+
       const call = t.callExpression(e.helper("eachSource"), [
         accessor(expr(view.list, env, e), env),
         t.arrowFunctionExpression(keyParams, keyBody),
-        t.arrowFunctionExpression(params, emitView(view.body, rowEnv, e)),
+        render,
       ]);
       if (!selectorDecls.length) return call;
       return t.callExpression(

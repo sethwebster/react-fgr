@@ -255,6 +255,12 @@ export interface EachView {
   item: t.LVal;
   index: t.Identifier | null;
   key: t.Expression | null;
+  /**
+   * Leading `const` declarations from a block-bodied callback, scoped to the
+   * row. A reactive one becomes a row-scoped derived accessor, so
+   * `const isActive = pathname === link.href` tracks the route per row.
+   */
+  bindings: Array<{ name: string; expr: t.Expression; reactive: boolean }>;
   body: View;
 }
 

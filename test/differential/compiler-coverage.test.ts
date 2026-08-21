@@ -315,3 +315,51 @@ describe("a throwing argument guard", () => {
     expect(react.caught).toEqual(["caught:guard"]);
   });
 });
+
+describe("a block-bodied map callback with computed constants", () => {
+  // The everyday nav idiom, found verbatim in the first real Next app tested:
+  // a keyed `.map()` whose callback derives values before returning JSX. The
+  // derived const must stay reactive per row — the active row has to move.
+  const SOURCE = `
+    function App() {
+      const [pathname, setPathname] = useState("/");
+      const links = [
+        { name: "Home", href: "/" },
+        { name: "Letters", href: "/letters/1" },
+        { name: "About", href: "/about" },
+      ];
+      return (
+        <div>
+          <button id="go" onClick={() => setPathname("/letters/1")}>go</button>
+          <nav>
+            {links.map((link) => {
+              const isActive = pathname === link.href || (link.href !== "/" && pathname.startsWith(link.href));
+              const label = link.name.toUpperCase();
+              return (
+                <a key={link.href} data-href={link.href} className={isActive ? "on" : "off"}>
+                  {label}
+                </a>
+              );
+            })}
+          </nav>
+        </div>
+      );
+    }
+  `;
+
+  it("derives per-row values and moves the active row when state changes", async () => {
+    native(SOURCE, "App");
+    const { react, fgr } = await differential(SOURCE, async (engine) => {
+      const classes = () =>
+        [...engine.find("nav").querySelectorAll("a")].map(
+          (a) => `${a.getAttribute("data-href")}:${a.className}:${a.textContent}`,
+        );
+      const before = classes();
+      await engine.click("#go");
+      return { before, after: classes() };
+    });
+    expect(fgr).toEqual(react);
+    expect(react.before).toEqual(["/:on:HOME", "/letters/1:off:LETTERS", "/about:off:ABOUT"]);
+    expect(react.after).toEqual(["/:off:HOME", "/letters/1:on:LETTERS", "/about:off:ABOUT"]);
+  });
+});
