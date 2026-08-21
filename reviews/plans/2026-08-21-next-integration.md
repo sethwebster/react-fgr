@@ -116,6 +116,19 @@ field.
      the client rendered the real value. The seam is now installed and captured
      for the server render too, which is what makes the search box
      server-render `value="dac"` from the URL.
+  Seth then asked whether RSC's context rules undermine this, and the check
+  sharpened the claim into evidence worth keeping. The rule is exact:
+  `createContext` and `useContext` are literally `undefined` in the
+  react-server build (`node --conditions=react-server`). It does not touch the
+  adapter because context never crosses into Server Components anywhere in
+  this design: Next's own context modules open with `'use client'` — in the
+  rsc graph they are client references, which is the "passthrough" — and the
+  adapter exists only in the ssr layer, verified in the built output (every
+  chunk carrying its marker string sits under `.next/server/chunks/ssr/`;
+  under webpack the rsc layer holds original source with no adapter import at
+  all). The providers are Next's client-side app-router shell, rendered by
+  Fizz during SSR, which is why `_currentValue` is live when the seam captures.
+
   2. **A React render discarded by Suspense leaked the bridge's commit hold**,
      freezing every compiled write in the application permanently — the store's
      layout cart died the moment a bridge first rendered inside a suspending
