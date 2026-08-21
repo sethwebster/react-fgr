@@ -97,9 +97,21 @@ the app fails with a format mismatch. The example's package.json drops the
 field.
 
 ## Explicitly out of this slice
-- **Dev-mode HMR semantics.** `next dev --webpack` works (verified serving
-  compiled markup), but editing a compiled module goes through React Refresh's
-  full-reload path rather than the Vite plugin's targeted HMR.
+- ~~Dev-mode HMR semantics~~ — resolved, and the measurement corrected the
+  premise first: there was no full reload. Fast Refresh accepted the update and
+  re-rendered the bridge fiber, but the memoized accessor still closed over the
+  old compiled function, so the edit **silently never applied** — stale UI,
+  worse than a reload. Turbopack exposes no hot API to module code at all
+  (`module.hot`, `import.meta.webpackHot`, `import.meta.hot` all absent,
+  probed), so the fix lives at the bridge: `Bridged` treats a changed
+  `Compiled` identity as the hot signal, re-memoizes the accessor on it, and
+  keys `ReactiveChildren` with the swap generation so the compiled subtree
+  remounts. Measured on both bundlers' dev servers: a leaf edit and a
+  shared-child edit both apply without a reload, sibling compiled state and
+  React state survive, edited-component local state resets — the same
+  semantics the Vite HMR path documents. Production is untouched (the identity
+  never changes there) and the Vite path is untouched (its `hotExport`
+  forwarder keeps identity stable; the registry bump drives the same key).
 - **Pages router and the edge runtime.** Untested, undocumented, unclaimed.
 - ~~Manifests for `next/navigation`~~ — done the same day, and the investigation
   dissolved the framing again: these hooks were never hook islands. Next's own

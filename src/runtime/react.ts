@@ -697,19 +697,29 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       for (const [key, propSource] of current.signals) writeSourceValue(propSource, (props as any)[key]);
     });
 
+    // Fast Refresh re-runs the module and re-renders this fiber with a *new*
+    // `Compiled` in the closure — with no hot registry (Next; webpack and
+    // Turbopack both) that identity change is the only signal an edit
+    // happened. Memoizing on it, and keying on it, is what makes the edit
+    // apply: the accessor stops closing over the old function and the compiled
+    // subtree remounts, same semantics as the Vite HMR path.
+    const swap = React.useRef({ fn: Compiled, generation: 0 });
+    if (swap.current.fn !== Compiled) swap.current = { fn: Compiled, generation: swap.current.generation + 1 };
+    const generation = swap.current.generation;
+
     const owner = React.useMemo(() => getOwner(), []);
     const accessor = React.useMemo(
       () => () => {
         setHotRoot(Compiled);
         return untrack(() => Compiled(current.bridged));
       },
-      [],
+      [generation],
     );
 
     return React.createElement(
       React.Fragment,
       null,
-      React.createElement(ReactiveChildren, { key: hotRevision, accessor, owner }),
+      React.createElement(ReactiveChildren, { key: `${hotRevision}:${generation}`, accessor, owner }),
       // The compiled child places `childHost` in the document; React fills it.
       props.children !== undefined ? createPortal(props.children, current.childHost) : null,
     );

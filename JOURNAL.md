@@ -3,6 +3,29 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — Next dev HMR: the premise was wrong, and the fix was ten lines in the bridge
+
+Goal from Seth: resolve dev-mode HMR. The recorded claim was "edits full-reload
+under next dev" — measured, false. Fast Refresh accepted the update and
+re-rendered the bridge fiber with the new module's closure; the accessor
+`useMemo([])` kept the OLD compiled function, so the edit silently never
+applied. Stale dev UI with no error is worse than the reload I had claimed.
+
+- Learned: Turbopack gives module code no hot API at all — `module.hot`,
+  `import.meta.webpackHot` and `import.meta.hot` all probed absent in a client
+  module. Any HMR story there must live in code we already run, which is the
+  bridge.
+- The fix: `Bridged` watches the `Compiled` identity from its closure. Fast
+  Refresh re-executing the module is exactly what changes it. New identity →
+  re-memoized accessor + a swap generation in `ReactiveChildren`'s key →
+  compiled subtree remounts. Same observable semantics as the Vite HMR path.
+- Verified on both dev bundlers: leaf edit and shared-child edit apply live,
+  no reload, sibling compiled state (`qty` mid-edit) and React state survive,
+  no duplicate DOM, zero errors.
+- Why Vite is unaffected: `hotExport` wraps the compiled function in a stable
+  forwarder, so identity never changes there and the registry bump drives the
+  same remount key it always did. Production identity never changes at all.
+
 ## 2026-08-21 — next/navigation compiles; two pre-existing runtime bugs fell out
 
 The "hook island" framing for `next/navigation` was wrong from the start:

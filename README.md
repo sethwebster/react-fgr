@@ -852,8 +852,10 @@ The rules that fall out of Next's constraints:
 - A module left on React that imports a compiled sibling's *hook* is refused by
   name: ordinary React code cannot call a compiled hook. Keep router hooks and
   compiled hooks in separate modules.
-- Editing a compiled module under `next dev` goes through React Refresh's
-  full-reload path, not the Vite plugin's targeted HMR.
+- Editing a compiled module under `next dev` hot-swaps it through Fast
+  Refresh, on both bundlers: the bridge remounts its subtree when the compiled
+  function's identity changes. Sibling components and React state survive;
+  the edited component's local state resets, as under Vite HMR.
 
 ## Third-party libraries
 
