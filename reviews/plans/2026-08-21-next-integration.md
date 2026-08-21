@@ -23,10 +23,15 @@ Everything mirrors the proven `@vitejs/plugin-rsc` path:
   inside React's SSR); the browser layer gets the hydration registration
   (bridges adopt that markup).
 
-Files: `src/next.ts` (wrapper + transform), `next-loader.cjs` (CJS shim webpack
-requires; the ESM implementation is reached with a dynamic import), package
-exports `./next` and `./next/loader`. The Vite plugin's injection helpers are
-now exported from `src/vite.ts` and shared.
+Files, after the same-day extraction Seth ordered: the whole integration lives
+in `packages/next` as `@react-fgr/next` — `src/index.ts` (wrapper + transform)
+and `loader.cjs` (CJS shim webpack requires; the ESM implementation is reached
+with a dynamic import), exports `.` and `./loader`, with `react-fgr` and `next`
+as peers. It consumes only public react-fgr surface (`react-fgr/compiler`,
+`react-fgr/vite`); `formatDiagnostic`/`isFatal` became public for it. Separate
+now, upstreamed to Next later — the decision is that this package is what an
+upstream absorbs, once react-fgr ships as a default. The Vite plugin's
+injection helpers are exported from `src/vite.ts` and shared.
 
 The proof is `examples/next-store` — an ecommerce store using App Router,
 Server Components, a server action, `next/link`, `next/navigation`, Suspense,

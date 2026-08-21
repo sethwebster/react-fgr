@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — @react-fgr/next: the integration becomes its own package
+
+Seth decided placement before the navigation-adapter work started: separate
+package now, upstreamed to Next when react-fgr ships as a default. So the whole
+Next integration moved, not just the future adapter — `src/next.ts` and
+`next-loader.cjs` became `packages/next` (`@react-fgr/next`, exports `.` and
+`./loader`, peers `react-fgr` + `next`).
+
+- Learned: the extraction forced the right honesty about surface. The loader
+  had been importing `src/compiler/diagnostics.js` and `src/vite.js` as
+  internals; as a package it can only see `react-fgr/compiler` and
+  `react-fgr/vite`, so `formatDiagnostic`/`isFatal` became public compiler
+  exports. What the integration needs is now exactly what any third-party
+  integration would need.
+- Learned: a child package cannot self-reference its parent by name — tsc
+  resolves from the nearest package.json, which names `@react-fgr/next`. The
+  `prebuild` script symlinks `node_modules/react-fgr → ../../..`; no npm
+  workspaces, nothing fetched.
+- Decided: no monorepo tooling. The root build chains
+  `npm run build --prefix packages/next`, the react-fgr tarball still packs 55
+  files with zero `packages/` entries, and the split earns workspaces only when
+  a third package exists.
+- Proof: `examples/next-store` now depends on `@react-fgr/next` (file link) and
+  imports `withReactFgr` from it; the three-arm e2e passes unchanged. 536
+  tests.
+
 ## 2026-08-21 — The trace Seth asked for found a hydration bug before it found a number
 
 "Run the trace" meant interaction latency, where Lighthouse (99-vs-100 tie,

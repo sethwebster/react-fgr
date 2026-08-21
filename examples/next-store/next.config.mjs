@@ -1,4 +1,4 @@
-import { withReactFgr } from "react-fgr/next";
+import { withReactFgr } from "@react-fgr/next";
 
 /** @type {import('next').NextConfig} */
 const config = {};

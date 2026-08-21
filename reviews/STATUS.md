@@ -388,7 +388,9 @@ harness #27 built.
 Redirected by Seth from the original "unplugin, HMR outside Vite" sketch to
 production Next. Next 16.3.2 App Router works end to end under webpack — Server
 Components, SSR, hydration, server actions — through `withReactFgr` in
-`next.config.mjs` and a loader (`src/next.ts`, `next-loader.cjs`) that mirrors
+`next.config.mjs` and a loader — since extracted to `packages/next` as
+`@react-fgr/next`, separate now and intended for upstreaming once react-fgr
+ships as a default — that mirrors
 the `@vitejs/plugin-rsc` shape: the `rsc` layer untouched, `"use client"`
 modules compiled with `clientBoundary`, server/hydrate registrations per layer.
 The application is idiomatic React with no react-fgr imports; `REACT_FGR=0`

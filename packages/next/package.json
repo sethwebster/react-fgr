@@ -1,0 +1,23 @@
+{
+  "name": "@react-fgr/next",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Next.js integration for react-fgr: withReactFgr config wrapper and the compile loader for webpack and Turbopack.",
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./loader": "./loader.cjs"
+  },
+  "files": [
+    "dist",
+    "loader.cjs"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prebuild": "node -e \"const fs=require('fs');fs.mkdirSync('node_modules',{recursive:true});try{fs.symlinkSync('../../..','node_modules/react-fgr','dir')}catch(e){if(e.code!=='EEXIST')throw e}\""
+  },
+  "peerDependencies": {
+    "next": ">=15",
+    "react-fgr": "*"
+  }
+}

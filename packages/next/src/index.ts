@@ -39,9 +39,10 @@ import {
   moduleManifestOf,
   parseModule,
   type ManifestSet,
-} from "./compiler/index.js";
-import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
-import { DIRECTIVE, injectionShift, shiftMap, withHydrationRegistration, withServerRegistration } from "./vite.js";
+  formatDiagnostic,
+  isFatal,
+} from "react-fgr/compiler";
+import { DIRECTIVE, injectionShift, shiftMap, withHydrationRegistration, withServerRegistration } from "react-fgr/vite";
 
 export interface NextFgrOptions {
   /**
@@ -244,7 +245,7 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
   // Turbopack: two rules per extension, split by graph. The content condition
   // keeps everything without a `"use client"` directive — Server Components,
   // plain utilities — out of the loader entirely.
-  const loader = (isServer: boolean) => ({ loader: "react-fgr/next/loader", options: { isServer } });
+  const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer } });
   const directive = { content: /^['"]use client['"]/ };
   const path = options.include instanceof RegExp ? [{ path: options.include }] : [];
   const graphs = [
@@ -274,7 +275,7 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
         enforce: "pre",
         use: [
           {
-            loader: "react-fgr/next/loader",
+            loader: "@react-fgr/next/loader",
             options: { isServer: !!context.isServer, logGraph: !!options.logGraph },
           },
         ],

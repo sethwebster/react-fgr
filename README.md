@@ -809,12 +809,17 @@ server actions — on both of Next's bundlers, Turbopack (the default) and
 webpack, through one wrapper in `next.config.mjs`:
 
 ```js
-import { withReactFgr } from "react-fgr/next";
+import { withReactFgr } from "@react-fgr/next";
 
 export default withReactFgr({
   // your Next config
 });
 ```
+
+The integration is its own package, `packages/next` in this repository, with
+`react-fgr` and `next` as peers. Separate on purpose: it is the piece that
+would be upstreamed once react-fgr ships as a default, and a coherent package
+is what an upstream can absorb.
 
 The application itself contains no react-fgr code at all. Server Components
 stay React's; every `"use client"` module compiles, and what it exports is

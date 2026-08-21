@@ -11,6 +11,7 @@ import type { ComponentIR, Diagnostic, HookSignature, Mode, ModuleIR, View } fro
 export * from "./ir.js";
 export { analyzeModule, nameAnonymousDefaults } from "./analyze.js";
 export { isClientBoundary } from "./lower.js";
+export { formatDiagnostic, isFatal } from "./diagnostics.js";
 export {
   BUILTIN_MANIFESTS,
   COMPILED_ABI,

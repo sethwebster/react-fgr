@@ -8,7 +8,7 @@ module.exports = function reactFgrNextLoader(source, map) {
   const callback = this.async();
   const layer = (this._module && this._module.layer) || null;
   const options = this.getOptions ? this.getOptions() : {};
-  import("./dist/next.js")
+  import("./dist/index.js")
     .then(({ transformForNext }) => {
       const result = transformForNext(source, {
         filename: this.resourcePath,

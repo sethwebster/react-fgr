@@ -15,16 +15,14 @@
     "./vite": "./dist/vite.js",
     "./runtime/react": "./dist/runtime/react.js",
     "./runtime/hydrate": "./dist/runtime/hydrate.js",
-    "./runtime/react-server": "./dist/runtime/react-server.js",
-    "./next": "./dist/next.js",
-    "./next/loader": "./next-loader.cjs"
+    "./runtime/react-server": "./dist/runtime/react-server.js"
   },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "demo": "vite examples --config examples/vite.config.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && npm run build --prefix packages/next",
     "prepare": "npm run build",
     "prepublishOnly": "node -e \"console.error('npm registry publishing is disabled; create a GitHub Release instead.'); process.exit(1)\"",
     "bench": "node bench/driver/run.mjs",
@@ -85,8 +83,7 @@
   "files": [
     "dist",
     "bin",
-    "README.md",
-    "next-loader.cjs"
+    "README.md"
   ],
   "peerDependencies": {
     "react": ">=18",
