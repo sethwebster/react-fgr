@@ -1,12 +1,31 @@
 # Status: what is defensible, what is partial, what is next
 
-Living document. Last revised 2026-08-19, against `6be556a`.
+Living document. Last revised 2026-08-20, against `59645d8`.
 
 **The rule for this file:** a capability is *ready* only if something in the
 repository proves it — a test, a benchmark run, or a browser pass — and the
 evidence is named on the same line. Anything else is partial or not started, no
 matter how finished it feels. When a claim here and the code disagree, the code
 is right and this file is stale; fix it.
+
+**And when React is the oracle, the evidence has to be React.** A claim about
+React semantics does not reach *ready* on our own output alone: it belongs in
+Partial with a linked issue naming the plan to reach compatibility, and it comes
+back once a differential test proves it. `test/differential/` is where that
+proof lives — the same fixture under React 19 and under the compiled runtime,
+compared.
+
+This was added on 2026-08-20 after a week in which every claim checked against
+React for the first time turned out to have a fault in it, eight for eight. The
+worst of them, `onChange` firing on blur, had three tests *asserting* the
+divergence, because they were written against our own behaviour and passed for
+months.
+
+The rule is narrow on purpose. A claim about this toolchain — `rfx build`,
+`compile-deps`, the calling convention, HMR, the Vite plugin — has no React to
+compare against, and our own output *is* the thing being claimed. Those are
+ready on their own evidence, and a rule that demanded otherwise would be noise
+people learn to skip.
 
 ## Ready
 
@@ -19,7 +38,6 @@ is right and this file is stale; fix it.
 | Transitions, `useOptimistic`, `useActionState`, React 19 async Actions | `test/transition.test.ts`, `test/differential/hooks.test.ts`, `test/differential/async.test.ts` |
 | Ordering guarantees under deletion and re-entrancy (the "zombie child" class of bug) | `test/differential/zombie.test.ts`, `test/differential/lifecycle.test.ts` |
 | `forwardRef` compiles natively — ref as a prop, callback refs, imperative handles, `memo(forwardRef(…))` | `test/differential/forward-ref.test.ts`, `test/compile.test.ts` |
-| `<form action={fn}>` / `formAction` as Actions: FormData, Transition-shaped writes, error-boundary routing, reset on settle | `test/semantics.test.ts` (form Actions) — **ours only**, and not checkable in happy-dom: React renders its own sentinel there but no submission reaches it, so this claim needs a Chromium differential |
 | React interop both directions: React component inside compiled code (island), compiled component inside React (bridge), including reactive children and presence changes | `test/react-island.test.ts`, `test/differential/bridge.test.ts` |
 | Real ecosystem libraries end to end — zustand, jotai, valtio, Redux Toolkit, immer, TanStack Query/Table, SWR, react-hook-form, react-router, react-select, Radix, react-hot-toast, framer-motion (incl. `AnimatePresence` exit animations), react-use, usehooks-ts, react-i18next, date-fns | `test/ecosystem-*.test.ts` |
 | Cross-module compilation: relative hooks and components resolve by analysis, in any transform order | `test/cross-module.test.ts` |
@@ -81,6 +99,23 @@ is right and this file is stale; fix it.
   refused by name instead of having its directive dropped, and a `"use client"`
   re-export of a compiled sibling is rewritten into an import plus a bridged
   export instead of passing the raw compiled function to React.
+- **Form Actions** (`<form action={fn}>`, `formAction`) work, on our own
+  evidence only, which under the rule above is not *ready*. `test/semantics.test.ts`
+  covers FormData with the action's writes and the form's reset, a rejected
+  action routed to an error boundary, a string action left to the platform, and
+  a URL action kept as an attribute — none of it compared against React.
+
+  It is not merely untested against React, it is untestable in happy-dom.
+  React's machinery is wired there — it renders its own `javascript:throw`
+  sentinel into the form — but neither `requestSubmit()` nor a submit button's
+  click reaches it, so React's arm of any comparison runs nothing and the
+  comparison passes vacuously. Our own runtime responds to a plain dispatched
+  `submit` event, which is a weaker trigger than a real submission and is why
+  the existing tests pass; that difference is itself a divergence, tracked as
+  #28 and listed in the README because a consumer can hit it today. The plan is
+  #27: a Chromium differential for the two behaviours that need a real
+  submission, with #28 landing on top of it.
+
 - **Security review findings** RFX-SEC-002 through RFX-SEC-006 remain open:
   development-toolchain advisories, the publicly exported `template()` raw-HTML
   sink (which generated code needs, so it cannot simply be withdrawn), benchmark

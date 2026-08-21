@@ -548,6 +548,13 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   update can therefore call `onError` more than once. The fallback and the torn
   down subtree are the same either way
   (`test/differential/compiler-coverage.test.ts`, asserted against React 19);
+- a compiled `<form action={fn}>` runs its Action when a bare `submit` event is
+  dispatched at it, where React responds only to a real submission
+  (`requestSubmit()`, or a submit button's click). So a test library that
+  simulates submission by dispatching the event sees our Action run and React's
+  not. Being fixed (#28); it is listed here because a consumer can hit it today,
+  and it cannot be closed before the Chromium harness in #27 exists to prove the
+  fix matches React;
 - adjusting state during render is not supported and will not be. React's idiom
   for reacting to a changed prop — compare it to state, call a setter in the
   body, and let React discard the in-flight render and start over — has no
