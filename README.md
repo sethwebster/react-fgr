@@ -806,7 +806,14 @@ re-exports a component from a sibling across the `"use client"` boundary.
 
 Next 16 App Router works end to end — Server Components, SSR, hydration,
 server actions — on both of Next's bundlers, Turbopack (the default) and
-webpack, through one wrapper in `next.config.mjs`:
+webpack. Install from the pinned release (two commands, no clone):
+
+```bash
+gh release download v0.2.0 --repo sethwebster/react-fgr --pattern "*.tgz" --dir /tmp/fgr
+npm install --no-save /tmp/fgr/react-fgr-0.2.0.tgz /tmp/fgr/react-fgr-next-0.1.0.tgz
+```
+
+Then one wrapper in `next.config.mjs` — the only change the app needs:
 
 ```js
 import { withReactFgr } from "@react-fgr/next";
