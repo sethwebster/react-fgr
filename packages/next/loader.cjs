@@ -14,6 +14,8 @@ module.exports = function reactFgrNextLoader(source, map) {
         filename: this.resourcePath,
         layer,
         isServer: !!options.isServer,
+        // Only webpack gives a loader its compiler; Turbopack's shim does not.
+        bundler: this._compiler ? "webpack" : "turbopack",
         logGraph: !!options.logGraph,
       });
       if (!result) return callback(null, source, map);

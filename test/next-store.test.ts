@@ -43,6 +43,8 @@ afterAll(async () => {
 });
 
 interface FlowResult {
+  breadcrumb: string | null;
+  breadcrumbAfterNavigation: string | null;
   quantity: string | null;
   count: string | null;
   cartTotal: string | null;
@@ -93,6 +95,11 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
     () => (window as any).__ssrCartButton === document.querySelector("#cart-button"),
   );
   const bridgeHosts = await page.evaluate(() => document.querySelectorAll("fgr-children").length);
+  // useSelectedLayoutSegment + useParams, server-rendered.
+  await page.waitForSelector("#breadcrumb", { timeout: 10_000 }).catch(async () => {
+    throw new Error(`no breadcrumb; header: ${await page.$eval("header", (el) => el.innerHTML.slice(0, 400))}`);
+  });
+  const breadcrumb = await page.$eval("#breadcrumb", (el) => el.textContent);
 
   await page.click(".qty-up");
   await page.click(".qty-up");
@@ -110,6 +117,8 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
   await page.click("#catalog-link");
   await page.waitForSelector("#listing", { timeout: 10_000 });
   const countAfterNavigation = await page.$eval("#cart-count", (el) => el.textContent);
+  // The slug must drop out of the breadcrumb on a client-side navigation.
+  const breadcrumbAfterNavigation = await page.$eval("#breadcrumb", (el) => el.textContent);
 
   await page.type("#search", "nas");
   await page.waitForFunction(
@@ -132,6 +141,8 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
   const orderTotal = await page.$eval("#order-total", (el) => el.textContent);
 
   return {
+    breadcrumb,
+    breadcrumbAfterNavigation,
     quantity,
     count,
     cartTotal,
@@ -148,6 +159,8 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
 
 /** Everything both arms must agree on; the machinery fields stay out. */
 const observable = (flow: FlowResult) => ({
+  breadcrumb: flow.breadcrumb,
+  breadcrumbAfterNavigation: flow.breadcrumbAfterNavigation,
   quantity: flow.quantity,
   count: flow.count,
   cartTotal: flow.cartTotal,
@@ -195,6 +208,8 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     expect(react.quantity).toBe("3");
     expect(react.cartTotal).toBe("$747.00");
     expect(react.searchResults).toEqual(["tarn-nas"]);
+    expect(react.breadcrumb).toBe("products/ ridge-dac");
+    expect(react.breadcrumbAfterNavigation).toBe("products");
     expect(react.orderId).toMatch(/^Order NS-\d+$/);
   }, 900_000);
 });

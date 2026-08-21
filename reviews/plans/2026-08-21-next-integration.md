@@ -123,6 +123,25 @@ field.
   `useParams` et al. still take the fallback. Two runtime bugs surfaced on the
   way, both pre-existing:
 
+  Extended the same day to `useParams`, `useSelectedLayoutSegment` and
+  `useSelectedLayoutSegments` (Next's segment helpers are importable pure
+  functions), plus verbatim re-exports of the non-hook surface (`redirect`,
+  `notFound`, …) so a mixed import stays adapted. The extension found the
+  integration's subtlest fact so far: **which instance of a context module is
+  "the" instance is the bundler's business.** webpack's node server rewrites
+  Next's own *relative* shared-runtime requests to per-runtime vendored copies
+  (`NormalModuleReplacementPlugin`, `webpack-config.js`), and a bare request
+  from outside next/dist misses the rewrite — so the adapter's own imports, and
+  even imports injected into app modules, landed on a second context instance
+  whose value no provider ever set, and the webpack server rendered null
+  against a client rendering the real value. The loader now injects a
+  layer-aware preamble into each adapted module — vendored context paths on
+  webpack's server, plain shared-runtime everywhere else — and passes the
+  instances to the adapter through `provideNextContexts`; the adapter imports
+  no context objects at all. The e2e's breadcrumb observables
+  (`useSelectedLayoutSegment` + `useParams`, server-rendered and re-read after
+  a client navigation) hold all three arms equal.
+
   1. **The server bridge pass had no context seam at all** — a compiled
      `useContext` of a React-provided context server-rendered the default while
      the client rendered the real value. The seam is now installed and captured

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { Breadcrumb } from "../components/breadcrumb";
 import { CartButton } from "../components/cart-button";
 import { CartDrawer } from "../components/cart-drawer";
 import "./store.css";
@@ -14,6 +15,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Link id="home-link" href="/">
             Northslope Supply
           </Link>
+          <Breadcrumb />
           <nav>
             <Link id="catalog-link" href="/products">
               Catalog

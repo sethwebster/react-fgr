@@ -61,6 +61,7 @@ interface LoaderInput {
   /** Next's module layer: `rsc`, `ssr`, `app-pages-browser`, or null (pages router). */
   layer: string | null;
   isServer: boolean;
+  bundler: "webpack" | "turbopack";
   logGraph: boolean;
 }
 
@@ -74,11 +75,25 @@ const NAVIGATION_HOOKS = {
   useRouter: { shape: "value", fields: { value: "accessor" } },
   usePathname: { shape: "value", fields: { value: "accessor" } },
   useSearchParams: { shape: "value", fields: { value: "accessor" } },
+  useParams: { shape: "value", fields: { value: "accessor" } },
+  useSelectedLayoutSegment: { shape: "value", fields: { value: "accessor" } },
+  useSelectedLayoutSegments: { shape: "value", fields: { value: "accessor" } },
 } as const;
 const MANIFESTS: ManifestSet = {
   "next/navigation": { hooks: NAVIGATION_HOOKS as never, components: {} },
 };
-const ADAPTED = new Set(Object.keys(NAVIGATION_HOOKS));
+/** Hooks with adapters, plus the non-hook exports the adapter re-exports verbatim. */
+const ADAPTED = new Set([
+  ...Object.keys(NAVIGATION_HOOKS),
+  "ReadonlyURLSearchParams",
+  "RedirectType",
+  "forbidden",
+  "notFound",
+  "permanentRedirect",
+  "redirect",
+  "unauthorized",
+  "unstable_rethrow",
+]);
 
 /**
  * True when every `next/navigation` binding this module imports has an
@@ -258,16 +273,47 @@ function compileForNext(
 
   // The manifest promised the compiled convention; the adapter is what keeps
   // it. Rewritten in compiled output only — React code in the same application
-  // keeps resolving the real `next/navigation` it always did.
-  const output = adapted
-    ? result.code.replace(/(from\s*)(["'])next\/navigation\2/g, "$1$2@react-fgr/next/navigation$2")
-    : result.code;
+  // keeps resolving the real `next/navigation` it always did. The preamble
+  // imports the context objects *from this module's own position*: Next
+  // aliases the shared-runtime modules per layer, and a request issued from
+  // node_modules misses that treatment — under webpack the adapter got a
+  // second context instance whose value no provider ever set, and the server
+  // rendered null against a client that rendered the real value.
+  let output = result.code;
+  if (adapted) {
+    output = output.replace(/(from\s*)(["'])next\/navigation\2/g, "$1$2@react-fgr/next/navigation$2");
+    // Which instance of the context modules is "the" instance is the
+    // bundler's business, not ours. webpack's node server rewrites Next's own
+    // *relative* shared-runtime requests to per-runtime vendored copies
+    // (NormalModuleReplacementPlugin in webpack-config), and a bare request
+    // from outside next/dist misses that rewrite — so the server preamble asks
+    // for the vendored copies by name. Turbopack and every browser graph
+    // resolve the plain shared-runtime modules to the same instance Next's
+    // providers write.
+    const vendored = input.bundler === "webpack" && input.isServer;
+    const routerModule = vendored
+      ? "next/dist/server/route-modules/app-page/vendored/contexts/app-router-context"
+      : "next/dist/shared/lib/app-router-context.shared-runtime";
+    const hooksModule = vendored
+      ? "next/dist/server/route-modules/app-page/vendored/contexts/hooks-client-context"
+      : "next/dist/shared/lib/hooks-client-context.shared-runtime";
+    const preamble =
+      `import { AppRouterContext as _$fgrNavRouter, LayoutRouterContext as _$fgrNavLayout } from ${JSON.stringify(routerModule)};\n` +
+      `import { PathnameContext as _$fgrNavPathname, SearchParamsContext as _$fgrNavSearch, PathParamsContext as _$fgrNavParams } from ${JSON.stringify(hooksModule)};\n` +
+      'import { provideNextContexts as _$fgrProvideNav } from "@react-fgr/next/navigation";\n' +
+      "_$fgrProvideNav({ router: _$fgrNavRouter, layout: _$fgrNavLayout, pathname: _$fgrNavPathname, searchParams: _$fgrNavSearch, params: _$fgrNavParams });\n";
+    const directive = DIRECTIVE.exec(output);
+    const at = directive ? directive[0].length : 0;
+    output = `${output.slice(0, at)}${preamble}${output.slice(at)}`;
+  }
 
   const registered = withServerRegistration(output, environment, report, options);
   const hydrated = withHydrationRegistration(registered, environment, options);
+  const preambleShift = injectionShift(result.code, output);
   const serverShift = injectionShift(output, registered);
   const hydrateShift = injectionShift(registered, hydrated);
-  let map = shiftMap(result.map, serverShift.atLine, serverShift.lines);
+  let map = shiftMap(result.map, preambleShift.atLine, preambleShift.lines);
+  map = shiftMap(map, serverShift.atLine, serverShift.lines);
   map = shiftMap(map, hydrateShift.atLine, hydrateShift.lines);
   return { code: hydrated, map, warnings, dependencies: [...reads] };
 }

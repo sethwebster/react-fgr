@@ -3,6 +3,37 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — useParams and segment hooks: "mechanical now" was almost true
+
+The goal called it mechanical, and the adapter half was — `useParams` is a
+context read, the segment hooks are a context read plus two pure helpers Next
+exports (`next/dist/shared/lib/segment`), and the non-hook surface re-exports
+verbatim. The non-mechanical half:
+
+- **Learned: which instance of a context module is "the" instance is the
+  bundler's business.** webpack's node server rewrites Next's own *relative*
+  `*.shared-runtime` requests to vendored per-runtime copies
+  (`NormalModuleReplacementPlugin` in `webpack-config.js` — the regex requires
+  a `./`, so bare requests from outside next/dist miss it). The adapter's
+  imports, and even imports injected into app modules, got the un-vendored
+  instance; Next's providers wrote the vendored one; the webpack server
+  rendered null while the client rendered the real value, and hydration
+  refused. Turbopack resolves both spellings to one instance, which is why it
+  worked first try and masked the class of bug.
+- Fixed by making instance selection the loader's job: a layer-aware preamble
+  injected into each adapted module imports the vendored paths on webpack's
+  server and shared-runtime everywhere else, and hands the objects to the
+  adapter via `provideNextContexts`. The adapter now imports no context
+  objects at all. The loader shim tells bundlers apart by `this._compiler`,
+  which only webpack provides.
+- Wrong twice before right: extensionless imports (alias theory), then
+  app-issued imports (issuer theory) — both measured dead by logging
+  `_currentValue`/`_currentValue2` off the exact instances at SSR time. The
+  regex in Next's replacement plugin was the fact that settled it.
+- The store's breadcrumb (`useSelectedLayoutSegment` + `useParams` in the
+  layout header) is the living proof, asserted in the e2e across all three
+  arms, server-rendered and re-read after a client navigation.
+
 ## 2026-08-21 — Next dev HMR: the premise was wrong, and the fix was ten lines in the bridge
 
 Goal from Seth: resolve dev-mode HMR. The recorded claim was "edits full-reload
