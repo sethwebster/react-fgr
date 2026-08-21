@@ -776,21 +776,37 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
   }
 
   type InsertOp = Extract<TplOp, { kind: "insert" }>;
-  const candidates = new Map<string, Array<{ index: number; op: InsertOp }>>();
-  for (let index = 0; index < plan.ops.length; index++) {
-    const op = plan.ops[index];
-    if (op.kind !== "insert" || !op.bind || !op.deps?.length) continue;
-    const key = op.deps.join("\u0000");
-    const group = candidates.get(key) || [];
-    group.push({ index, op });
-    candidates.set(key, group);
-  }
+  // Fuse only *runs*: consecutive same-dependency inserts, where any other
+  // insert breaks the run. A global grouping moved a later slot's evaluation to
+  // the first member's position, and hydration claims server text in
+  // evaluation order — so a differently-dependent slot sitting between two
+  // fused ones made the claims walk the document out of order, and the row
+  // mismatched on markup that was correct. Non-insert ops (attribute binds,
+  // events, refs) claim nothing and do not break a run.
   const fusedAt = new Map<number, InsertOp[]>();
   const fusedRest = new Set<number>();
-  for (const group of candidates.values()) {
-    if (group.length < 2) continue;
-    fusedAt.set(group[0].index, group.map((entry) => entry.op));
-    for (let index = 1; index < group.length; index++) fusedRest.add(group[index].index);
+  {
+    let run: Array<{ index: number; op: InsertOp }> = [];
+    let runKey: string | null = null;
+    const close = () => {
+      if (run.length >= 2) {
+        fusedAt.set(run[0].index, run.map((entry) => entry.op));
+        for (let at = 1; at < run.length; at++) fusedRest.add(run[at].index);
+      }
+      run = [];
+      runKey = null;
+    };
+    for (let index = 0; index < plan.ops.length; index++) {
+      const op = plan.ops[index];
+      if (op.kind !== "insert") continue;
+      const key = op.bind && op.deps?.length ? op.deps.join("\u0000") : null;
+      if (key === null || key !== runKey) close();
+      if (key !== null) {
+        run.push({ index, op });
+        runKey = key;
+      }
+    }
+    close();
   }
 
   // A ref attaches after everything inside its element, matching React's

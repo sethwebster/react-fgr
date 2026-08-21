@@ -3,6 +3,36 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — The trace Seth asked for found a hydration bug before it found a number
+
+"Run the trace" meant interaction latency, where Lighthouse (99-vs-100 tie,
++17KB script on our arm — React cannot leave a Next bundle, so the size win
+does not exist there) cannot see a difference. Dropped the market-grid
+component into the store as /grid and measured click-to-paint on 10k rows.
+
+- **Found first: slot fusion broke hydration claim order.** The emitter fused
+  same-dependency text slots globally, so a row like `{item.id} {computed}
+  {item.b}` evaluated slots 0 and 2 together and slot 1 after — and hydration
+  claims server text in evaluation order, so the walk mismatched on markup
+  that was correct. Every market-grid row has that shape; no existing fixture
+  did. Fixed in `lower.ts`: fuse only runs of same-dependency inserts, where
+  any other insert breaks the run and non-claiming ops (attribute binds,
+  events) do not. keyed-rows byte-identical; market-grid −32 brotli.
+  Regression: `test/hydrate-claim-order.test.ts`. Shrinking took five rounds
+  (percent cells, tables, dynamic classes all innocent); the decisive pair was
+  const-first passing vs const-middle failing.
+- Also: the grid's module-level PRNG state broke SSR determinism (server
+  renders advance the seed; the client starts fresh) — `buildDataPure` seeds
+  per call. Any SSR'd app with module-state data generation hits this.
+- The numbers, click-to-paint medians on 10k rows, M4 Pro, local, three runs
+  each, not bench-grade: select 33ms vs 117ms (0.28×), swap 84-97 vs 251-265
+  (0.35×), pulse-10% ~200 vs ~290 (0.69×), shock ~340 vs ~405 (0.84×),
+  snapshot tied at ~200 (every row object is replaced, so both engines rebuild
+  everything). Same shape as the archived standalone bench (select 0.16×, swap
+  0.57×), damped by Next overhead in both arms.
+- Decided: in Next the honest pitch is interaction latency, not bundle size.
+  Lighthouse cannot tell the arms apart and ours ships more script.
+
 ## 2026-08-21 — Phase 10 opens with Next, and Next found a nesting bug Vite never hit
 
 Seth redirected Phase 10 from the unplugin sketch to "latest production Next,
