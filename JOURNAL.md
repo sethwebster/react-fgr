@@ -40,8 +40,20 @@ to work without the harness #27 built.
 - Deferred: nothing from these three. The `renderBridged` window carries `nonce`
   and `formReplayScript` for every bridge inside it, which is the only way to
   reach a bridged render's options.
-- Result: 533 tests. Bundle byte-identical, 19805 raw — measured by building
-  `HEAD` and the working tree separately, not by reasoning about it.
+- Result: 533 tests. Bundle byte-identical on `keyed-rows`, 19805 raw, same
+  sha in two worktrees.
+- **Corrected the same day, on Seth asking whether the benchmark should have
+  moved.** It should have, and `keyed-rows` cannot see it: that app never links
+  `setProp` — its one dynamic `className` compiles to `selector` — so a change
+  inside `setProp` reads as zero by construction. Against
+  `bench/apps/market-grid`, which does link it, the commit costs 121 raw bytes
+  and 50 brotli. "Byte-identical" was true and the reason I gave for it ("the
+  fix moved work out of the runtime and into the template") was invented; the
+  fix adds to the runtime. Checking *why* a number did not move is not optional.
+- Learned: the bundle table in `reviews/STATUS.md` measures one app with a
+  one-prop surface, so it is structurally blind to most of the DOM prop table.
+  #21 and #25 were both recorded byte-neutral on that evidence. Deferred:
+  promoting `market-grid` to a tracked second row, which is what would fix it.
 
 ## 2026-08-20 — #18: the first public API addition in a while, and why it had to be
 

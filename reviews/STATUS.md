@@ -470,11 +470,27 @@ No benchmark was run, deliberately. Identical bytes settle this more firmly than
 a statistical A/B could, and `ab.mjs` refuses two identical arms by design — the
 same reasoning recorded for the bridge server seam below.
 
-The form-Actions work of 2026-08-21 is byte-identical too: 19805 raw, the same
-content hash before and after. The replay script is a string in
-`src/runtime/server.ts`, which a browser build never imports, and the default-prop
-fix moved work out of the runtime and into the template. Measured by building
-`HEAD` and the working tree separately rather than by reasoning about it.
+The form-Actions work of 2026-08-21 is byte-identical here — 19805 raw, sha
+`785c8dd627552e55` at `3631c0e` and its parent, built in two worktrees rather
+than reasoned about — **and that says less than it looks like it says.**
+`keyed-rows` never links `setProp` at all: its one dynamic `className` compiles
+to `selector`, and the bundle contains no `srcObject`, `playbackRate` or
+`allowFullScreen`, which are the giveaways. So a change inside `setProp` is
+invisible to this row by construction.
+
+Built against the untracked `bench/apps/market-grid`, which does link it, the
+same commit costs **121 raw bytes and 50 brotli** (31645 to 31766 raw, 10577 to
+10627): the two-name `DEFAULT_PROPS` set, its branch in `setProp`, and
+`defaultChecked` in `BOOLEAN_ATTRIBUTES`. The replay script is free everywhere —
+it is a string in `src/runtime/server.ts`, which a browser build never imports.
+
+**The gap is worth naming as a limit of this table.** Every entry above measures
+one app whose prop surface is a single `className`, so an entire class of
+runtime change — anything in `setProp`, which is most of the DOM prop table —
+registers as zero. Two of the six audit findings above (#21, #25) were recorded
+as byte-neutral on exactly this evidence and deserve re-measuring against
+`market-grid` before that is believed. Promoting `market-grid` to a tracked
+second row is the fix; not done.
 
 **Interaction speed** is a tie on small operations and a win where React
 re-checks work it does not need to. Measured again on 2026-08-18 at `34b35a6`
