@@ -3,6 +3,26 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — Bench evidence for v0.2.16: gate PASS, A/A artifact-flagged
+
+Dispatched to the M4 Pro worker (fresh clone, SHA-verified). Suite
+`2026-08-22T21-43-39-812Z`: correctness gate PASS, 5 significant wins vs
+React, 0 losses — same profile as v0.2.8, so the three releases since
+(slot stash, useCompiledHook, sidechannel) cost nothing measurable.
+
+- Learned: the A/A control can fail on a 2% drift when an op's variance
+  is tiny — `partial-update-10k` (105 vs 108ms) hit p 5e-4 while all nine
+  other ops were clean (p >= 0.48). Recorded as FAIL, not rerun (a control
+  retried until it passes is no control); the flagged op's 12% suite win
+  is 6x the artifact floor. If strictness demands, discount that one op.
+- Learned: the worker's claude login had expired, so the baton receiver
+  path was down; the run was driven directly over ssh in the same tmux
+  session with 2-minute heartbeats relayed manually. Login restored after
+  (email sign-in — Google SSO on that browser maps to the Expo account).
+- Deferred: a follow-up A/A on a quiet box would settle whether the
+  partial-update-10k floor is thermal or structural; not urgent while
+  every win exceeds it by an order of magnitude.
+
 ## 2026-08-22 — The diagnostics block is a section, not prefixed lines (v0.2.16)
 
 Seth asked for a section instead of the per-line "react-fgr " prefix. The
