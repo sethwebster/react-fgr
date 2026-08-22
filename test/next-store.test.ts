@@ -44,6 +44,7 @@ afterAll(async () => {
 
 interface FlowResult {
   breadcrumb: string | null;
+  markImages: string[];
   breadcrumbAfterNavigation: string | null;
   quantity: string | null;
   count: string | null;
@@ -101,6 +102,9 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
     throw new Error(`no breadcrumb; header: ${await page.$eval("header", (el) => el.innerHTML.slice(0, 400))}`);
   });
   const breadcrumb = await page.$eval("#breadcrumb", (el) => el.textContent);
+  // next/image through the adapter (compiled arms) vs the real component
+  // (React arm): the rendered img must agree on src and count.
+  const markImages = await page.$$eval("img[data-mark]", (imgs) => imgs.map((img) => img.getAttribute("src")));
 
   await page.click(".qty-up");
   await page.click(".qty-up");
@@ -143,6 +147,7 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
 
   return {
     breadcrumb,
+    markImages,
     breadcrumbAfterNavigation,
     quantity,
     count,
@@ -161,6 +166,7 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
 /** Everything both arms must agree on; the machinery fields stay out. */
 const observable = (flow: FlowResult) => ({
   breadcrumb: flow.breadcrumb,
+  markImages: flow.markImages,
   breadcrumbAfterNavigation: flow.breadcrumbAfterNavigation,
   quantity: flow.quantity,
   count: flow.count,

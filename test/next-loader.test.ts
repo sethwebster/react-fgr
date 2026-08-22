@@ -286,3 +286,51 @@ describe.skipIf(!built)("the next/link adapter", () => {
     expect(out?.code === null || !out.code.includes("@react-fgr/next/link")).toBe(true);
   });
 });
+
+describe.skipIf(!built)("the next/image adapter", () => {
+  it("compiles Image natively, rewrites the import, and provides the config context", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import Image from "next/image";
+      export function Logo() {
+        return <Image src="/logo.png" width={32} height={32} alt="logo" />;
+      }
+      `,
+      input("/tmp/logo-image.tsx"),
+    );
+    expect(out?.code).not.toBeNull();
+    expect(out?.warnings.join("\n")).not.toContain("foreign-component");
+    expect(out?.code).not.toContain("island(Image");
+    expect(out?.code).toContain("@react-fgr/next/image");
+    expect(out?.code).toContain("_$fgrProvideImage(");
+    expect(out?.code).not.toMatch(/from\s*["']next\/image["']/);
+  });
+
+  it("uses the vendored config context on the webpack server", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import Image from "next/image";
+      export function Logo() { return <Image src="/l.png" width={8} height={8} alt="l" />; }
+      `,
+      { filename: "/tmp/logo-vendored.tsx", layer: "ssr", isServer: true, bundler: "webpack", logGraph: false },
+    );
+    expect(out?.code).toContain("vendored/contexts/image-config-context");
+  });
+
+  it("keeps the real next/image when a named export is imported alongside", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import Image, { getImageProps } from "next/image";
+      export function Fancy() {
+        const { props } = getImageProps({ src: "/x.png", width: 1, height: 1, alt: "" });
+        return <Image src="/x.png" width={1} height={1} alt="" data-extra={props.src} />;
+      }
+      `,
+      input("/tmp/fancy-image.tsx"),
+    );
+    expect(out?.code === null || !out.code.includes("@react-fgr/next/image")).toBe(true);
+  });
+});

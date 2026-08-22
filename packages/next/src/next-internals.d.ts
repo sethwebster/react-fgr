@@ -63,3 +63,17 @@ declare module "next/navigation" {
   export function unauthorized(): never;
   export function unstable_rethrow(error: unknown): void;
 }
+
+declare module "next/dist/shared/lib/get-img-props" {
+  export function getImgProps(
+    props: Record<string, unknown>,
+    state: { defaultLoader: unknown; imgConf: unknown; blurComplete: boolean; showAltText: boolean },
+  ): { props: Record<string, unknown>; meta: Record<string, unknown> };
+}
+declare module "next/dist/shared/lib/image-loader" {
+  const defaultLoader: unknown;
+  export default defaultLoader;
+}
+declare module "next/dist/shared/lib/image-config" {
+  export const imageConfigDefault: Record<string, any>;
+}

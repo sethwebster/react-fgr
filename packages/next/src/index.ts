@@ -108,6 +108,17 @@ const MANIFESTS: ManifestSet = {
 const LINK_MANIFEST: ManifestSet = {
   "next/link": { hooks: {}, components: { default: "native" } },
 };
+/** `next/image`'s default export, backed by the compiled adapter in `./image`. */
+const IMAGE_MANIFEST: ManifestSet = {
+  "next/image": { hooks: {}, components: { default: "native" } },
+};
+
+/** Same rule as `linkFullyAdapted`: default import only (`getImageProps` has no adapter). */
+function imageFullyAdapted(source: string): boolean {
+  const imports = [...source.matchAll(/import\s+([^;]*?)\s+from\s*(["'])next\/image\2/g)];
+  if (!imports.length) return false;
+  return imports.every((m) => /^[A-Za-z_$][\w$]*$/.test(m[1].trim()));
+}
 
 /**
  * True when this module's only `next/link` binding is the default import. A
@@ -362,13 +373,17 @@ function compileForNext(
 ): { code: string | null; map: object | null; warnings: string[]; dependencies: string[] } {
   const adapted = navigationFullyAdapted(source);
   const linkAdapted = linkFullyAdapted(source);
+  const imageAdapted = imageFullyAdapted(source);
   const result = compileLean(source, {
     filename: input.filename,
     runtimeModule: "react-fgr/runtime",
     reactCompatModule: "react-fgr/runtime/react",
     resolveLocalHook: siblings.forImporter(input.filename),
     resolveLocalComponent: resolveComponent(input.filename),
-    manifests: adapted || linkAdapted ? { ...(adapted ? MANIFESTS : {}), ...(linkAdapted ? LINK_MANIFEST : {}) } : undefined,
+    manifests:
+      adapted || linkAdapted || imageAdapted
+        ? { ...(adapted ? MANIFESTS : {}), ...(linkAdapted ? LINK_MANIFEST : {}), ...(imageAdapted ? IMAGE_MANIFEST : {}) }
+        : undefined,
     hydratable: true,
     clientBoundary: true,
     sourceMaps: true,
@@ -471,6 +486,23 @@ function compileForNext(
   // second context instance whose value no provider ever set, and the server
   // rendered null against a client that rendered the real value.
   let output = result.code;
+  if (imageAdapted) {
+    output = output.replace(/(from\s*)(["'])next\/image\2/g, "$1$2@react-fgr/next/image$2");
+    // The bundler owns context identity, same as the navigation preamble:
+    // webpack's node server resolves the vendored copy, everyone else the
+    // shared-runtime module Next's providers write.
+    const vendoredImage = input.bundler === "webpack" && input.isServer;
+    const imageContextModule = vendoredImage
+      ? "next/dist/server/route-modules/app-page/vendored/contexts/image-config-context"
+      : "next/dist/shared/lib/image-config-context.shared-runtime";
+    const imagePreamble =
+      `import { ImageConfigContext as _$fgrImageCtx } from ${JSON.stringify(imageContextModule)};\n` +
+      'import { provideNextImageConfig as _$fgrProvideImage } from "@react-fgr/next/image";\n' +
+      "_$fgrProvideImage(_$fgrImageCtx);\n";
+    const imageDirective = DIRECTIVE.exec(output);
+    const imageAt = imageDirective ? imageDirective[0].length : 0;
+    output = `${output.slice(0, imageAt)}${imagePreamble}${output.slice(imageAt)}`;
+  }
   if (linkAdapted) {
     // Compiled output only — React-mode modules keep the real next/link.
     output = output.replace(/(from\s*)(["'])next\/link\2/g, "$1$2@react-fgr/next/link$2");

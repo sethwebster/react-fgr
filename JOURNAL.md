@@ -3,6 +3,23 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — next/image compiles the same way (v0.2.11)
+
+`@react-fgr/next/image`, the second adapter cut from the Link pattern in the
+same sitting: Image's logic was already a pure importable function
+(`getImgProps` + the default loader), so the shell computes attributes
+reactively into a template `<img>`, replicates `handleLoading`
+(decode → blur completion → synthetic-shaped `onLoad` → `onLoadingComplete`)
+and calls `ReactDOM.preload` synchronously so the server render emits the
+priority preload into the request stream. Config resolves exactly as
+upstream: `__NEXT_IMAGE_OPTS` define, then the bundler's
+`ImageConfigContext` instance (vendored on the webpack server — the context
+identity rule again), then defaults. Gated on default-only imports
+(`getImageProps` users keep the real package). The store now renders an
+`Image` through the adapter and the real component with identical output
+across all three arms, and the census holds at 12 native, 0 compat, zero
+islands with the new usage included.
+
 ## 2026-08-22 — next/link compiles: the island was a shell around importable policy (v0.2.10)
 
 `@react-fgr/next/link`: a compiled-convention `Link`. Same shape as the
