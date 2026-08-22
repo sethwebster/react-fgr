@@ -1,6 +1,6 @@
 {
   "name": "@react-fgr/next",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "private": true,
   "description": "Next.js integration for react-fgr: withReactFgr config wrapper and the compile loader for webpack and Turbopack.",
   "type": "module",
