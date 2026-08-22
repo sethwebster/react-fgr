@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — tsconfig paths aliases in the Next loader (v0.2.6)
+
+The biggest classification gap from the real app: `@/components/X` read as a
+bare package, so aliased application code islanded as foreign with a warning,
+and an aliased local hook would have hook-islanded its whole module back to
+React. Three-layer fix: `createSiblingResolver` takes an optional
+`resolveBare` (absent, bare specifiers now resolve to *nothing*, which also
+closes a latent accidental-local-hit: analyze consulting resolvers for bare
+names would otherwise have resolved `react` against a local `./react/`
+folder); the two analyze gates consult the resolvers for bare specifiers and
+fall through to the foreign path on null; the loader ships a JSONC-tolerant
+tsconfig `paths` resolver (extends chains, `baseUrl` semantics, longest-prefix
+matching) whose file reads flow through `consulted`, so the tsconfig chain is
+a bundler dependency of every compiled dependent.
+
+- Learned: an aliased (or relative) *component* import between two
+  clientBoundary modules islands **by construction** — the sibling's export
+  is already a bridge, so the manifest correctly reports `bailout` and the
+  parent renders the bridge through the boundary. My first test expected a
+  direct compiled call and was wrong; the hook path is where aliases change
+  execution, and `examples/next-store` now covers both edges (aliased
+  `useCart`, aliased `Quantity`) through all three arms.
+- Decided: refuse `paths` targets inside `node_modules` (a remapped package
+  must not become "application code") and skip bare-`baseUrl` resolution
+  without a pattern — tsc and bundlers disagree there, and the doctrine says
+  stop on ambiguity rather than guess.
+- Measured on the app copy: every remaining `foreign-component` warning names
+  a genuine package (next/link, next/image, lucide-react); zero `@/` misreads;
+  one module total still falls back to React, for its own bailout unit. His
+  app has no aliased local hooks yet, so the hook win is armed rather than
+  visible there.
+
 ## 2026-08-21 — Round five: an island inside a bridge never claimed its server host (v0.2.5)
 
 Seth hit "react-fgr: hydration mismatch — expected `<div>`, found

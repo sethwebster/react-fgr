@@ -930,6 +930,20 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
       if (mode === "bailout") view.island = true;
       return;
     }
+    // An application alias (tsconfig `paths`) looks exactly like a bare
+    // package. The integration's resolver knows which is which: a specifier
+    // it resolves is application code and follows the sibling rules above; a
+    // specifier it disowns is a real package and takes the manifest/island
+    // path below.
+    if (module.resolveLocalComponent) {
+      const exported = module.importedAs.get(root) ?? root;
+      const mode = module.resolveLocalComponent(exported, source);
+      if (mode === "bailout") {
+        view.island = true;
+        return;
+      }
+      if (mode !== null) return;
+    }
     // A package that ships a react-fgr manifest declares the mode of each
     // export: `native` means it was built by this compiler and is called
     // directly. Anything else is React code and islands.
@@ -1851,9 +1865,18 @@ function declareHookCall(
       }
       signature = local;
     } else {
+      // An application alias (tsconfig `paths`) looks like a bare package.
+      // When the integration's resolver claims it, the hook is a compiled
+      // sibling and speaks the compiled convention; an alias the resolver
+      // disowns — or one resolving to a module the pipeline does not
+      // compile — takes the external path below and islands, which is
+      // behavior-preserving.
+      const aliased = ctx.module.resolveLocalHook?.(hook, source);
       const exportName = ctx.module.importedAs.get(hook) ?? hook;
-      const external = resolveExternalHook(exportName, source, ctx.module.manifests);
-      if (external && external.runtime === "compiled") {
+      const external = aliased ? null : resolveExternalHook(exportName, source, ctx.module.manifests);
+      if (aliased) {
+        signature = aliased;
+      } else if (external && external.runtime === "compiled") {
         // Called directly, so the package has to speak this compiler's convention.
         const mismatch = abiMismatch(source, ctx.module.manifests?.[source]);
         if (mismatch) {

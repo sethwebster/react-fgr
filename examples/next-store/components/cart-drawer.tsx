@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { cartTotal, setOpen, setQuantity } from "../lib/cart-store";
 import { money } from "../lib/format";
-import { Quantity } from "./quantity";
+import { Quantity } from "@/components/quantity";
 import { useCart } from "./use-cart";
 
 export function CartDrawer() {

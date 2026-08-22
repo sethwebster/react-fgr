@@ -12,7 +12,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const built = existsSync(join(repositoryRoot, "packages/next/dist/index.js"));
@@ -109,5 +109,143 @@ describe.skipIf(!built)("the Next loader's convention routing", () => {
     // never lets the raw accessor reach a string position.
     expect(out?.code).toContain("pathname().startsWith(");
     expect(out?.code).not.toMatch(/[^(]pathname\.startsWith/);
+  });
+});
+
+describe.skipIf(!built)("tsconfig paths aliases", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    root = await mkdtemp(join(tmpdir(), "fgr-alias-"));
+    await mkdir(join(root, "src/components"), { recursive: true });
+    await mkdir(join(root, "src/lib"), { recursive: true });
+    await mkdir(join(root, "node_modules/ui-kit"), { recursive: true });
+    // JSONC on purpose: comments and a trailing comma, and an extends chain —
+    // the parser must read tsconfig the way tsc does.
+    await writeFile(
+      join(root, "tsconfig.base.json"),
+      `{ "compilerOptions": { "baseUrl": "." } }`,
+    );
+    await writeFile(
+      join(root, "tsconfig.json"),
+      `{
+        // application aliases
+        "extends": "./tsconfig.base",
+        "compilerOptions": {
+          "paths": {
+            "@/*": ["./src/*"],
+            "ui/*": ["./node_modules/ui-kit/*"],
+          },
+        },
+      }`,
+    );
+    await writeFile(
+      join(root, "src/components/spot.tsx"),
+      `"use client";
+      import { useState } from "react";
+      export function useSpot() {
+        const [n, setN] = useState(0);
+        return { n, setN };
+      }
+      export function Spot() {
+        const { n } = useSpot();
+        return <b>{n}</b>;
+      }
+      `,
+    );
+    await writeFile(
+      join(root, "src/components/plain.tsx"),
+      `export function Plain() { return <i>plain</i>; }\n`,
+    );
+    await writeFile(join(root, "node_modules/ui-kit/button.tsx"), `export function Button() { return <button/>; }\n`);
+  });
+
+  it("compiles an aliased sibling hook and component natively", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import { useSpot, Spot } from "@/components/spot";
+      export function Caller() {
+        const { n } = useSpot();
+        return <p>{n}<Spot /></p>;
+      }
+      `,
+      input(join(root, "src/components/caller.tsx")),
+    );
+    expect(out?.code).not.toBeNull();
+    // The hook is the win: it compiles in the compiled convention instead of
+    // becoming a hook island that drags the whole module back to React.
+    expect(out?.warnings.join("\n")).not.toContain("hook-island");
+    expect(out?.code).toContain("useSpot(");
+    // The component islands *by construction*: a clientBoundary module exports
+    // bridges, and a compiled sibling renders the bridge through the React
+    // boundary — the same treatment a relative compiled sibling gets. What the
+    // alias buys is recognition: no foreign-package warning, and the sibling
+    // plus the tsconfig chain become bundler dependencies.
+    expect(out?.code).toContain("island(Spot");
+    expect(out?.warnings.join("\n")).not.toContain("foreign-component");
+    expect(out?.dependencies).toContain(join(root, "src/components/spot.tsx"));
+    expect(out?.dependencies).toContain(join(root, "tsconfig.json"));
+    expect(out?.dependencies).toContain(join(root, "tsconfig.base.json"));
+  });
+
+  it("islands an aliased module without the client directive", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import { Plain } from "@/components/plain";
+      export function Wrap() { return <div><Plain /></div>; }
+      `,
+      input(join(root, "src/components/wrap.tsx")),
+    );
+    expect(out?.code).toContain("island(Plain");
+  });
+
+  it("refuses an alias that lands in node_modules — a remapped package is not application code", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import { Button } from "ui/button";
+      export function Bar() { return <div><Button /></div>; }
+      `,
+      input(join(root, "src/components/bar.tsx")),
+    );
+    expect(out?.warnings.join("\n")).toContain("foreign-component");
+    expect(out?.code).toContain("island(Button");
+  });
+
+  it("leaves a genuine bare package foreign", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import { Widget } from "some-widget-kit";
+      export function Baz() { return <div><Widget /></div>; }
+      `,
+      input(join(root, "src/components/baz.tsx")),
+    );
+    expect(out?.warnings.join("\n")).toContain("foreign-component");
+    expect(out?.code).toContain("island(Widget");
+  });
+
+  it("refuses a React-fallback module consuming a compiled hook through an alias", async () => {
+    const { transformForNext } = await load();
+    // useSyncExternalStoreish foreign hook forces the hook-island fallback;
+    // the aliased compiled hook is then the forbidden seam, named by path.
+    expect(() =>
+      transformForNext(
+        `"use client";
+        import { useSpot } from "@/components/spot";
+        import { useWhatever } from "not-a-real-package";
+        export function Mixed() {
+          const { n } = useSpot();
+          const w = useWhatever();
+          return <p>{n}{w}</p>;
+        }
+        `,
+        input(join(root, "src/components/mixed.tsx")),
+      ),
+    ).toThrow(/compiled hook/);
   });
 });

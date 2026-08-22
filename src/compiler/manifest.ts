@@ -262,6 +262,14 @@ export interface SiblingResolver {
 export function createSiblingResolver(deps: {
   readFile: (path: string) => string | null;
   resolvePath: (importer: string, specifier: string) => string;
+  /**
+   * Base paths a *non-relative* specifier maps to when the application aliases
+   * it (tsconfig `paths` in the Next loader), or null when no alias claims it.
+   * Absent, every bare specifier stays a foreign package — which also keeps a
+   * bare name from ever resolving against the importer's own directory by
+   * accident.
+   */
+  resolveBare?: (importer: string, specifier: string) => string[] | null;
   analyze: (
     source: string,
     path: string,
@@ -285,8 +293,11 @@ export function createSiblingResolver(deps: {
   };
 
   const candidatesOf = (importer: string, specifier: string): string[] => {
-    const base = deps.resolvePath(importer, specifier);
-    return [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)];
+    const bases =
+      specifier.startsWith(".") || specifier.startsWith("/")
+        ? [deps.resolvePath(importer, specifier)]
+        : (deps.resolveBare?.(importer, specifier) ?? []);
+    return bases.flatMap((base) => [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)]);
   };
 
   const lookup = <T>(importer: string, specifier: string, pick: (manifest: PackageManifest) => T | undefined): T | null => {

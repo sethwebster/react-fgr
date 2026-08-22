@@ -1,6 +1,6 @@
 "use client";
 import { setOpen } from "../lib/cart-store";
-import { useCart } from "./use-cart";
+import { useCart } from "@/components/use-cart";
 
 export function CartButton() {
   const { lines, open } = useCart();

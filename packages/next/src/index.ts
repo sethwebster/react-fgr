@@ -44,6 +44,7 @@ import {
   isFatal,
 } from "react-fgr/compiler";
 import { DIRECTIVE, injectionShift, shiftMap, withHydrationRegistration, withServerRegistration } from "react-fgr/vite";
+import { createAliasResolver } from "./tsconfig-paths.js";
 
 export interface NextFgrOptions {
   /**
@@ -163,12 +164,23 @@ const readSource = (path: string): string | null => {
   }
 };
 
+/** tsconfig `paths` aliases, resolved as Next resolves them; reads go through `readSource` so a config edit re-transforms its dependents. */
+const aliases = createAliasResolver(readSource);
+
+const EXTENSIONS = [".tsx", ".jsx", ".ts", ".js"];
+
+/** Base paths a specifier maps to as application code: one for relative, the alias expansion for bare, none for a real package. */
+const localBases = (importer: string, specifier: string): string[] => {
+  if (specifier.startsWith(".")) return [resolvePath(dirname(importer), specifier.split("?")[0])];
+  return aliases.expand(importer, specifier) ?? [];
+};
+
 const resolveLocal = (importer: string, specifier: string): string | null => {
-  if (!specifier.startsWith(".")) return null;
-  const base = resolvePath(dirname(importer), specifier.split("?")[0]);
-  const candidates = [base, ...[".tsx", ".jsx", ".ts", ".js"].map((ext) => base + ext), ...[".tsx", ".jsx", ".ts", ".js"].map((ext) => `${base}/index${ext}`)];
-  for (const candidate of candidates) {
-    if (isSource(candidate) && readSource(candidate) !== null) return candidate;
+  for (const base of localBases(importer, specifier)) {
+    const candidates = [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)];
+    for (const candidate of candidates) {
+      if (isSource(candidate) && readSource(candidate) !== null) return candidate;
+    }
   }
   return null;
 };
@@ -187,6 +199,7 @@ const siblings = createSiblingResolver({
   },
   readFile: readSource,
   resolvePath: (importer, specifier) => resolvePath(dirname(importer), specifier),
+  resolveBare: (importer, specifier) => aliases.expand(importer, specifier),
   analyze: (source, path, resolvers) => {
     const program = parseModule(source, path).program;
     return moduleManifestOf(
@@ -200,7 +213,7 @@ const siblings = createSiblingResolver({
   },
 });
 
-/** A relative import that is not itself a client module is React code: a bailout. */
+/** A local import — relative or aliased — that is not itself a client module is React code: a bailout. */
 const resolveComponent = (importer: string) => (name: string, specifier: string) => {
   const target = resolveLocal(importer, specifier);
   if (!target) return null;
@@ -281,7 +294,9 @@ function compileForNext(
     // compiled hook takes and returns accessors, which React code cannot call.
     // Refusing here names the seam; silence would be a value that reads as an
     // accessor object and fails somewhere later.
-    for (const line of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*(["'])(\.[^"']*)\2/g)) {
+    // Any specifier `resolveLocal` claims is application code — relative or
+    // aliased; a bare package resolves to null and is skipped.
+    for (const line of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*(["'])([^"']+)\2/g)) {
       if (!/\buse[A-Z]/.test(line[1])) continue;
       const target = resolveLocal(input.filename, line[3]);
       const sibling = target && readSource(target);
