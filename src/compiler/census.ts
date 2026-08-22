@@ -259,8 +259,17 @@ export function renderDiagnosticsBlock(events: SidechannelEvent[]): string | nul
   if (!byFile.size && !summary) return null;
   const lines: string[] = [];
   if (summary) lines.push(summary.line);
+  // Several loader processes compile the same file (layers, workers) and each
+  // appends its own copy of an advisory; identical lines fold to one here.
+  const seen = new Set<string>();
   for (const [, fileEvents] of [...byFile].sort(([a], [b]) => a.localeCompare(b))) {
-    for (const event of fileEvents) lines.push(`react-fgr ${event.line}`);
+    for (const event of fileEvents) {
+      // A module-level advisory already carries the prefix.
+      const line = event.line.startsWith("react-fgr") ? event.line : `react-fgr ${event.line}`;
+      if (seen.has(line)) continue;
+      seen.add(line);
+      lines.push(line);
+    }
   }
   if (!lines.length) return null;
   return lines.join("\n");

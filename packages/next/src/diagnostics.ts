@@ -83,7 +83,17 @@ export function createDiagnosticsWatcher(options: DiagnosticsWatcherOptions): Di
     }
   };
   const owner = claim();
-  if (owner) writeFileSync(options.eventsFile, "");
+  if (owner) {
+    writeFileSync(options.eventsFile, "");
+    // The census sidecar is merged read-modify-write by every loader process;
+    // left over from a previous session it would fold files that are no
+    // longer part of this build into the summary.
+    try {
+      unlinkSync(`${options.eventsFile}.census.json`);
+    } catch {
+      // Already absent.
+    }
+  }
   const owns = (): boolean => owner;
 
   const mode = options.mode ?? "burst";

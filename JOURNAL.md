@@ -3,6 +3,39 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — The eighth field crash: island mount mid-materialize drained an unparented slot (v0.2.14)
+
+Installing v0.2.13 into letterstopushkin.com surfaced a prerender failure on
+/about only: "react-fgr: a reactive slot was materialized outside any parent"
+(pre-existing — v0.2.12 fails the same way; his dev sessions had never visited
+/about). Bisected in the store with graded variant pages: the trigger is a
+fragment whose first child is a false conditional slot and whose second is a
+cross-module sibling import (his `Expandable` + `ReadMore`).
+
+- Learned: a clientBoundary sibling import islands *silently* —
+  `componentModesOf` forces every clientBoundary export to "bailout" in the
+  sibling manifest (the module's export is the bridged seam), so the importer
+  islands a component that compiled native, with no diagnostic. Filed #36 for
+  the diagnostic and a raw-export path.
+- The crash itself: `materialize` pushes the conditional slot's marker into
+  `pendingSlots` before the caller has inserted it anywhere; mounting the
+  island sibling next re-enters the renderer (a server island holding a
+  *bridge* renders through `createRoot`), and that nested render's `drain()`
+  consumed the unparented marker. Fix: `materialize` stashes `pendingSlots`
+  around `islandMount` and restores it after, so a nested drain sees only its
+  own slots. Pinned in `test/differential/island-slot-sibling.test.ts`
+  (fails pre-fix with the exact error) and end to end by the store's new
+  /expand page in all three arms.
+- Legacy `renderToString` cannot host this shape at all (known non-reentrancy
+  limit, JOURNAL 2026-08-21); the regression test uses the edge Fizz renderer,
+  which is what Next runs.
+- Sidechannel follow-ups from watching the real app's block: the census
+  sidecar is now deleted by the claim owner at session start (a stale sidecar
+  folded removed files into the summary — caught by the store census
+  asserting 18 where 14 was right), and `renderDiagnosticsBlock` dedupes
+  identical lines across processes and no longer double-prefixes module-level
+  advisories that already carry "react-fgr:".
+
 ## 2026-08-22 — The diagnostics sidechannel: one grouped block per burst (#30, tickets #31–#35)
 
 Advisory diagnostics no longer interleave with bundler output. Loaders append

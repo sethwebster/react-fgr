@@ -43,6 +43,10 @@ afterAll(async () => {
 });
 
 interface FlowResult {
+  expandClosed: string | null;
+  hiddenBefore: number;
+  expandOpen: string | null;
+  hiddenAfter: number;
   breadcrumb: string | null;
   markImages: string[];
   breadcrumbAfterNavigation: string | null;
@@ -149,7 +153,22 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
   const orderId = await page.$eval("#order-id", (el) => el.textContent);
   const orderTotal = await page.$eval("#order-total", (el) => el.textContent);
 
+  // The /about crash shape from the field: a conditional slot whose fragment
+  // sibling is a clientBoundary sibling import (today an island holding a
+  // bridge). The page must prerender and the toggle must reveal RSC children.
+  await page.goto(`http://127.0.0.1:${port}/expand`, { waitUntil: "networkidle0", timeout: 30_000 });
+  const expandClosed = await page.$eval('[data-testid="read-more"]', (el) => el.textContent);
+  const hiddenBefore = await page.$$eval('[data-testid="hidden-body"]', (els) => els.length);
+  await page.click('[data-testid="read-more"]');
+  await page.waitForSelector('[data-testid="hidden-body"]', { timeout: 5_000 });
+  const expandOpen = await page.$eval('[data-testid="read-more"]', (el) => el.textContent);
+  const hiddenAfter = await page.$$eval('[data-testid="hidden-body"]', (els) => els.length);
+
   return {
+    expandClosed,
+    hiddenBefore,
+    expandOpen,
+    hiddenAfter,
     breadcrumb,
     markImages,
     breadcrumbAfterNavigation,
@@ -170,6 +189,10 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
 /** Everything both arms must agree on; the machinery fields stay out. */
 const observable = (flow: FlowResult) => ({
   breadcrumb: flow.breadcrumb,
+  expandClosed: flow.expandClosed,
+  hiddenBefore: flow.hiddenBefore,
+  expandOpen: flow.expandOpen,
+  hiddenAfter: flow.hiddenAfter,
   markImages: flow.markImages,
   breadcrumbAfterNavigation: flow.breadcrumbAfterNavigation,
   quantity: flow.quantity,
@@ -204,7 +227,7 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     // the loader's own console never could. Exactly once per build.
     for (const output of [turbopackBuild, webpackBuild]) {
       const summaries = output.split("\n").filter((line) => line.startsWith("react-fgr: "));
-      expect(summaries).toEqual(["react-fgr: 12 native"]);
+      expect(summaries).toEqual(["react-fgr: 14 native"]);
     }
 
     // Compiled means compiled: bridge hosts in the DOM, and hydration adopted
@@ -221,7 +244,7 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     // Turbopack — both were hand-checked against the components directory.
     const censusPath = join(appRoot, "react-fgr-census.json");
     const censusArtifact = JSON.parse(readFileSync(censusPath, "utf8"));
-    expect(censusArtifact.totals).toEqual({ native: 12, compat: 0, bailout: 0, plain: 0, fallbackModules: 0 });
+    expect(censusArtifact.totals).toEqual({ native: 14, compat: 0, bailout: 0, plain: 0, fallbackModules: 0 });
     expect(censusArtifact.islands).toEqual({});
 
     await buildAndStart(false, 4362);

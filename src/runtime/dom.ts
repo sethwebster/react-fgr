@@ -776,7 +776,20 @@ export function bridgeServerHtml(): ((view: () => Child) => ServerRender) | null
 function materialize(value: Child, out: Node[] = []): Node[] {
   if (value == null || value === false || value === true || value === "") return out;
   if (islandMount && typeof value === "object" && !(value as Node).nodeType && !Array.isArray(value)) {
-    const mounted = islandMount(value);
+    // Mounting an island can re-enter this renderer (a server island whose
+    // component is itself a bridged compiled unit renders through createRoot),
+    // and that nested render drains `pendingSlots`. Slots queued by *this*
+    // materialize pass have markers that are not in any parent yet — the
+    // caller inserts them after — so they must be invisible to the nested
+    // drain and restored, in order, once the mount returns.
+    const stashed = pendingSlots;
+    pendingSlots = [];
+    let mounted: Node | null;
+    try {
+      mounted = islandMount(value);
+    } finally {
+      pendingSlots = [...stashed, ...pendingSlots];
+    }
     if (mounted) {
       out.push(mounted);
       return out;
