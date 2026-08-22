@@ -29,9 +29,26 @@ content-hash verified. Correctness gate PASS; A/A PASS.
   node 24; and one transient "navigating frame was detached" renderer crash
   killed a 20-minute run at sample 146/~250 — the driver has no per-sample
   retry, which is now on the robustness list.
-- Deferred: the guards A/B; a cloud bench series (dedicated-tenancy
-  instances only, own baseline series, A/A-gated — discussed and agreed in
-  principle, sequenced after the guards question).
+- Deferred: a cloud bench series (dedicated-tenancy instances only, own
+  baseline series, A/A-gated — discussed and agreed in principle).
+
+**Superseded the same day — the guards A/B ran and closed the question**
+(`bench/results/2026-08-22T18-02-23-759Z-ab`, dispatched, signed result
+verified). Two production builds as arms of one run, differing by exactly the
+two `guardValue` call sites (base bundle `bd0eecd0`, head `80a119fe`).
+**PASS — no operation significantly slower**; on the creation-heavy ops the
+guards-on arm was numerically *faster* (create-1k 0.925, replace-1k 0.989,
+append-1k 0.953), which is noise saying the guards cost nothing measurable.
+
+- Decided: **the seam guards stay universal** — no dev-only split, no
+  `NODE_ENV` convention introduced. The morning's create/replace drift is
+  attributed to run conditions, not the guards; field diagnosability keeps
+  its named seam errors in production for free.
+- Learned, harness: `BENCH_OUTDIR` resolves relative to the bench app's vite
+  root, not the repo — pass it absolute (ab.mjs's header commands only work
+  from a cwd trick). And a retry script that `git add -A && commit`s on a
+  dirty tree can enshrine the mutated state as "pristine" — restore the
+  authoritative file before committing a baseline.
 
 ## 2026-08-22 — Fuzzer robustness pass: shrinking, hydration leg, driven props — and the seventh family (v0.2.8)
 
