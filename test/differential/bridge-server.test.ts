@@ -7,6 +7,8 @@ import * as runtime from "../../src/runtime/index.js";
 import * as reactCompat from "../../src/runtime/react.js";
 import { renderBridged } from "../../src/runtime/server.js";
 import "../../src/runtime/hydrate.js";
+// Bridged children server-render through the island renderer.
+import "../../src/runtime/react-server.js";
 import { tick } from "../harness.js";
 
 /**
@@ -166,24 +168,85 @@ describe("a compiled subtree inside a React server render", () => {
 });
 
 describe("a bridge given React children, on the server", () => {
-  it("renders without a document-bound crash; children arrive client-side, as a portal's do", () => {
-    const { exports } = (() => {
-      const result = compile(
-        `function Shell({ title }) { return <section><h2>{title}</h2></section>; }`,
-        { inject: true, hydratable: true },
-      );
-      const factory = new Function("__rt", `${result.code}\nreturn { Shell };`);
-      return { exports: factory(injected) as Record<string, any> };
-    })();
-    const Bridged = reactCompat.bridge(exports.Shell);
-    // The exact shape that crashed the first real Next app: a Server Component
-    // passing children into a compiled client component. Fizz never renders
-    // portals, so the server contract is "no crash, host markup present".
+  const buildShell = () => {
+    const result = compile(
+      `function Shell({ title, children }) { return <section><h2>{title}</h2><div id="kids">{children}</div></section>; }`,
+      { inject: true, hydratable: true },
+    );
+    const factory = new Function("__rt", `${result.code}\nreturn { Shell };`);
+    return (factory(injected) as Record<string, any>).Shell;
+  };
+
+  it("renders the children into the slot, matching what mainline React would emit", () => {
+    const Bridged = reactCompat.bridge(buildShell());
+    // The shape that crashed the first real Next app, then hydration-mismatched
+    // the second time around: a Server Component passing children into a
+    // compiled client component. The contract now is full parity — the
+    // children's markup is in the server HTML, inside the slot.
     const html = renderBridged(() =>
       reactRenderToString(
-        React.createElement(Bridged, { title: "t" }, React.createElement("em", null, "kid")),
+        React.createElement(Bridged, { title: "t" }, React.createElement("em", { id: "kid" }, "kid")),
       ),
     );
     expect(html).toContain("<h2>t</h2>");
+    expect(html).toMatch(/<fgr-slot[^>]*><em id="kid">kid<\/em><\/fgr-slot>/);
+  });
+
+  it("hydrates without a mismatch, without duplicating the children, and keeps them live", async () => {
+    const Bridged = reactCompat.bridge(buildShell());
+    function App() {
+      const [label, setLabel] = React.useState("kid");
+      return React.createElement(
+        Bridged,
+        { title: "t" },
+        React.createElement("em", { id: "kid", onClick: () => setLabel("grown") }, label),
+      );
+    }
+    const html = renderBridged(() => reactRenderToString(React.createElement(App)));
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = html;
+
+    // React reports a hydration mismatch through console.error (dev) and
+    // onRecoverableError; both must stay silent. The portal defers past the
+    // hydration pass exactly to keep React's still-active hydration walker
+    // away from the parent's DOM cursor.
+    const complaints: string[] = [];
+    const seen = console.error;
+    console.error = (...args: unknown[]) => complaints.push(args.map(String).join(" "));
+    const actEnvironment = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    let root: ReturnType<typeof hydrateRoot>;
+    try {
+      root = await React.act(async () =>
+        hydrateRoot(container, React.createElement(App), {
+          onRecoverableError: (error) => complaints.push(String(error)),
+        }),
+      );
+      await React.act(async () => {
+        await tick();
+      });
+    } finally {
+      console.error = seen;
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
+    expect(complaints).toEqual([]);
+
+    // One copy: the portal's own children replaced the server-rendered ones
+    // in the same commit.
+    expect(container.querySelectorAll("#kid")).toHaveLength(1);
+    expect(container.querySelector("#kids #kid")!.textContent).toBe("kid");
+
+    // The children are React's, live in the React tree above the bridge.
+    await React.act(async () => {
+      (container.querySelector("#kid") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(container.querySelectorAll("#kid")).toHaveLength(1);
+    expect(container.querySelector("#kid")!.textContent).toBe("grown");
+
+    await React.act(async () => root.unmount());
+    container.remove();
   });
 });

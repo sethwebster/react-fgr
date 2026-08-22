@@ -22,6 +22,7 @@ import {
   withIdentifierPrefix,
   runWithOwner,
   source,
+  isCompactSource,
   readSource,
   writeSourceValue,
   untrack,
@@ -434,7 +435,23 @@ function recordSuppressed(node: Element | null): void {
   }
 }
 
+/**
+ * A compact source in a value position means a compiled seam handed out its
+ * internal representation instead of reading it. Every past escape surfaced as
+ * type confusion frames later (`.map is not a function`, "[object Object]" in
+ * text); failing here names the leak at the seam instead.
+ */
+function guardValue<T>(value: T, where: string): T {
+  if (isCompactSource(value)) {
+    throw new Error(
+      `react-fgr: an internal signal source reached ${where}; a value crossed a compiled seam without being read. This is a react-fgr bug — please report it.`,
+    );
+  }
+  return value;
+}
+
 function setProp(el: Element, key: string, value: any) {
+  guardValue(value, `the \`${key}\` prop`);
   // A name that looks like a handler but was not routed as one would become an
   // inline script attribute; React drops these and so do we.
   if (isEventAttributeName(key) && !reactEventName(key)) return;
@@ -820,6 +837,7 @@ function drain() {
 }
 
 function textOf(value: any) {
+  guardValue(value, "a text position");
   return value == null || value === false || value === true ? "" : String(value);
 }
 

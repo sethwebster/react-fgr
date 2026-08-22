@@ -3,6 +3,75 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — Round four landed: seams made total, bridged children server-render (v0.2.4)
+
+All four fixes from the round-four diagnosis below, landed together.
+
+- **`readInput` normalizes both layers** (src/runtime/signal.ts): unwrap the
+  function once, then the compact node. Sound because `SourceRecord` is
+  internal by construction, and no user function is ever called twice. This
+  closes the class — any emission routing through `readInput` is now safe —
+  not the letters instance. `toReactElement`'s island props route through it
+  too.
+- **DOM seams fail loudly by name** (`guardValue` in src/runtime/dom.ts, at
+  `setProp` and `textOf`): a compact source reaching a prop or text position
+  throws "internal signal source reached …" at the seam, instead of
+  `.map is not a function` two frames later or a silent "[object Object]".
+- **Bridged children server-render into the slot** and the client portal
+  defers past hydration. Learned, from the vendored react-dom: React's
+  `HostPortal` beginWork never resets hydration state, so a portal rendered
+  while hydrating claims the *parent's* DOM cursor — that was the whole
+  footer mismatch, confirmed by removing the portal on the bench (clean).
+  The deferral is `useSyncExternalStore(noop, () => true, () => false)`; the
+  server slot is filled by the `childHost` getter through `islandHtml` (the
+  island renderer), claimed at hydration, and the server copy is removed in
+  the portal's first commit pre-paint (`AdoptedSlot`). Stated limit, in
+  STATUS: the server preview of children renders with default React context
+  values; the client copy has the real ones and replaces it pre-paint.
+- Decided against blind recursion in `readInput` (would call user callbacks)
+  and against rendering children as React siblings moved into place (React
+  holds stale anchors when host nodes are relocated).
+
+Verified on the /tmp/ltp bench: /letters/1 500→200 and the flow clean, the
+footer's server HTML carries the children inside the slot, hydration silent on
+the compiled arm, and mainline parity held (the load-more not firing on a
+headless scroll reproduces identically under `REACT_FGR=0` — his app's
+behavior, not ours). 553 tests, three-arm store e2e green against the new
+runtime. Docs' pinned release moved 0.2.0 → 0.2.4.
+
+## 2026-08-21 — Round four diagnosed: readInput unwraps one layer, and v0.2.3's portal skip trades a 500 for a mismatch
+
+Both reproduced on the /tmp/ltp bench against v0.2.3 dists. Diagnosis only;
+fixes await a go.
+
+- **`letters.map is not a function` (server 500 on /letters/1).** The bridge's
+  props proxy (`createBridgeState`, src/runtime/react.ts) hands every data prop
+  out as a compact `SourceRecord`, relying on exactly one `readInput` between
+  it and use. Forwarding the whole props object into a local hook
+  (`useInfiniteLetters(props)`) makes the compiler emit
+  `const initialLetters = () => readInput(options)?.initialLetters` — a
+  function *returning* a compact node — and the consuming `readInput` unwraps
+  the function layer and stops. The raw node became `useState`'s initial
+  value; `letters()` faithfully returned a SourceRecord into `.map`. Proven by
+  probing `toReactElement`: `resolvedType=object ctor=SourceRecord`.
+  Fix verified on the bench (page 200, flow clean): `readInput` normalizes
+  both layers — unwrap the function, then unwrap the node. Sound because
+  `SourceRecord` is a runtime-internal class no user value can be (its
+  docstring says identity exists for exactly this discrimination), and no user
+  function is ever called twice. The bench copy's
+  `node_modules/react-fgr/dist/runtime/signal.js` carries this patch.
+  `toReactElement`'s island-prop unwrap has the same one-layer hole and
+  should route through `readInput` too.
+- **Footer hydration mismatch (recoverable) is ours, and it is v0.2.3's
+  portal-skip.** Mainline arm (`REACT_FGR=0`): zero console output. Compiled
+  arm: server HTML holds an empty `<fgr-slot>` — skipping the children portal
+  during `bridgeServerHtml()` means bridged children never reach server
+  markup — and React finds Footer's `|` separator where the client expects
+  the `Contact Us` span, discards the tree, regenerates. Net: v0.2.3 turned
+  round three's hard 500 into a recoverable mismatch; the children seam still
+  has no server-render story. This likely also explains the one-time
+  unattributed mismatch logged below — supersedes that entry's "unattributed".
+
 ## 2026-08-21 — Two more from the wild: bridged children on the server, and the seam nobody rewrote
 
 Same app, next round. Ran it from a copy in /tmp (his tree untouched), pulled

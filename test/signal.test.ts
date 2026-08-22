@@ -434,3 +434,35 @@ describe("flush failure safety", () => {
     expect(source()).toBe(1);
   });
 });
+
+describe("readInput at a component seam", () => {
+  it("reads every representation a seam can hand it", async () => {
+    const { readInput, source } = await import("../src/runtime/signal.js");
+    const node = source(["a", "b"]);
+    // A compact source, an accessor over one, an accessor over a value, and a
+    // plain value must all read to the same thing. The accessor-over-a-source
+    // case is the letters crash: forwarding a whole props object into a hook
+    // emits `() => readInput(options)?.x`, a function returning a node.
+    expect(readInput(node)).toEqual(["a", "b"]);
+    expect(readInput(() => node)).toEqual(["a", "b"]);
+    expect(readInput(() => ["a", "b"])).toEqual(["a", "b"]);
+    expect(readInput(["a", "b"] as never)).toEqual(["a", "b"]);
+  });
+
+  it("never calls a user function twice", async () => {
+    const { readInput } = await import("../src/runtime/signal.js");
+    // A function-valued prop (a render prop, a callback) unwraps one layer at
+    // most; the inner function is the value, returned uncalled.
+    const inner = () => {
+      throw new Error("must not be invoked");
+    };
+    expect(readInput(() => inner)).toBe(inner);
+  });
+
+  it("identifies compact sources for the seam guards", async () => {
+    const { isCompactSource, source, signal } = await import("../src/runtime/signal.js");
+    expect(isCompactSource(source(1))).toBe(true);
+    expect(isCompactSource(signal(1))).toBe(false); // the public accessor is a function
+    expect(isCompactSource({ value: 1 })).toBe(false);
+  });
+});

@@ -26,6 +26,7 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
+  readInput,
   readSource,
   scope,
   holdFlush,
@@ -306,12 +307,14 @@ function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.Rea
     // A JSX-valued prop (`element={<Home/>}`) is marked by the compiler and
     // composed as an element. Everything else is data: reactive props are read
     // now (the enclosing island effect tracks them) and passed through as-is —
-    // an array prop is an array, not children.
+    // an array prop is an array, not children. `readInput`, not a bare call:
+    // a forwarded bridge prop can arrive as a compact source, or as an
+    // accessor returning one, and React code must only ever see the value.
     if (typeof value === "function" && (value as any)[JSX_PROP]) {
       resolved[key] = toReactNode(value, owner);
       continue;
     }
-    resolved[key] = typeof value === "function" ? value() : value;
+    resolved[key] = readInput(value);
   }
   const children = props.children !== undefined ? toReactNode(props.children, owner) : undefined;
   return children === undefined
@@ -716,18 +719,55 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       [generation],
     );
 
+    // False on the server and during the hydration pass, true from the very
+    // next (synchronous) render on. React's hydration walker stays active
+    // inside a portal — `HostPortal` never resets hydration state — so a
+    // portal rendered while hydrating claims the *parent's* DOM cursor and
+    // manufactures a mismatch against whatever sibling the server wrote next.
+    // Deferring past hydration is the same discipline every portal-rendering
+    // React library follows; a client-only mount sees `true` immediately.
+    const canPortal = React.useSyncExternalStore(subscribeNever, hydratedSnapshot, serverSnapshot);
+
+    // On a server the portal never renders, so the compiled child's read of
+    // `childHost` is what carries the children into the markup: the getter
+    // fills the slot with React's own rendering of them. Parity with mainline
+    // React, where children server-render inline.
+    current.serverChildren = props.children !== undefined && bridgeServerHtml() ? props.children : undefined;
+
     return React.createElement(
       React.Fragment,
       null,
       React.createElement(ReactiveChildren, { key: `${hotRevision}:${generation}`, accessor, owner }),
       // The compiled child places `childHost` in the document; React fills it.
-      // Not on a server: Fizz never renders portals, and creating the host
-      // there touched `document.createElement` with no document bound — found
-      // by the first Server Component that passed children into a bridge.
-      // The children arrive on the client, exactly as a portal's do.
-      props.children !== undefined && !bridgeServerHtml() ? createPortal(props.children, current.childHost) : null,
+      // The host is created lazily by the compiled child, never here on a
+      // server — creating it at React render time touched
+      // `document.createElement` with no document bound, found by the first
+      // Server Component that passed children into a bridge.
+      props.children !== undefined && canPortal
+        ? createPortal(React.createElement(AdoptedSlot, { state: current }, props.children), current.childHost)
+        : null,
     );
   };
+}
+
+const subscribeNever = () => () => {};
+const hydratedSnapshot = () => true;
+const serverSnapshot = () => false;
+
+/**
+ * The portal's first commit replaces the slot's server-rendered children with
+ * React's own. The server copy was markup only — no handlers, no state — and
+ * a portal appends rather than adopts, so leaving it would duplicate the
+ * children. The removal runs in a layout effect: after React's mutation,
+ * before paint, so the swap is never visible.
+ */
+function AdoptedSlot({ state, children }: { state: { adopted?: ChildNode[] }; children?: React.ReactNode }) {
+  React.useLayoutEffect(() => {
+    const nodes = state.adopted;
+    state.adopted = undefined;
+    if (nodes) for (const node of nodes) node.remove();
+  }, [state]);
+  return children as React.ReactElement;
 }
 
 interface BridgeState<P> {
@@ -742,6 +782,16 @@ interface BridgeState<P> {
   readonly childHost: HTMLElement;
   /** The props object handed to the compiled component. */
   bridged: Record<string, any>;
+  /**
+   * Set only during a server render: the React children the compiled child's
+   * `childHost` read must render into the slot, since no portal runs there.
+   */
+  serverChildren?: React.ReactNode;
+  /**
+   * The slot's server-rendered nodes, recorded when the host claims them at
+   * hydration and removed when the portal's own children commit.
+   */
+  adopted?: ChildNode[];
 }
 
 /**
@@ -759,7 +809,27 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
     latest: props,
     signals: new Map(),
     get childHost() {
-      return (childHost ||= host("fgr-slot"));
+      if (!childHost) {
+        // During hydration this read happens where the server wrote the slot,
+        // so claim it — its server-rendered children stay visible until the
+        // portal's own copy commits and `AdoptedSlot` removes them. Anywhere
+        // else (client-only mount, a server render, a pre-adoption portal)
+        // the host is fresh.
+        const claimed = claimHost("fgr-slot") as HTMLElement | null;
+        childHost = claimed ?? host("fgr-slot");
+        if (claimed) state.adopted = [...claimed.childNodes];
+        if (state.serverChildren !== undefined) {
+          const render = islandHtml();
+          if (!render) {
+            throw new Error(
+              "react-fgr: server-rendering a bridge's React children needs react-dom/server. " +
+                "Import `react-fgr/runtime/react-server` in the server entry.",
+            );
+          }
+          childHost.appendChild(render(state.serverChildren));
+        }
+      }
+      return childHost;
     },
     bridged: {},
   };

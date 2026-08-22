@@ -399,10 +399,28 @@ export function readSource<T>(node: Source<T>): T {
 /**
  * Reads a prop at a component seam: a public accessor, a compact source, or —
  * at a root or a foreign caller — a plain value.
+ *
+ * The accessor layer and the node layer unwrap independently, because they can
+ * stack: forwarding a whole props object into a hook makes the compiler emit
+ * `() => readInput(options)?.x`, and when the props come from a bridge, `.x`
+ * is a compact source — a function *returning* a node. Unwrapping only one
+ * layer handed that node to `useState` in the first real app. One function
+ * call at most (a user callback must never be invoked twice), then the node —
+ * which is safe unconditionally, because `SourceRecord` is internal by
+ * construction and no user value can be one.
  */
 export function readInput<T>(input: Input<T> | T): T {
-  if (typeof input === "function") return (input as Accessor<T>)();
-  return input instanceof SourceRecord ? readNode(input) : (input as T);
+  if (typeof input === "function") input = (input as Accessor<T>)();
+  return input instanceof SourceRecord ? readNode(input as SourceNode<T>) : (input as T);
+}
+
+/**
+ * True for the runtime's internal compact source record. Seam guards use it to
+ * fail loudly the moment an internal representation escapes toward user code,
+ * instead of letting `.map is not a function` surface two frames later.
+ */
+export function isCompactSource(value: unknown): boolean {
+  return value instanceof SourceRecord;
 }
 
 /** React useState-compatible write, including functional updates. */
