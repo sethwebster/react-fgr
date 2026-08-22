@@ -79,11 +79,11 @@ a persistent dependency to the application:
 ```bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.2.8 \
+gh release download v0.2.9 \
   --repo sethwebster/react-fgr \
   --pattern "*.tgz" \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.8.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.9.tgz"
 npm ls react-fgr
 ```
 
@@ -91,7 +91,7 @@ For a persistent dependency, install the tagged private repository over SSH.
 The package's `prepare` script builds `dist` after npm clones it:
 
 ```bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.8"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.9"
 ```
 
 Do not run `npm install react-fgr`: no package is published under that name in
@@ -105,7 +105,7 @@ Replace the bracketed component name, then paste this into an agent working in
 the consumer application:
 
 ```text
-Integrate the private react-fgr v0.2.8 release into this existing Vite React app
+Integrate the private react-fgr v0.2.9 release into this existing Vite React app
 and convert [COMPONENT_OR_ROUTE] as the first fine-grained boundary.
 
 Before editing, inspect the package manager, Vite config, React root,
@@ -114,10 +114,10 @@ and custom-hook dependency closure. Stop and explain if this is not a
 client-rendered Vite app or if SSR/hydration is required.
 
 Install the pinned private release. For a disposable test, use `gh release
-download v0.2.8 --repo sethwebster/react-fgr --pattern
-react-fgr-0.2.8.tgz` followed by `npm install --no-save <downloaded-tarball>`.
+download v0.2.9 --repo sethwebster/react-fgr --pattern
+react-fgr-0.2.9.tgz` followed by `npm install --no-save <downloaded-tarball>`.
 For a persistent dependency, use `npm install
-"git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.8"`. Never install
+"git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.9"`. Never install
 `react-fgr` from the npm registry.
 
 Keep the existing React root. Configure `react-fgr/vite` before
@@ -458,6 +458,47 @@ declared React unit (a class component), or a bare package import
 crash. JSX in arbitrary expression positions, render props, spread props,
 unknown hooks and reassignable reactive bindings all produce diagnostics naming
 the reason.
+
+
+### The compilation census
+
+Every unit's mode and every deopt's diagnostic is computed on every build; the
+census folds them into one artifact so a deopt regression cannot pass silently
+(turning a native component into a bailout preserves behavior and fails no
+test — the census is what notices). Both integrations emit a one-line summary
+at build end:
+
+~~~
+react-fgr: 11 native, 1 compat · 1 island
+~~~
+
+Set `census` to also write the JSON artifact — counts by mode, islands keyed
+by import specifier, React-fallback modules each with the diagnostic that
+caused it, and the per-module unit list:
+
+~~~js
+// next.config.mjs
+export default withReactFgr(config, { census: "react-fgr-census.json" });
+// vite.config.ts
+reactFgr({ include: ..., census: "react-fgr-census.json" })
+~~~
+
+For CI, commit a known-good artifact and point `censusBaseline` at it. The
+build fails when a unit that was native regresses or a compiled module falls
+back to React; new files, removed files and removed units are development,
+not regressions:
+
+~~~js
+export default withReactFgr(config, { census: "react-fgr-census.json", censusBaseline: "census-baseline.json" });
+~~~
+
+Console notes: diagnostics print once per file *content* — not once per
+layer, environment, or watch rebuild — and `info:` advice stays out of the
+console (it remains in the census). Under Turbopack the loader runs in a
+worker whose console is only forwarded during a loader call, so the summary
+line may not appear in build output there; the artifact and the gate's exit
+code are the authoritative record, and webpack and Vite builds print the
+summary as well.
 
 ## React semantics without React
 
@@ -809,8 +850,8 @@ server actions — on both of Next's bundlers, Turbopack (the default) and
 webpack. Install from the pinned release (two commands, no clone):
 
 ```bash
-gh release download v0.2.8 --repo sethwebster/react-fgr --pattern "*.tgz" --dir /tmp/fgr
-npm install --no-save /tmp/fgr/react-fgr-0.2.8.tgz /tmp/fgr/react-fgr-next-0.1.4.tgz
+gh release download v0.2.9 --repo sethwebster/react-fgr --pattern "*.tgz" --dir /tmp/fgr
+npm install --no-save /tmp/fgr/react-fgr-0.2.9.tgz /tmp/fgr/react-fgr-next-0.1.5.tgz
 ```
 
 Then one wrapper in `next.config.mjs` — the only change the app needs:

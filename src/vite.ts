@@ -9,7 +9,7 @@
  * demand (parse + IR, no lowering) — deterministic regardless of order.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import type { ConfigEnv, EnvironmentOptions, UserConfig } from "vite";
@@ -17,6 +17,7 @@ import {
   analyzeModule,
   compile,
   compileLean,
+  createCensus,
   createSiblingResolver,
   describeGraph,
   isClientBoundary,
@@ -179,6 +180,19 @@ export interface PluginOptions {
    * keyed by absolute path — for writing a publishable package manifest.
    */
   onManifest?: (manifests: Record<string, HookManifest>) => void;
+  /**
+   * The compilation census: counts by mode, islands by specifier, fallback
+   * modules with their causing diagnostic. The one-line summary always prints
+   * at build end; set a path (or `true` for `react-fgr-census.json`) to also
+   * write the JSON artifact.
+   */
+  census?: boolean | string;
+  /**
+   * Path to a committed census baseline. The build fails when a unit that was
+   * native regresses, or a compiled module falls back to React — the deopt
+   * regression gate for CI.
+   */
+  censusBaseline?: string;
 }
 
 export default function reactFgr(options: PluginOptions = {}) {
@@ -199,6 +213,8 @@ export default function reactFgr(options: PluginOptions = {}) {
   const isCompiled = (id: string) => include(id) || (transparent && claimed.has(id));
   /** Whether `"use client"` divides two module graphs in this build. */
   const clientBoundary = () => options.clientBoundary ?? rscBuild;
+  const census = createCensus();
+  let censusPrinted = "";
 
   /** Resolve one application-local source import without depending on Vite's graph order. */
   const resolveLocal = (importer: string, specifier: string): string | null => {
@@ -418,7 +434,13 @@ export default function reactFgr(options: PluginOptions = {}) {
       // else is a per-component outcome that still runs (natively or on React).
       const fatal = result.diagnostics.filter(isFatal);
       if (fatal.length) this.error(fatal.map((diagnostic) => formatDiagnostic(diagnostic, filename)).join("\n"));
-      for (const diagnostic of result.diagnostics) this.warn(formatDiagnostic(diagnostic, filename));
+      census.record({ file: filename, units: result.report as never, diagnostics: result.diagnostics });
+      // Once per file *content*, not once per compile: a multi-environment
+      // build meets the same module two or three times, and each pass used to
+      // reprint identical warnings.
+      if (census.shouldReport(filename, code)) {
+        for (const diagnostic of result.diagnostics) this.warn(formatDiagnostic(diagnostic, filename));
+      }
 
       if (options.logGraph && "ir" in result) {
         console.log(`\n${filename}\n${describeGraph((result as ReturnType<typeof compile>).ir)}\n`);
@@ -440,6 +462,24 @@ export default function reactFgr(options: PluginOptions = {}) {
     buildEnd() {
       if (options.onManifest) {
         options.onManifest(Object.fromEntries([...siblings.registry].map(([path, manifest]) => [path, manifest.hooks])));
+      }
+      // One summary per build, not one per environment: buildEnd fires for
+      // each environment of an RSC build over the same folded census.
+      const fingerprint = census.fingerprint();
+      if (fingerprint === censusPrinted) return;
+      censusPrinted = fingerprint;
+      const root = process.cwd();
+      console.log(census.summaryLine());
+      if (options.census) {
+        const file = typeof options.census === "string" ? options.census : "react-fgr-census.json";
+        writeFileSync(file, JSON.stringify(census.toJSON(root), null, 2) + "\n");
+      }
+      if (options.censusBaseline) {
+        const baseline = JSON.parse(readFileSync(options.censusBaseline, "utf8"));
+        const regressions = census.regressions(baseline, root);
+        if (regressions.length) {
+          throw new Error(`react-fgr census gate: ${regressions.length} regression(s) against ${options.censusBaseline}\n  ` + regressions.join("\n  "));
+        }
       }
     },
   };

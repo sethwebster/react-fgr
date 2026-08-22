@@ -17,16 +17,20 @@ module.exports = function reactFgrNextLoader(source, map) {
         // Only webpack gives a loader its compiler; Turbopack's shim does not.
         bundler: this._compiler ? "webpack" : "turbopack",
         logGraph: !!options.logGraph,
+        census: options.census,
+        censusBaseline: options.censusBaseline,
       });
       if (!result) return callback(null, source, map);
       for (const dependency of result.dependencies) this.addDependency(dependency);
+      // Printed directly, not through emitWarning: Next renders each emitted
+      // warning as its own multi-line "Error:" block, per layer — the loader
+      // already deduplicates per file content, and one compact line per
+      // diagnostic (file:line, code, unit, message) is the readable and
+      // greppable form for humans and agents alike. `info:` lines are advice
+      // and stay out of the console entirely; they remain in the census.
       for (const warning of result.warnings) {
-        // `info:` diagnostics are advice, not problems; surfacing them through
-        // emitWarning made Next print each one as a per-layer "Error:" block.
         if (warning.startsWith("info:")) continue;
-        const error = new Error("[react-fgr] " + warning);
-        error.stack = ""; // the frame is the diagnostic's file:line, not this shim
-        this.emitWarning(error);
+        console.warn("react-fgr " + warning);
       }
       // code null: the module stays React's (a hook island cannot server-render).
       if (result.code === null) return callback(null, source, map);

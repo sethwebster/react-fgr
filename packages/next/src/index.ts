@@ -29,13 +29,18 @@
  * identically, and the rsc one is inert by construction.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import {
   analyzeModule,
+  censusFingerprint,
+  censusRegressions,
   compileLean,
+  createCensus,
   createSiblingResolver,
+  mergeCensusJson,
+  summaryLineOf,
   isClientBoundary,
   moduleManifestOf,
   parseModule,
@@ -56,6 +61,19 @@ export interface NextFgrOptions {
   include?: RegExp | string | string[] | ((path: string) => boolean);
   /** Print the recovered dependency graph for each compiled file. */
   logGraph?: boolean;
+  /**
+   * The compilation census (issue #29): counts by mode, islands by import
+   * specifier, React-fallback modules with their causing diagnostic. The
+   * one-line summary always prints once per build; set a path (or `true` for
+   * `react-fgr-census.json`) to also write the JSON artifact.
+   */
+  census?: boolean | string;
+  /**
+   * Path to a committed census baseline. When a unit that was native
+   * regresses, or a compiled module falls back to React, the summary reports
+   * the regressions and the process exit code is set — the CI gate.
+   */
+  censusBaseline?: string;
 }
 
 interface LoaderInput {
@@ -65,6 +83,8 @@ interface LoaderInput {
   isServer: boolean;
   bundler: "webpack" | "turbopack";
   logGraph: boolean;
+  census?: boolean | string;
+  censusBaseline?: string;
 }
 
 /**
@@ -213,6 +233,83 @@ const siblings = createSiblingResolver({
   },
 });
 
+/**
+ * The census folds every compile in this process — all layers, both graphs —
+ * by file, and flushes once things go quiet (and at process exit, which is
+ * what a production build sees). Loaders have no build-end hook, least of all
+ * under Turbopack; the debounce is the portable substitute.
+ */
+const census = createCensus();
+let censusFlushTimer: NodeJS.Timeout | null = null;
+let censusPrinted = "";
+let censusExitHooked = false;
+
+function flushCensus(options: { census?: boolean | string; censusBaseline?: string }): void {
+  const root = process.cwd();
+  let view = census.toJSON(root);
+
+  // Turbopack can run loaders in more than one process, each holding a subset
+  // of the build. The artifact on disk is the merge of every process's view —
+  // read, merge, write to a temp file, rename (atomic on POSIX), so two
+  // flushes can never interleave into a corrupt file. The fingerprint is
+  // stable across key order, so once the views converge the later process
+  // sees "nothing new" and stays silent — one summary line per build.
+  if (options.census) {
+    const file = resolvePath(root, typeof options.census === "string" ? options.census : "react-fgr-census.json");
+    let existing: ReturnType<typeof census.toJSON> | null = null;
+    try {
+      existing = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      // First writer, or an unreadable artifact — start fresh.
+    }
+    if (existing) view = mergeCensusJson(existing, view);
+    const fingerprint = censusFingerprint(view);
+    if (existing && censusFingerprint(existing) === fingerprint && fingerprint === censusPrinted) return;
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(view, null, 2) + "\n");
+    renameSync(temp, file);
+    if (fingerprint === censusPrinted) return;
+    censusPrinted = fingerprint;
+  } else {
+    const fingerprint = censusFingerprint(view);
+    if (fingerprint === censusPrinted) return;
+    censusPrinted = fingerprint;
+  }
+
+  // Raw fd write, not console: Turbopack wraps a loader worker's console and
+  // forwards it only during a loader call — output from a timer or beforeExit
+  // is silently dropped. The inherited stderr fd is the channel that survives;
+  // where even that is piped away, the summary still lives in the artifact.
+  process.stderr.write(summaryLineOf(view) + "\n");
+  if (options.censusBaseline) {
+    try {
+      const baseline = JSON.parse(readFileSync(resolvePath(root, options.censusBaseline), "utf8"));
+      const regressions = censusRegressions(baseline, view);
+      if (regressions.length) {
+        console.error(
+          `react-fgr census gate: ${regressions.length} regression(s) against ${options.censusBaseline}\n  ` +
+            regressions.join("\n  "),
+        );
+        process.exitCode = 1;
+      }
+    } catch (error) {
+      console.error(`react-fgr census gate: could not read baseline ${options.censusBaseline}: ${(error as Error).message}`);
+      process.exitCode = 1;
+    }
+  }
+}
+
+function scheduleCensusFlush(input: LoaderInput): void {
+  const options = { census: input.census, censusBaseline: input.censusBaseline };
+  if (!censusExitHooked) {
+    censusExitHooked = true;
+    process.once("beforeExit", () => flushCensus(options));
+  }
+  if (censusFlushTimer) clearTimeout(censusFlushTimer);
+  censusFlushTimer = setTimeout(() => flushCensus(options), 1500);
+  censusFlushTimer.unref?.();
+}
+
 /** A local import — relative or aliased — that is not itself a client module is React code: a bailout. */
 const resolveComponent = (importer: string) => (name: string, specifier: string) => {
   const target = resolveLocal(importer, specifier);
@@ -239,6 +336,7 @@ export function transformForNext(
     return compileForNext(source, input, reads);
   } finally {
     consulted = null;
+    scheduleCensusFlush(input);
   }
 }
 
@@ -277,15 +375,20 @@ function compileForNext(
   // whole module stays stock, deterministically, like the hook-island rule.
   if (adapted && result.report.some((unit) => unit.mode === "bailout")) {
     siblings.registry.delete(input.filename);
+    const cause = {
+      code: "adapted-bailout",
+      message: "uses next/navigation but a unit in it bails out to React, so the whole module stays on React",
+    };
+    census.record({ file: input.filename, units: result.report as never, diagnostics: result.diagnostics, fallback: cause });
     return {
       code: null,
       map: null,
       dependencies: [...reads],
-      warnings: result.diagnostics
-        .map((diagnostic) => formatDiagnostic(diagnostic, input.filename))
-        .concat(
-          `react-fgr: ${input.filename} uses next/navigation but a unit in it bails out to React, so the whole module stays on React.`,
-        ),
+      warnings: census.shouldReport(input.filename, source)
+        ? result.diagnostics
+            .map((diagnostic) => formatDiagnostic(diagnostic, input.filename))
+            .concat(`react-fgr: ${input.filename} uses next/navigation but a unit in it bails out to React, so the whole module stays on React.`)
+        : [],
     };
   }
 
@@ -309,16 +412,31 @@ function compileForNext(
       }
     }
     siblings.registry.delete(input.filename);
+    const islandDiagnostic = result.diagnostics.find((diagnostic) => diagnostic.code === "hook-island")!;
+    census.record({
+      file: input.filename,
+      units: result.report as never,
+      diagnostics: result.diagnostics,
+      fallback: { code: "hook-island", message: islandDiagnostic.message },
+    });
     return {
       code: null,
       map: null,
       dependencies: [...reads],
-      warnings: result.diagnostics
-        .filter((diagnostic) => diagnostic.code === "hook-island")
-        .map((diagnostic) => `${formatDiagnostic(diagnostic, input.filename)} (module left on React)`),
+      warnings: census.shouldReport(input.filename, source)
+        ? result.diagnostics
+            .filter((diagnostic) => diagnostic.code === "hook-island")
+            .map((diagnostic) => `${formatDiagnostic(diagnostic, input.filename)} (module left on React)`)
+        : [],
     };
   }
-  const warnings = result.diagnostics.map((diagnostic) => formatDiagnostic(diagnostic, input.filename));
+  // 3. The compiled path. Diagnostics print once per file *content* — Next
+  // compiles each client module once per layer, and each layer used to
+  // reprint identical warnings.
+  census.record({ file: input.filename, units: result.report as never, diagnostics: result.diagnostics });
+  const warnings = census.shouldReport(input.filename, source)
+    ? result.diagnostics.map((diagnostic) => formatDiagnostic(diagnostic, input.filename))
+    : [];
 
   // The environment shape `withServerRegistration` reads, synthesized from the
   // layer. Every server-side module gets the island renderer too: Next's server
@@ -398,7 +516,11 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
   // Turbopack: two rules per extension, split by graph. The content condition
   // keeps everything without a `"use client"` directive — Server Components,
   // plain utilities — out of the loader entirely.
-  const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer, cacheTag } });
+  const censusOptions = {
+    ...(options.census !== undefined ? { census: options.census } : {}),
+    ...(options.censusBaseline ? { censusBaseline: options.censusBaseline } : {}),
+  };
+  const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer, cacheTag, ...censusOptions } });
   const directive = { content: /^['"]use client['"]/ };
   const path = options.include instanceof RegExp ? [{ path: options.include }] : [];
   const graphs = [
@@ -429,7 +551,7 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
         use: [
           {
             loader: "@react-fgr/next/loader",
-            options: { isServer: !!context.isServer, cacheTag, logGraph: !!options.logGraph },
+            options: { isServer: !!context.isServer, cacheTag, logGraph: !!options.logGraph, ...censusOptions },
           },
         ],
       });

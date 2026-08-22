@@ -3,6 +3,36 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — The compilation census, and the console made quiet (#29, v0.2.9)
+
+`createCensus` in the compiler public surface; both integrations feed it and
+emit a one-line summary (`react-fgr: 11 native, 1 compat · 1 island`), an
+optional JSON artifact, and a baseline regression gate (`censusBaseline`)
+that fails the build when a native unit regresses or a compiled module falls
+back to React. React-fallback modules are recorded with their causing
+diagnostic — they must not read as "no deopts". The store e2e pins its
+breakdown, so a PR that deopts a store component fails visibly.
+
+The console cleanup rode the same fold, as the goal asked:
+
+- Diagnostics print once per file *content* — Next compiles each client
+  module once per layer and used to reprint identical warnings per layer;
+  the store's webpack build went from two copies of each line to one.
+- The Next loader prints its own compact `react-fgr <diagnostic>` lines
+  instead of `emitWarning`, which Next rendered as per-layer multi-line
+  "Error:" blocks.
+- Learned, three Turbopack facts the hard way: loaders can run in more than
+  one process, so the artifact is a read-merge-rename (atomic) union of every
+  process's view with a key-order-stable fingerprint deciding who prints;
+  a loader worker's console is only forwarded *during a loader call*, so
+  debounced/beforeExit output — even raw `process.stderr.write` — is
+  dropped (the summary prints under webpack and Vite; under Turbopack the
+  artifact and gate exit code are the record, documented in README);
+  and a cached build runs zero loader calls, so it stays silent by design.
+- Islands in the census are *foreign* islands (from the diagnostic); a
+  compiled sibling rendered through the boundary is by-construction and not
+  counted as a deopt.
+
 ## 2026-08-22 — Bench re-run at v0.2.8 (dispatched): wins hold, creation drifted to parity, attribution open
 
 `bench/results/2026-08-22T14-56-50-415Z` (+ paired `…T15-24-12-111Z-aa`), run

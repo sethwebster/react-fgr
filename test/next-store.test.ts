@@ -22,7 +22,7 @@
  * Each arm builds Next from scratch, so this file takes a few minutes.
  */
 import { execFile } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -61,6 +61,7 @@ interface FlowResult {
 async function buildAndStart(compiled: boolean, port: number, bundler: "turbopack" | "webpack" = "turbopack"): Promise<void> {
   const env = { ...process.env, REACT_FGR: compiled ? "1" : "0" };
   rmSync(join(appRoot, ".next"), { recursive: true, force: true });
+  rmSync(join(appRoot, "react-fgr-census.json"), { force: true });
   await run("npx", ["next", "build", `--${bundler}`], { cwd: appRoot, env, timeout: 300_000 });
   server = execFile("npx", ["next", "start", "-p", String(port)], { cwd: appRoot, env });
   const output: string[] = [];
@@ -195,6 +196,15 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
       expect(arm.serverNodesAdopted).toBe(true);
       expect(arm.errors).toEqual([]);
     }
+
+    // The compilation census (issue #29): the store's expected mode breakdown,
+    // pinned so a PR that deopts a store component fails visibly. Written by
+    // the webpack build (the most recent compiled arm) and identical under
+    // Turbopack — both were hand-checked against the components directory.
+    const censusPath = join(appRoot, "react-fgr-census.json");
+    const censusArtifact = JSON.parse(readFileSync(censusPath, "utf8"));
+    expect(censusArtifact.totals).toEqual({ native: 11, compat: 1, bailout: 0, plain: 0, fallbackModules: 0 });
+    expect(censusArtifact.islands).toEqual({ "next/link": ["Link"] });
 
     await buildAndStart(false, 4362);
     const react = await purchase(await browser.newPage(), 4362);
