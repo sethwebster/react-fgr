@@ -3,6 +3,41 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — Round five: an island inside a bridge never claimed its server host (v0.2.5)
+
+Seth hit "react-fgr: hydration mismatch — expected `<div>`, found
+`<fgr-island>`" on the same app minutes after installing v0.2.4. The
+portal-island path (`registerIslandMount`, REACT_HOST present — every island
+inside a bridge) built a fresh `<fgr-island>` placeholder instead of claiming
+the server's, leaving the server node unconsumed; the next compiled
+*component's own template* claim then landed on it. Fix mirrors the children
+fix exactly: claim the host, record its server children, remove them in the
+portal's first commit (`AdoptedSlot`).
+
+- Learned: the shape only breaks when the island's native sibling is a
+  separate compiled component with its own template — a sibling element in the
+  *same* template rides the slot's range replacement and stays aligned. My
+  first reproduction attempt used the same-template shape and passed on the
+  unfixed runtime; `test/differential/island-bridge.test.ts` pins the
+  component-sibling shape, proven failing on HEAD with his exact message.
+- Learned, found while reproducing: nesting react-dom/server's *legacy*
+  `renderToString` inside itself corrupts its module state
+  (`currentlyRenderingComponent`) the moment the inner render holds a
+  component — the outer component's next hook throws "Invalid hook call".
+  Bridged-children/island server rendering nests exactly that way, so a
+  legacy-renderToString *outer* pass (not Next — Fizz is a different module)
+  is limited to component-free nested markup. Pre-existing, not v0.2.4's
+  doing; the island-bridge test assembles Fizz-shaped HTML by hand to stay
+  out of it. Deferred: restructure ReactiveChildren so no hook runs after a
+  nested render, which would lift the limitation.
+- Unresolved, stated honestly: the /tmp/ltp bench does not reproduce his
+  crash even on the unfixed dist with window-level error hooks — the claim
+  path there never trips on the same page. Most plausible remaining delta is
+  his `.next/dev` incremental state (the v0.2.4 install landed while his dev
+  server was watching) or a react patch-version skew in his bun-resolved
+  tree. The unit reproduction makes the code-level cause certain regardless;
+  told him to clear `.next` on restart.
+
 ## 2026-08-21 — Round four landed: seams made total, bridged children server-render (v0.2.4)
 
 All four fixes from the round-four diagnosis below, landed together.

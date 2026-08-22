@@ -405,7 +405,15 @@ registerIslandMount((value) => {
   if (!isIslandDescriptor(value)) return null;
   const hostApi = getContext(REACT_HOST) as ReactHost | undefined;
   if (!hostApi) return mountIsland(value);
-  const placeholder = host("fgr-island");
+  // During a bridge's hydration this mount happens where the server wrote the
+  // island, so its host must be claimed — a fresh placeholder would leave the
+  // server's <fgr-island> unconsumed and the next native element's claim would
+  // land on it ("expected <div>, found <fgr-island>", the fifth real-app
+  // crash). The claimed host's server markup stays visible until the portal's
+  // own children commit; a portal appends rather than adopts, so `AdoptedSlot`
+  // removes the server copy in that same commit, pre-paint.
+  const claimed = claimHost("fgr-island") as HTMLElement | null;
+  const placeholder = claimed ?? host("fgr-island");
   const owner = value.owner;
   let unmount = () => {};
   // Reactive props re-render just this portal.
@@ -415,6 +423,7 @@ registerIslandMount((value) => {
     descriptor: value,
     owner,
     target: placeholder,
+    adopted: claimed ? { adopted: [...claimed.childNodes] } : undefined,
     // Providers between the host React tree and this position: the portal
     // renders inside the host's tree, so only React's view above the host
     // arrives on its own. Compiled providers below the host are re-provided.
@@ -431,11 +440,13 @@ function PortalIsland({
   owner,
   target,
   entries,
+  adopted,
 }: {
   descriptor: IslandDescriptor;
   owner: unknown;
   target: HTMLElement;
   entries: ContextEntry[];
+  adopted?: { adopted?: ChildNode[] };
 }) {
   // Re-render on reactive prop change: subscribe through a signal-backed store.
   const [, bump] = React.useReducer((n: number) => n + 1, 0);
@@ -457,7 +468,11 @@ function PortalIsland({
     });
     return dispose;
   }, []);
-  return createPortal(withContexts(toReactElement(descriptor, owner), entries), target);
+  const view = withContexts(toReactElement(descriptor, owner), entries);
+  return createPortal(
+    adopted ? React.createElement(AdoptedSlot, { state: adopted }, view) : view,
+    target,
+  );
 }
 
 /**
