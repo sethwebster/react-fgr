@@ -496,7 +496,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       censusPrinted = fingerprint;
       const root = process.cwd();
       if (!devServer && (options.diagnostics ?? "summary") === "summary" && pendingDiagnostics.length) {
-        const block = renderDiagnosticsBlock([...pendingDiagnostics, { type: "summary", line: census.summaryLine(), fingerprint }]);
+        const block = renderDiagnosticsBlock([...pendingDiagnostics, { type: "summary", line: census.summaryLine(), fingerprint }], root);
         pendingDiagnostics.length = 0;
         if (block) console.log(block);
       } else {

@@ -173,7 +173,7 @@ export function createDiagnosticsWatcher(options: DiagnosticsWatcherOptions): Di
     if (summary) lastSummary = summary;
     else if (lastSummary) events = [lastSummary, ...events];
     options.onFlush?.(events);
-    const block = renderDiagnosticsBlock(events);
+    const block = renderDiagnosticsBlock(events, process.cwd());
     if (block) print(block);
   };
 

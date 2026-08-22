@@ -23,15 +23,25 @@ const event = (file: string, line: string, extra: Partial<SidechannelEvent> = {}
   ({ type: "diagnostic", file, hash: "h", severity: "warning", code: "foreign-component", line, ...extra }) as SidechannelEvent;
 
 describe("the block renderer", () => {
-  it("renders the latest summary first, then per-file lines, prefixed", () => {
+  it("renders a section: the latest summary heads it, one subsection per file", () => {
+    const block = renderDiagnosticsBlock(
+      [
+        { type: "summary", line: "react-fgr: 1 native", fingerprint: "a" },
+        event("/app/b.tsx", "warning: [x] /app/b.tsx:1:0 — b"),
+        event("/app/a.tsx", "warning: [x] /app/a.tsx:1:0 — a"),
+        { type: "summary", line: "react-fgr: 2 native", fingerprint: "b" },
+      ],
+      "/app",
+    );
+    expect(block).toBe("react-fgr: 2 native\n  a.tsx\n    warning: [x] 1:0 — a\n  b.tsx\n    warning: [x] 1:0 — b");
+  });
+
+  it("folds a module-level advisory's own prefix and path into its section", () => {
     const block = renderDiagnosticsBlock([
-      { type: "summary", line: "react-fgr: 1 native", fingerprint: "a" },
-      event("/app/b.tsx", "warning: [x] /app/b.tsx:1:0 — b"),
-      event("/app/a.tsx", "warning: [x] /app/a.tsx:1:0 — a"),
-      { type: "summary", line: "react-fgr: 2 native", fingerprint: "b" },
+      event("/app/form.tsx", "react-fgr: /app/form.tsx uses next/navigation but a unit in it bails out to React, so the whole module stays on React."),
     ]);
     expect(block).toBe(
-      "react-fgr: 2 native\nreact-fgr warning: [x] /app/a.tsx:1:0 — a\nreact-fgr warning: [x] /app/b.tsx:1:0 — b",
+      "react-fgr\n  /app/form.tsx\n    uses next/navigation but a unit in it bails out to React, so the whole module stays on React.",
     );
   });
 

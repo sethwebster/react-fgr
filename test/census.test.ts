@@ -157,7 +157,8 @@ describe("the Vite plugin census wiring", () => {
     expect(printed).toHaveLength(1);
     const lines = printed[0].split("\n");
     expect(lines[0]).toBe("react-fgr: 0 native, 1 compat · 1 island");
-    expect(lines[1]).toContain("foreign-component");
+    expect(lines[1].trim()).toBe("/app/box.tsx");
+    expect(lines[2]).toContain("foreign-component");
   });
 
   it("fails the build against a regressed baseline", () => {

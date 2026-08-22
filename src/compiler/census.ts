@@ -245,11 +245,13 @@ export interface SummaryEvent {
 export type SidechannelEvent = DiagnosticEvent | SummaryEvent;
 
 /**
- * One grouped block for a burst of events: the latest census summary line
- * first, then each file's diagnostics. Returns null when there is nothing to
+ * One grouped block for a burst of events, rendered as a section: the latest
+ * census summary line heads it, then a subsection per file — the path once,
+ * each diagnostic under it reduced to what the header does not already say
+ * (severity, code, location, message). Returns null when there is nothing to
  * say — an empty delta must render nothing at all.
  */
-export function renderDiagnosticsBlock(events: SidechannelEvent[]): string | null {
+export function renderDiagnosticsBlock(events: SidechannelEvent[], root?: string): string | null {
   const summary = [...events].reverse().find((event): event is SummaryEvent => event.type === "summary");
   const byFile = new Map<string, DiagnosticEvent[]>();
   for (const event of events) {
@@ -257,20 +259,29 @@ export function renderDiagnosticsBlock(events: SidechannelEvent[]): string | nul
     (byFile.get(event.file) ?? byFile.set(event.file, []).get(event.file)!).push(event);
   }
   if (!byFile.size && !summary) return null;
-  const lines: string[] = [];
-  if (summary) lines.push(summary.line);
+  const lines: string[] = [summary ? summary.line : "react-fgr"];
   // Several loader processes compile the same file (layers, workers) and each
   // appends its own copy of an advisory; identical lines fold to one here.
   const seen = new Set<string>();
-  for (const [, fileEvents] of [...byFile].sort(([a], [b]) => a.localeCompare(b))) {
-    for (const event of fileEvents) {
-      // A module-level advisory already carries the prefix.
-      const line = event.line.startsWith("react-fgr") ? event.line : `react-fgr ${event.line}`;
-      if (seen.has(line)) continue;
-      seen.add(line);
-      lines.push(line);
+  for (const [file, fileEvents] of [...byFile].sort(([a], [b]) => a.localeCompare(b))) {
+    const shown = fileEvents.filter((event) => !seen.has(event.line) && (seen.add(event.line), true));
+    if (!shown.length) continue;
+    const header = root && file.startsWith(root) ? file.slice(root.length).replace(/^\//, "") : file;
+    lines.push(`  ${header}`);
+    for (const event of shown) {
+      // The file header carries the path; strip it (and the standalone prefix
+      // a module-level advisory carries) from the line itself.
+      const line = event.line
+        .replace(/^react-fgr:?\s*/, "")
+        .split(`${event.file}:`)
+        .join("")
+        .split(event.file)
+        .join("")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+      lines.push(`    ${line}`);
     }
   }
-  if (!lines.length) return null;
+  if (lines.length < 2 && !summary) return null;
   return lines.join("\n");
 }

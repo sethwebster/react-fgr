@@ -3,6 +3,17 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — The diagnostics block is a section, not prefixed lines (v0.2.16)
+
+Seth asked for a section instead of the per-line "react-fgr " prefix. The
+block now opens with the summary line, then one subsection per file: the
+path once (relative to the project root), each diagnostic under it reduced
+to severity, code, location and message — the path and prefix are stripped
+from the line since the header already says both. A module-level advisory's
+own "react-fgr:" prefix folds in the same way. Renderer-only change plus a
+`root` argument threaded from the watcher (`process.cwd()`) and the Vite
+plugin; the events on the wire are unchanged.
+
 ## 2026-08-22 — The ninth field crash: a React unit read a compiled hook's accessors as values (v0.2.15)
 
 With /about fixed, his production build advanced to /letter/create and died on
