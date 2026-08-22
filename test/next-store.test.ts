@@ -203,8 +203,8 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     // Turbopack — both were hand-checked against the components directory.
     const censusPath = join(appRoot, "react-fgr-census.json");
     const censusArtifact = JSON.parse(readFileSync(censusPath, "utf8"));
-    expect(censusArtifact.totals).toEqual({ native: 11, compat: 1, bailout: 0, plain: 0, fallbackModules: 0 });
-    expect(censusArtifact.islands).toEqual({ "next/link": ["Link"] });
+    expect(censusArtifact.totals).toEqual({ native: 12, compat: 0, bailout: 0, plain: 0, fallbackModules: 0 });
+    expect(censusArtifact.islands).toEqual({});
 
     await buildAndStart(false, 4362);
     const react = await purchase(await browser.newPage(), 4362);

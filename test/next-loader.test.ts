@@ -249,3 +249,40 @@ describe.skipIf(!built)("tsconfig paths aliases", () => {
     ).toThrow(/compiled hook/);
   });
 });
+
+describe.skipIf(!built)("the next/link adapter", () => {
+  it("compiles Link natively and rewrites the import to the adapter", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import Link from "next/link";
+      export function Nav() {
+        return <nav><Link href="/about" prefetch={false}>About</Link></nav>;
+      }
+      `,
+      input("/tmp/nav-link.tsx"),
+    );
+    expect(out?.code).not.toBeNull();
+    expect(out?.warnings.join("\n")).not.toContain("foreign-component");
+    expect(out?.code).not.toContain("island(Link");
+    expect(out?.code).toContain("@react-fgr/next/link");
+    expect(out?.code).not.toMatch(/from\s*["']next\/link["']/);
+  });
+
+  it("keeps the real next/link when a named export is imported alongside", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+      import Link, { useLinkStatus } from "next/link";
+      export function Status() {
+        const status = useLinkStatus();
+        return <p><Link href="/x">x</Link>{String(status)}</p>;
+      }
+      `,
+      input("/tmp/nav-status.tsx"),
+    );
+    // No adapter for useLinkStatus: the module keeps the real package, and
+    // Link islands as any foreign component would.
+    expect(out?.code === null || !out.code.includes("@react-fgr/next/link")).toBe(true);
+  });
+});

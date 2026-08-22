@@ -70,7 +70,7 @@ export function provideNextContexts(contexts: NextContexts): void {
   };
 }
 
-function contexts(): Adopted {
+export function contexts(): Adopted {
   if (!adopted) {
     throw new Error(
       "react-fgr: @react-fgr/next/navigation was called before provideNextContexts ran. " +

@@ -43,11 +43,11 @@ For a disposable integration copy, install the private Release asset:
 ~~~bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.2.9 \
+gh release download v0.2.10 \
   --repo sethwebster/react-fgr \
   --pattern "*.tgz" \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.9.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.10.tgz"
 # A Next consumer installs both:
 # npm install --no-save "$REACT_FGR_RELEASE_DIR"/*.tgz
 npm ls react-fgr
@@ -57,7 +57,7 @@ For a dependency that should remain in package.json and the lockfile, use the
 exact private Git tag:
 
 ~~~bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.9"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.10"
 ~~~
 
 Do not depend on main or another moving branch.
@@ -134,7 +134,7 @@ operations, or internal runtime primitives. Do not remove Strict Mode to hide a
 development failure. Do not broaden compiler coverage merely to remove a
 diagnostic.
 
-Custom hooks must return an analyzable shape. v0.2.9 supports a plain object
+Custom hooks must return an analyzable shape. v0.2.10 supports a plain object
 with explicit properties, an array, or a single value. An object spread in the
 returned object produces a hook-return bailout. Expand a spread to an explicit,
 behavior-equivalent property list only after checking its full type and runtime

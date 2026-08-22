@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — next/link compiles: the island was a shell around importable policy (v0.2.10)
+
+`@react-fgr/next/link`: a compiled-convention `Link`. Same shape as the
+navigation adapter's discovery — the component is thin; the real machinery
+(prefetch scheduling via `mountLinkInstance`/`onNavigationIntent`, navigation
+via `dispatchNavigateAction`, base-path and URL formatting) is importable
+from Next's internals and executes unchanged. The shell mirrors the
+compiler's own emission idioms (`template`/`bindProp`/`delegate`/`insert`),
+so the anchor server-renders and hydrates exactly like compiled markup.
+The loader compiles `Link` native via a component manifest
+(`components: { default: "native" }`) and rewrites the import in compiled
+output only, gated on the module's `next/link` bindings being default-only.
+
+- Measured: the store went 11 native + 1 compat → **12 native, 0 compat,
+  zero islands** — the census assertion caught the improvement as a diff,
+  which is the census working in the direction nobody writes tests for.
+  The e2e's catalog click is a real `Link` navigation, identical across
+  Turbopack, webpack, and mainline React.
+- Decided: `legacyBehavior` throws (deprecated; child-cloning has no
+  compiled equivalent); `useLinkStatus` importers keep the real package
+  whole; optimistic link status is not provided (niche, needs the
+  LinkStatusContext plumbing — deferred).
+- Learned, twice over: `packages/next/src/next-internals.d.ts` already
+  existed and a blind Write clobbered it (restored from HEAD and merged) —
+  read before writing, even for "new" files; and a Python triple-quoted
+  patcher turns `\2` into an octal escape, silently corrupting a regex
+  backreference into a control character — the loader tests caught it.
+
 ## 2026-08-22 — The compilation census, and the console made quiet (#29, v0.2.9)
 
 `createCensus` in the compiler public surface; both integrations feed it and

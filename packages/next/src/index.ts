@@ -104,6 +104,21 @@ const NAVIGATION_HOOKS = {
 const MANIFESTS: ManifestSet = {
   "next/navigation": { hooks: NAVIGATION_HOOKS as never, components: {} },
 };
+/** `next/link`'s default export, backed by the compiled adapter in `./link`. */
+const LINK_MANIFEST: ManifestSet = {
+  "next/link": { hooks: {}, components: { default: "native" } },
+};
+
+/**
+ * True when this module's only `next/link` binding is the default import. A
+ * named import (`useLinkStatus`) has no adapter, so the module keeps the real
+ * package — half-rewriting one import would split it across two runtimes.
+ */
+function linkFullyAdapted(source: string): boolean {
+  const imports = [...source.matchAll(/import\s+([^;]*?)\s+from\s*(["'])next\/link\2/g)];
+  if (!imports.length) return false;
+  return imports.every((m) => /^[A-Za-z_$][\w$]*$/.test(m[1].trim()));
+}
 /** Hooks with adapters, plus the non-hook exports the adapter re-exports verbatim. */
 const ADAPTED = new Set([
   ...Object.keys(NAVIGATION_HOOKS),
@@ -346,13 +361,14 @@ function compileForNext(
   reads: Set<string>,
 ): { code: string | null; map: object | null; warnings: string[]; dependencies: string[] } {
   const adapted = navigationFullyAdapted(source);
+  const linkAdapted = linkFullyAdapted(source);
   const result = compileLean(source, {
     filename: input.filename,
     runtimeModule: "react-fgr/runtime",
     reactCompatModule: "react-fgr/runtime/react",
     resolveLocalHook: siblings.forImporter(input.filename),
     resolveLocalComponent: resolveComponent(input.filename),
-    manifests: adapted ? MANIFESTS : undefined,
+    manifests: adapted || linkAdapted ? { ...(adapted ? MANIFESTS : {}), ...(linkAdapted ? LINK_MANIFEST : {}) } : undefined,
     hydratable: true,
     clientBoundary: true,
     sourceMaps: true,
@@ -455,6 +471,10 @@ function compileForNext(
   // second context instance whose value no provider ever set, and the server
   // rendered null against a client that rendered the real value.
   let output = result.code;
+  if (linkAdapted) {
+    // Compiled output only — React-mode modules keep the real next/link.
+    output = output.replace(/(from\s*)(["'])next\/link\2/g, "$1$2@react-fgr/next/link$2");
+  }
   if (adapted) {
     output = output.replace(/(from\s*)(["'])next\/navigation\2/g, "$1$2@react-fgr/next/navigation$2");
     // Which instance of the context modules is "the" instance is the
