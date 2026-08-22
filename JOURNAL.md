@@ -3,6 +3,36 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — Bench re-run at v0.2.8 (dispatched): wins hold, creation drifted to parity, attribution open
+
+`bench/results/2026-08-22T14-56-50-415Z` (+ paired `…T15-24-12-111Z-aa`), run
+on the claremont M4 Pro via dispatch, collected with signature and
+content-hash verified. Correctness gate PASS; A/A PASS.
+
+- Learned: **five significant wins, zero significant losses** at v0.2.8 —
+  swap-rows 0.37×, select-row-10k 0.22×, remove-row 0.71× (newly
+  significant), append-1k 0.79×, partial-update-10k 0.87×. `create-1k`
+  (0.87→1.03) and `replace-1k` (0.83→0.94) lost significance vs the 08-17
+  baseline. Both are creation-heavy, which fits the pre-identified suspect —
+  the always-on seam guards in `setProp`/`textOf` run per prop and text
+  write — but the run carried ~3.5 ambient load (absolutes inflated 10–25%
+  across all four arms) and create's CI straddles zero, so guards-vs-noise
+  is **unattributed**. The decisive experiment is a two-revision A/B
+  (`bench/driver/ab.mjs`): v0.2.8 vs v0.2.8 with guards compiled out. If
+  guards are the cost, the planned fix is dev-only guards; the fuzzer now
+  covers the class they defend.
+- Learned, operationally: codex's Seatbelt sandbox denies Chrome's Mach
+  bootstrap — a dispatched agent cannot run this benchmark itself on macOS.
+  The working shape (same as 08-17): the bench runs in a plain unsandboxed
+  tmux session; the agent keeps heartbeat/packaging/signing duty. Also: the
+  bench driver needs a real git repo (`git init` an archived context) and
+  node 24; and one transient "navigating frame was detached" renderer crash
+  killed a 20-minute run at sample 146/~250 — the driver has no per-sample
+  retry, which is now on the robustness list.
+- Deferred: the guards A/B; a cloud bench series (dedicated-tenancy
+  instances only, own baseline series, A/A-gated — discussed and agreed in
+  principle, sequenced after the guards question).
+
 ## 2026-08-22 — Fuzzer robustness pass: shrinking, hydration leg, driven props — and the seventh family (v0.2.8)
 
 Resolved the audit's weaknesses in one pass, and the strengthened fuzzer paid
