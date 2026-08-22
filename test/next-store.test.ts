@@ -104,7 +104,7 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
   const breadcrumb = await page.$eval("#breadcrumb", (el) => el.textContent);
   // next/image through the adapter (compiled arms) vs the real component
   // (React arm): the rendered img must agree on src and count.
-  const markImages = await page.$$eval("img[data-mark]", (imgs) => imgs.map((img) => img.getAttribute("src")));
+  const markImages = await page.$$eval("img[data-mark]", (imgs) => imgs.map((img) => img.getAttribute("src") ?? ""));
 
   await page.click(".qty-up");
   await page.click(".qty-up");

@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — A setState-in-render warning from the field: the hold now hands over, and island bumps defer (v0.2.12)
+
+Seth's browser surfaced React's "Cannot update a component (`PortalIsland`)
+while rendering a different component (`ContextTap`)" — new since the Link
+adapter put `startTransition` navigations into his app. Two windows, both
+closed:
+
+- **The commit hold released before retaking.** `useCommitHold` called the
+  previous render's release at the next render's start; a pass that renders
+  twice without a commit (Strict Mode, suspense replay, transition rebase)
+  staged the ContextTap publish under the first pass's hold and flushed it
+  mid-render at the second pass's entry. The hold now hands over — new hold
+  acquired first, count never touches zero across the seam.
+- **The island bump is render-safe.** The hold's task-boundary backstop
+  timer can legitimately release between the slices of a transition render
+  (the admitted tearing-window tradeoff), and the resulting flush ran
+  `PortalIsland`'s re-render bump synchronously inside React's render. The
+  bump now defers by one microtask when `reactIsRendering()` — the island's
+  re-render was already asynchronous, so nothing observable changes.
+
+Honest status: the exact field trigger did not reproduce headlessly (gallery
+tour, lightbox, mobile menu, adapter navigations all clean), and the new
+Strict Mode regression test pins good behavior without discriminating the
+old code. Both fixes are independently defensible; if the warning recurs in
+the field, the component stack is the evidence to bring back.
+
 ## 2026-08-22 — next/image compiles the same way (v0.2.11)
 
 `@react-fgr/next/image`, the second adapter cut from the Link pattern in the

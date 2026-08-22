@@ -462,6 +462,13 @@ function PortalIsland({
         // And every context value, so a provider change re-renders this too.
         for (const entry of entries) entry.value();
         if (first) first = false;
+        // Never re-render the island from inside React's own render: a flush
+        // can land there (the commit hold's task-boundary backstop releasing
+        // between the slices of a transition render is the known window), and
+        // a synchronous bump then is a cross-component setState-in-render.
+        // One microtask changes nothing observable — the island's re-render
+        // was already asynchronous.
+        else if (reactIsRendering()) queueMicrotask(bump);
         else bump();
       });
       return d;
@@ -1080,8 +1087,17 @@ function useCommitHold() {
   // there costs nothing, since React re-renders immediately afterwards.
   const server = useRenderingOnServer();
   const release = React.useRef<(() => void) | null>(null);
-  release.current?.();
+  // Hand the hold over rather than releasing before retaking: a render pass
+  // that runs twice without a commit in between (Strict Mode's double render,
+  // a suspense replay, a transition rebase) stages writes under the first
+  // pass's hold, and releasing at the second pass's render start flushed them
+  // *mid-render* — a compiled write reaching a React island's re-render state
+  // while another component was rendering ("Cannot update PortalIsland while
+  // rendering ContextTap"). Acquiring the new hold first keeps the count
+  // positive across the seam, and the layout effect still releases per commit.
+  const previous = release.current;
   if (server) {
+    previous?.();
     release.current = null;
   } else {
     // The hold must not outlive the task. A render Suspense discards never
@@ -1099,6 +1115,8 @@ function useCommitHold() {
       clearTimeout(timer);
       hold();
     };
+    // Only after the new hold is in place.
+    previous?.();
   }
   React.useLayoutEffect(() => {
     release.current?.();

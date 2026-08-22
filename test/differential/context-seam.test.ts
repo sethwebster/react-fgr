@@ -279,3 +279,73 @@ describe("context into a hook island", () => {
     view.dispose();
   });
 });
+
+describe("a tapped context updating under Strict Mode's double render", () => {
+  it("never flushes a staged publish mid-render into an island's state", async () => {
+    // The commit hold used to release at render start before retaking. A pass
+    // that renders twice without a commit (Strict Mode, suspense replay,
+    // transition rebase) staged the ContextTap's publish under the first
+    // pass's hold, and the second pass's entry flushed it mid-render —
+    // React's "Cannot update a component (PortalIsland) while rendering a
+    // different component (ContextTap)". The hold now hands over instead.
+    const source = `
+      const Ctx = createContext("default");
+      globalThis.__strictSeamContext = Ctx;
+      function Spread({ label, ...rest }) {
+        return <em data-island {...rest}>{label}</em>;
+      }
+      function Reader() {
+        const theme = useContext(Ctx);
+        return <div><p id="strict-reader">{theme}</p><Spread label={theme} /></div>;
+      }
+    `;
+    const { exports } = build(source);
+    const Ctx = (globalThis as any).__strictSeamContext as React.Context<string>;
+    const Reader = bridge(exports.Reader);
+
+    function App() {
+      const [theme, setTheme] = React.useState("dark");
+      return React.createElement(
+        Ctx.Provider,
+        { value: theme },
+        React.createElement("button", { id: "strict-swap", onClick: () => setTheme("light") }, "swap"),
+        React.createElement(Reader, null),
+      );
+    }
+
+    const complaints: string[] = [];
+    const seen = console.error;
+    console.error = (...args: unknown[]) => {
+      const line = args.map(String).join(" ");
+      if (line.includes("Cannot update a component")) complaints.push(line);
+      else seen(...(args as []));
+    };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await React.act(async () => {
+        root.render(React.createElement(React.StrictMode, null, React.createElement(App)));
+      });
+      await React.act(async () => {
+        await tick();
+      });
+      expect(container.querySelector("#strict-reader")?.textContent).toBe("dark");
+
+      await React.act(async () => {
+        container.querySelector<HTMLElement>("#strict-swap")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await tick();
+      });
+      await React.act(async () => {
+        await tick();
+      });
+      expect(container.querySelector("#strict-reader")?.textContent).toBe("light");
+      expect(container.querySelector("[data-island]")?.textContent).toBe("light");
+    } finally {
+      console.error = seen;
+      await React.act(() => root.unmount());
+      container.remove();
+    }
+    expect(complaints).toEqual([]);
+  });
+});
