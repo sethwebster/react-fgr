@@ -1,6 +1,6 @@
 {
   "name": "react-fgr",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "Compile idiomatic React source into fine-grained reactive execution.",
   "type": "module",
@@ -32,7 +32,9 @@
     "demo:ecosystem": "vite examples/ecosystem --config examples/ecosystem/vite.config.ts",
     "demo:rsc": "vite examples/rsc --config examples/rsc/vite.config.ts",
     "demo:rsc:build": "vite build examples/rsc --config examples/rsc/vite.config.ts",
-    "demo:rsc:preview": "npm run demo:rsc:build && vite preview examples/rsc --config examples/rsc/vite.config.ts --port 4173"
+    "demo:rsc:preview": "npm run demo:rsc:build && vite preview examples/rsc --config examples/rsc/vite.config.ts --port 4173",
+    "fuzz": "vitest run test/fuzz/fuzz.test.ts",
+    "fuzz:sweep": "FGR_FUZZ_CASES=5000 vitest run test/fuzz/fuzz.test.ts"
   },
   "dependencies": {
     "@babel/generator": "^7.26.0",

@@ -3,6 +3,44 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — Fuzzer robustness pass: shrinking, hydration leg, driven props — and the seventh family (v0.2.8)
+
+Resolved the audit's weaknesses in one pass, and the strengthened fuzzer paid
+for itself the same hour.
+
+- **Plan/realize split** (`generator.ts`): every feature decision lives in a
+  `FuzzPlan`; `realize` turns it into source. That split is what enables
+  **shrinking** — on failure the runner knocks features out of the plan and
+  re-runs the oracle until no simpler plan fails, then drops clicks; every
+  candidate is re-verified, so the printed repro is a real minimal failure.
+- **Grammar growth**: Root drives App's props from its own state (60% of
+  cases; 43% toggle them — under the bridge arm that is React writing a
+  compiled subtree's props per render), presence toggles (34%), context
+  provider + consumer with updating values (18%), effects with cleanup
+  ordering recorded (46%), hook-calling-hook (22%), three-level nesting
+  (21%), keyed reorders (31%).
+- **Oracle growth**: recorded effect/cleanup traces compared strictly per
+  step and across unmount (every `up` must have its `down`, in React's
+  order); the bridge arm now compares machinery-normalized DOM, not text; a
+  full **hydration leg** for island-free cases — server HTML, adopt, then
+  the same click script against the React arm's states.
+- **The seventh family, found immediately** by context grammar × hydration
+  leg: a provider's children mount as one slot, and an eager element built
+  during array construction *claimed the server's markup ahead of the lazy
+  slot written before it* ("expected `<button>`, found text"). The shrinker
+  handed over a zero-click, one-provider repro. Fix in lowering: provider
+  children become per-item slots, so evaluation — and therefore claiming —
+  follows document order on both server and client. Pinned in
+  `test/differential/hydrate.test.ts`. Pre-existing: any provider inside
+  server-rendered compiled markup mis-hydrated, in every prior release.
+- **Nightly campaign**: `.github/workflows/fuzz.yml` sweeps 5000 cases
+  nightly (`npm run fuzz:sweep` locally); the suite keeps 80 as a smoke
+  test. 1000-case sweep clean post-fix; full suite green.
+- Deferred, stated: coverage-guided generation (needs emission-path
+  instrumentation), controlled inputs (engines have no typing surface),
+  Suspense/transitions in the grammar, and the island-bearing server leg
+  (still gated on the legacy renderToString nesting limitation).
+
 ## 2026-08-21 — The fuzzer exists, and it found the sixth family in its first 80 cases (v0.2.7)
 
 `test/fuzz/`: a seeded generator (`generator.ts`) of idiomatic fixtures drawn

@@ -1,0 +1,41 @@
+# The long tail the 80-case suite run cannot sample: a nightly deep sweep of
+# the generated differential fuzzer. Rare seam conjunctions need many draws —
+# the suite run is a smoke test, this is the campaign.
+name: Fuzz sweep
+
+on:
+  schedule:
+    # Nightly, 09:17 UTC — offset from the hour to dodge the scheduler rush.
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "Number of generated cases"
+        default: "5000"
+
+concurrency:
+  group: fuzz-sweep
+  cancel-in-progress: true
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sweep
+        env:
+          FGR_FUZZ_CASES: ${{ github.event.inputs.cases || '5000' }}
+        run: npx vitest run test/fuzz/fuzz.test.ts

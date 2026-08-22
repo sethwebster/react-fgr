@@ -1169,14 +1169,26 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     }
 
     case "provider": {
-      const children = emitChildren(view.children, env, e);
+      // A provider's children cannot join the parent template, so they mount
+      // as one slot — and inside it, evaluation order is claim order under
+      // hydration. An eager element built during array construction would
+      // claim the server's markup ahead of the lazy slot written before it
+      // ("expected <button>, found text", found by the fuzzer). Every child
+      // that is not already a slot function becomes its own thunk, so the
+      // runtime materializes — and claims — them one by one, in document
+      // order, on the server and the client alike.
+      const parts = view.children.map((child) => {
+        const emitted = emitView(child, env, e);
+        const alreadySlot = child.kind === "when" || child.kind === "each" || (child.kind === "dynamic" && child.reactive);
+        return alreadySlot ? emitted : thunk(emitted);
+      });
       const value = view.valueDeps.length
         ? accessor(expr(view.value, env, e), env)
         : expr(view.value, env, e);
       return t.callExpression(e.helper("provideContext"), [
         expr(view.context, env, e),
         value,
-        thunk(children.length === 1 ? children[0] : t.arrayExpression(children)),
+        thunk(parts.length === 1 ? parts[0] : t.arrayExpression(parts)),
       ]);
     }
 

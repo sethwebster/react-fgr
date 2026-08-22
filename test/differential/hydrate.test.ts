@@ -312,3 +312,45 @@ describe("hydration refuses what it cannot adopt", () => {
     target.container.remove();
   });
 });
+
+describe("a context provider inside hydrated markup", () => {
+  it("claims its children in document order — a lazy slot before an eager element", async () => {
+    // The seventh wild-family find, from the fuzzer: a provider's children
+    // mount as one slot, and an eager element built during array construction
+    // used to claim the server's markup ahead of the lazy slot written before
+    // it ("expected <button>, found text"). Children are now per-item slots,
+    // so evaluation — and claiming — follows document order.
+    const compiled = build(`
+      const Theme = createContext("d");
+      function Child() {
+        const theme = useContext(Theme);
+        return <i id="theme">{theme}</i>;
+      }
+      function App() {
+        const [v, setV] = useState(true);
+        return (
+          <section>
+            <Theme.Provider value={"t"}>{v ? "on" : "off"}<button id="b" onClick={() => setV((b) => !b)}>m</button><Child /></Theme.Provider>
+          </section>
+        );
+      }
+    `);
+    const html = renderToString(() => compiled.exports.App({}));
+    const target = serverContainer(html);
+    const dispose = hydrate(() => compiled.exports.App({}), target.container);
+    await tick();
+
+    // Adopted, not rebuilt; the context value crossed the server pass too.
+    expect(target.adopted()).toBe(target.tagged.length);
+    expect(target.container.querySelector("#theme")!.textContent).toBe("t");
+    expect(target.container.textContent).toContain("on");
+
+    // Live after hydration.
+    target.container.querySelector("#b")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await tick();
+    expect(target.container.textContent).toContain("off");
+
+    dispose();
+    target.container.remove();
+  });
+});
