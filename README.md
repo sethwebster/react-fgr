@@ -494,11 +494,22 @@ export default withReactFgr(config, { census: "react-fgr-census.json", censusBas
 
 Console notes: diagnostics print once per file *content* — not once per
 layer, environment, or watch rebuild — and `info:` advice stays out of the
-console (it remains in the census). Under Turbopack the loader runs in a
-worker whose console is only forwarded during a loader call, so the summary
-line may not appear in build output there; the artifact and the gate's exit
-code are the authoritative record, and webpack and Vite builds print the
-summary as well.
+console (it remains in the census). By default both integrations collect
+advisory diagnostics during a compile and print one grouped block instead of
+interleaving warnings with the bundler's own output: the Vite plugin prints
+it at build end, and the Next integration appends events to a sidechannel
+file that the main process watches, rendering a block after each dev compile
+burst and exactly one at build end — under Turbopack and webpack alike, even
+though a Turbopack loader worker's console is never forwarded outside a
+loader call. Fatal diagnostics still fail the compile inline. Set
+`diagnostics: "inline"` to keep per-transform warnings instead:
+
+~~~js
+// next.config.mjs
+export default withReactFgr(config, { diagnostics: "inline" });
+// vite.config.ts
+reactFgr({ include: ..., diagnostics: "inline" })
+~~~
 
 ## React semantics without React
 

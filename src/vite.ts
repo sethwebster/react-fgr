@@ -19,6 +19,8 @@ import {
   compileLean,
   createCensus,
   createSiblingResolver,
+  renderDiagnosticsBlock,
+  type SidechannelEvent,
   describeGraph,
   isClientBoundary,
   moduleManifestOf,
@@ -188,6 +190,13 @@ export interface PluginOptions {
    */
   census?: boolean | string;
   /**
+   * How advisory diagnostics reach the console in a build (issue #30).
+   * `"summary"` (default): buffered per file and rendered as one grouped
+   * block at build end. `"inline"`: printed per transform, as before. The dev
+   * server always prints inline — Vite's own logger presents those well.
+   */
+  diagnostics?: "summary" | "inline";
+  /**
    * Path to a committed census baseline. The build fails when a unit that was
    * native regresses, or a compiled module falls back to React — the deopt
    * regression gate for CI.
@@ -215,6 +224,7 @@ export default function reactFgr(options: PluginOptions = {}) {
   const clientBoundary = () => options.clientBoundary ?? rscBuild;
   const census = createCensus();
   let censusPrinted = "";
+  const pendingDiagnostics: SidechannelEvent[] = [];
 
   /** Resolve one application-local source import without depending on Vite's graph order. */
   const resolveLocal = (importer: string, specifier: string): string | null => {
@@ -439,7 +449,23 @@ export default function reactFgr(options: PluginOptions = {}) {
       // build meets the same module two or three times, and each pass used to
       // reprint identical warnings.
       if (census.shouldReport(filename, code)) {
-        for (const diagnostic of result.diagnostics) this.warn(formatDiagnostic(diagnostic, filename));
+        // Build + summary mode: buffer for the grouped build-end block. The
+        // dev server (and inline mode) keeps per-transform printing.
+        if (!devServer && (options.diagnostics ?? "summary") === "summary") {
+          for (const diagnostic of result.diagnostics) {
+            if (diagnostic.severity === "info") continue;
+            pendingDiagnostics.push({
+              type: "diagnostic",
+              file: filename,
+              hash: "",
+              severity: diagnostic.severity,
+              code: diagnostic.code,
+              line: formatDiagnostic(diagnostic, filename),
+            });
+          }
+        } else {
+          for (const diagnostic of result.diagnostics) this.warn(formatDiagnostic(diagnostic, filename));
+        }
       }
 
       if (options.logGraph && "ir" in result) {
@@ -469,7 +495,13 @@ export default function reactFgr(options: PluginOptions = {}) {
       if (fingerprint === censusPrinted) return;
       censusPrinted = fingerprint;
       const root = process.cwd();
-      console.log(census.summaryLine());
+      if (!devServer && (options.diagnostics ?? "summary") === "summary" && pendingDiagnostics.length) {
+        const block = renderDiagnosticsBlock([...pendingDiagnostics, { type: "summary", line: census.summaryLine(), fingerprint }]);
+        pendingDiagnostics.length = 0;
+        if (block) console.log(block);
+      } else {
+        console.log(census.summaryLine());
+      }
       if (options.census) {
         const file = typeof options.census === "string" ? options.census : "react-fgr-census.json";
         writeFileSync(file, JSON.stringify(census.toJSON(root), null, 2) + "\n");

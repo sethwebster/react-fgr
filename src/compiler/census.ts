@@ -217,3 +217,51 @@ export function createCensus(): Census {
     },
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Diagnostics block rendering (issue #30)                             */
+/* ------------------------------------------------------------------ */
+
+/** One advisory diagnostic event on the sidechannel (issue #30's contract). */
+export interface DiagnosticEvent {
+  type: "diagnostic";
+  file: string;
+  /** Content hash of the source that produced it, for delta accounting. */
+  hash: string;
+  severity: string;
+  code: string;
+  /** The formatted compact line (`formatDiagnostic` output). */
+  line: string;
+  unit?: string;
+}
+
+/** A census summary snapshot event; the latest one heads the rendered block. */
+export interface SummaryEvent {
+  type: "summary";
+  line: string;
+  fingerprint: string;
+}
+
+export type SidechannelEvent = DiagnosticEvent | SummaryEvent;
+
+/**
+ * One grouped block for a burst of events: the latest census summary line
+ * first, then each file's diagnostics. Returns null when there is nothing to
+ * say — an empty delta must render nothing at all.
+ */
+export function renderDiagnosticsBlock(events: SidechannelEvent[]): string | null {
+  const summary = [...events].reverse().find((event): event is SummaryEvent => event.type === "summary");
+  const byFile = new Map<string, DiagnosticEvent[]>();
+  for (const event of events) {
+    if (event.type !== "diagnostic") continue;
+    (byFile.get(event.file) ?? byFile.set(event.file, []).get(event.file)!).push(event);
+  }
+  if (!byFile.size && !summary) return null;
+  const lines: string[] = [];
+  if (summary) lines.push(summary.line);
+  for (const [, fileEvents] of [...byFile].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const event of fileEvents) lines.push(`react-fgr ${event.line}`);
+  }
+  if (!lines.length) return null;
+  return lines.join("\n");
+}

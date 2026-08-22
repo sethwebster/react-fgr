@@ -196,7 +196,7 @@ describe("vite: react-fgr export condition", () => {
     mkdirSync(join(dir, "node_modules", "ui-kit"), { recursive: true });
     writeFileSync(join(dir, "node_modules", "ui-kit", "package.json"), JSON.stringify({ name: "ui-kit" }));
 
-    const plugin = reactFgr();
+    const plugin = reactFgr({ diagnostics: "inline" });
     plugin.config({ root: dir }, { command: "build", mode: "production" });
     const ctx = context();
     const result = (plugin.transform as (this: unknown, code: string, id: string) => { code: string } | null).call(

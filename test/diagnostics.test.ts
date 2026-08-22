@@ -31,7 +31,7 @@ const context = (): FakeContext => ({
   },
 });
 const transform = (source: string) => {
-  const plugin = reactFgr();
+  const plugin = reactFgr({ diagnostics: "inline" });
   const ctx = context();
   const result = (plugin.transform as (this: FakeContext, code: string, id: string) => unknown).call(ctx, source, "/app/App.jsx");
   return { result, ctx };

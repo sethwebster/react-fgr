@@ -12,7 +12,20 @@ export * from "./ir.js";
 export { analyzeModule, nameAnonymousDefaults } from "./analyze.js";
 export { isClientBoundary } from "./lower.js";
 export { formatDiagnostic, isFatal } from "./diagnostics.js";
-export { censusFingerprint, censusRegressions, createCensus, mergeCensusJson, summaryLineOf, type Census, type CensusJson, type CensusRecord } from "./census.js";
+export {
+  censusFingerprint,
+  censusRegressions,
+  createCensus,
+  mergeCensusJson,
+  renderDiagnosticsBlock,
+  summaryLineOf,
+  type Census,
+  type CensusJson,
+  type CensusRecord,
+  type DiagnosticEvent,
+  type SidechannelEvent,
+  type SummaryEvent,
+} from "./census.js";
 export {
   BUILTIN_MANIFESTS,
   COMPILED_ABI,

@@ -29,12 +29,15 @@
  * identically, and the rsc one is inert by construction.
  */
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import {
   analyzeModule,
   censusFingerprint,
+  type SidechannelEvent,
   censusRegressions,
   compileLean,
   createCensus,
@@ -50,6 +53,7 @@ import {
 } from "react-fgr/compiler";
 import { DIRECTIVE, injectionShift, shiftMap, withHydrationRegistration, withServerRegistration } from "react-fgr/vite";
 import { createAliasResolver } from "./tsconfig-paths.js";
+import { createDiagnosticsWatcher } from "./diagnostics.js";
 
 export interface NextFgrOptions {
   /**
@@ -74,6 +78,13 @@ export interface NextFgrOptions {
    * the regressions and the process exit code is set — the CI gate.
    */
   censusBaseline?: string;
+  /**
+   * How advisory diagnostics reach the terminal (issue #30). `"summary"`
+   * (default): loaders emit events to a sidechannel and a watcher in Next's
+   * main process prints one grouped block per compile burst, plus a build-end
+   * block. `"inline"`: today's per-compile printing.
+   */
+  diagnostics?: "summary" | "inline";
 }
 
 interface LoaderInput {
@@ -85,6 +96,14 @@ interface LoaderInput {
   logGraph: boolean;
   census?: boolean | string;
   censusBaseline?: string;
+  /**
+   * Path of the diagnostics events file (issue #30). When set, advisory
+   * diagnostics become structured events on this sidechannel instead of
+   * printable warnings — the main-process watcher renders them as one grouped
+   * block per compile burst. Fatals still fail inline. Absent, the loader
+   * prints inline exactly as before.
+   */
+  diagnosticsFile?: string;
 }
 
 /**
@@ -270,9 +289,25 @@ let censusFlushTimer: NodeJS.Timeout | null = null;
 let censusPrinted = "";
 let censusExitHooked = false;
 
-function flushCensus(options: { census?: boolean | string; censusBaseline?: string }): void {
+function flushCensus(options: { census?: boolean | string; censusBaseline?: string; diagnosticsFile?: string }): void {
   const root = process.cwd();
   let view = census.toJSON(root);
+
+  // The sidechannel's census sidecar: always maintained when the events file
+  // is configured, merged across processes, so the watcher's block header is
+  // the whole build's summary rather than one worker's slice.
+  if (options.diagnosticsFile) {
+    const sidecar = `${options.diagnosticsFile}.census.json`;
+    let merged = view;
+    try {
+      merged = mergeCensusJson(JSON.parse(readFileSync(sidecar, "utf8")), view);
+    } catch {
+      // First writer.
+    }
+    const temp = `${sidecar}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(merged, null, 2) + "\n");
+    renameSync(temp, sidecar);
+  }
 
   // Turbopack can run loaders in more than one process, each holding a subset
   // of the build. The artifact on disk is the merge of every process's view —
@@ -302,6 +337,10 @@ function flushCensus(options: { census?: boolean | string; censusBaseline?: stri
     censusPrinted = fingerprint;
   }
 
+  // Summary mode: the sidechannel block carries the summary line and the
+  // main-process watcher runs the gate — printing here would double under
+  // webpack and be dropped under Turbopack anyway.
+  if (options.diagnosticsFile) return;
   // Raw fd write, not console: Turbopack wraps a loader worker's console and
   // forwards it only during a loader call — output from a timer or beforeExit
   // is silently dropped. The inherited stderr fd is the channel that survives;
@@ -325,8 +364,51 @@ function flushCensus(options: { census?: boolean | string; censusBaseline?: stri
   }
 }
 
+/**
+ * Routes a file's advisory output: to the sidechannel as structured events
+ * when configured (issue #30 — the loader can never print at burst end, so a
+ * main-process watcher renders the block), else back to the caller as
+ * printable lines. `diagnostics` carries the structured fields; `notes` are
+ * synthesized module-level advisories (React fallbacks) with no Diagnostic
+ * object of their own. Info-severity advice stays off the sidechannel — it
+ * lives in the census only.
+ */
+function emitAdvisory(
+  input: LoaderInput,
+  source: string,
+  diagnostics: Array<{ severity: string; code: string; message: string; component?: string }>,
+  lines: string[],
+  notes: Array<{ code: string; message: string }> = [],
+): string[] {
+  if (!census.shouldReport(input.filename, source)) return [];
+  if (!input.diagnosticsFile) return lines;
+  const hash = createHash("sha256").update(source).digest("hex").slice(0, 16);
+  const events: SidechannelEvent[] = [];
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.severity === "info") continue;
+    events.push({
+      type: "diagnostic",
+      file: input.filename,
+      hash,
+      severity: diagnostic.severity,
+      code: diagnostic.code,
+      line: formatDiagnostic(diagnostic as never, input.filename),
+      ...(diagnostic.component ? { unit: diagnostic.component } : {}),
+    });
+  }
+  for (const note of notes) {
+    events.push({ type: "diagnostic", file: input.filename, hash, severity: "warning", code: note.code, line: note.message });
+  }
+  if (events.length) {
+    // One append per transform; O_APPEND keeps concurrent writers whole and
+    // the reader tolerates a partial trailing line.
+    appendFileSync(input.diagnosticsFile, events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+  }
+  return [];
+}
+
 function scheduleCensusFlush(input: LoaderInput): void {
-  const options = { census: input.census, censusBaseline: input.censusBaseline };
+  const options = { census: input.census, censusBaseline: input.censusBaseline, diagnosticsFile: input.diagnosticsFile };
   if (!censusExitHooked) {
     censusExitHooked = true;
     process.once("beforeExit", () => flushCensus(options));
@@ -415,11 +497,15 @@ function compileForNext(
       code: null,
       map: null,
       dependencies: [...reads],
-      warnings: census.shouldReport(input.filename, source)
-        ? result.diagnostics
-            .map((diagnostic) => formatDiagnostic(diagnostic, input.filename))
-            .concat(`react-fgr: ${input.filename} uses next/navigation but a unit in it bails out to React, so the whole module stays on React.`)
-        : [],
+      warnings: emitAdvisory(
+        input,
+        source,
+        result.diagnostics,
+        result.diagnostics
+          .map((diagnostic) => formatDiagnostic(diagnostic, input.filename))
+          .concat(`react-fgr: ${input.filename} uses next/navigation but a unit in it bails out to React, so the whole module stays on React.`),
+        [{ code: "adapted-bailout", message: `react-fgr: ${input.filename} uses next/navigation but a unit in it bails out to React, so the whole module stays on React.` }],
+      ),
     };
   }
 
@@ -450,24 +536,31 @@ function compileForNext(
       diagnostics: result.diagnostics,
       fallback: { code: "hook-island", message: islandDiagnostic.message },
     });
+    const islandLines = result.diagnostics
+      .filter((diagnostic) => diagnostic.code === "hook-island")
+      .map((diagnostic) => `${formatDiagnostic(diagnostic, input.filename)} (module left on React)`);
     return {
       code: null,
       map: null,
       dependencies: [...reads],
-      warnings: census.shouldReport(input.filename, source)
-        ? result.diagnostics
-            .filter((diagnostic) => diagnostic.code === "hook-island")
-            .map((diagnostic) => `${formatDiagnostic(diagnostic, input.filename)} (module left on React)`)
-        : [],
+      warnings: emitAdvisory(
+        input,
+        source,
+        result.diagnostics.filter((diagnostic) => diagnostic.code === "hook-island"),
+        islandLines,
+      ),
     };
   }
   // 3. The compiled path. Diagnostics print once per file *content* — Next
   // compiles each client module once per layer, and each layer used to
   // reprint identical warnings.
   census.record({ file: input.filename, units: result.report as never, diagnostics: result.diagnostics });
-  const warnings = census.shouldReport(input.filename, source)
-    ? result.diagnostics.map((diagnostic) => formatDiagnostic(diagnostic, input.filename))
-    : [];
+  const warnings = emitAdvisory(
+    input,
+    source,
+    result.diagnostics,
+    result.diagnostics.map((diagnostic) => formatDiagnostic(diagnostic, input.filename)),
+  );
 
   // The environment shape `withServerRegistration` reads, synthesized from the
   // layer. Every server-side module gets the island renderer too: Next's server
@@ -554,10 +647,86 @@ function compileForNext(
  * export default withReactFgr({});
  * ```
  */
+/**
+ * The sidechannel path — stable per cwd and per phase, outside the repo and
+ * `.next` (surviving cache wipes). Per phase, so a build run while the dev
+ * server is up gets its own channel and its own printer.
+ */
+function diagnosticsEventsPath(phase: string): string {
+  const key = createHash("sha256").update(process.cwd()).digest("hex").slice(0, 12);
+  const kind = phase === "phase-production-build" ? "build" : "dev";
+  return join(tmpdir(), `react-fgr-diagnostics-${key}-${kind}.jsonl`);
+}
+
+/** Phases that own a terminal worth printing to; Next's documented phase strings. */
+const WATCHER_PHASES = new Set(["phase-development-server", "phase-production-build"]);
+
 export function withReactFgr(nextConfig: Record<string, any> = {}, options: NextFgrOptions = {}): Record<string, any> {
   const enabled = options.enabled ?? process.env.REACT_FGR !== "0";
   if (!enabled) return nextConfig;
 
+  // The grouped-diagnostics watcher must live in the process that owns the
+  // terminal (a loader can never print at burst end), and only in phases
+  // that have one. Next tells a function config which phase is running, so
+  // the wrapper returns a function; Next accepts either shape.
+  const summaryMode = (options.diagnostics ?? "summary") === "summary";
+  const build = (phase: string | undefined, base: Record<string, any>): Record<string, any> => {
+    const eventsFile = summaryMode && phase && WATCHER_PHASES.has(phase) ? diagnosticsEventsPath(phase) : undefined;
+    if (eventsFile && phase && WATCHER_PHASES.has(phase)) {
+      const watcher = createDiagnosticsWatcher({
+        eventsFile,
+        mode: phase === "phase-production-build" ? "final" : "burst",
+        // `next build` leaves through process.exit(), where only synchronous
+        // writes still reach a piped stdout — console.log can be dropped.
+        ...(phase === "phase-production-build"
+          ? {
+              print: (block: string) => {
+                try {
+                  writeSync(1, block + "\n");
+                } catch {
+                  console.log(block);
+                }
+              },
+            }
+          : {}),
+      });
+      if (phase === "phase-production-build") {
+        // The build-end block, from the main process — the one place the
+        // Turbopack summary can actually print. The census gate runs here
+        // too when configured, over the merged artifact, so its exit code is
+        // set in a process whose exit code the build honors. beforeExit for
+        // a normal drain, exit for the process.exit() path Next actually
+        // takes; flush is idempotent so both firing costs nothing.
+        const finish = () => {
+          watcher.flush();
+          if (options.census && options.censusBaseline) {
+            try {
+              const artifactPath = resolvePath(process.cwd(), typeof options.census === "string" ? options.census : "react-fgr-census.json");
+              const baselinePath = resolvePath(process.cwd(), options.censusBaseline);
+              const artifact = JSON.parse(readFileSync(artifactPath, "utf8"));
+              const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
+              const regressions = censusRegressions(baseline, artifact);
+              if (regressions.length) {
+                console.error(
+                  `react-fgr census gate: ${regressions.length} regression(s) against ${options.censusBaseline}\n  ` +
+                    regressions.join("\n  "),
+                );
+                process.exitCode = 1;
+              }
+            } catch (error) {
+              console.error(`react-fgr census gate: ${(error as Error).message}`);
+              process.exitCode = 1;
+            }
+          }
+        };
+        process.once("beforeExit", finish);
+        process.once("exit", finish);
+      }
+    }
+    return assemble(base, eventsFile);
+  };
+
+  const assemble = (base: Record<string, any>, eventsFile?: string): Record<string, any> => {
   // The versions ride in the loader options, which every bundler folds into
   // its transform cache key — so upgrading react-fgr or this package can never
   // serve stale compiled output from a persistent cache. Found the hard way:
@@ -571,6 +740,7 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
   const censusOptions = {
     ...(options.census !== undefined ? { census: options.census } : {}),
     ...(options.censusBaseline ? { censusBaseline: options.censusBaseline } : {}),
+    ...(eventsFile ? { diagnosticsFile: eventsFile } : {}),
   };
   const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer, cacheTag, ...censusOptions } });
   const directive = { content: /^['"]use client['"]/ };
@@ -581,19 +751,19 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
   ];
 
   return {
-    ...nextConfig,
+    ...base,
     turbopack: {
-      ...nextConfig.turbopack,
+      ...base.turbopack,
       rules: {
-        ...nextConfig.turbopack?.rules,
+        ...base.turbopack?.rules,
         "*.tsx": graphs,
         "*.ts": graphs,
         "*.jsx": graphs,
       },
     },
     webpack(config: any, context: any) {
-      const base = nextConfig.webpack ? nextConfig.webpack(config, context) : config;
-      base.module.rules.unshift({
+      const resolved = base.webpack ? base.webpack(config, context) : config;
+      resolved.module.rules.unshift({
         test: /\.[jt]sx?$/,
         exclude: /node_modules/,
         ...(options.include ? { include: options.include } : {}),
@@ -607,7 +777,16 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
           },
         ],
       });
-      return base;
+      return resolved;
     },
   };
+  };
+
+  // A function config receives the phase from Next; an object config is
+  // simply assembled. Returning a function keeps both callers working and is
+  // what lets the watcher know it has a terminal.
+  return ((phase: string, context: unknown) => {
+    const resolved = typeof nextConfig === "function" ? (nextConfig as (p: string, c: unknown) => Record<string, any>)(phase, context) : nextConfig;
+    return build(phase, resolved);
+  }) as unknown as Record<string, any>;
 }

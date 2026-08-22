@@ -59,11 +59,12 @@ interface FlowResult {
   errors: string[];
 }
 
-async function buildAndStart(compiled: boolean, port: number, bundler: "turbopack" | "webpack" = "turbopack"): Promise<void> {
+async function buildAndStart(compiled: boolean, port: number, bundler: "turbopack" | "webpack" = "turbopack"): Promise<string> {
   const env = { ...process.env, REACT_FGR: compiled ? "1" : "0" };
   rmSync(join(appRoot, ".next"), { recursive: true, force: true });
   rmSync(join(appRoot, "react-fgr-census.json"), { force: true });
-  await run("npx", ["next", "build", `--${bundler}`], { cwd: appRoot, env, timeout: 300_000 });
+  const built = await run("npx", ["next", "build", `--${bundler}`], { cwd: appRoot, env, timeout: 300_000 });
+  const buildOutput = `${built.stdout}\n${built.stderr}`;
   server = execFile("npx", ["next", "start", "-p", String(port)], { cwd: appRoot, env });
   const output: string[] = [];
   server.stdout?.on("data", (chunk) => output.push(String(chunk)));
@@ -71,7 +72,7 @@ async function buildAndStart(compiled: boolean, port: number, bundler: "turbopac
   for (let attempt = 0; attempt < 120; attempt++) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/`);
-      if (response.ok) return;
+      if (response.ok) return buildOutput;
     } catch {
       // Not listening yet.
     }
@@ -79,6 +80,9 @@ async function buildAndStart(compiled: boolean, port: number, bundler: "turbopac
   }
   throw new Error(`next start did not come up:\n${output.join("")}`);
 }
+
+// eslint-disable-next-line no-unreachable
+
 
 /** The purchase flow, identical for both arms. */
 async function purchase(page: Page, port: number): Promise<FlowResult> {
@@ -187,13 +191,21 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
 
     // Compiled, on both bundlers Next ships. Turbopack first because it is
     // Next 16's default, so it is what a `next build` with no flags produces.
-    await buildAndStart(true, 4361, "turbopack");
+    const turbopackBuild = await buildAndStart(true, 4361, "turbopack");
     const turbopack = await purchase(await browser.newPage(), 4361);
     server?.kill();
 
-    await buildAndStart(true, 4363, "webpack");
+    const webpackBuild = await buildAndStart(true, 4363, "webpack");
     const webpack = await purchase(await browser.newPage(), 4363);
     server?.kill();
+
+    // The diagnostics block (issue #30): the main-process watcher prints the
+    // census summary in the build output — including under Turbopack, where
+    // the loader's own console never could. Exactly once per build.
+    for (const output of [turbopackBuild, webpackBuild]) {
+      const summaries = output.split("\n").filter((line) => line.startsWith("react-fgr: "));
+      expect(summaries).toEqual(["react-fgr: 12 native"]);
+    }
 
     // Compiled means compiled: bridge hosts in the DOM, and hydration adopted
     // the server's own nodes rather than rebuilding them.

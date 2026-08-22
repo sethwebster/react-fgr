@@ -93,14 +93,14 @@ export function App() { return <div><Child value="a" /><Leaf value="b" /></div>;
     writeFileSync(parentPath, parent);
 
     // Importer first: the sibling is analyzed on demand.
-    const first = reactFgr();
+    const first = reactFgr({ diagnostics: "inline" });
     const beforeChild = transformWith(first, parent, parentPath);
     expect(beforeChild.code).toMatch(/island\(Child, \{/);
     expect(beforeChild.code).toMatch(/Leaf\(\{/);
     expect(beforeChild.code).not.toMatch(/island\(Leaf/);
 
     // Sibling first: its registered result answers the importer.
-    const second = reactFgr();
+    const second = reactFgr({ diagnostics: "inline" });
     const childResult = transformWith(second, child, childPath);
     expect(childResult.ctx.warnings.some((w) => w.includes("[rest-props]"))).toBe(true);
     const afterChild = transformWith(second, parent, parentPath);
@@ -112,7 +112,7 @@ export function App() { return <div><Child value="a" /><Leaf value="b" /></div>;
     dir = mkdtempSync(join(tmpdir(), "rfx-link-"));
     const parentPath = join(dir, "App.jsx");
     writeFileSync(join(dir, "Foreign.jsx"), `export function Foreign() { return <p>react</p>; }`);
-    const plugin = reactFgr({ include: (id) => id.endsWith("App.jsx") });
+    const plugin = reactFgr({ include: (id) => id.endsWith("App.jsx"), diagnostics: "inline" });
     const foreign = transformWith(
       plugin,
       `import { Foreign } from "./Foreign";\nexport function App() { return <Foreign />; }`,

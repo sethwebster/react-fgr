@@ -19,6 +19,7 @@ module.exports = function reactFgrNextLoader(source, map) {
         logGraph: !!options.logGraph,
         census: options.census,
         censusBaseline: options.censusBaseline,
+        diagnosticsFile: options.diagnosticsFile,
       });
       if (!result) return callback(null, source, map);
       for (const dependency of result.dependencies) this.addDependency(dependency);

@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — The diagnostics sidechannel: one grouped block per burst (#30, tickets #31–#35)
+
+Advisory diagnostics no longer interleave with bundler output. Loaders append
+JSONL events to a per-project, per-phase file under tmpdir
+(`react-fgr-diagnostics-<cwd-hash>-{dev,build}`); a watcher in Next's main
+process (`packages/next/src/diagnostics.ts`) polls it and renders one grouped
+block — summary line first, then per-file advisories — after each dev compile
+burst (400ms quiet heuristic) and exactly once at build end. Vite needs no
+sidechannel (the plugin already runs in-process): build+summary mode buffers
+events and prints the block from `buildEnd`. Fatal diagnostics stay inline in
+both. `diagnostics: "inline"` restores the old behavior.
+
+- Learned: `next build` exits via `process.exit()`, so `beforeExit` never
+  fires — the final flush hooks both `beforeExit` and `exit`, and must print
+  with `writeSync(1, …)` because async console writes are dropped at exit.
+- Learned: several processes evaluate `next.config` (main, build workers), so
+  the printer is elected first-come through an `O_EXCL` claim file
+  (`<eventsFile>.owner`); a claim held by a dead pid is stolen, and only the
+  owner truncates the events file on start.
+- Learned: a per-process summary event would carry one worker's partial
+  census — the block's summary line comes from the merged census sidecar
+  (`<eventsFile>.census.json`) that `flushCensus` writes atomically, and the
+  build-end census gate moved to the watcher's flush.
+- Trap for later: the webpack double-print took three probes to find because
+  a source patch had silently no-oped — the loader's summary print became
+  `process.stderr.write` in v0.2.9 and my guard targeted the old
+  `console.warn` text without asserting the match. Patch scripts assert or
+  they lie.
+- Deferred: the burst boundary is a stated heuristic (a very slow compile can
+  split one interaction across two blocks); nothing pins block timing in dev
+  beyond the watcher unit tests.
+
 ## 2026-08-22 — A setState-in-render warning from the field: the hold now hands over, and island bumps defer (v0.2.12)
 
 Seth's browser surfaced React's "Cannot update a component (`PortalIsland`)

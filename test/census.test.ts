@@ -118,7 +118,7 @@ describe("the Vite plugin census wiring", () => {
 
   it("prints one summary and deduplicates per-file warnings across passes", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const plugin: any = reactFgr({ include: (id) => id.endsWith(".tsx") });
+    const plugin: any = reactFgr({ include: (id) => id.endsWith(".tsx"), diagnostics: "inline" });
     const { warnings, context } = drive(
       plugin,
       {
@@ -136,6 +136,30 @@ describe("the Vite plugin census wiring", () => {
     expect(summaries).toEqual(["react-fgr: 0 native, 1 compat · 1 island"]);
   });
 
+  it("summary mode renders one grouped block at build end (#30)", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const plugin: any = reactFgr({ include: (id) => id.endsWith(".tsx") });
+    const { warnings, context } = drive(
+      plugin,
+      {
+        "/app/box.tsx": `
+          import { Widget } from "some-pkg";
+          export function Box() { return <div><Widget /></div>; }
+        `,
+      },
+      2,
+    );
+    // Buffered, not warned inline.
+    expect(warnings.filter((w) => w.includes("foreign-component"))).toHaveLength(0);
+    plugin.buildEnd.call(context);
+    plugin.buildEnd.call(context);
+    const printed = log.mock.calls.map((c) => String(c[0])).filter((line) => line.startsWith("react-fgr"));
+    expect(printed).toHaveLength(1);
+    const lines = printed[0].split("\n");
+    expect(lines[0]).toBe("react-fgr: 0 native, 1 compat · 1 island");
+    expect(lines[1]).toContain("foreign-component");
+  });
+
   it("fails the build against a regressed baseline", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const dir = mkdtempSync(join(tmpdir(), "fgr-census-"));
@@ -145,7 +169,7 @@ describe("the Vite plugin census wiring", () => {
     baseline.record({ file: "/app/box.tsx", units: [unit("Box", "native")], diagnostics: [] });
     writeFileSync(baselinePath, JSON.stringify(baseline.toJSON()));
 
-    const plugin: any = reactFgr({ include: (id) => id.endsWith(".tsx"), censusBaseline: baselinePath });
+    const plugin: any = reactFgr({ include: (id) => id.endsWith(".tsx"), censusBaseline: baselinePath, diagnostics: "inline" });
     const { context } = drive(plugin, {
       "/app/box.tsx": `
         export function Box({ items, ...rest }) { return <div {...rest}>{items.length}</div>; }
