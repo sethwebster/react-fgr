@@ -42,6 +42,13 @@ export interface LowerOptions {
   clientBoundary?: boolean;
   /** Compiled mode of a component a relative import exports; null when unknown. */
   resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
+  /**
+   * Manifest signature of a hook a relative import exports, when the sibling
+   * compiled it; null otherwise. A React-side (bailed) unit calling one is
+   * rewritten through the runtime's `useCompiledHook` adapter — the raw
+   * export speaks the accessor convention.
+   */
+  resolveLocalHook?: (name: string, specifier: string) => { shape: "object" | "array" | "value"; fields: Record<string, string>; rest?: string } | null;
 }
 
 /**
@@ -1478,6 +1485,13 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
       compiled: lowered,
       requireBridge: e.requireBridge,
       reactExportOf: (name) => reactExportOf(name, scope),
+      compiledHookOf: (name) => {
+        if (!options.resolveLocalHook) return null;
+        const specifier = scope.imports.get(name);
+        if (!specifier) return null;
+        return options.resolveLocalHook(scope.importedAs.get(name) ?? name, specifier);
+      },
+      requireCompiledHookAdapter: () => e.compatHelper("useCompiledHook").name,
     };
     for (const statement of program.body) {
       if (declaresAny(statement, reactSide)) transformNode(statement, ctx);

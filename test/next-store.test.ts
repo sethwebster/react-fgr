@@ -43,6 +43,8 @@ afterAll(async () => {
 });
 
 interface FlowResult {
+  focusBefore: string | null;
+  focusAfter: string | null;
   expandClosed: string | null;
   hiddenBefore: number;
   expandOpen: string | null;
@@ -164,7 +166,18 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
   const expandOpen = await page.$eval('[data-testid="read-more"]', (el) => el.textContent);
   const hiddenAfter = await page.$$eval('[data-testid="hidden-body"]', (els) => els.length);
 
+  // The ninth field crash's shape: a React (bailed) unit calling a
+  // sibling-compiled hook. Prerender must see values through the adapter
+  // (isActive false, no document access); the client toggle must work.
+  await page.goto(`http://127.0.0.1:${port}/focus`, { waitUntil: "networkidle0", timeout: 30_000 });
+  const focusBefore = await page.$eval('[data-testid="focus-toggle"]', (el) => el.textContent);
+  await page.click('[data-testid="focus-toggle"]');
+  await page.waitForSelector('[data-testid="focus-overlay"]', { timeout: 5_000 });
+  const focusAfter = await page.$eval('[data-testid="focus-toggle"]', (el) => el.textContent);
+
   return {
+    focusBefore,
+    focusAfter,
     expandClosed,
     hiddenBefore,
     expandOpen,
@@ -189,6 +202,8 @@ async function purchase(page: Page, port: number): Promise<FlowResult> {
 /** Everything both arms must agree on; the machinery fields stay out. */
 const observable = (flow: FlowResult) => ({
   breadcrumb: flow.breadcrumb,
+  focusBefore: flow.focusBefore,
+  focusAfter: flow.focusAfter,
   expandClosed: flow.expandClosed,
   hiddenBefore: flow.hiddenBefore,
   expandOpen: flow.expandOpen,
@@ -227,7 +242,7 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     // the loader's own console never could. Exactly once per build.
     for (const output of [turbopackBuild, webpackBuild]) {
       const summaries = output.split("\n").filter((line) => line.startsWith("react-fgr: "));
-      expect(summaries).toEqual(["react-fgr: 14 native"]);
+      expect(summaries).toEqual(["react-fgr: 15 native, 1 bailout"]);
     }
 
     // Compiled means compiled: bridge hosts in the DOM, and hydration adopted
@@ -244,7 +259,7 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     // Turbopack — both were hand-checked against the components directory.
     const censusPath = join(appRoot, "react-fgr-census.json");
     const censusArtifact = JSON.parse(readFileSync(censusPath, "utf8"));
-    expect(censusArtifact.totals).toEqual({ native: 14, compat: 0, bailout: 0, plain: 0, fallbackModules: 0 });
+    expect(censusArtifact.totals).toEqual({ native: 15, compat: 0, bailout: 1, plain: 0, fallbackModules: 0 });
     expect(censusArtifact.islands).toEqual({});
 
     await buildAndStart(false, 4362);

@@ -895,6 +895,126 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
  * live. Handler-shaped arguments (functions taking parameters) are passed
  * through untouched.
  */
+/* ------------------------------------------------------------------ */
+/* The opposite seam: a compiled hook called by React code             */
+/* ------------------------------------------------------------------ */
+
+/** The reactive roles of a compiled hook's return, from its emitted manifest. */
+export interface CompiledHookShape {
+  shape: "object" | "array" | "value";
+  fields: Record<string, "accessor" | "setter" | "value">;
+  rest?: "accessor" | "setter" | "value";
+}
+
+function eachAccessorField(value: unknown, signature: CompiledHookShape, read: (accessor: () => unknown) => void): void {
+  if (signature.shape === "value") {
+    if (signature.fields.value === "accessor" && typeof value === "function") read(value as () => unknown);
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  for (const key of Object.keys(value)) {
+    const role = signature.fields[key] ?? signature.rest ?? "value";
+    const field = (value as Record<string, unknown>)[key];
+    if (role === "accessor" && typeof field === "function") read(field as () => unknown);
+  }
+}
+
+function unwrapCompiledHook<T>(value: T, signature: CompiledHookShape): T {
+  const unwrap = (field: unknown, role: string) =>
+    role === "accessor" && typeof field === "function" ? (field as () => unknown)() : field;
+  if (signature.shape === "value") return unwrap(value, signature.fields.value ?? "value") as T;
+  if (signature.shape === "array" && Array.isArray(value)) {
+    return value.map((item, index) => unwrap(item, signature.fields[String(index)] ?? signature.rest ?? "value")) as T;
+  }
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    out[key] = unwrap((value as Record<string, unknown>)[key], signature.fields[key] ?? signature.rest ?? "value");
+  }
+  return out as T;
+}
+
+interface CompiledHookCell<T> {
+  value: T;
+  sources: Source<unknown>[];
+  dispose: () => void;
+  retained: boolean;
+}
+
+/**
+ * Runs a compiled hook under React's lifecycle, for a React unit that calls a
+ * sibling the compiler lowered. The convention seam is real: the compiled
+ * hook takes and returns accessors, and React code destructuring that shape
+ * would read functions where it expects values (the ninth field crash — a
+ * truthy `isActive` accessor walked a React component past its `return null`
+ * guard into `document` during prerender). This adapter owns the seam: the
+ * hook's graph lives in its own root, arguments arrive through per-argument
+ * sources refreshed after each commit, reactive outputs re-render the React
+ * caller, and the value the caller sees is unwrapped to plain data by the
+ * hook's manifest roles.
+ */
+export function useCompiledHook<T>(hook: (...args: unknown[]) => T, args: unknown[], signature: CompiledHookShape): T {
+  // One server pass, values only: run, read, dispose. Effects never start on
+  // the server, so the throwaway root holds nothing.
+  if (isServerRendering() || typeof document === "undefined") {
+    let out!: T;
+    createRoot((dispose) => {
+      const value = untrack(() => hook(...args.map((argument) => () => argument)));
+      out = unwrapCompiledHook(value, signature);
+      dispose();
+    });
+    return out;
+  }
+
+  const [, force] = React.useReducer((n: number) => n + 1, 0);
+  const cell = React.useRef<CompiledHookCell<T> | null>(null);
+  if (!cell.current) {
+    const sources = args.map((argument) => source(argument));
+    let value!: T;
+    let dispose!: () => void;
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      value = untrack(() => hook(...sources.map((argumentSource) => () => readSource(argumentSource))));
+      // One subscription over every reactive output; a change re-renders the
+      // React caller, whose next unwrap reads the new values.
+      let first = true;
+      effectOwned(() => {
+        eachAccessorField(value, signature, (accessor) => void accessor());
+        if (first) {
+          first = false;
+          return;
+        }
+        force();
+      });
+    });
+    cell.current = { value, sources, dispose, retained: false };
+  }
+
+  const current = cell.current;
+  // Argument sources refresh after commit, never inside React's render — a
+  // synchronous downstream flush here would be setState-in-render.
+  React.useEffect(() => {
+    batch(() => {
+      args.forEach((argument, index) => writeSourceValue(current.sources[index], argument));
+    });
+  });
+  // Disposal survives Strict Mode's unmount/remount replay: the cleanup only
+  // commits one microtask later, and an immediate remount retains the cell.
+  React.useEffect(() => {
+    current.retained = true;
+    return () => {
+      current.retained = false;
+      queueMicrotask(() => {
+        if (current.retained) return;
+        current.dispose();
+        if (cell.current === current) cell.current = null;
+      });
+    };
+  }, [current]);
+
+  return unwrapCompiledHook(current.value, signature);
+}
+
 export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Accessor<T> {
   if (isServerRendering()) {
     throw new Error(

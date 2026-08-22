@@ -153,6 +153,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     hydratable: options.hydratable ?? false,
     clientBoundary: options.clientBoundary ?? false,
     resolveLocalComponent: options.resolveLocalComponent,
+    resolveLocalHook: options.resolveLocalHook,
   });
 
   const diagnostics: Diagnostic[] = [

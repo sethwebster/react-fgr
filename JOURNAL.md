@@ -3,6 +3,35 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — The ninth field crash: a React unit read a compiled hook's accessors as values (v0.2.15)
+
+With /about fixed, his production build advanced to /letter/create and died on
+"document is not defined" inside FocusModeOverlay — a component that guards
+with `if (!isActive) return null`. The guard passed on the server because
+`isActive` was a truthy *accessor*: FocusableTextArea bails to React (rest
+props, spread props) but still calls `useFocusMode` from a sibling module the
+compiler lowered, and a bailed unit's emitted code kept the raw call into the
+compiled convention. Same-module cases are demoted by
+convention-follows-caller; cross-module ones weren't handled at all.
+
+The fix is a real seam, both sides:
+
+- Runtime: `useCompiledHook(hook, args, shape)` in `react.ts` runs the
+  compiled hook's graph in its own root under React's lifecycle — arguments
+  arrive through per-argument sources refreshed post-commit, one effect over
+  the manifest's accessor fields re-renders the React caller, unwrap returns
+  plain values by role, and disposal defers one microtask to survive Strict
+  Mode's remount replay. On the server it is one pass: run, unwrap, dispose.
+- Compiler: the bailout pass (`react-compat.ts`) rewrites a bailed unit's
+  call to a sibling-compiled hook through the adapter, carrying the manifest
+  shape literal; `lowerModule` now receives `resolveLocalHook` for that.
+
+Pinned in `test/compiled-hook-adapter{,-server}.test.ts` (client reactivity,
+argument changes, Strict Mode, the exact false-guard SSR shape, and the
+rewrite) and end to end by the store's /focus page in all three arms. With
+this, letterstopushkin.com's production build passes for the first time:
+11/11 pages prerendered, census 16 native, 3 compat, 6 bailout, 6 islands.
+
 ## 2026-08-22 — The eighth field crash: island mount mid-materialize drained an unparented slot (v0.2.14)
 
 Installing v0.2.13 into letterstopushkin.com surfaced a prerender failure on

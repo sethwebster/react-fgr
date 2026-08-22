@@ -21,6 +21,37 @@ export interface CompatContext {
    * `state` imported as `useState`), or null when it is not React's.
    */
   reactExportOf(name: string): string | null;
+  /**
+   * The manifest shape of a sibling-compiled hook this free name is bound to,
+   * or null. A React-side unit calling one must go through the runtime's
+   * `useCompiledHook` adapter — the raw export takes and returns accessors,
+   * and React code destructuring that shape reads functions where it expects
+   * values.
+   */
+  compiledHookOf?(name: string): CompiledHookSignature | null;
+  /** The hoisted local name of the `useCompiledHook` adapter import. */
+  requireCompiledHookAdapter?(): string;
+}
+
+export interface CompiledHookSignature {
+  shape: "object" | "array" | "value";
+  fields: Record<string, string>;
+  rest?: string;
+}
+
+function signatureLiteral(signature: CompiledHookSignature): t.ObjectExpression {
+  const fieldKey = (name: string) =>
+    /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
+  return t.objectExpression([
+    t.objectProperty(t.identifier("shape"), t.stringLiteral(signature.shape)),
+    t.objectProperty(
+      t.identifier("fields"),
+      t.objectExpression(
+        Object.entries(signature.fields).map(([name, role]) => t.objectProperty(fieldKey(name), t.stringLiteral(role))),
+      ),
+    ),
+    ...(signature.rest ? [t.objectProperty(t.identifier("rest"), t.stringLiteral(signature.rest))] : []),
+  ]);
 }
 
 const REACT = "React";
@@ -151,6 +182,31 @@ export function transformNode<T extends t.Node>(node: T, ctx: CompatContext): T 
       if (current.type === "JSXElement" || current.type === "JSXFragment") {
         replace(createElement(current as t.JSXElement | t.JSXFragment, ctx));
         return false;
+      }
+      // A call to a sibling-compiled hook routes through the React adapter.
+      if (
+        current.type === "CallExpression" &&
+        current.callee.type === "Identifier" &&
+        !scope.has(current.callee.name) &&
+        ctx.compiledHookOf &&
+        ctx.requireCompiledHookAdapter
+      ) {
+        const signature = ctx.compiledHookOf(current.callee.name);
+        if (signature) {
+          const args = current.arguments.map((argument) =>
+            argument.type === "SpreadElement" || argument.type === "ArgumentPlaceholder"
+              ? (argument as t.SpreadElement)
+              : transformNode(argument as t.Expression, ctx),
+          );
+          replace(
+            t.callExpression(t.identifier(ctx.requireCompiledHookAdapter()), [
+              current.callee,
+              t.arrayExpression(args as Array<t.Expression | t.SpreadElement>),
+              signatureLiteral(signature),
+            ]),
+          );
+          return false;
+        }
       }
       // A bare reference bound to React's API — by spelling when the module
       // never binds it, or through its react import under any alias — becomes
