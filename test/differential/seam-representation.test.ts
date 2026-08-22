@@ -52,6 +52,34 @@ describe("a whole props object forwarded through a bridge into a hook", () => {
   });
 });
 
+describe("a member read off a whole-object hook parameter", () => {
+  it("normalizes before `??`, so an absent field takes the fallback instead of a truthy source record", () => {
+    // The sixth family, found by the fuzzer: `options.start` off a bridge's
+    // props proxy is a compact source even when the value is undefined, and
+    // `?? fallback` kept the record. The member read now normalizes.
+    const compiled = build(
+      `
+      function useHeld(options) {
+        const [held] = useState(options.start ?? ["s0", "s1"]);
+        return { held };
+      }
+      function List(props) {
+        const { held } = useHeld(props);
+        return <p id="held">{held.join(",")}</p>;
+      }
+      `,
+      ["List"],
+    );
+    const Bridged = reactCompat.bridge(compiled.List);
+    // No `start` prop: the fallback must win, exactly as React's `??` would.
+    const html = renderBridged(() => reactRenderToString(React.createElement(Bridged, {})));
+    expect(html).toContain("s0,s1");
+    // With the prop present, its value flows through.
+    const given = renderBridged(() => reactRenderToString(React.createElement(Bridged, { start: ["x", "y"] })));
+    expect(given).toContain("x,y");
+  });
+});
+
 describe("the DOM seam guards", () => {
   it("names a compact source leaking into a prop instead of writing [object Object]", () => {
     expect(() => h("div", { title: source("x") as never })).toThrow(/internal signal source/);

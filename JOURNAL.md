@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-21 — The fuzzer exists, and it found the sixth family in its first 80 cases (v0.2.7)
+
+`test/fuzz/`: a seeded generator (`generator.ts`) of idiomatic fixtures drawn
+from the seam families behind every wild crash — props forwarding, hook
+hand-off styles crossed with return shapes, value methods in render positions,
+islands between native siblings, children, block-bodied map callbacks — run
+through the existing differential harness (React arm, FGR arm, a bridge arm
+for a fraction, and a server-parity leg for island-free cases). 80 cases in
+the suite (~3s), `FGR_FUZZ_CASES=n` for sweeps, `FGR_FUZZ_SEED=n` replays one
+case; a failure prints the seed and the generated source.
+
+- **Found on day one, in real-bug territory:** `options.start ?? fallback`
+  inside a whole-object-parameter hook, under a bridge — `options().start`
+  is a compact source even when the value is undefined, so `??` kept the
+  truthy record ("xs is not iterable", seed 71). The fix is an emission rule
+  (`isHookParam` in src/compiler/ast.ts): member *value reads* off a hook's
+  positional parameters normalize through `readInput` — identity for plain
+  values, so the one emission serves both shapes the analyzer cannot tell
+  apart; callee positions keep their method receiver and stay untouched.
+  Pinned deterministically in seam-representation.test.ts.
+- Triage discipline that got the pass rate from 33/80 to 500/500 then
+  2000/2000: generator type errors (a list hook fed a string literal, a
+  value-parameter hook fed the whole props object) fail in the *React* arm
+  and are generator bugs; duplicate keys are a policy divergence (React
+  warns, we throw), so generated list items are unique; `fgr-island` hosts
+  are `display: contents` machinery and are normalized out of the HTML
+  oracle.
+- Deferred: computed member reads (`options[k]`) do not normalize — the DOM
+  seam guards catch an escape loudly; a hydration leg for the fuzzer; and
+  hoisting the legacy-renderToString nesting limitation, which forces the
+  server-parity leg to skip island-bearing cases.
+
 ## 2026-08-21 — tsconfig paths aliases in the Next loader (v0.2.6)
 
 The biggest classification gap from the real app: `@/components/X` read as a

@@ -69,12 +69,8 @@ export interface ReactOptions {
   bridged?: string[];
 }
 
-export async function runReact(
-  source: string,
-  root = "App",
-  props: Record<string, unknown> = {},
-  options: ReactOptions = {},
-): Promise<Engine> {
+/** The fixture's exports as plain React components — shared by the client engine and the server-parity leg. */
+export function reactExports(source: string, bridged: string[] = []): Record<string, React.ComponentType<any>> {
   const { code } = transformSync(source, {
     loader: "jsx",
     jsx: "transform",
@@ -82,7 +78,6 @@ export async function runReact(
     jsxFragment: "React.Fragment",
   });
   const names = fixtureNames(source);
-  const bridged = options.bridged ?? [];
   // Function declarations are mutable bindings: rebinding after the fixture
   // body makes every reference inside the fixture resolve to the bridge. A
   // `const` unit is loosened to `let` first so the same rebinding works.
@@ -105,7 +100,17 @@ export async function runReact(
       bridgedComponents[name] = bridge(compiled.exports[name]);
     }
   }
-  const exports = factory(React, bridgedComponents) as Record<string, React.ComponentType<any>>;
+  return factory(React, bridgedComponents) as Record<string, React.ComponentType<any>>;
+}
+
+export async function runReact(
+  source: string,
+  root = "App",
+  props: Record<string, unknown> = {},
+  options: ReactOptions = {},
+): Promise<Engine> {
+  const exports = reactExports(source, options.bridged ?? []);
+  const bridged = options.bridged ?? [];
   const container = document.createElement("div");
   document.body.appendChild(container);
   let reactRoot: Root | null = createRoot(container);

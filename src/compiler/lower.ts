@@ -140,6 +140,8 @@ interface LEnv {
   sources: Set<string>;
   /** Component prop locals that may be an accessor or compact source. */
   inputs: Set<string>;
+  /** A hook's positional parameters; member value-reads off them normalize. */
+  hookParams: Set<string>;
   setters: Map<string, string>;
   propsName?: string;
   snapshots?: Map<string, string>;
@@ -151,7 +153,7 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), sources: new Set(), inputs: new Set(), setters: new Map(), propsName };
+  return { accessors: new Set(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
@@ -174,6 +176,7 @@ function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
     isAccessor: (name) => env.accessors.has(name),
     isSource: (name) => env.sources.has(name),
     isInput: (name) => env.inputs.has(name),
+    isHookParam: (name) => env.hookParams.has(name),
     setterTarget: (name) => env.setters.get(name) ?? null,
     propsName: env.propsName,
     snapshots: env.snapshots,
@@ -1385,7 +1388,13 @@ function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Express
 
 export function emitHook(ir: HookIR, e: Emitter): t.FunctionExpression {
   const env = newEnv();
-  for (const { local } of ir.destructured ?? []) env.accessors.add(local);
+  for (const { local } of ir.destructured ?? []) {
+    env.accessors.add(local);
+    // Member value-reads off a positional parameter normalize (see the
+    // isHookParam rule in ast.ts) — a whole-object parameter can be the
+    // bridge's props proxy.
+    env.hookParams.add(local);
+  }
   const prelude = emitParamBindings(ir.paramBindings ?? [], env, e);
   const statements = [...prelude, ...emitSetup(ir, env, e, false)];
   if (ir.returns) statements.push(t.returnStatement(emitHookReturn(ir.returns, env, e)));

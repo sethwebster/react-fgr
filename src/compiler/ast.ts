@@ -245,6 +245,13 @@ export interface RewriteEnv {
   propSnapshots?: Map<string, string>;
   /** Handler props are passed as plain functions, so `props.onX` is not a read. */
   isHandlerProp?(name: string): boolean;
+  /**
+   * A hook's positional parameters. A whole-object one can hold a bridge's
+   * props proxy, whose fields are compact sources — a member read off it must
+   * normalize through `readInput`, or `options.start ?? fallback` keeps the
+   * truthy source record where React had `undefined`.
+   */
+  isHookParam?(name: string): boolean;
   onWriteToReactive?(name: string): void;
   /**
    * When set, callbacks handed to deferred callees (`setTimeout`, `.then`, ...)
@@ -303,6 +310,37 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
             ? t.identifier(snapshot)
             : t.callExpression(env.helper("readInput"), [current as t.Expression]),
         );
+        return false;
+      }
+
+      // options.x -> readInput(options().x): a member VALUE READ off a hook
+      // parameter normalizes, because a whole-object parameter can be the
+      // bridge's props proxy and its fields are compact sources. For a plain
+      // value parameter the outer readInput is the identity, so one emission
+      // serves both shapes the analyzer cannot tell apart. Callee positions
+      // (`start.startsWith(...)`) keep the method receiver and stay untouched;
+      // handler-named fields stay plain functions; assignment targets are not
+      // reads. The sixth seam family, found by the fuzzer.
+      if (
+        env.isHookParam &&
+        (current.type === "MemberExpression" || current.type === "OptionalMemberExpression") &&
+        !current.computed &&
+        current.object.type === "Identifier" &&
+        env.isHookParam(current.object.name) &&
+        !scope.has(current.object.name) &&
+        current.property.type === "Identifier" &&
+        !env.isHandlerProp?.(current.property.name) &&
+        !((parent?.type === "CallExpression" || parent?.type === "OptionalCallExpression") && key === "callee") &&
+        !(parent?.type === "AssignmentExpression" && key === "left") &&
+        !(parent?.type === "UpdateExpression") &&
+        !(parent?.type === "UnaryExpression" && parent.operator === "delete")
+      ) {
+        const objectCall = t.callExpression(t.identifier(current.object.name), []);
+        const member =
+          current.type === "OptionalMemberExpression"
+            ? t.optionalMemberExpression(objectCall, t.identifier(current.property.name), false, current.optional)
+            : t.memberExpression(objectCall, t.identifier(current.property.name));
+        replace(t.callExpression(env.helper("readInput"), [member as t.Expression]));
         return false;
       }
 
