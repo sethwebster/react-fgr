@@ -206,7 +206,20 @@ export type View =
   | FragmentView
   | ProviderView
   | CallbackView
+  | ScopeView
   | DispatchView;
+
+/**
+ * The `const`s an inline IIFE declared ahead of its guards, scoped around the
+ * view its body produced. Branch-local `const`s ride on the branch they belong
+ * to; these are read by the guard tests themselves, so they have to outlive
+ * any one branch.
+ */
+export interface ScopeView {
+  kind: "scope";
+  bindings: BranchBinding[];
+  body: View;
+}
 
 /**
  * A render prop in children position (`<List>{(item) => <Row/>}</List>`).

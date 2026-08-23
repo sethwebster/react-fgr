@@ -181,6 +181,67 @@ describe("render-prop views claim at materialize position (#42)", () => {
   });
 });
 
+describe("inline IIFE views claim at materialize position (#57)", () => {
+  it("hydrates an IIFE's guard branch and keeps the adopted nodes alive", async () => {
+    // The IIFE frame is gone by lowering: what claims is the `when` the guard
+    // became, in the slot it occupies, exactly as a written-out conditional in
+    // the same position would.
+    const { container, dispose } = roundTrip(`
+      function App() {
+        const [body, setBody] = useState("one two three four");
+        return (
+          <form>
+            <button id="shrink" onClick={() => setBody("one")}>-</button>
+            {(() => {
+              const count = body.split(" ").length;
+              const remaining = 6 - count;
+              if (count >= 4) return <div id="warn">{remaining} words remaining</div>;
+              return null;
+            })()}
+          </form>
+        );
+      }
+    `);
+    expect(container.querySelector("#warn")?.textContent).toBe("2 words remaining");
+    const adopted = container.querySelector("#warn");
+
+    // Adopted, not rebuilt: the guard flips on the server's own markup.
+    (container.querySelector("#shrink") as HTMLElement).dispatchEvent(new Event("click", { bubbles: true }));
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(container.querySelector("#warn")).toBeNull();
+    expect(adopted).not.toBeNull();
+    dispose();
+  });
+
+  it("hydrates an IIFE sitting behind a lazy conditional slot", async () => {
+    // The scope wrapper an IIFE's leading `const`s produce runs when the view
+    // it carries would have been built, so it defers behind the earlier
+    // conditional's marker like any other eager child.
+    const { container, dispose } = roundTrip(`
+      function App() {
+        const [open, setOpen] = useState(false);
+        return (
+          <div>
+            {open && <div className="body">body</div>}
+            <button id="t" onClick={() => setOpen(!open)}>t</button>
+            {(() => {
+              const label = "end";
+              return <p id="footer">{label}</p>;
+            })()}
+          </div>
+        );
+      }
+    `);
+    expect(container.querySelector("#footer")?.textContent).toBe("end");
+    const adopted = container.querySelector("#footer");
+    (container.querySelector("#t") as HTMLElement).dispatchEvent(new Event("click", { bubbles: true }));
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(container.querySelector(".body")?.textContent).toBe("body");
+    expect(container.querySelector("#footer")).toBe(adopted);
+    dispose();
+  });
+});
+
 describe("claim order inside a component's children array", () => {
   it("hydrates a conditional before a compiled call in children", async () => {
     // Same family one level down: the children array claims when its thunk

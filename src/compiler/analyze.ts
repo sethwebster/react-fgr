@@ -886,6 +886,11 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
       expression,
     );
   } else if (containsJSX(expression)) {
+    // An inline IIFE is a local JSX-returning helper without the name: the
+    // callee is a literal invoked on the spot, so its body is visible and
+    // lowers as a guard tree rather than escaping into an opaque call.
+    const iife = analyzeInlineIIFE(expression, ctx, env);
+    if (iife) return iife;
     ctx.bail(
       "jsx-expression",
       "JSX here flows into a position the module cannot see (an argument to an opaque call, a mutated collection). " +
@@ -1268,6 +1273,219 @@ function analyzeViewCallback(
   const view = viewFromExpression(returned, ctx, inner);
   verifyScopedViews(scoped, [returned, ...bindings.map((binding) => binding.expr)], ctx);
   return { params: fn.params, bindings, view };
+}
+
+/**
+ * `{(() => { ...; if (c) return <a/>; return null; })()}` — an arrow (or
+ * function) literal invoked on the spot in a view position. Nothing here is
+ * opaque: the callee is written at the call site and called exactly once, so
+ * the body is the same guard tree a named local helper's body is, and it
+ * lowers as the conditional it describes. The frame does not survive lowering
+ * — no closure is re-invoked per update; only `const`s the guard tests read
+ * become a scope around the produced view.
+ *
+ * Returns null when the expression is not this shape, leaving the caller's
+ * `jsx-expression` refusal to fire. Returns a placeholder view when it *is*
+ * the shape but carries something a branch cannot hold, so the refusal names
+ * the rewrite once instead of twice.
+ */
+function analyzeInlineIIFE(expression: t.Expression, ctx: Ctx, env: Env): View | null {
+  if (expression.type !== "CallExpression") return null;
+  const callee = expression.callee;
+  if (callee.type !== "ArrowFunctionExpression" && callee.type !== "FunctionExpression") return null;
+  // A hook cannot own markup at all; its own refusal is the right one.
+  if (ctx.kind !== "component") return null;
+
+  const empty: View = { kind: "dynamic", expr: t.nullLiteral(), deps: [], reactive: false };
+  const refuse = (code: string, message: string, node: t.Node): View => {
+    ctx.bail(code, message, node);
+    return empty;
+  };
+
+  if (expression.arguments.length || callee.params.length) {
+    return refuse(
+      "jsx-expression",
+      "An immediately-invoked function in a view position lowers as a conditional, which has no call frame to pass arguments through. " +
+        "Read the values directly in the body, or extract a component that takes them as props.",
+      expression,
+    );
+  }
+  if (callee.async || callee.generator) {
+    return refuse(
+      "jsx-expression",
+      `An ${callee.async ? "`async`" : "generator"} function in a view position returns a ${callee.async ? "promise" : "generator"}, not markup. ` +
+        "Move the work into an effect that writes state, and render that state.",
+      expression,
+    );
+  }
+  if (usesOwnFrame(callee.body)) {
+    return refuse(
+      "jsx-expression",
+      "An immediately-invoked function in a view position reads `this` or `arguments`; the frame does not survive lowering. " +
+        "Read the values by name, or extract a module-level component.",
+      expression,
+    );
+  }
+  if (callsAHook(callee.body)) return refuse("conditional-hook", CONDITIONAL_HOOK_MESSAGE, expression);
+
+  // `(() => <div/>)()` — an expression body is the view itself.
+  if (callee.body.type !== "BlockStatement") return viewFromExpression(callee.body, ctx, env);
+
+  const inner = env.fork([]);
+  const bindings: BranchBinding[] = [];
+  const tail: BodyResult["tail"] = [];
+  const scoped: ScopedView[] = [];
+  /** Everything a scoped JSX `const` could be read from, for the escape check. */
+  const consumers: t.Node[] = [];
+  const collect = (test: t.Expression | null, branch: GuardBranch) => {
+    if (test) consumers.push(test);
+    consumers.push(branch.value, ...branch.bindings.map((binding) => binding.expr));
+  };
+  let returned: t.Expression | null = null;
+  let terminated = false;
+
+  const queue = foldStaticLoops(foldGuardedLets(callee.body.body));
+  for (let index = 0; index < queue.length; index++) {
+    const statement = queue[index];
+    const splice = (node: t.Statement) => {
+      queue.splice(index + 1, 0, ...foldGuardedLets(node.type === "BlockStatement" ? node.body : [node]));
+    };
+    if (returned || terminated) {
+      return refuse(
+        "unreachable",
+        "Statements after the return of an inline function in a view position are not supported.",
+        statement,
+      );
+    }
+    switch (statement.type) {
+      case "VariableDeclaration": {
+        if (statement.kind === "var") {
+          return refuse("control-flow", "`var` inside an inline function in a view position is not supported; use `const`.", statement);
+        }
+        for (const declarator of statement.declarations) {
+          if (declarator.id.type !== "Identifier" || !declarator.init) {
+            return refuse(
+              "control-flow",
+              "A declaration inside an inline function in a view position must bind a plain identifier with an initializer.",
+              declarator,
+            );
+          }
+          if (containsJSX(declarator.init)) {
+            if (statement.kind !== "const") {
+              return refuse(
+                "jsx-expression",
+                "JSX in a reassignable binding cannot be tracked; use `const`, or a conditional expression.",
+                declarator,
+              );
+            }
+            scoped.push(scopeViewLocal(declarator.id.name, declarator.init, inner));
+            consumers.push(declarator.init);
+            continue;
+          }
+          const reactive = isReactive(declarator.init, inner);
+          if (statement.kind === "let" && reactive) {
+            return refuse("mutable-reactive", "A reassignable binding cannot hold a reactive value; use a derived const.", declarator);
+          }
+          bindings.push({ name: declarator.id.name, expr: declarator.init, reactive });
+          consumers.push(declarator.init);
+          if (reactive) inner.accessors.add(declarator.id.name);
+          else inner.unbind(declarator.id.name);
+        }
+        break;
+      }
+
+      case "IfStatement": {
+        const consequent = guardBranch(statement.consequent, inner);
+        if (consequent && "branch" in consequent) {
+          tail.push({ kind: "if", test: statement.test, branch: consequent.branch });
+          collect(statement.test, consequent.branch);
+          if (statement.alternate) splice(statement.alternate);
+          break;
+        }
+        if (statement.alternate && !consequent) {
+          const alternate = guardBranch(statement.alternate, inner);
+          if (alternate && "branch" in alternate) {
+            tail.push({ kind: "if", test: t.unaryExpression("!", statement.test), branch: alternate.branch });
+            collect(statement.test, alternate.branch);
+            splice(statement.consequent);
+            break;
+          }
+        }
+        const blocked = consequent ?? (statement.alternate ? guardBranch(statement.alternate, inner) : null);
+        if (blocked && "blocked" in blocked) {
+          return refuse(
+            blocked.hook ? "conditional-hook" : "control-flow",
+            blocked.hook ? CONDITIONAL_HOOK_MESSAGE : branchStatementMessage(blocked.blocked),
+            blocked.blocked,
+          );
+        }
+        return refuse(
+          "control-flow",
+          "An `if` inside an inline function in a view position must return from the branch it takes; one that falls through " +
+            "has no branch value to lower. Return from the branch, or use a conditional expression.",
+          statement,
+        );
+      }
+
+      case "SwitchStatement": {
+        const outcome = analyzeSwitchTail(statement, inner, ctx);
+        if (!outcome) return empty;
+        tail.push(outcome);
+        consumers.push(statement.discriminant);
+        for (const entry of outcome.cases) collect(null, entry.branch);
+        if (outcome.fallback) {
+          collect(null, outcome.fallback);
+          terminated = true;
+        }
+        break;
+      }
+
+      case "ReturnStatement":
+        returned = (statement.argument as t.Expression) ?? t.nullLiteral();
+        consumers.push(returned);
+        break;
+
+      default:
+        return refuse(
+          "control-flow",
+          `\`${statement.type}\` cannot be lowered inside an inline function in a view position; only \`const\` declarations, ` +
+            "returning `if`s, a returning `switch`, and a final `return` have a branch to lower to.",
+          statement,
+        );
+    }
+  }
+
+  if (!returned && !terminated) {
+    return refuse(
+      "control-flow",
+      "An inline function in a view position must end in a `return` (`return null` renders nothing); one that falls off the end has no view.",
+      callee,
+    );
+  }
+
+  const view = buildView({ bindings: [], effects: [], returned, tail, statements: queue }, ctx, inner);
+  if (!view) return empty;
+  verifyScopedViews(scoped, consumers, ctx);
+  return bindings.length ? { kind: "scope", bindings, body: view } : view;
+}
+
+/** `this` or `arguments` anywhere under a node — neither survives the frame's removal. */
+function usesOwnFrame(node: t.Node): boolean {
+  let found = false;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (current.type === "ThisExpression" || (current.type === "Identifier" && current.name === "arguments")) {
+      found = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
 }
 
 interface CallbackBody {
@@ -3413,8 +3631,8 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
  * binding list, which may only carry values. Mutated in place, because the
  * guard-tree entries hand the same array to the emitted When/Match view.
  */
-function branchViewOf(branch: GuardBranch, ctx: Ctx): View {
-  const env = ctx.env.fork([]);
+function branchViewOf(branch: GuardBranch, ctx: Ctx, base: Env = ctx.env): View {
+  const env = base.fork([]);
   const scoped: ScopedView[] = [];
   const kept: BranchBinding[] = [];
   for (const binding of branch.bindings) {
@@ -3433,8 +3651,8 @@ function branchViewOf(branch: GuardBranch, ctx: Ctx): View {
   return view;
 }
 
-function buildView(result: BodyResult, ctx: Ctx): View | null {
-  const env = ctx.env;
+function buildView(result: BodyResult, ctx: Ctx, base: Env = ctx.env): View | null {
+  const env = base;
   let view: View | null = result.returned ? viewFromExpression(result.returned, ctx, env) : null;
   for (let i = result.tail.length - 1; i >= 0; i--) {
     const entry = result.tail[i];
@@ -3444,14 +3662,14 @@ function buildView(result: BodyResult, ctx: Ctx): View | null {
         kind: "when",
         test: entry.test,
         deps: reactiveDeps(entry.test, env),
-        consequent: branchViewOf(entry.branch, ctx),
+        consequent: branchViewOf(entry.branch, ctx, env),
         alternate: view,
         ...(entry.branch.bindings.length ? { bindings: entry.branch.bindings } : {}),
       };
       continue;
     }
     const fallback = entry.fallback
-      ? { bindings: entry.fallback.bindings, body: branchViewOf(entry.fallback, ctx) }
+      ? { bindings: entry.fallback.bindings, body: branchViewOf(entry.fallback, ctx, env) }
       : view
         ? { bindings: [] as BranchBinding[], body: view }
         : null;
@@ -3460,7 +3678,7 @@ function buildView(result: BodyResult, ctx: Ctx): View | null {
       kind: "match",
       discriminant: entry.discriminant,
       deps: reactiveDeps(entry.discriminant, env),
-      cases: entry.cases.map((c) => ({ key: c.key, bindings: c.branch.bindings, body: branchViewOf(c.branch, ctx) })),
+      cases: entry.cases.map((c) => ({ key: c.key, bindings: c.branch.bindings, body: branchViewOf(c.branch, ctx, env) })),
       fallback,
     };
   }
