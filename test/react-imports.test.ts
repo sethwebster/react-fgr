@@ -92,6 +92,45 @@ describe("an unhandled React import", () => {
     expect(report.find((unit) => unit.name === "C")?.mode).toBe("native");
   });
 
+  it("stays silent for a type-only import, which the TypeScript transform erases", () => {
+    expect(
+      codes(`
+      import type { ReactNode } from "react";
+      import { type MouseEvent, useState } from "react";
+      export function C(props: { children: ReactNode }) {
+        const [n, setN] = useState(0);
+        const click = (e: MouseEvent) => setN(n + 1);
+        return <button onClick={click}>{props.children}</button>;
+      }
+    `),
+    ).toEqual([]);
+  });
+
+  it("stays silent for an unmarked import used only in type positions", () => {
+    expect(
+      codes(`
+      import { ChangeEvent, TextareaHTMLAttributes, useState } from "react";
+      interface Props extends TextareaHTMLAttributes<HTMLTextAreaElement> { label: string }
+      export function C(props: Props) {
+        const [v, setV] = useState("");
+        const change = (e: ChangeEvent<HTMLTextAreaElement>) => setV(e.target.value);
+        return <textarea value={v} onChange={change} aria-label={props.label} />;
+      }
+    `),
+    ).toEqual([]);
+  });
+
+  it("still reports the same name when it is also used as a value", () => {
+    expect(
+      codes(`
+      import { cache } from "react";
+      type Loader = typeof cache;
+      const load = cache(() => 1);
+      export function C() { return <p>{load()}</p>; }
+    `),
+    ).toEqual(["react-import-unknown"]);
+  });
+
   it("is derived from REACT_API, so every entry there is silent", () => {
     const named = Object.entries(REACT_API)
       .filter(([, entry]) => !entry.fgr && !entry.inert)

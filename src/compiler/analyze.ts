@@ -6,7 +6,7 @@
  */
 
 import * as t from "@babel/types";
-import { defersWork, freeIdentifiers, identifierNames, patternNames, uniqueName } from "./ast.js";
+import { defersWork, freeIdentifiers, identifierNames, isReferencePosition, patternNames, uniqueName, walk } from "./ast.js";
 import { abiMismatch, resolveExternalHook, type ManifestSet } from "./manifest.js";
 import { INERT_REACT_EXPORTS, KNOWN_REACT_EXPORTS, REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
 import { isEventAttributeName, reactEventName } from "../shared/dom-tables.js";
@@ -2443,6 +2443,39 @@ interface ModuleSurvey {
   lazyComponents: string[];
 }
 
+/** Subtrees reached through these keys are TypeScript type space, erased at build. */
+const TYPE_SPACE_KEYS = new Set(["typeAnnotation", "typeParameters", "superTypeParameters", "returnType", "implements"]);
+/** Whole statements that live entirely in type space. */
+const TYPE_SPACE_NODES = new Set(["TSTypeAliasDeclaration", "TSInterfaceDeclaration", "TSTypeQuery", "TSImportType", "TSDeclareFunction"]);
+
+/**
+ * True when `local` is referenced anywhere in value space. A name used only in
+ * type positions (annotations, generics, interfaces, `typeof` queries) is
+ * erased by the TypeScript transform and never reaches the bundle. Shadowed or
+ * ambiguous uses count as value uses — the conservative direction keeps the
+ * diagnostic rather than silencing a real one.
+ */
+function usedAsValue(program: t.Program, local: string): boolean {
+  let found = false;
+  for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration") continue;
+    walk(statement, {
+      enter(current, parent, key, _replace, scope) {
+        if (found) return false;
+        if (TYPE_SPACE_KEYS.has(key) || TYPE_SPACE_NODES.has(current.type)) return false;
+        if (current.type === "Identifier" && current.name === local) {
+          if (isReferencePosition(current, parent, key) && !scope.has(local)) found = true;
+        } else if (current.type === "JSXIdentifier" && current.name === local) {
+          found = true;
+        }
+        return undefined;
+      },
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
 /**
  * A React or react-dom export the compiler does not lower stays imported, so the
  * call reaches React's implementation. That is silent twice over: the semantics
@@ -2452,17 +2485,24 @@ interface ModuleSurvey {
  * nothing, so the fix is to stop calling it. An unknown one may work perfectly
  * and the cost is the bundle. Both are read off `REACT_API`, so supporting a
  * construct removes its diagnostic by adding one entry.
+ *
+ * Type-only imports stay silent: `ChangeEvent`, `ReactNode` and the rest are
+ * erased by the TypeScript transform, cost nothing at runtime, and warning on
+ * them buries the diagnostics that matter.
  */
 function reportUnhandledReactImports(program: t.Program, diagnostics: Diagnostic[]): void {
   for (const statement of program.body) {
     if (statement.type !== "ImportDeclaration") continue;
+    if (statement.importKind === "type") continue;
     const source = statement.source.value;
     if (!REACT_SOURCES.has(source)) continue;
     for (const specifier of statement.specifiers) {
       if (specifier.type !== "ImportSpecifier") continue;
+      if (specifier.importKind === "type") continue;
       const exported =
         specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
       const line = specifier.loc?.start.line;
+      if (!KNOWN_REACT_EXPORTS.has(exported) && !usedAsValue(program, specifier.local.name)) continue;
       if (INERT_REACT_EXPORTS.has(exported)) {
         diagnostics.push({
           severity: "warning",

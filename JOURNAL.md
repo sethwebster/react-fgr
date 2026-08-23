@@ -3,6 +3,21 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — Type-only imports no longer trip react-import-unknown (v0.2.17)
+
+`ChangeEvent`, `ReactNode`, `TextareaHTMLAttributes` and the rest are erased
+by the TypeScript transform and never reach the bundle, yet each earned a
+"the whole saving is lost" warning — 13 of the 14 react-import lines in
+Seth's app were this. `reportUnhandledReactImports` now skips `import type`
+/ `{ type X }` syntactically and, for unmarked specifiers, proves value-space
+usage with a positional walk (subtrees under typeAnnotation/typeParameters/
+returnType keys and TS type declarations are type space; shadowed or
+ambiguous uses count as value uses, so the conservative direction keeps the
+diagnostic). His block now carries exactly one react-import-unknown:
+`createPortal`, a genuine value use. Pinned in test/react-imports.test.ts
+(type-only silent, unmarked-type-position silent, type-plus-value still
+reported).
+
 ## 2026-08-22 — Bench evidence for v0.2.16: gate PASS, A/A artifact-flagged
 
 Dispatched to the M4 Pro worker (fresh clone, SHA-verified). Suite
