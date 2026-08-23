@@ -273,6 +273,10 @@ class Env {
   /** Prop names bound by destructuring; null when the unit uses a props object. */
   destructured: Set<string> | null = null;
   usesPropsObject = false;
+  /** Every identifier declared in the body, so a module-level lookup knows when it is shadowed. */
+  localNames = new Set<string>();
+  /** Body-level bindings initialized with an array literal, resolvable as a named dependency array. */
+  localArrays = new Map<string, { node: t.ArrayExpression; kind: "const" | "let" | "var" }>();
 
   constructor(init?: Partial<Env>) {
     if (init) Object.assign(this, init);
@@ -287,6 +291,8 @@ class Env {
     next.propsName = this.propsName;
     next.destructured = this.destructured;
     next.usesPropsObject = this.usesPropsObject;
+    next.localNames = new Set(this.localNames);
+    next.localArrays = new Map(this.localArrays);
     return next;
   }
 
@@ -325,8 +331,12 @@ export interface ModuleScope extends ReactScope {
    * raw compiled export instead of islanding the bridge.
    */
   resolveLocalBoundary?: (name: string, specifier: string) => Mode | null;
-  /** Enables the experimental accessor-backed object-spread protocol. */
-  allowHookObjectSpread?: boolean;
+  /**
+   * Module-level bindings initialized with an array literal, so an effect's
+   * dependency argument written as an identifier can resolve to its elements.
+   * The declaration kind is kept: only a `const` array has fixed elements.
+   */
+  moduleArrays?: Map<string, { node: t.ArrayExpression; kind: "const" | "let" | "var" }>;
 }
 
 interface Ctx {
@@ -1882,6 +1892,11 @@ function analyzeDeclarator(
     return;
   }
 
+  for (const name of Object.keys(t.getBindingIdentifiers(declarator.id))) env.localNames.add(name);
+  if (declarator.id.type === "Identifier" && init.type === "ArrayExpression" && (kind === "const" || kind === "let" || kind === "var")) {
+    env.localArrays.set(declarator.id.name, { node: init, kind });
+  }
+
   if (kind === "let" || kind === "var") {
     if (isReactive(init, env)) {
       ctx.bail(
@@ -1955,7 +1970,7 @@ function analyzeDeclarator(
 
     const builtin = BUILTIN_HOOKS[hook];
     if (builtin) {
-      declareBuiltinHook(declarator, init, hook, builtin, bindings, ctx);
+      declareBuiltinHook(declarator, init, hook, builtin, bindings, ctx, useCounts);
       return;
     }
 
@@ -2042,7 +2057,28 @@ function declareDestructuredDerived(
   });
   env.accessors.add(source);
 
-  const pattern = declarator.id;
+  // A `void` pattern (or any future non-LVal id) falls through to `refuse`.
+  bindDestructuredFields(declarator.id as t.LVal, source, bindings, ctx, useCounts, () =>
+    ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator),
+  );
+}
+
+/**
+ * Binds each field of a flat destructuring pattern as a derived read off a
+ * named accessor, with aliases (`{ a: b }`) and defaults (`{ a = fallback }`).
+ * `refuse` reports any other spelling — nested patterns, rest, computed keys —
+ * with the caller's diagnostic, so the same shapes are recognized wherever a
+ * reactive value is destructured.
+ */
+function bindDestructuredFields(
+  pattern: t.LVal,
+  source: string,
+  bindings: Binding[],
+  ctx: Ctx,
+  useCounts: Map<string, number>,
+  refuse: () => void,
+) {
+  const env = ctx.env;
   const emit = (name: string, access: t.Expression) => {
     bindings.push({
       kind: "derived",
@@ -2076,7 +2112,7 @@ function declareDestructuredDerived(
     for (const property of pattern.properties) {
       const bound = property.type === "ObjectProperty" && !property.computed ? named(property.value) : null;
       if (!bound) {
-        ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+        refuse();
         return;
       }
       const key =
@@ -2094,7 +2130,7 @@ function declareDestructuredDerived(
       if (!element || !ok) return;
       const bound = named(element);
       if (!bound) {
-        ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+        refuse();
         ok = false;
         return;
       }
@@ -2103,7 +2139,7 @@ function declareDestructuredDerived(
     return;
   }
 
-  ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+  refuse();
 }
 
 /** An initializer React would store as is: it cannot be a function value. */
@@ -2167,21 +2203,50 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
 
   if (!fields) return;
   for (const property of fields.properties) {
-    if (property.type !== "ObjectProperty" || property.computed || property.value.type !== "Identifier") {
+    if (property.type === "RestElement") {
+      ctx.bail(
+        "state-pattern",
+        "A rest pattern in `useState`'s destructured value is not supported; bind the state to one name and derive the remainder from it.",
+        declarator,
+      );
+      return;
+    }
+    if (property.computed) {
       ctx.bail("state-pattern", "Only simple destructuring of `useState`'s value is supported.", declarator);
       return;
     }
+    // Aliases and defaults, the same shapes any destructured reactive value
+    // takes: `[{ width: w, depth = 1 }, setSize]`. The default is re-checked
+    // on every read (the signal changes without this declaration re-running),
+    // and applies to `undefined` only, as React's destructuring would.
+    let target: t.Node = property.value;
+    let fallback: t.Expression | null = null;
+    if (target.type === "AssignmentPattern" && target.left.type === "Identifier") {
+      fallback = target.right as t.Expression;
+      target = target.left;
+    }
+    if (target.type !== "Identifier") {
+      ctx.bail(
+        "state-pattern",
+        "Nested destructuring of `useState`'s value is not supported; bind the field to one name and destructure it in a separate statement.",
+        declarator,
+      );
+      return;
+    }
     const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+    const read: t.Expression = t.memberExpression(t.identifier(name), t.identifier(key));
     bindings.push({
       kind: "derived",
-      name: property.value.name,
-      expr: t.memberExpression(t.identifier(name), t.identifier(key)),
+      name: target.name,
+      expr: fallback
+        ? t.callExpression(t.identifier("defaulted"), [read, t.arrowFunctionExpression([], fallback)])
+        : read,
       block: null,
       deps: [name],
       memoized: false,
       explicit: false,
     });
-    env.accessors.add(property.value.name);
+    env.accessors.add(target.name);
   }
 }
 
@@ -2274,12 +2339,41 @@ function declareHookIsland(
       return true;
     }
     if (pattern.type === "ObjectPattern") {
+      const bound: string[] = [];
       for (const property of pattern.properties) {
         if (property.type === "RestElement") {
-          ctx.bail("hook-pattern", "Rest patterns on a hook island result are not supported.", node);
-          return false;
+          // A remainder is enumerable only where the island's fields are: the
+          // top level of a manifest-declared object result. The record is a
+          // derived read off the island's one published signal, so it carries
+          // the same granularity as the explicit per-field reads beside it.
+          const declared =
+            access.type === "Identifier" && signature?.shape === "object" && !signature.rest
+              ? Object.keys(signature.fields)
+              : null;
+          if (!declared || property.argument.type !== "Identifier") {
+            ctx.bail(
+              "hook-pattern",
+              access.type === "Identifier" && signature?.shape !== "object"
+                ? `A rest pattern needs \`${hook}\`'s field list, and its result shape is undeclared (the whole result is one reactive value). Ship a manifest declaring its fields, or bind the result to one name and read fields off it.`
+                : `A rest pattern here cannot be enumerated: only the top level of a declared object result lists its fields. Bind the value to one name and read fields off it.`,
+              node,
+            );
+            return false;
+          }
+          const remainder = declared.filter((field) => !bound.includes(field));
+          const record = t.objectExpression(
+            remainder.map((field) =>
+              t.objectProperty(
+                /^[A-Za-z_$][\w$]*$/.test(field) ? t.identifier(field) : t.stringLiteral(field),
+                t.optionalMemberExpression(access, t.identifier(field), false, true),
+              ),
+            ),
+          );
+          emit(property.argument.name, record, "accessor");
+          continue;
         }
         const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+        bound.push(key);
         const next = t.optionalMemberExpression(access, t.identifier(key), false, true);
         const nestedRole = access.type === "Identifier" ? roleOf(key) : role;
         if (!bindPattern(property.value as t.LVal, next, nestedRole)) return false;
@@ -2297,8 +2391,16 @@ function declareHookIsland(
       return true;
     }
     if (pattern.type === "AssignmentPattern") {
-      ctx.bail("hook-pattern", "Default values in a hook island destructuring are not supported.", node);
-      return false;
+      // The default lowers to the same fallback-read wrapper a destructured
+      // reactive value uses: applied on every read, to `undefined` only. An
+      // island's result is also undefined until its first commit, so the
+      // default shows during that window — the view React paints while the
+      // hook's first render is pending.
+      const wrapped = t.callExpression(t.identifier("defaulted"), [
+        access,
+        t.arrowFunctionExpression([], pattern.right as t.Expression),
+      ]);
+      return bindPattern(pattern.left as t.LVal, wrapped, role);
     }
     ctx.bail("hook-pattern", "Unsupported destructuring of a hook island result.", node);
     return false;
@@ -2316,6 +2418,7 @@ function declareBuiltinHook(
   builtin: BuiltinHook,
   bindings: Binding[],
   ctx: Ctx,
+  useCounts: Map<string, number>,
 ) {
   const env = ctx.env;
   const accessors: string[] = [];
@@ -2327,6 +2430,34 @@ function declareBuiltinHook(
       env.accessors.add(name);
     }
   };
+
+  // `const { user: u, locale = "en" } = useContext(Ctx)` (and the tuple
+  // spelling): the context value is still one reactive read; each destructured
+  // field is a derived accessor off it, with the same alias and default
+  // handling any destructured reactive value gets. Enumerative on purpose —
+  // `useContext` is the field-sighted case (#46); other value-shaped built-ins
+  // keep the by-name refusal until a sighting argues for them.
+  if (hook === "useContext" && builtin.shape === "value" && (pattern.type === "ObjectPattern" || pattern.type === "ArrayPattern")) {
+    const source = ctx.module.fresh(`_$context${bindings.length}`);
+    bind("value", source);
+    bindings.push({
+      kind: "hook",
+      pattern: t.identifier(source),
+      call: init,
+      hook,
+      accessors,
+      setters: {},
+      builtin: { helper: builtin.helper, args: builtin.args },
+    });
+    bindDestructuredFields(pattern, source, bindings, ctx, useCounts, () =>
+      ctx.bail(
+        "hook-pattern",
+        "Only flat destructuring of a `useContext` result is supported (aliases and defaults included); bind a nested value to one name and destructure it in a separate statement.",
+        declarator,
+      ),
+    );
+    return;
+  }
 
   if (pattern.type === "ArrayPattern" && builtin.shape === "array") {
     let ok = true;
@@ -2452,6 +2583,7 @@ function declareHookCall(
   }
 
   const accessors: string[] = [];
+  const restAccessors: string[] = [];
   const setters: Record<string, string> = {};
 
   if (island) {
@@ -2463,6 +2595,7 @@ function declareHookCall(
     const role = signature!.fields[field] ?? signature!.rest;
     if (role === "accessor") {
       accessors.push(name);
+      if (!(field in signature!.fields)) restAccessors.push(name);
       env.accessors.add(name);
     }
   };
@@ -2507,7 +2640,59 @@ function declareHookCall(
     return;
   }
 
-  bindings.push({ kind: "hook", pattern, call: init, hook, accessors, setters });
+  bindings.push({
+    kind: "hook",
+    pattern,
+    call: init,
+    hook,
+    accessors,
+    ...(restAccessors.length ? { restAccessors } : {}),
+    setters,
+  });
+}
+
+/**
+ * Resolves an effect's dependency argument to an array literal. An inline
+ * array is itself; an identifier resolves when it names a `const` declared
+ * with an array literal in the unit body or at module level — the extracted-
+ * for-reuse (or lint-appeasement) spelling, whose elements are as fixed as an
+ * inline array's. Anything reassignable, imported, or opaque refuses by name,
+ * since its elements cannot be seen.
+ */
+function resolveDepsArray(depsArg: t.Node, ctx: Ctx): t.ArrayExpression | null {
+  if (depsArg.type === "ArrayExpression") return depsArg;
+  if (depsArg.type === "Identifier") {
+    const name = depsArg.name;
+    const local = ctx.env.localArrays.get(name);
+    const declaration = local ?? (ctx.env.localNames.has(name) ? null : ctx.module.moduleArrays?.get(name));
+    if (declaration) {
+      if (declaration.kind !== "const") {
+        ctx.bail(
+          "effect-deps",
+          `\`${name}\` is declared with \`${declaration.kind}\`, so its elements are not fixed; declare it \`const\` or write the array inline.`,
+          depsArg,
+        );
+        return null;
+      }
+      return declaration.node;
+    }
+    if (ctx.module.imports.has(name)) {
+      ctx.bail(
+        "effect-deps",
+        `\`${name}\` is imported, so its elements cannot be seen; declare the dependency array in this module or write it inline.`,
+        depsArg,
+      );
+      return null;
+    }
+    ctx.bail(
+      "effect-deps",
+      `\`${name}\` does not resolve to a \`const\` declared with an array literal; write the dependency array inline or declare it as one.`,
+      depsArg,
+    );
+    return null;
+  }
+  ctx.bail("effect-deps", "The dependency argument must be an array literal or a `const` identifier declared with one.", depsArg);
+  return null;
 }
 
 function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
@@ -2539,11 +2724,9 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   const depsArg = expression.arguments[1];
   let declared: string[] | null = null;
   if (depsArg) {
-    if (depsArg.type !== "ArrayExpression") {
-      ctx.bail("effect-deps", "The dependency argument must be an array literal.", expression);
-      return null;
-    }
-    declared = depsArg.elements.map((element) =>
+    const resolved = resolveDepsArray(depsArg, ctx);
+    if (!resolved) return null;
+    declared = resolved.elements.map((element) =>
       element && element.type === "Identifier" ? element.name : "<expression>",
     );
   }
@@ -2606,11 +2789,9 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
   const body = t.callExpression(t.identifier("useImperativeHandle"), [ref as t.Expression, factory as t.Expression]);
   let declared: string[] | null = null;
   if (deps) {
-    if (deps.type !== "ArrayExpression") {
-      ctx.bail("effect-deps", "The dependency argument must be an array literal.", expression);
-      return null;
-    }
-    declared = deps.elements.map((element) => (element && element.type === "Identifier" ? element.name : "<expression>"));
+    const resolved = resolveDepsArray(deps, ctx);
+    if (!resolved) return null;
+    declared = resolved.elements.map((element) => (element && element.type === "Identifier" ? element.name : "<expression>"));
   }
   const inferred = reactiveDeps(factory, env);
   // Same rule as every other effect: dependencies come from the body, and a
@@ -3052,10 +3233,6 @@ function hookSignature(name: string, returned: t.Expression | null, env: Env, ct
     let sawExplicitField = false;
     for (const property of returned.properties) {
       if (property.type === "SpreadElement") {
-        if (!ctx.module.allowHookObjectSpread) {
-          ctx.bail("hook-return", "A hook must return an object with explicit fields, an array, or a value.", property);
-          continue;
-        }
         if (property.argument.type !== "Identifier" || !env.accessors.has(property.argument.name)) {
           ctx.bail(
             "hook-return",
@@ -3568,6 +3745,7 @@ export function analyzeModule(
     resolveLocalHook?: ModuleScope["resolveLocalHook"];
     resolveLocalComponent?: ModuleScope["resolveLocalComponent"];
     resolveLocalBoundary?: ModuleScope["resolveLocalBoundary"];
+    /** @deprecated The accessor-backed object-spread protocol is the default; accepted as a no-op. */
     allowHookObjectSpread?: boolean;
   } = {},
 ): ModuleIR {
@@ -3591,6 +3769,22 @@ export function analyzeModule(
   }
   const names = identifierNames(program, dead);
 
+  const moduleArrays = new Map<string, { node: t.ArrayExpression; kind: "const" | "let" | "var" }>();
+  for (const statement of program.body) {
+    const declaration =
+      statement.type === "VariableDeclaration"
+        ? statement
+        : statement.type === "ExportNamedDeclaration" && statement.declaration?.type === "VariableDeclaration"
+          ? statement.declaration
+          : null;
+    if (!declaration) continue;
+    for (const declarator of declaration.declarations) {
+      if (declarator.id.type === "Identifier" && declarator.init?.type === "ArrayExpression") {
+        moduleArrays.set(declarator.id.name, { node: declarator.init, kind: declaration.kind as "const" | "let" | "var" });
+      }
+    }
+  }
+
   const module: ModuleScope = {
     ...scope,
     locals: new Set([
@@ -3604,7 +3798,7 @@ export function analyzeModule(
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
     resolveLocalBoundary: options.resolveLocalBoundary,
-    allowHookObjectSpread: options.allowHookObjectSpread,
+    moduleArrays,
   };
 
   // Hooks first, to a fixed point: a hook may consume another declared later

@@ -127,9 +127,10 @@ source as ordinary React. Create `bridge(CompiledComponent)` once at module
 scope in a React-owned parent or seam module; React parents render the bridge,
 while compiled parents import the original compiled component. Include every
 relative component and custom-hook dependency, but never compile node_modules.
-If a compiled custom hook returns an object with spread syntax, replace it with
-an explicit behavior-equivalent property list so its reactive shape can be
-analyzed.
+A compiled custom hook may return `{ ...base, extra }` when `base` is a
+reactive object binding; the spread's fields stay live through the accessor
+protocol. A spread of a non-reactive value still needs an explicit property
+list.
 
 Temporarily enable `logGraph`. Require the selected component and local hooks to
 report `native`, or document every accepted compat, bailout, component island,
@@ -226,10 +227,12 @@ share the compiler pipeline. Keep the first leaf self-contained, or move its
 whole local component/hook dependency closure into `src/fgr`. Plain JavaScript
 utilities can remain outside that directory.
 
-Custom hooks must expose an analyzable return shape. In `0.1.x`, return a plain
-object with explicit properties, an array, or a single value; object spread in a
-hook return produces a `hook-return` bailout. Preserve behavior when expanding a
-spread into explicit fields.
+Custom hooks must expose an analyzable return shape: a plain object with
+explicit properties, an array, a single value, or an object whose leading
+spread comes from a reactive object binding (`return { ...base, extra }`). A
+spread of a non-reactive value, or one written after explicit fields, produces
+a `hook-return` bailout; preserve behavior when expanding such a spread into
+explicit fields.
 
 Components imported from bare npm packages and local class components stay on
 React through automatic islands. Unknown third-party hooks use hook islands.
