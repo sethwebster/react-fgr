@@ -532,12 +532,17 @@ export interface ReactContextSeam {
  * computations that read it.
  */
 export function provideContext<T>(context: Context<T>, value: Accessor<T> | T, children: () => Child): Child {
+  // The object may be React's own, from a module this compiler never saw — a
+  // shared store's `createContext` in a directive-less file. Adopting it here
+  // is what gives it a key; without one every foreign context collides on
+  // `undefined` and a consumer reads whatever was provided last.
+  const owned = adoptReactContext<T>(context);
   return scope(() => {
     const entry: ContextEntry = {
-      context: context as Context<unknown>,
+      context: owned as Context<unknown>,
       value: (typeof value === "function" ? value : () => value) as Accessor<unknown>,
     };
-    setContext(context.id, entry);
+    setContext(owned.id, entry);
     // Children that are reactive slots run after this scope has closed, so they
     // are tagged with it. Without that, a provider forwarding its own `children`
     // prop — `<Ctx.Provider>{children}</Ctx.Provider>`, the shape every
@@ -553,10 +558,14 @@ export function provideContext<T>(context: Context<T>, value: Accessor<T> | T, c
  * children still takes precedence over the React providers further out.
  */
 export function useContext<T>(context: Context<T>): Accessor<T> {
-  const found = nearestContext([context.id, REACT_CONTEXT_SEAM]);
-  if (!found) return () => context.defaultValue;
-  if (found.key === context.id) return (found.value as ContextEntry).value as Accessor<T>;
-  return (found.value as ReactContextSeam).read(context);
+  // Adopted for the same reason a provider is: the key has to exist before it
+  // can be looked up, and an unadopted foreign object also has no
+  // `defaultValue` — React keeps that in `_currentValue`.
+  const owned = adoptReactContext<T>(context);
+  const found = nearestContext([owned.id, REACT_CONTEXT_SEAM]);
+  if (!found) return () => owned.defaultValue;
+  if (found.key === owned.id) return (found.value as ContextEntry).value as Accessor<T>;
+  return (found.value as ReactContextSeam).read(owned);
 }
 
 /* ------------------------------------------------------------------ */

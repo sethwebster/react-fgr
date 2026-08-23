@@ -45,6 +45,7 @@ import {
   type Context,
   type ContextEntry,
   isContextEntry,
+  adoptReactContext,
   reactContextValues,
   REACT_CONTEXT_SEAM,
   type ReactContextSeam,
@@ -181,11 +182,14 @@ function contextSeam(onRequest: () => void): ContextSeam {
   return {
     seam: {
       read<T>(context: Context<T>): Accessor<T> {
-        let value = sources.get(context.id);
+        // Adopted here too: the seam is reachable directly, and an unkeyed
+        // object would share one source with every other foreign context.
+        const owned = adoptReactContext<T>(context);
+        let value = sources.get(owned.id);
         if (!value) {
-          value = source<unknown>(latest.has(context.id) ? latest.get(context.id) : context.defaultValue);
-          sources.set(context.id, value);
-          requested.push(context as Context<unknown>);
+          value = source<unknown>(latest.has(owned.id) ? latest.get(owned.id) : owned.defaultValue);
+          sources.set(owned.id, value);
+          requested.push(owned as Context<unknown>);
           onRequest();
         }
         return () => readSource(value) as T;
@@ -196,7 +200,7 @@ function contextSeam(onRequest: () => void): ContextSeam {
     },
     taps: () => requested,
     publish(context, value) {
-      const target = sources.get(context.id);
+      const target = sources.get(adoptReactContext(context).id);
       if (target) writeSourceValue(target, value);
     },
   };
