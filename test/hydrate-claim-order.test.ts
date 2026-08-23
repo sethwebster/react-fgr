@@ -123,6 +123,64 @@ describe("claim order survives an eager sibling after a lazy slot", () => {
   });
 });
 
+describe("render-prop views claim at materialize position (#42)", () => {
+  it("hydrates rows a compiled render prop produced, and they stay alive", async () => {
+    // The callback is a value at construction; its views exist only once the
+    // callee's row slot materializes them, so the claims walk the server
+    // markup in document order like any other slot content.
+    const { container, dispose } = roundTrip(`
+      function List({ items, renderItem }) {
+        return <ul>{items.map((item) => <li key={item.id}>{renderItem(item)}</li>)}</ul>;
+      }
+      function App() {
+        const [suffix, setSuffix] = useState("!");
+        const [items] = useState([{ id: 1, label: "a" }, { id: 2, label: "b" }]);
+        return (
+          <div>
+            <button id="s" onClick={() => setSuffix("?")}>s</button>
+            <List items={items} renderItem={(item) => <b>{item.label}{suffix}</b>} />
+          </div>
+        );
+      }
+    `);
+    const rows = container.querySelectorAll("li");
+    expect(rows.length).toBe(2);
+    expect(container.querySelector("ul")?.textContent).toBe("a!b!");
+
+    // Adopted, not rebuilt: the update lands on the server's own elements.
+    const adopted = container.querySelector("li b");
+    (container.querySelector("#s") as HTMLElement).dispatchEvent(new Event("click", { bubbles: true }));
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(container.querySelector("ul")?.textContent).toBe("a?b?");
+    expect(container.querySelector("li b")).toBe(adopted);
+    dispose();
+  });
+
+  it("hydrates a JSX const inlined after a lazy slot", async () => {
+    // A view local inlines as its use position's view, so it defers behind an
+    // earlier conditional slot exactly as the written-out element would.
+    const { container, dispose } = roundTrip(`
+      function App() {
+        const [open, setOpen] = useState(false);
+        const footer = <p id="footer">end</p>;
+        return (
+          <div>
+            {open && <div className="body">body</div>}
+            <button id="t" onClick={() => setOpen(!open)}>t</button>
+            {footer}
+          </div>
+        );
+      }
+    `);
+    expect(container.querySelector("#footer")?.textContent).toBe("end");
+    (container.querySelector("#t") as HTMLElement).dispatchEvent(new Event("click", { bubbles: true }));
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(container.querySelector(".body")?.textContent).toBe("body");
+    expect(container.querySelector("#footer")?.textContent).toBe("end");
+    dispose();
+  });
+});
+
 describe("claim order inside a component's children array", () => {
   it("hydrates a conditional before a compiled call in children", async () => {
     // Same family one level down: the children array claims when its thunk

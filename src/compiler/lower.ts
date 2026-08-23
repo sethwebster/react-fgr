@@ -8,7 +8,7 @@
  */
 
 import * as t from "@babel/types";
-import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
+import { isReferencePosition, patternNames, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
@@ -23,6 +23,7 @@ import type {
   ModuleIR,
   PropIR,
   View,
+  ViewCallback,
   ParamBinding,
   Mode,
 } from "./ir.js";
@@ -246,6 +247,40 @@ function branchThunk(bindings: BranchBinding[] | undefined, view: View, env: LEn
 }
 
 /**
+ * A view-returning function: a render prop, or a local JSX-returning helper.
+ * Parameters bind plain per-invocation values, so they shadow any reactive
+ * outer binding of the same name; leading `const`s scope like a list row's
+ * (reactive ones as thunks that recompute per read). The produced view reads
+ * the unit's reactive bindings live, so it updates fine-grained; the caller
+ * re-invokes only when the arguments themselves change.
+ */
+function emitViewCallback(callback: ViewCallback, env: LEnv, e: Emitter): t.ArrowFunctionExpression {
+  const names = callback.params.flatMap((param) => patternNames(param));
+  const inner = fork(env, [], names);
+  const params = callback.params.map((param) => expr(param as t.Node, inner, e)) as t.ArrowFunctionExpression["params"];
+  const declarations: t.Statement[] = [];
+  for (const binding of callback.bindings) {
+    const value = expr(binding.expr, inner, e);
+    declarations.push(
+      t.variableDeclaration("const", [
+        t.variableDeclarator(t.identifier(binding.name), binding.reactive ? thunk(value) : value),
+      ]),
+    );
+    if (binding.reactive) inner.accessors.add(binding.name);
+    else {
+      inner.accessors.delete(binding.name);
+      inner.sources.delete(binding.name);
+      inner.inputs.delete(binding.name);
+    }
+  }
+  const body = emitView(callback.view, inner, e);
+  return t.arrowFunctionExpression(
+    params,
+    declarations.length ? t.blockStatement([...declarations, t.returnStatement(body)]) : body,
+  );
+}
+
+/**
  * `() => count()` is just `count`. Collapsing it removes a closure per binding
  * and makes the emitted graph read the way the IR describes it.
  */
@@ -437,6 +472,14 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
 
     case "function": {
       const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
+      return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
+    }
+
+    case "view-function": {
+      // Marked with `renderProp`, so a React island receiving it by name can
+      // wrap it into an element-producing callback; compiled callers just
+      // call it and materialize the returned view.
+      const fn = t.callExpression(e.helper("renderProp"), [emitViewCallback(binding.callback!, env, e)]);
       return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
     }
 
@@ -1156,7 +1199,7 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
 }
 
-function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false): t.ObjectProperty {
+function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty {
   let value: t.Expression;
   if (prop.jsxView) {
     // A JSX-valued prop is a view, not data: wrapped so a React island can
@@ -1165,6 +1208,17 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false): t.
       propKey(prop.name),
       t.callExpression(e.helper("jsxProp"), [thunk(emitView(prop.jsxView, env, e))]),
     );
+  }
+  if (prop.renderProp) {
+    // A render prop crosses as a function value behind the accessor protocol:
+    // a compiled callee reads it through readInput and calls it; a React
+    // island unwraps to the marked function and re-wraps it into an
+    // element-producing callback (see toReactElement). An island's `children`
+    // skips the thunk — React's children position never goes through
+    // readInput, so the marked function must arrive bare for the seam to
+    // recognize function-as-children.
+    const marked = t.callExpression(e.helper("renderProp"), [emitViewCallback(prop.renderProp, env, e)]);
+    return t.objectProperty(propKey(prop.name), island && prop.name === "children" ? marked : thunk(marked));
   }
   if (prop.handler) {
     value = emitHandler(prop, env, e);
@@ -1268,6 +1322,11 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "fragment":
       return t.arrayExpression(deferEagerAfterSlot(view.children, emitChildren(view.children, env, e)));
 
+    case "callback":
+      // A render prop in children position: a marked view-returning function
+      // the callee invokes. Constructing it claims nothing.
+      return t.callExpression(e.helper("renderProp"), [emitViewCallback(view.callback, env, e)]);
+
     case "element": {
       const plan = planElement(view, env, e);
       if (plan) return emitTemplate(plan, env, e);
@@ -1327,7 +1386,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       const isIsland = view.island || (name && e.bailouts.has(name));
       const compactInput = !isIsland && !view.runtime;
       const hasSpread = view.props.some((prop) => prop.spread);
-      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, compactInput));
+      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, compactInput, !!isIsland));
 
       let childrenProperty: t.ObjectProperty | null = null;
       if (view.children.length) {
@@ -1346,6 +1405,10 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
             )
           : children;
         const single = children.length === 1 && isAccessorExpression(children[0], env);
+        // A sole render-prop child crossing to an island arrives bare: React's
+        // children position never goes through readInput, and the seam
+        // recognizes the marked function as function-as-children.
+        const soleCallback = isIsland && view.children.length === 1 && view.children[0].kind === "callback";
         // The children array claims when its thunk runs, so the same
         // document-order rule as the fragment case applies inside it. Island
         // children belong to React, which orders its own hydration.
@@ -1356,7 +1419,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
             ? foreign.length === 1
               ? foreign[0]
               : t.arrayExpression(foreign)
-            : single
+            : single || soleCallback
               ? children[0]
               : thunk(ordered.length === 1 ? ordered[0] : t.arrayExpression(ordered)),
         );

@@ -3,6 +3,59 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — JSX in expression positions: views are the convention, marks are the seam (#42)
+
+Learned: the callee side of a compiled render prop needed *zero* new machinery
+— `renderItem(item)` in a view position already lowers to
+`readInput(renderItem)(item)` inside a dynamic slot, and the slot materializes
+whatever comes back. The whole feature is the caller side (compile the
+callback's JSX to a view-returning function) plus one runtime mark
+(`renderProp` in dom.ts): a React island `readInput`s the prop, sees the mark,
+and hands React `(...args) => toReactNode(() => fn(...args))` — each
+invocation a keyed `ReactiveChildren`, so island render props re-materialize
+per call (island semantics) while a caller signal read inside the produced
+view still updates in place, because the reads are live inside the island's
+root. `readInput` calling any function once is why the mark must cross behind
+a thunk everywhere except an island's `children`, which never goes through
+`readInput` — that one crosses bare so function-as-children works.
+
+Learned: guard-branch and list-row JSX `const`s were a *silent* hole, not a
+refusal — `if (w) { const icon = <i/>; return <p>{icon}</p> }` compiled
+`native` and emitted raw JSX into the output (probe against v0.2.22;
+`new Function` throws on it). BranchBindings never went through
+analyzeDeclarator's jsx-expression bail. Now they become branch-scoped view
+locals; same treatment in `analyzeViewCallback` bodies.
+
+Decided: a JSX `const` re-analyzes a *clone per use* against its
+declaration-time env, so multiple uses are independent materializations —
+React re-evaluates per position and never shares DOM. The escape check is
+counting: source reads (over the post-fold statement list — the pre-fold body
+counted the folded-away `let` assignment and falsely refused guarded-let JSX)
+minus view-position resolutions; a shortfall refuses by name. Known
+limitation, accepted: a multi-used JSX local nested inside another JSX local
+inflates the resolved count and can mask one opaque escape in the same unit;
+and a *dead* JSX local referencing another falsely refuses (loud and safe).
+
+Decided: view functions (local JSX-returning helpers) are analyzed at the
+*end* of analyzeBody, not at their declaration — a closure body runs at call
+time, so `const renderRow = (x) => <li>{x}{suffix}</li>` may read state
+declared after it; eager analysis would have treated `suffix` as
+non-reactive and emitted a raw source read. `.map(renderRow)` by reference
+inlines the cloned fn into analyzeMap (keyed list); a recursive
+`.map(self)` is detected via an `analyzing` flag and stays a dynamic call
+instead of inlining forever.
+
+Deferred: guard ladders *inside* a render-prop body (`(x) => { if (a) return
+<b/>; return <i/>; }`) refuse with the single-trailing-return message —
+conditional-expression bodies cover the common case; folding the guard-tree
+machinery into `analyzeViewCallback` is mechanical when the field asks.
+Deferred: a bailed *hook* whose body kept JSX re-emits it raw (pre-existing —
+react-compat transforms only components/classes); `test/render-props.test.ts`
+uses compileModule for that fixture. Deferred: fuzzer plan segments for
+render props/JSX locals, and the next-store field usage + census pin (the
+work item excludes next-store); the differential suite
+(`test/differential/render-props.test.ts`) is the React-as-oracle bar here.
+
 ## 2026-08-23 — Hook shape limits: spread default, island rest/defaults, named deps, context bindings (#46)
 
 Learned: the spread protocol was complete end to end (hookSignature's

@@ -612,6 +612,9 @@ function describeUnit(unit: ComponentIR, view: View | null): string[] {
           }`,
         );
         break;
+      case "view-function":
+        lines.push(`  view-fn     ${binding.name}`);
+        break;
       case "ref":
         lines.push(`  ref         ${binding.name}`);
         break;
@@ -679,6 +682,8 @@ function describeView(view: View, indent: string): string[] {
         `${indent}provide ${describeTarget(view.context)} <- ${view.valueDeps.join(", ") || "static"}`,
         ...view.children.flatMap((child) => describeView(child, indent + "  ")),
       ];
+    case "callback":
+      return [`${indent}(...) =>`, ...describeView(view.callback.view, indent + "  ")];
   }
 }
 

@@ -1297,11 +1297,22 @@ describe("soundness", () => {
     expect(diagnostics.map((d) => d.code)).toContain("class-island");
   });
 
-  it("rejects JSX in arbitrary expression positions instead of emitting it raw", () => {
-    const { diagnostics, code } = build(`
+  it("claims JSX assigned to a const and rendered in the view (#42)", () => {
+    const { diagnostics, report } = build(`
       function App() {
         const el = <div>loose</div>;
         return <div>{el}</div>;
+      }
+    `);
+    expect(report).toEqual([{ name: "App", kind: "component", mode: "native" }]);
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  });
+
+  it("rejects JSX flowing into an opaque call instead of emitting it raw", () => {
+    const { diagnostics, code } = build(`
+      function transform(x) { return x; }
+      function App() {
+        return <div>{transform(<div>loose</div>)}</div>;
       }
     `);
     expect(diagnostics.map((d) => d.code)).toContain("jsx-expression");
