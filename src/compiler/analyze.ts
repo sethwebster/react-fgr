@@ -1543,7 +1543,7 @@ function analyzeDeclarator(
 
     const builtin = BUILTIN_HOOKS[hook];
     if (builtin) {
-      declareBuiltinHook(declarator, init, hook, builtin, bindings, ctx);
+      declareBuiltinHook(declarator, init, hook, builtin, bindings, ctx, useCounts);
       return;
     }
 
@@ -1630,7 +1630,28 @@ function declareDestructuredDerived(
   });
   env.accessors.add(source);
 
-  const pattern = declarator.id;
+  // A `void` pattern (or any future non-LVal id) falls through to `refuse`.
+  bindDestructuredFields(declarator.id as t.LVal, source, bindings, ctx, useCounts, () =>
+    ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator),
+  );
+}
+
+/**
+ * Binds each field of a flat destructuring pattern as a derived read off a
+ * named accessor, with aliases (`{ a: b }`) and defaults (`{ a = fallback }`).
+ * `refuse` reports any other spelling — nested patterns, rest, computed keys —
+ * with the caller's diagnostic, so the same shapes are recognized wherever a
+ * reactive value is destructured.
+ */
+function bindDestructuredFields(
+  pattern: t.LVal,
+  source: string,
+  bindings: Binding[],
+  ctx: Ctx,
+  useCounts: Map<string, number>,
+  refuse: () => void,
+) {
+  const env = ctx.env;
   const emit = (name: string, access: t.Expression) => {
     bindings.push({
       kind: "derived",
@@ -1664,7 +1685,7 @@ function declareDestructuredDerived(
     for (const property of pattern.properties) {
       const bound = property.type === "ObjectProperty" && !property.computed ? named(property.value) : null;
       if (!bound) {
-        ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+        refuse();
         return;
       }
       const key =
@@ -1682,7 +1703,7 @@ function declareDestructuredDerived(
       if (!element || !ok) return;
       const bound = named(element);
       if (!bound) {
-        ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+        refuse();
         ok = false;
         return;
       }
@@ -1691,7 +1712,7 @@ function declareDestructuredDerived(
     return;
   }
 
-  ctx.bail("destructure-shape", "Only simple destructuring of a reactive value is supported.", declarator);
+  refuse();
 }
 
 /** An initializer React would store as is: it cannot be a function value. */
@@ -1755,21 +1776,50 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
 
   if (!fields) return;
   for (const property of fields.properties) {
-    if (property.type !== "ObjectProperty" || property.computed || property.value.type !== "Identifier") {
+    if (property.type === "RestElement") {
+      ctx.bail(
+        "state-pattern",
+        "A rest pattern in `useState`'s destructured value is not supported; bind the state to one name and derive the remainder from it.",
+        declarator,
+      );
+      return;
+    }
+    if (property.computed) {
       ctx.bail("state-pattern", "Only simple destructuring of `useState`'s value is supported.", declarator);
       return;
     }
+    // Aliases and defaults, the same shapes any destructured reactive value
+    // takes: `[{ width: w, depth = 1 }, setSize]`. The default is re-checked
+    // on every read (the signal changes without this declaration re-running),
+    // and applies to `undefined` only, as React's destructuring would.
+    let target: t.Node = property.value;
+    let fallback: t.Expression | null = null;
+    if (target.type === "AssignmentPattern" && target.left.type === "Identifier") {
+      fallback = target.right as t.Expression;
+      target = target.left;
+    }
+    if (target.type !== "Identifier") {
+      ctx.bail(
+        "state-pattern",
+        "Nested destructuring of `useState`'s value is not supported; bind the field to one name and destructure it in a separate statement.",
+        declarator,
+      );
+      return;
+    }
     const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+    const read: t.Expression = t.memberExpression(t.identifier(name), t.identifier(key));
     bindings.push({
       kind: "derived",
-      name: property.value.name,
-      expr: t.memberExpression(t.identifier(name), t.identifier(key)),
+      name: target.name,
+      expr: fallback
+        ? t.callExpression(t.identifier("defaulted"), [read, t.arrowFunctionExpression([], fallback)])
+        : read,
       block: null,
       deps: [name],
       memoized: false,
       explicit: false,
     });
-    env.accessors.add(property.value.name);
+    env.accessors.add(target.name);
   }
 }
 
@@ -1941,6 +1991,7 @@ function declareBuiltinHook(
   builtin: BuiltinHook,
   bindings: Binding[],
   ctx: Ctx,
+  useCounts: Map<string, number>,
 ) {
   const env = ctx.env;
   const accessors: string[] = [];
@@ -1952,6 +2003,34 @@ function declareBuiltinHook(
       env.accessors.add(name);
     }
   };
+
+  // `const { user: u, locale = "en" } = useContext(Ctx)` (and the tuple
+  // spelling): the context value is still one reactive read; each destructured
+  // field is a derived accessor off it, with the same alias and default
+  // handling any destructured reactive value gets. Enumerative on purpose —
+  // `useContext` is the field-sighted case (#46); other value-shaped built-ins
+  // keep the by-name refusal until a sighting argues for them.
+  if (hook === "useContext" && builtin.shape === "value" && (pattern.type === "ObjectPattern" || pattern.type === "ArrayPattern")) {
+    const source = ctx.module.fresh(`_$context${bindings.length}`);
+    bind("value", source);
+    bindings.push({
+      kind: "hook",
+      pattern: t.identifier(source),
+      call: init,
+      hook,
+      accessors,
+      setters: {},
+      builtin: { helper: builtin.helper, args: builtin.args },
+    });
+    bindDestructuredFields(pattern, source, bindings, ctx, useCounts, () =>
+      ctx.bail(
+        "hook-pattern",
+        "Only flat destructuring of a `useContext` result is supported (aliases and defaults included); bind a nested value to one name and destructure it in a separate statement.",
+        declarator,
+      ),
+    );
+    return;
+  }
 
   if (pattern.type === "ArrayPattern" && builtin.shape === "array") {
     let ok = true;
