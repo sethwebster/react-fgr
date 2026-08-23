@@ -405,6 +405,13 @@ export interface ComponentIR {
   /** Default expressions keyed by local name. */
   defaults: Record<string, t.Expression>;
   propsName: string;
+  /**
+   * True when a destructuring unit reads the props record anyway: the analyzer
+   * normalized a rest binding's static-key reads onto it. The parameter then
+   * carries a synthesised name, so lowering can bind props member reads without
+   * capturing a source identifier that happens to be spelled `props`.
+   */
+  readsProps?: boolean;
   bindings: Binding[];
   effects: EffectIR[];
   view: View | null;

@@ -351,13 +351,19 @@ function snapshotPrelude(
     );
   }
   for (const name of propSnapshots) {
-    const local = e.local(`_$p_${name}`);
+    const local = e.local(`_$p_${name.replace(/[^A-Za-z0-9_$]/g, "_")}`);
     propMap.set(name, local);
+    const key = propKey(name);
     prelude.push(
       t.variableDeclaration("const", [
         t.variableDeclarator(
           t.identifier(local),
-          t.callExpression(t.memberExpression(t.identifier(env.propsName ?? "props"), t.identifier(name)), []),
+          // `readInput`, not a call: a prop arrives as an accessor from a
+          // compiled parent and as a compact source from a bridge, and a
+          // handler entry snapshot must read both.
+          t.callExpression(e.helper("readInput"), [
+            t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral"),
+          ]),
         ),
       ]),
     );
@@ -1641,10 +1647,10 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 /* ------------------------------------------------------------------ */
 
 function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[] {
-  if (ir.destructured === null) {
+  if (ir.destructured === null || ir.readsProps) {
     env.propsName = ir.propsName;
     e.helper("readInput");
-    return [];
+    if (ir.destructured === null) return [];
   }
   const statements: t.Statement[] = [];
   // The rest binding is a reactive remainder record over the props input minus

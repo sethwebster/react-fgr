@@ -3,6 +3,48 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Rest reads normalize onto the props path (#55)
+
+Learned: the whole feature is a pre-pass. `rest.defaultValue` and
+`rest["aria-label"]` are rewritten to reads off the props parameter *before*
+`analyzeBody` runs, so reactivity, handler snapshots and effect dependencies
+all arrive by construction — `restProps` hands out exactly what the props
+record hands out for a key, so nothing downstream can tell the two apart. No
+runtime entry point was added; `readInput(_$props.defaultValue)` is the entire
+lowering. A key the pattern destructured folds to `undefined` at compile time
+(the proxy hides it, which is also React's answer).
+
+Learned: routing through that path exposed two live holes nothing had reached.
+`props["aria-label"]` was never normalized — `applyProp` received the accessor
+and the DOM got `aria-label="() => ..."`. And a handler's snapshot prelude
+emitted `props.x()`, which throws for a bridged parent, because bridge props
+are compact sources, not accessors; it now emits `readInput(props.x)`. Both are
+pinned in test/rest-reads.test.ts ("the props-object path the rest reads
+share") — the bridge one fails against v0.2.23.
+
+Learned: mutating the source AST in the pre-pass leaked into the React
+fallback. A unit that bails for an unrelated reason is re-emitted from the
+program AST by react-compat, so a normalized body emitted `_$props.x` naming a
+parameter React never passes. The pre-pass now normalizes a clone, and the
+props parameter takes a `fresh("_$props")` name so a source-level `const props`
+in the same body cannot be captured. Pinned by "hands React the source it wrote
+when a reading unit bails for another reason".
+
+Decided: `Ctx.rest.uses` stays a pure count. Because normalization removes every
+static read before the check runs, the surviving-reference test is unchanged —
+what changed is only the message, which now names the class it found (computed
+key, enumeration, write, escape) instead of one generic sentence. Writes
+(`rest.x = 1`, `delete rest.x`) are deliberately *not* normalized so they fall
+into that check rather than emitting `readInput(...) = 1`.
+
+Deferred: the fuzzer's `spread` segment does not generate reads; the
+differential fixtures in test/differential/spread-props.test.ts are the React
+oracle for now. `props.x = 1` on a props-object unit still emits an assignment
+to a rewritten read — it refuses today for an unrelated reason
+(`reactive-statement`), so no shape reaches lowering, but the hole is real if
+that refusal ever narrows. Rest patterns in hook parameters keep `hook-params`,
+per the spec's out-of-scope list.
+
 ## 2026-08-23 — The seven-spec sweep landed: #41–#47 merged, 696 → 872 tests
 
 Learned: parallel worktree agents on one compiler file-set collide in a
