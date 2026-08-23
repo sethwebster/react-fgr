@@ -3,6 +3,48 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Unit bodies are guard trees; the dropped-guard hook bug (#43)
+
+Learned: a hook with an early return has been compiling *wrong*, not refusing.
+`analyzeBody` collected `if (x) return v` into `tail`, `buildView` consumed it
+for components, and `emitHook` read only `returns` — so a guard in a hook body
+vanished and the final branch always won (probe: `useWarmth` under v0.2.22
+emitted the warm/hot conditional with no trace of `count < 10`). No test
+caught it because no suite hook carried a guard. The fix folds a hook's guard
+tree into one nested conditional (`mergedGuardReturn` in analyze.ts) whose
+laziness is exactly React's: a later arm, and its branch-local consts (an IIFE
+arm), evaluate only when every earlier guard failed.
+
+Learned: `match` selects by `String(key())` where `switch` compares strictly,
+so lowering a switch naively would let a number match a string case spelled the
+same. Case keys are typed (`s:`/`v:`) and the emitted discriminant accessor
+tags by `typeof`; `case 1` and `case "1"` stay distinct (pinned in
+test/control-flow.test.ts, "strict comparison").
+
+Decided: statements between guards stay hoisted unit bindings (lazy thunks when
+reactive), as the single-guard path always did, rather than moving into
+alternate thunks. Sound for the reactive case — a derived only evaluates when
+the surviving branch reads it — and the eager non-reactive const's throw-timing
+divergence is pre-existing. What that region now *refuses* is what laziness
+cannot save: assignments (control-flow, post-branch reassignment message) and
+hook calls (the new dedicated `conditional-hook` code, which also covers hooks
+inside branch bodies — React's own rules-of-hooks line).
+
+Decided: a hook guard ladder whose branches return objects merges to shape
+"value" (whole-result accessor) rather than a field-merged object signature —
+honest, and a destructuring caller gets the existing `hook-pattern` refusal.
+Merging equal-keyed branch objects field-by-field is a natural extension when
+the field demands it.
+
+Deferred: numeric `for (let i = 0; …)` accumulation — only
+`const a = []; for (const x of list) a.push(<jsx key=…/>)` rendered once folds
+(to `.map()`, reusing analyzeMap's row bindings and refusals verbatim); a
+`switch` in a hook body with a non-plain-read discriminant (it would re-run
+effects per case test) refuses by name; fuzzer plan segments for guard ladders
+and loop accumulation — the fuzz and differential suites stayed green over the
+new shapes' building blocks, and test/control-flow.test.ts pins
+mount/toggle/effect-order/hydration directly.
+
 ## 2026-08-23 — Consumption claims a component: rendered as a tag means component (#40, v0.2.22)
 
 Learned: #39's stated edge ("a hook-free passthrough stays unclaimed —

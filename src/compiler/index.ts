@@ -658,6 +658,15 @@ function describeView(view: View, indent: string): string[] {
         ...describeView(view.consequent, indent + "  "),
         ...(view.alternate ? describeView(view.alternate, indent + "  ") : []),
       ];
+    case "match":
+      return [
+        `${indent}match <- ${view.deps.join(", ") || "static"}`,
+        ...view.cases.flatMap((entry) => [
+          `${indent}  case ${entry.key}`,
+          ...describeView(entry.body, indent + "    "),
+        ]),
+        ...(view.fallback ? [`${indent}  default`, ...describeView(view.fallback.body, indent + "    ")] : []),
+      ];
     case "each":
       return [
         `${indent}each <- ${view.deps.join(", ") || "static"}${view.key ? " (keyed)" : " (by index)"}`,

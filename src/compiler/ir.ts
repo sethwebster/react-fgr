@@ -167,9 +167,21 @@ export type View =
   | TextView
   | DynamicView
   | WhenView
+  | MatchView
   | EachView
   | FragmentView
   | ProviderView;
+
+/**
+ * A `const` scoped to one branch of a guard, a switch case, or a list row.
+ * A reactive one is emitted as a thunk inside the branch's closure, so it
+ * recomputes per read exactly as React recomputes it per render.
+ */
+export interface BranchBinding {
+  name: string;
+  expr: t.Expression;
+  reactive: boolean;
+}
 
 export interface PropIR {
   name: string;
@@ -252,6 +264,22 @@ export interface WhenView {
   alternate: View | null;
   /** `left && right`: the falsy left operand is rendered, as React does. */
   logical?: boolean;
+  /** Branch-local `const`s from a guard body, emitted inside the consequent thunk. */
+  bindings?: BranchBinding[];
+}
+
+/**
+ * `switch` over a discriminant where every case returns a view. Lowered to the
+ * runtime's `match`, keyed so a string discriminant and a non-string one with
+ * the same text stay distinct — `switch` compares strictly.
+ */
+export interface MatchView {
+  kind: "match";
+  discriminant: t.Expression;
+  deps: string[];
+  cases: Array<{ key: string; bindings: BranchBinding[]; body: View }>;
+  /** The `default` branch, or the view the body falls through to when absent. */
+  fallback: { bindings: BranchBinding[]; body: View } | null;
 }
 
 export interface EachView {
@@ -266,7 +294,7 @@ export interface EachView {
    * row. A reactive one becomes a row-scoped derived accessor, so
    * `const isActive = pathname === link.href` tracks the route per row.
    */
-  bindings: Array<{ name: string; expr: t.Expression; reactive: boolean }>;
+  bindings: BranchBinding[];
   body: View;
 }
 

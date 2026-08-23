@@ -1255,9 +1255,14 @@ Every first-party React 19 hook and construct compiles natively: `useState`
 `useTransition`, `useOptimistic`, `useActionState`, `useDeferredValue`, `useId`,
 `useImperativeHandle`, `use()`,
 `Suspense`, `lazy`, error boundaries, portals, `memo`, custom hooks, destructured
-and object props, prop defaults, `children`, early returns, conditionals, keyed
+and object props, prop defaults, `children`, guard ladders of early returns
+(with branch-local `const`s and `if`/`else` returns, in components and in
+hooks), `switch` over a literal-labelled discriminant, `for...of` loops that
+accumulate a keyed list rendered once, conditionals, keyed
 lists, event handlers, dynamic attributes, fragments, and SVG — bare or through
-the `React.` namespace.
+the `React.` namespace. A conditional hook call stays a refusal, under its own
+`conditional-hook` code — React's rules of hooks draw that line, not the
+compiler.
 
 React itself is needed for exactly two things, both auto-islanded: local class
 components, and components imported from uncompiled npm packages. An application

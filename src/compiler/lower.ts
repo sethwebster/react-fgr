@@ -16,6 +16,7 @@ import { rawExportNameOf } from "./manifest.js";
 import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
+  BranchBinding,
   ComponentIR,
   EffectIR,
   HookIR,
@@ -212,6 +213,36 @@ function expr<T extends t.Node>(node: T, env: LEnv, e: Emitter): T {
 
 function thunk(body: t.Expression): t.ArrowFunctionExpression {
   return t.arrowFunctionExpression([], body);
+}
+
+/**
+ * A guard branch's thunk: its `const`s are scoped inside the branch closure —
+ * a reactive one as a thunk that recomputes per read (the same shape as a list
+ * row's bindings), a static one as a plain value — and shadow any outer
+ * binding of the same name for the branch's view.
+ */
+function branchThunk(bindings: BranchBinding[] | undefined, view: View, env: LEnv, e: Emitter): t.ArrowFunctionExpression {
+  if (!bindings?.length) return thunk(emitView(view, env, e));
+  const branchEnv = fork(env);
+  const declarations: t.Statement[] = [];
+  for (const binding of bindings) {
+    const value = expr(binding.expr, branchEnv, e);
+    declarations.push(
+      t.variableDeclaration("const", [
+        t.variableDeclarator(t.identifier(binding.name), binding.reactive ? t.arrowFunctionExpression([], value) : value),
+      ]),
+    );
+    if (binding.reactive) branchEnv.accessors.add(binding.name);
+    else {
+      branchEnv.accessors.delete(binding.name);
+      branchEnv.sources.delete(binding.name);
+      branchEnv.inputs.delete(binding.name);
+    }
+  }
+  return t.arrowFunctionExpression(
+    [],
+    t.blockStatement([...declarations, t.returnStatement(emitView(view, branchEnv, e))]),
+  );
 }
 
 /**
@@ -1015,6 +1046,10 @@ function collectSelectorSources(view: View, env: LEnv): string[] {
       walk(current.consequent);
       if (current.alternate) walk(current.alternate);
     }
+    if (current.kind === "match") {
+      for (const entry of current.cases) walk(entry.body);
+      if (current.fallback) walk(current.fallback.body);
+    }
     if (current.kind === "each") walk(current.body);
   };
   walk(view);
@@ -1100,7 +1135,8 @@ function emitChildren(children: View[], env: LEnv, e: Emitter): t.Expression[] {
  * they position through their own host mount.
  */
 function deferEagerAfterSlot(views: View[], children: t.Expression[]): t.Expression[] {
-  const isSlot = (view: View) => view.kind === "when" || view.kind === "each" || (view.kind === "dynamic" && view.reactive);
+  const isSlot = (view: View) =>
+    view.kind === "when" || view.kind === "match" || view.kind === "each" || (view.kind === "dynamic" && view.reactive);
   const lazyAt = views.findIndex(isSlot);
   if (lazyAt === -1) return children;
   return children.map((child, index) => {
@@ -1215,10 +1251,38 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "when": {
       const args: t.Expression[] = [
         accessor(expr(view.test, env, e), env),
-        thunk(emitView(view.consequent, env, e)),
+        branchThunk(view.bindings, view.consequent, env, e),
       ];
       if (view.alternate) args.push(thunk(emitView(view.alternate, env, e)));
       return t.callExpression(e.helper(view.logical ? "and" : "when"), args);
+    }
+
+    case "match": {
+      // `switch` compares strictly, `match` selects by string key. Typing the
+      // key (`s:` for strings, `v:` for everything else) keeps a string
+      // discriminant from colliding with a number spelled the same.
+      const value = t.identifier(e.local("_$disc"));
+      const key = t.arrowFunctionExpression(
+        [],
+        t.blockStatement([
+          t.variableDeclaration("const", [t.variableDeclarator(value, expr(view.discriminant, env, e))]),
+          t.returnStatement(
+            t.conditionalExpression(
+              t.binaryExpression("===", t.unaryExpression("typeof", value), t.stringLiteral("string")),
+              t.binaryExpression("+", t.stringLiteral("s:"), value),
+              t.binaryExpression("+", t.stringLiteral("v:"), t.callExpression(t.identifier("String"), [value])),
+            ),
+          ),
+        ]),
+      );
+      const cases = t.objectExpression(
+        view.cases.map((entry) =>
+          t.objectProperty(t.stringLiteral(entry.key), branchThunk(entry.bindings, entry.body, env, e)),
+        ),
+      );
+      const args: t.Expression[] = [key, cases];
+      if (view.fallback) args.push(branchThunk(view.fallback.bindings, view.fallback.body, env, e));
+      return t.callExpression(e.helper("match"), args);
     }
 
     case "provider": {
@@ -1232,7 +1296,8 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       // order, on the server and the client alike.
       const parts = view.children.map((child) => {
         const emitted = emitView(child, env, e);
-        const alreadySlot = child.kind === "when" || child.kind === "each" || (child.kind === "dynamic" && child.reactive);
+        const alreadySlot =
+          child.kind === "when" || child.kind === "match" || child.kind === "each" || (child.kind === "dynamic" && child.reactive);
         return alreadySlot ? emitted : thunk(emitted);
       });
       const value = view.valueDeps.length
