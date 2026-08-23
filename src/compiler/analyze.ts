@@ -658,7 +658,16 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     return analyzeJSX(expression, ctx, env);
   }
 
-  if (containsJSX(expression)) {
+  const portal = analyzePortalCall(expression, ctx, env);
+  if (portal) return portal;
+
+  if (containsPortalCall(expression, ctx.module)) {
+    ctx.bail(
+      "portal-position",
+      "`createPortal` produces a view, not a value; it must be a returned expression or a JSX child, not an argument or operand.",
+      expression,
+    );
+  } else if (containsJSX(expression)) {
     ctx.bail(
       "jsx-expression",
       "JSX inside an arbitrary expression cannot be lowered; use a conditional, a keyed `.map()`, or a component.",
@@ -668,6 +677,77 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   warnRefReads(expression, ctx);
   const deps = reactiveDeps(expression, env);
   return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0 };
+}
+
+/**
+ * `createPortal(children, container)` in view position — React-DOM's call form
+ * of the runtime's Portal. Lowered through the same ComponentView the JSX
+ * `<Portal>` takes: children become the Portal's view thunk, the container its
+ * `target` prop, an accessor when reactive. React's optional third argument is
+ * a reconciliation key; nothing here reconciles portals by key, so it is
+ * accepted and unused.
+ */
+function analyzePortalCall(expression: t.Expression, ctx: Ctx, env: Env): View | null {
+  if (expression.type !== "CallExpression") return null;
+  if (reactExportOfExpression(expression.callee, ctx.module) !== "createPortal") return null;
+  const [children, container] = expression.arguments;
+  if (
+    !children ||
+    !container ||
+    children.type === "SpreadElement" ||
+    children.type === "ArgumentPlaceholder" ||
+    container.type === "SpreadElement" ||
+    container.type === "ArgumentPlaceholder"
+  ) {
+    ctx.bail("portal-shape", "`createPortal` needs children and a container, as plain arguments.", expression);
+    return { kind: "dynamic", expr: expression, deps: [], reactive: false };
+  }
+  // A real semantic difference from React, documented rather than emulated:
+  // the runtime's portal children live in the target's DOM tree, so events
+  // bubble to the target's DOM ancestors. React's synthetic events bubble
+  // through the component tree, portal boundary included.
+  ctx.warn(
+    "portal-events",
+    "Portal children attach under the container in the real DOM, so their events bubble to the container's DOM ancestors — " +
+      "not through this component tree, as React's synthetic events do. Handlers on the portal's JSX ancestors will not fire.",
+    expression,
+  );
+  const deps = reactiveDeps(container, env);
+  const target: PropIR = {
+    name: "target",
+    value: container,
+    dynamic: deps.length > 0,
+    handler: false,
+    snapshots: [],
+    propSnapshots: [],
+    deps,
+  };
+  return {
+    kind: "component",
+    target: t.identifier("Portal"),
+    runtime: "Portal",
+    props: [target],
+    children: [analyzeChildExpression(children, ctx, env)],
+  };
+}
+
+/** A `createPortal` call anywhere under `node`, resolved through the module's react scope. */
+function containsPortalCall(node: t.Node, scope: ReactScope): boolean {
+  let found = false;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (current.type === "CallExpression" && reactExportOfExpression(current.callee, scope) === "createPortal") {
+      found = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
 }
 
 /**

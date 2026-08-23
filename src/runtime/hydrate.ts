@@ -255,6 +255,17 @@ registerClaims({
   container: adoptContainer,
   checkpoint,
 
+  /** Portal content: never in the root's markup, so its nodes are built, not claimed. */
+  fresh<T>(run: () => T): T {
+    const previous = hydrating;
+    hydrating = false;
+    try {
+      return run();
+    } finally {
+      hydrating = previous;
+    }
+  },
+
   deferFirstRun(until: Node | undefined) {
     if (pendingDefer) return;
     const held = takeSlotRemainder(until);

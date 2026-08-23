@@ -3,6 +3,36 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — createPortal is a Portal view, and portals never claim (#47)
+
+Learned: the call form needed almost no lowering — `analyzePortalCall` builds
+the same ComponentView the JSX `<Portal>` takes (children as the view thunk,
+container as a `target` prop, accessor when reactive) and the existing
+runtime-component emission does the rest, react-dom import pruning included.
+The real work was in the runtime: Portal's `insert` ran under hydration claims,
+and portal content is never in the root's markup — the server writes it into a
+foreign target — so claiming for it consumed the host tree's nodes. `Claims`
+grew a `fresh()` escape (hydrate.ts suspends `hydrating` for the run) and
+Portal wraps its insert in it. Also superseded: Portal read a function target
+once via `untrack`; it now tracks it in an owned effect, tearing children down
+and rebuilding in the new container — React keys a portal by container, so a
+container change is a remount there too.
+
+Decided: the synthetic-bubbling difference is a warning (`portal-events`, so
+every lowered call reports `compat`), not an emulation — per the spec. React's
+optional third argument (a reconciliation key) is accepted and unused; nothing
+here reconciles portals by key. A createPortal call outside view position
+refuses by name (`portal-position`) rather than silently handing a React
+element to `insert` now that `react-import-unknown` no longer covers it.
+`REACT_NAMESPACED` excludes `dom: true` entries so a bailed unit keeps its
+react-dom binding instead of gaining a nonexistent `React.createPortal`.
+
+Deferred: other react-dom exports (`preload` still warns — pinned); a
+differential portal fixture against React as oracle. The event-bubbling
+difference means a shared fixture with ancestor handlers would assert
+divergence, and the divergence is documented instead; behavior parity for
+content/updates/cleanup is pinned in `test/create-portal.test.ts`.
+
 ## 2026-08-23 — Consumption claims a component: rendered as a tag means component (#40, v0.2.22)
 
 Learned: #39's stated edge ("a hook-free passthrough stays unclaimed —

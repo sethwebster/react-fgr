@@ -68,6 +68,7 @@ people learn to skip.
 | React's injection protections: `javascript:` URLs neutralized and handler-shaped attributes dropped, in static templates, dynamic bindings and server output (RFX-SEC-001) | `test/differential/injection.test.ts` |
 | Context crosses the React seam both ways: a compiled provider reaches a React island, a React provider reaches a compiled subtree, the nearest provider wins either way, and a package may mix compiled and islanded exports around one context | `test/differential/context-seam.test.ts`, `test/package-manifest.test.ts` |
 | React Server Components: a compiled `"use client"` module publishes its components as bridges, the `react-server` graph is left to React, and a Server Component's props change a compiled child that keeps its state and its DOM | `test/rsc.test.ts` (a real dev server in Chromium), `examples/rsc` |
+| `createPortal(children, container)` lowers to the runtime portal (#47): bare/aliased/namespace forms, react-dom import pruned, `react-import-unknown` gone for it (and kept for `preload`), react-side units keep the real call; content renders in the target with fine-grained updates, presence toggles, a reactive container moving the portal, and hydration building portal content fresh while the host markup is adopted. Stated limit: events bubble through the real DOM, not the component tree — reported as the `portal-events` warning, so lowered calls are `compat` | `test/create-portal.test.ts` |
 
 ## Partial — works, with a stated limit
 
