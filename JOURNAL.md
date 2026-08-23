@@ -3,6 +3,26 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Recovered the parallel spec work and chatbot fix together
+
+Decided: preserved the uncommitted `<X.Provider>` package-member fix as
+`a18eb22` before combining it with the already-merged #55, #56, and #57 work on
+`seth/integration`. The only merge conflict was the journal prefix; both sets of
+entries remain. `src/compiler/analyze.ts` merged automatically, so the combined
+gate, not conflict editing, decides whether the compiler changes compose.
+
+Learned: `/private/tmp/fgr-pending-work-20260823-1249.patch` exactly matched the
+live three-file diff (SHA-256 prefix `7139631a`). A second copy lives outside
+temporary storage at `../react-fgr-recovery-20260823/current-primary-worktree.patch`.
+
+Learned: the first combined full-suite run passed 943/944 tests but the Next
+store assertion saw a partial sidechannel summary (`11 native`, then `9 native`
+when rerun), while both `react-fgr-census.json` and the sidecar finished at the
+expected `15 native, 1 compat`. An untouched-main control passed, and a clean
+combined rerun passed the full Turbopack, webpack, and React purchase flow. This
+is the existing build-exit summary race, not a compiler deopt; the artifact is
+the reliable coverage result.
+
 ## 2026-08-23 — Narrowing a set of `let`s, and why purity is the gate (#56)
 
 Learned: the single-`let` fold generalized without a single new runtime
@@ -151,6 +171,175 @@ to a rewritten read — it refuses today for an unrelated reason
 (`reactive-statement`), so no shape reaches lowering, but the hole is real if
 that refusal ever narrows. Rest patterns in hook parameters keep `hook-params`,
 per the spec's out-of-scope list.
+## 2026-08-23 — The chatbot integration, re-measured on main: spread was already fixed, and fixing it exposed three bugs
+
+Supersedes the entry below on one point: its census (12 native / 111 bailout)
+and its "spread-props is the ranking item" conclusion were taken against the
+`v0.2.22` release tarball, which predates `24a23f7` (#41) by 26 commits.
+Spread and rest props already compile. Re-measured on `main` (0.2.23), same
+app, same boundary: **89 native, 81 compat, 12 bailout**. Every
+`components/ui/*` module reports only `foreign-component` warnings about radix.
+Issue #53 closed as already fixed.
+
+Learned: **pin `main`, not a release, when hunting compiler gaps.** CLAUDE.md's
+consumer preflight pins an immutable tag, which is correct for a consumer
+integration and exactly wrong for this. A whole issue list was aimed at work
+already done. The two modes want different instructions.
+
+Learned: **`<X.Provider>` was matched on the property name alone.** radix
+exports `TooltipPrimitive.Provider`; `analyzeJSX` read it as dynamic scoping,
+emitted `provide TooltipPrimitive <- static`, and dropped the real component
+along with every child it was handed. `TooltipProvider` wraps `{children}` in
+the chatbot root layout, so the whole page rendered empty with no diagnostic.
+Fixed: a binding imported from a bare package is a component member; anything
+module-local or from a relative sibling keeps the provider path. A context that
+genuinely arrives from a package loses only the optimization — it islands, and
+React scopes it. Three regression tests in `test/react-island.test.ts`; 877 pass.
+
+Learned: **more native coverage is what made these reachable.** All three bugs
+found this session sat behind modules that used to bail out on `rest-props`.
+#41 did not introduce them; it stopped hiding them. Expect the same shape from
+every future coverage win — the census going up is also a claim that more
+runtime paths are now live.
+
+Learned: **a bridge's React children cannot server-render through a nested
+`renderToString`** (#58). `react-server.ts` registers
+`registerIslandHtml(view => new ServerRaw(renderToString(view)))`, and
+`createBridgeState`'s `childHost` getter fills the slot with it. In the App
+Router those children are an RSC subtree — client references and `<Suspense>`
+over async Server Components — and a detached synchronous pass with no flight
+context renders nothing. Silently: an empty string is a valid result. The
+instrumentation that pinned it, worth repeating rather than re-deriving:
+
+    [fgr-trace] bridge TooltipProvider childrenDefined= true serverHtml= true
+    [fgr-trace] childHost read, serverChildren defined= true claimed= false
+    [fgr-trace] slot fill, html= "<!--&--><!--/&-->"
+
+Every wiring step succeeds and the render itself returns empty. This is the
+one blocker still standing between the chatbot and a working compiled page.
+
+Learned: **sibling resolution reads the directive, not the mode** (#59). A
+compiled module importing a component from a react-fallback sibling emits
+`__fgr$raw$X`, which a fallback never exports — a hard build failure. I first
+recorded this as evidence for #48 and was wrong: it fails identically when the
+loader processes the sibling normally, so `include` is not involved.
+`resolveLocalBoundary` already knows the real mode.
+
+Decided: fixed only the `<X.Provider>` bug here. #58 wants the bridge to
+compose children into the *outer* React render rather than string-rendering
+them detached — a design change to the server seam, not a patch, and not
+something to attempt in the same pass as an unrelated fix.
+
+Deferred: the app still renders empty on `main` because of #58, so nothing
+downstream of it is verified — no live chat turn, no artifact panel, no
+hydration check at 89 native units. The 0.2.22 arm of this work did verify a
+full chat turn (tool call, streamed response, native Weather card); that
+evidence does not carry forward to 0.2.23.
+
+Learned (method): `npx rfx <file> --graph` on the real file found the Provider
+bug in one command. I wrote five speculative unit tests first, two of which
+failed on my own harness mistakes — a missing `declareServerEnvironment()`,
+then two React copies — and neither told me anything about the product. Reach
+for the graph of the actual failing module before authoring a fixture.
+
+## 2026-08-23 — vercel/chatbot: the include set and the compiler disagree about who compiles
+
+Integrated `@react-fgr/next` 0.1.12 + react-fgr 0.2.22 into a clone of
+`vercel/chatbot` (Next 16.2.10, Turbopack, React 19.2.7, `reactCompiler: true`,
+`cacheComponents: true`) at config level only — no application source touched.
+Dev and `next build` are both green; census reports 33 modules compiled,
+13 native units, 2 compat, 112 bailout, 3 React-fallback modules.
+
+Learned: **the `include` option is not consulted by cross-module resolution.**
+Every place the compiler decides whether a local sibling "compiles" it calls
+`isClientSource(file)` — reads the file, looks for the `"use client"`
+directive. The loader's `include` predicate never enters that decision. So
+excluding a module makes it React at runtime while every compiled importer
+still generates accessor-convention calls into it. The refusal message
+"...or exclude the hook's module from compilation" therefore names a remedy
+that the option cannot deliver: excluding `hooks/use-artifact.ts` left both
+refusals firing verbatim.
+
+The practical consequence: exclusion propagates across a hook edge in *both*
+directions, so the unit of exclusion is the connected component of the
+local-hook-import graph, not a file. For this app the component containing the
+React-fallback modules was 21 of 57 `"use client"` modules. Computing it from
+the census up front is far cheaper than discovering it one runtime crash at a
+time, which is how I found it.
+
+Learned: **`adapted && bailout` returns before the compiled-hook-import
+refusal.** `hooks/use-active-chat.tsx` imports `usePathname` (adapted) and
+holds a `useSWRConfig` island, so it takes the `adapted-bailout` early return
+at `packages/next/src/index.ts` — and never reaches the `hook-island` block
+that would have refused its compiled `useDataStream` import. It shipped, and
+the browser threw `useDataStream must be used within a DataStreamProvider`
+from React's `renderWithHooks`. The refusal exists and is correct; it is just
+unreachable behind the earlier return. That ordering is a bug.
+
+Learned: **a native provider and a bailout consumer of one context in one
+module is silently wrong.** `components/ai-elements/prompt-input.tsx` compiles
+`PromptInputProvider` and `usePromptInputController` native while `PromptInput`
+and `useOptionalPromptInputController` bail out. The compiled provider writes
+an accessor-shaped context value; the React consumer reads it as a plain
+object and gets `undefined.attachments.files`. `code-block.tsx` has the same
+shape. The `adapted-bailout` rule already states the principle — "No
+half-conventions in one module" — but only enforces it for `next/navigation`
+modules. It should be a general rule for any module that both creates a
+context and lands mixed-mode.
+
+Learned: `unknown-component` fires on a `const X = memo(...)` used above its
+own declaration in the same file (`HitboxLayer`, `DocumentHeader`,
+`AttachmentPreviewItem` in document-preview.tsx / multimodal-input.tsx).
+The message says "not defined in this module or its imports" — but it is
+defined, just later. Hoisting order in the module scan, not a real gap in
+what the compiler could support.
+
+Learned: Turbopack's `path` rule condition accepts a JS RegExp with negative
+lookahead. That is what made a config-only exclusion set possible at all —
+`withReactFgr`'s `include` only builds `{ path: regexp }` for Turbopack, and a
+function predicate is silently dropped there (webpack-only).
+
+Decided: kept `reactCompiler: true` untouched. React Compiler runs after the
+fgr loader on output that has no JSX and no React hooks left, and it no-ops.
+Turning it off would have been a behavior change to the baseline, not a
+config-level integration.
+
+Deferred: the payoff here is thin — 13 native units against 112 bailouts —
+because the app is shadcn-shaped and nearly every `components/ui/*` component
+is `({ className, ...props }) => <Prim {...props} />`. `rest-props` and
+`spread-props` are the whole story. Any real-world Tailwind/Radix codebase will
+look like this, so the spread-props work is what decides whether react-fgr is
+usable on an app someone actually has, not more hook adapters.
+
+Learned (once a gateway key arrived and a live turn ran): **a compiled
+component handed to a foreign package's render callback escapes the bridge.**
+`components/chat/toast.tsx` does `sonnerToast.custom((id) => <Toast id={id}/>)`.
+Inside a compiled module that JSX lowers to a DOM node, sonner passes it to
+React as a child, and React throws `Objects are not valid as a React child
+(found: [object HTMLDivElement])` — from `Toaster.useEffect`, nowhere near the
+compiled module. The whole page died on the first toast.
+
+`foreign-component` covers a component *imported from* a package. This is the
+inverse — a compiled component *escaping into* a package — and nothing
+diagnoses it. Grepping the same shape found three more sinks in this app:
+`createPortal` in `text-editor.tsx`, `renderToString` in `lib/editor/functions.tsx`
+and in `diffview.tsx` (that one is not `"use client"`, so it never compiled).
+`react-dom`'s own `createPortal`/`renderToString` are the tractable case — the
+compiler already knows those specifiers and could refuse or bridge at the call
+site. An arbitrary package method taking a render callback is not detectable
+by import analysis; it needs the escape to be caught where the JSX is lowered
+into a non-JSX call argument.
+
+With those four excluded, a full turn works end to end on `openai/gpt-oss-20b`:
+user message, reasoning disclosure, `getWeather` tool call, the Weather card
+(`weather.tsx:Weather` and `message-reasoning.tsx:MessageReasoning` are both
+native units), streamed text, sidebar persistence, zero console errors. A
+second turn returned empty — gateway 429 on the free tier, not the compiler;
+the earlier 403 on title generation is the same cause (`titleModel` is pinned
+to `moonshotai/kimi-k2.5`).
+
+Deferred: the artifact panel is still unexercised. Its whole closure sits
+inside the excluded set, so it runs stock React either way.
 
 ## 2026-08-23 — The seven-spec sweep landed: #41–#47 merged, 696 → 872 tests
 

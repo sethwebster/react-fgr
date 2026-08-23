@@ -1520,6 +1520,28 @@ function extractKey(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): t.E
   return null;
 }
 
+/**
+ * Whether `<X.Provider>` names a context rather than a component's `Provider`
+ * member. The property name alone does not say: a component package exports
+ * one too — radix's `TooltipPrimitive.Provider`, and every `*.Provider` in that
+ * shape — and reading those as dynamic scoping drops the real component along
+ * with every child it was handed, silently. A `<TooltipProvider>` wrapping an
+ * application root then renders an empty page.
+ *
+ * A binding imported from a bare package is therefore a component member.
+ * Anything else — a module-local `createContext`, a context from a relative
+ * sibling — keeps the provider path, which is where every context this compiler
+ * can actually see comes from. A context that genuinely arrives from a package
+ * loses nothing but the optimization: it islands, and React scopes it itself.
+ */
+function isContextObject(object: t.JSXMemberExpression["object"], module: ModuleScope): boolean {
+  let root: t.JSXMemberExpression["object"] = object;
+  while (root.type === "JSXMemberExpression") root = root.object;
+  if (root.type !== "JSXIdentifier") return true;
+  const source = module.imports.get(root.name);
+  return source === undefined || source.startsWith(".") || source.startsWith("/");
+}
+
 function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): View {
   if (node.type === "JSXFragment") {
     return { kind: "fragment", children: analyzeChildren(node.children, ctx, env) };
@@ -1538,7 +1560,7 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
     const nameNode = node.openingElement.name;
 
     // <Ctx.Provider value={...}> — dynamic scoping, not a component call.
-    if (nameNode.type === "JSXMemberExpression" && nameNode.property.name === "Provider") {
+    if (nameNode.type === "JSXMemberExpression" && nameNode.property.name === "Provider" && isContextObject(nameNode.object, ctx.module)) {
       const valueProp = props.find((prop) => prop.name === "value");
       return {
         kind: "provider",

@@ -1,6 +1,7 @@
+import * as React from "react";
 import { describe, expect, it } from "vitest";
 import { bridge } from "../src/runtime/react.js";
-import { build, compileModule, mount, tick } from "./harness.js";
+import { build, buildWithModules, compileModule, mount, tick } from "./harness.js";
 
 /**
  * The boundary the brief asks for:
@@ -412,6 +413,63 @@ describe("a discarded React render must not freeze the flush", () => {
     await tick(2);
     expect(view.find("#count").textContent).toBe("2");
     root.unmount();
+    view.dispose();
+  });
+});
+
+/**
+ * A component package exports a `Provider` member too — radix's
+ * `TooltipPrimitive.Provider` is the one this was found on, wrapping a whole
+ * application root. Reading `<X.Provider>` as dynamic scoping on the property
+ * name alone dropped the real component and every child it was handed, and the
+ * page rendered empty with no diagnostic.
+ */
+describe("a package member named Provider", () => {
+  const widget = {
+    Provider: (props: any) => React.createElement("section", { id: "provider" }, props.children),
+    Root: (props: any) => React.createElement("div", { id: "root" }, props.children),
+  };
+
+  const source = (tag: string) => `
+    import { Widget } from "widget-ui";
+    function Wrap({ delay = 0, ...props }) {
+      return <Widget.${tag} delay={delay} {...props} />;
+    }
+    function App() {
+      return <Wrap><p id="kid">hello</p></Wrap>;
+    }
+  `;
+
+  it("islands like any other member, keeping the children it was given", async () => {
+    const app = await buildWithModules(source("Provider"), { "widget-ui": { Widget: widget } });
+    const view = mount(app.exports.App);
+    await tick(3);
+    expect(view.find("#provider")).not.toBeNull();
+    expect(view.find("#kid").textContent).toBe("hello");
+    view.dispose();
+  });
+
+  it("matches how a sibling member of the same package renders", async () => {
+    const app = await buildWithModules(source("Root"), { "widget-ui": { Widget: widget } });
+    const view = mount(app.exports.App);
+    await tick(3);
+    expect(view.find("#kid").textContent).toBe("hello");
+    view.dispose();
+  });
+
+  it("still treats a module-local context as dynamic scoping", () => {
+    const { exports, code } = build(`
+      const Ctx = createContext("none");
+      function Show() {
+        return <span id="seen">{useContext(Ctx)}</span>;
+      }
+      function App() {
+        return <Ctx.Provider value="scoped"><Show /></Ctx.Provider>;
+      }
+    `);
+    expect(code).not.toContain("island(");
+    const view = mount(exports.App);
+    expect(view.find("#seen").textContent).toBe("scoped");
     view.dispose();
   });
 });
