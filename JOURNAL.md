@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — #45 was mostly done; what remained was deps reporting and ref-param defaults
+
+Learned: the spec's premise — "`useImperativeHandle` refuses with
+`imperative-handle`" — was stale against this HEAD. The hook already lowers to
+a tracked layout effect calling the runtime helper (analyze.ts's
+`analyzeImperativeHandle`, `semantics.ts`'s `useImperativeHandle`), and the
+existing effect machinery already delivers React's attach/detach ordering —
+cleanup (null/returned-cleanup) before the next attach, null on dispose — so
+the new trace tests in `test/imperative-handle.test.ts` pin behavior that was
+correct, not behavior that was added. The `imperative-handle` bail only ever
+fired for a missing ref/factory, and still does. What was actually missing:
+a declared deps array that omits a factory read said nothing (now the same
+`deps-inferred` note as every other effect), a non-array deps argument was
+silently ignored (now the same `effect-deps` refusal), and
+`forwardRef((props, ref = null) => …)` islanded on the AssignmentPattern.
+
+Decided: a defaulted ref unwraps only for a `null`/`undefined` default. React
+calls the render function with `null`, never `undefined`, so a nullish default
+is unobservable there — any other default would take effect only in the
+unwrapped form, and that shape keeps the island with the divergence named in
+the message. A `= null` default is preserved through the rewrite (`?? null`
+for a props object, a destructuring default for a pattern) so an absent ref
+reads null, as React's render call would pass. The spec's "computed ref
+targets refused by name" is deliberately not implemented: the runtime helper
+takes the ref as a value (function or box), so `refs[i]` works — refusing a
+working shape to match spec prose would be refusal theater.
+
+Deferred: the plain-identifier unwrap still yields `undefined` where React
+passes `null` for an absent ref (pre-existing, unobserved by any fixture);
+normalizing it belongs with a differential fixture that reads `ref === null`
+explicitly.
+
 ## 2026-08-23 — createPortal is a Portal view, and portals never claim (#47)
 
 Learned: the call form needed almost no lowering — `analyzePortalCall` builds

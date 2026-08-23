@@ -527,7 +527,7 @@ one is implemented natively on the graph:
 | `useEffectEvent` | an untracked function reading live state; the Effect that calls it never re-subscribes to it |
 | `useId` | the component's position in the owner tree, so an unrelated mount does not shift it |
 | `useImperativeHandle` | a layout-phase handle assignment — box or callback ref — cleared on dispose |
-| `forwardRef` | unwrapped: the inner function compiles natively with `ref` read from props |
+| `forwardRef` | unwrapped: the inner function compiles natively with `ref` read from props; a `ref = null`/`ref = undefined` default unwraps too, and remaining pattern shapes island with the shape named |
 | `Suspense` / `use()` / `lazy` | the boundary owns its DOM range and evaluation; after reveal, an urgent suspension hides content in place (React's `display: none`), disconnects layout Effects and refs, keeps state and passive Effects, and retries only the sink that suspended; Transitions retain revealed content |
 | `ErrorBoundary` | a persistent catcher scope owning its DOM range: setup, Effect, cleanup, ref, and Action failures in the subtree route to it, including failures raised while the subtree is being deleted |
 | `createPortal` → `<Portal>` | insertion into a foreign parent, ownership retained; the call form lowers too, so `react-dom` leaves the bundle. Compat note (`portal-events`): portal children live in the container's real DOM tree, so their events bubble to the container's DOM ancestors — not through the component tree, as React's synthetic events do |
