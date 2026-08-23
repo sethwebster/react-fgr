@@ -267,15 +267,25 @@ const siblings = createSiblingResolver({
   resolveBare: (importer, specifier) => aliases.expand(importer, specifier),
   analyze: (source, path, resolvers) => {
     const program = parseModule(source, path).program;
-    return moduleManifestOf(
-      program,
-      analyzeModule(program, {
-        resolveLocalHook: resolvers.hooks,
-        resolveLocalComponent: resolveComponent(path),
-        resolveLocalBoundary: resolvers.boundary,
-      }),
-      isClientBoundary(program),
-    );
+    const analyzed = analyzeModule(program, {
+      resolveLocalHook: resolvers.hooks,
+      resolveLocalComponent: resolveComponent(path),
+      resolveLocalBoundary: resolvers.boundary,
+    });
+    const manifest = moduleManifestOf(program, analyzed, isClientBoundary(program));
+    const diagnostics = [
+      ...analyzed.diagnostics,
+      ...analyzed.hooks.flatMap((unit) => unit.diagnostics),
+      ...analyzed.components.flatMap((unit) => unit.diagnostics),
+    ];
+    const fallsBack =
+      diagnostics.some((diagnostic) => diagnostic.code === "hook-island") ||
+      (navigationFullyAdapted(source) && [...analyzed.hooks, ...analyzed.components].some((unit) => unit.mode === "bailout"));
+    // On-demand resolution must reach the same module-level decision as the
+    // loader even when an importer is transformed first. A React-fallback
+    // module emits its public components only: no compiled hooks, no raw
+    // client-boundary exports.
+    return fallsBack ? { hooks: {}, components: manifest.components } : manifest;
   },
 });
 
@@ -481,6 +491,15 @@ function compileForNext(
   const fatal = result.diagnostics.filter(isFatal);
   if (fatal.length) throw new Error(fatal.map((diagnostic) => formatDiagnostic(diagnostic, input.filename)).join("\n"));
 
+  // A module the loader leaves on React exports none of the compiled hooks or
+  // raw client-boundary bindings found by the compiler's first analysis. Keep
+  // that final decision in the sibling registry. Deleting the entry lets a
+  // later importer re-analyze the source without the loader's fallback rules
+  // and resurrect exports (`__fgr$raw$X`) that this module never emits.
+  const registerReactFallback = () => {
+    siblings.register(input.filename, { hooks: {}, components: result.componentModes });
+  };
+
   // A hook island runs in a hidden React root, which needs a DOM — and Next
   // server-renders every client component, so a module holding one cannot run
   // compiled here at all. It stays React's, whole: the decision is derived from
@@ -493,7 +512,7 @@ function compileForNext(
   // where its source had a string. No half-conventions in one module: the
   // whole module stays stock, deterministically, like the hook-island rule.
   if (adapted && result.report.some((unit) => unit.mode === "bailout")) {
-    siblings.registry.delete(input.filename);
+    registerReactFallback();
     const cause = {
       code: "adapted-bailout",
       message: "uses next/navigation but a unit in it bails out to React, so the whole module stays on React",
@@ -534,7 +553,7 @@ function compileForNext(
         );
       }
     }
-    siblings.registry.delete(input.filename);
+    registerReactFallback();
     const islandDiagnostic = result.diagnostics.find((diagnostic) => diagnostic.code === "hook-island")!;
     census.record({
       file: input.filename,

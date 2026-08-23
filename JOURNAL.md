@@ -3,6 +3,22 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — React-fallback sibling truth survives resolution (#59)
+
+Learned: the Next loader correctly decided that a hook-island module stayed on
+React, then deleted its sibling-registry entry. That deletion erased the final
+decision. A later compiled importer re-analyzed the source without the loader's
+module-level fallback rule, saw the component's native unit, and emitted an
+import for `__fgr$raw$X` even though the fallback module emits only its ordinary
+React export.
+
+Decided: a React-fallback registry manifest has no compiled hooks, exposes its
+public components as bailout/React components, and has no client-boundary raw
+map. The loader records that manifest when it falls back, and on-demand sibling
+analysis derives the same result when the importer is transformed first. Both
+orders are pinned in `test/next-loader.test.ts`; the importer islands the
+ordinary export and never names `__fgr$raw$Reasoning`.
+
 ## 2026-08-23 — Recovered the parallel spec work and chatbot fix together
 
 Decided: preserved the uncommitted `<X.Provider>` package-member fix as

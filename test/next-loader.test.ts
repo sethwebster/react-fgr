@@ -112,6 +112,71 @@ describe.skipIf(!built)("the Next loader's convention routing", () => {
   });
 });
 
+describe.skipIf(!built)("a component imported from a React-fallback sibling (#59)", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    const { mkdtemp, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    root = await mkdtemp(join(tmpdir(), "fgr-fallback-sibling-"));
+    await writeFile(
+      join(root, "reasoning.tsx"),
+      `"use client";
+       import { useForeign } from "foreign-hooks";
+       export function Reasoning() {
+         const value = useForeign();
+         return <p>{value}</p>;
+       }
+      `,
+    );
+    await writeFile(
+      join(root, "reasoning-on-demand.tsx"),
+      `"use client";
+       import { useForeign } from "foreign-hooks";
+       export function Reasoning() {
+         const value = useForeign();
+         return <p>{value}</p>;
+       }
+      `,
+    );
+  });
+
+  it("islands the ordinary export instead of importing a raw export the fallback never emits", async () => {
+    const { transformForNext } = await load();
+    const sibling = transformForNext(
+      await (await import("node:fs/promises")).readFile(join(root, "reasoning.tsx"), "utf8"),
+      input(join(root, "reasoning.tsx")),
+    );
+    expect(sibling?.code).toBeNull();
+    expect(sibling?.warnings.join("\n")).toContain("hook-island");
+
+    const importer = transformForNext(
+      `"use client";
+       import { Reasoning } from "./reasoning";
+       export function MessageReasoning() { return <Reasoning />; }
+      `,
+      input(join(root, "message-reasoning.tsx")),
+    );
+
+    expect(importer?.code).not.toContain("__fgr$raw$Reasoning");
+    expect(importer?.code).toMatch(/island\(/);
+  });
+
+  it("makes the same decision when the importer is transformed first", async () => {
+    const { transformForNext } = await load();
+    const importer = transformForNext(
+      `"use client";
+       import { Reasoning } from "./reasoning-on-demand";
+       export function MessageReasoning() { return <Reasoning />; }
+      `,
+      input(join(root, "message-reasoning-on-demand.tsx")),
+    );
+
+    expect(importer?.code).not.toContain("__fgr$raw$Reasoning");
+    expect(importer?.code).toMatch(/island\(/);
+  });
+});
+
 describe.skipIf(!built)("tsconfig paths aliases", () => {
   let root: string;
 
