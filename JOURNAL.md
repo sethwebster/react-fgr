@@ -3,6 +3,31 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — The seven-spec sweep landed: #41–#47 merged, 696 → 872 tests
+
+Learned: parallel worktree agents on one compiler file-set collide in a
+predictable way — not in code (all six analyze.ts/lower.ts merges wove
+cleanly or unioned additively) but in FIXTURES. Three times an agent used the
+then-canonical bailout trigger (rest/spread props, control flow) that a
+sibling spec had just compiled away, and the fixture silently stopped testing
+what it claimed. The durable trigger is a reactive `while` loop
+(unsupported-statement) — rules-of-hooks violations and reactive loops are
+the refusals no spec will ever lift. Fixture authors should reach for those.
+
+Learned: the store census pin moved twice in one day for the *good* reason —
+FocusPanel graduated bailout → compat (createPortal + guard trees + spread),
+15 native/1 bailout → 15 native/1 compat, with all three arms agreeing.
+
+Noted: test/next-store.test.ts flaked twice under full parallel runs (passes
+solo and on rerun; suspected port/Chromium contention with the hmr suite).
+Third sighting should get a real diagnosis.
+
+Deferred: no release cut for the sweep yet; the branch-per-spec worktrees and
+seth/spec-* branches were removed after merging. Bench evidence is now ~40
+commits behind across two compiler-heavy days — the spread reconciler and
+guard-tree thunks are exactly the kind of change a run would price; dispatch
+one before the next release.
+
 ## 2026-08-23 — Dynamic tags: value sets branch, the `as` prop dispatches (#44)
 
 Learned: the `as`-prop dispatch needed almost no new runtime. `claims.template`
