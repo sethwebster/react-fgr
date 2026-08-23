@@ -30,6 +30,12 @@ export interface ReactApiEntry {
    * unrecognised" — the two have different fixes.
    */
   inert?: true;
+  /**
+   * Exported by react-dom, not react. A bailout must keep its own react-dom
+   * import binding instead of namespacing the name onto `React`, where it does
+   * not exist.
+   */
+  dom?: true;
 }
 
 const hook = (provider: ReactApiProvider, fgr?: true): ReactApiEntry =>
@@ -69,6 +75,10 @@ export const REACT_API: Readonly<Record<string, ReactApiEntry>> = {
   memo: fn("runtime"),
   lazy: fn("runtime"),
   createContext: fn("runtime"),
+  // The call form of the runtime's Portal: the compiler rewrites
+  // `createPortal(children, container)` into a Portal view, so react-dom
+  // leaves the bundle with the rest of React.
+  createPortal: { kind: "function", provider: "lowered", dom: true },
   // Flushes React's own pending work. A compiled commit is already synchronous
   // and never enters React's scheduler, so the call succeeds and changes
   // nothing here.
@@ -116,4 +126,4 @@ export const RUNTIME_GLOBALS = names((e) => e.provider === "runtime");
 export const REPLACED_REACT_EXPORTS = names((e) => !e.fgr && (e.provider === "runtime" || e.provider === "lowered"));
 
 /** Names a bailout may reference bare that must become `React.*`. */
-export const REACT_NAMESPACED = names((e) => !e.fgr);
+export const REACT_NAMESPACED = names((e) => !e.fgr && !e.dom);

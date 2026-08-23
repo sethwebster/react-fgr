@@ -57,6 +57,7 @@ import { FORM_REPLAY_QUEUE } from "../shared/dom-tables.js";
 import {
   type Child,
   applyProp,
+  buildFresh,
   claimCheckpoint,
   claimDeferFirstRun,
   claimsActive,
@@ -994,10 +995,29 @@ interface PortalProps {
   children: () => Child;
 }
 
-/** Renders children into a foreign parent; ownership (and cleanup) stay here. */
+/**
+ * Renders children into a foreign parent; ownership (and cleanup) stay here.
+ *
+ * The content is built fresh even under hydration: the server writes it into
+ * the foreign target, never into the root being adopted, so claiming for it
+ * would consume the host tree's nodes.
+ *
+ * A reactive target moves the portal the way React's container-keyed portal
+ * does: the children are torn down and rebuilt in the new container.
+ */
 export function Portal(props: PortalProps): Child {
-  const target = typeof props.target === "function" ? untrack(props.target) : (props.target ?? document.body);
-  insert(target, props.children);
+  if (typeof props.target !== "function") {
+    const target = props.target ?? document.body;
+    buildFresh(() => insert(target, props.children));
+    return null;
+  }
+  const read = props.target;
+  buildFresh(() =>
+    effectOwned(() => {
+      const target = read() ?? document.body;
+      untrack(() => insert(target, props.children));
+    }),
+  );
   return null;
 }
 

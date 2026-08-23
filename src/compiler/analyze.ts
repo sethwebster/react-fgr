@@ -658,7 +658,16 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     return analyzeJSX(expression, ctx, env);
   }
 
-  if (containsJSX(expression)) {
+  const portal = analyzePortalCall(expression, ctx, env);
+  if (portal) return portal;
+
+  if (containsPortalCall(expression, ctx.module)) {
+    ctx.bail(
+      "portal-position",
+      "`createPortal` produces a view, not a value; it must be a returned expression or a JSX child, not an argument or operand.",
+      expression,
+    );
+  } else if (containsJSX(expression)) {
     ctx.bail(
       "jsx-expression",
       "JSX inside an arbitrary expression cannot be lowered; use a conditional, a keyed `.map()`, or a component.",
@@ -668,6 +677,77 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   warnRefReads(expression, ctx);
   const deps = reactiveDeps(expression, env);
   return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0 };
+}
+
+/**
+ * `createPortal(children, container)` in view position — React-DOM's call form
+ * of the runtime's Portal. Lowered through the same ComponentView the JSX
+ * `<Portal>` takes: children become the Portal's view thunk, the container its
+ * `target` prop, an accessor when reactive. React's optional third argument is
+ * a reconciliation key; nothing here reconciles portals by key, so it is
+ * accepted and unused.
+ */
+function analyzePortalCall(expression: t.Expression, ctx: Ctx, env: Env): View | null {
+  if (expression.type !== "CallExpression") return null;
+  if (reactExportOfExpression(expression.callee, ctx.module) !== "createPortal") return null;
+  const [children, container] = expression.arguments;
+  if (
+    !children ||
+    !container ||
+    children.type === "SpreadElement" ||
+    children.type === "ArgumentPlaceholder" ||
+    container.type === "SpreadElement" ||
+    container.type === "ArgumentPlaceholder"
+  ) {
+    ctx.bail("portal-shape", "`createPortal` needs children and a container, as plain arguments.", expression);
+    return { kind: "dynamic", expr: expression, deps: [], reactive: false };
+  }
+  // A real semantic difference from React, documented rather than emulated:
+  // the runtime's portal children live in the target's DOM tree, so events
+  // bubble to the target's DOM ancestors. React's synthetic events bubble
+  // through the component tree, portal boundary included.
+  ctx.warn(
+    "portal-events",
+    "Portal children attach under the container in the real DOM, so their events bubble to the container's DOM ancestors — " +
+      "not through this component tree, as React's synthetic events do. Handlers on the portal's JSX ancestors will not fire.",
+    expression,
+  );
+  const deps = reactiveDeps(container, env);
+  const target: PropIR = {
+    name: "target",
+    value: container,
+    dynamic: deps.length > 0,
+    handler: false,
+    snapshots: [],
+    propSnapshots: [],
+    deps,
+  };
+  return {
+    kind: "component",
+    target: t.identifier("Portal"),
+    runtime: "Portal",
+    props: [target],
+    children: [analyzeChildExpression(children, ctx, env)],
+  };
+}
+
+/** A `createPortal` call anywhere under `node`, resolved through the module's react scope. */
+function containsPortalCall(node: t.Node, scope: ReactScope): boolean {
+  let found = false;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (current.type === "CallExpression" && reactExportOfExpression(current.callee, scope) === "createPortal") {
+      found = true;
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
 }
 
 /**
@@ -2097,7 +2177,29 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
     return null;
   }
   const body = t.callExpression(t.identifier("useImperativeHandle"), [ref as t.Expression, factory as t.Expression]);
-  const timing = deps && deps.type === "ArrayExpression" && deps.elements.length === 0 ? "mount" : "tracked";
+  let declared: string[] | null = null;
+  if (deps) {
+    if (deps.type !== "ArrayExpression") {
+      ctx.bail("effect-deps", "The dependency argument must be an array literal.", expression);
+      return null;
+    }
+    declared = deps.elements.map((element) => (element && element.type === "Identifier" ? element.name : "<expression>"));
+  }
+  const inferred = reactiveDeps(factory, env);
+  // Same rule as every other effect: dependencies come from the body, and a
+  // written array that omits one is reported, not honored. React would keep a
+  // stale handle there; the tracked re-run keeps it current.
+  if (declared !== null && declared.length > 0) {
+    const missing = inferred.filter((dep) => !declared!.includes(dep) && !dep.startsWith(`${env.propsName}.`));
+    if (missing.length) {
+      ctx.note(
+        "deps-inferred",
+        `Dependencies are inferred from the factory; the written array omits ${missing.join(", ")}, which will now be tracked.`,
+        expression,
+      );
+    }
+  }
+  const timing = declared !== null && declared.length === 0 ? "mount" : "tracked";
   return {
     timing,
     phase: "layout",
@@ -2107,8 +2209,8 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
     async: false,
     snapshots: [],
     propSnapshots: [],
-    inferred: reactiveDeps(factory, env),
-    declared: null,
+    inferred,
+    declared,
   };
 }
 
@@ -2647,7 +2749,7 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
           diagnostics.push({
             severity: "info",
             code: "forwardref-island",
-            message: `\`${declarator.id.name}\` uses forwardRef with a ref parameter that is not a plain identifier; it stays on React and mounts as an island.`,
+            message: `\`${declarator.id.name}\` uses forwardRef with ${forwardRefIslandReason(wrapped(init)!)}; it stays on React and mounts as an island.`,
             component: declarator.id.name,
             line: declarator.loc?.start.line,
           });
@@ -2678,6 +2780,24 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
   }
 
   return { candidates, reactUnits, plainFunctions, lazyComponents };
+}
+
+/**
+ * Why unwrapForwardRefs left this unit wrapped. Names the shape it found, so
+ * the island diagnostic says what to change instead of restating the rule.
+ */
+function forwardRefIslandReason(fn: t.Function): string {
+  const [props, refParam] = fn.params;
+  if (refParam && refParam.type === "AssignmentPattern" && refParam.left.type === "Identifier" && !simpleRefParam(refParam)) {
+    return "a ref parameter whose default is not `null` or `undefined` — React always passes `null`, so the default would take effect only here";
+  }
+  if (refParam && refParam.type !== "Identifier") {
+    return "a destructured ref parameter, which the ref-as-prop rewrite cannot express";
+  }
+  if (props?.type === "ObjectPattern") {
+    return "a props pattern that already binds `ref`, so the forwarded ref cannot become that prop";
+  }
+  return "a props parameter the forwarded ref cannot be folded into";
 }
 
 /** Capitalized names this module renders as plain JSX tags (`<Gate>`, not `<Ctx.Provider>`). */
@@ -2722,33 +2842,59 @@ function surveyUses(program: t.Program, called: Set<string>, passed: Set<string>
 }
 
 /**
+ * A forwardRef ref parameter the ref-as-prop rewrite can express: a plain
+ * identifier, or one defaulted to `null`/`undefined`. `nullDefault` says the
+ * unwrap must preserve React's null-when-absent value explicitly, since the
+ * prop read yields `undefined` where React's render call passed `null`.
+ */
+function simpleRefParam(
+  refParam: t.Function["params"][number],
+): { ref: t.Identifier; nullDefault: boolean } | null {
+  if (refParam.type === "Identifier") return { ref: refParam, nullDefault: false };
+  if (refParam.type !== "AssignmentPattern" || refParam.left.type !== "Identifier") return null;
+  const fallback = refParam.right;
+  if (fallback.type === "NullLiteral") return { ref: refParam.left, nullDefault: true };
+  if (fallback.type === "Identifier" && fallback.name === "undefined") return { ref: refParam.left, nullDefault: false };
+  return null;
+}
+
+/**
  * Rewrites `forwardRef((props, ref) => ...)` into the plain component React 19
  * already accepts — ref is a prop — so the unit compiles natively instead of
  * islanding:
  *
- *     const X = forwardRef(({ a }, ref) => ...)   ->  const X = ({ a, ref }) => ...
- *     const X = forwardRef((props, ref) => ...)   ->  const X = (props) => { const ref = props.ref; ... }
+ *     const X = forwardRef(({ a }, ref) => ...)        ->  const X = ({ a, ref }) => ...
+ *     const X = forwardRef((props, ref) => ...)        ->  const X = (props) => { const ref = props.ref; ... }
+ *     const X = forwardRef((props, ref = null) => ...) ->  the same, with the nullish default kept
  *
  * Runs before the survey (analyzeModule calls it), so the unit is seen as an
- * ordinary component. A ref parameter that is a pattern, or a wrapped value
- * that is not a function literal, is left alone and still islands.
+ * ordinary component. A defaulted ref unwraps only when the default is `null`
+ * or `undefined`: React calls the render function with `null` when no ref is
+ * attached, never `undefined`, so a nullish default is unobservable under
+ * React — any other default would take effect here and not there. A ref
+ * parameter that is a pattern, a non-nullish default, or a wrapped value that
+ * is not a function literal, is left alone and still islands.
  */
 export function unwrapForwardRefs(program: t.Program, scope: ReactScope): void {
   type Fn = t.ArrowFunctionExpression | t.FunctionExpression;
   const unwrap = (call: t.CallExpression): Fn | null => {
     const inner = call.arguments[0];
     if (!inner || (inner.type !== "ArrowFunctionExpression" && inner.type !== "FunctionExpression")) return null;
-    const [props, ref] = inner.params;
+    const [props, refParam] = inner.params;
     if (inner.params.length < 2) return inner;
-    if (ref.type !== "Identifier") return null;
+    const simple = simpleRefParam(refParam);
+    if (!simple) return null;
+    const { ref, nullDefault } = simple;
     if (props.type === "ObjectPattern") {
       if (props.properties.some((p) => p.type === "ObjectProperty" && p.key.type === "Identifier" && p.key.name === "ref")) return null;
       const rest = props.properties.findIndex((p) => p.type === "RestElement");
-      const property = t.objectProperty(t.identifier("ref"), ref, false, ref.name === "ref");
+      const value = nullDefault ? t.assignmentPattern(ref, t.nullLiteral()) : ref;
+      const property = t.objectProperty(t.identifier("ref"), value, false, !nullDefault && ref.name === "ref");
       props.properties.splice(rest === -1 ? props.properties.length : rest, 0, property);
     } else if (props.type === "Identifier") {
+      const read: t.Expression = t.memberExpression(t.cloneNode(props), t.identifier("ref"));
       const binding = t.variableDeclaration("const", [
-        t.variableDeclarator(ref, t.memberExpression(t.cloneNode(props), t.identifier("ref"))),
+        t.variableDeclarator(ref, nullDefault ? t.logicalExpression("??", read, t.nullLiteral()) : read),
       ]);
       inner.body =
         inner.body.type === "BlockStatement"

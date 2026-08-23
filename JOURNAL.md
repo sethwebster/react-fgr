@@ -3,6 +3,68 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — #45 was mostly done; what remained was deps reporting and ref-param defaults
+
+Learned: the spec's premise — "`useImperativeHandle` refuses with
+`imperative-handle`" — was stale against this HEAD. The hook already lowers to
+a tracked layout effect calling the runtime helper (analyze.ts's
+`analyzeImperativeHandle`, `semantics.ts`'s `useImperativeHandle`), and the
+existing effect machinery already delivers React's attach/detach ordering —
+cleanup (null/returned-cleanup) before the next attach, null on dispose — so
+the new trace tests in `test/imperative-handle.test.ts` pin behavior that was
+correct, not behavior that was added. The `imperative-handle` bail only ever
+fired for a missing ref/factory, and still does. What was actually missing:
+a declared deps array that omits a factory read said nothing (now the same
+`deps-inferred` note as every other effect), a non-array deps argument was
+silently ignored (now the same `effect-deps` refusal), and
+`forwardRef((props, ref = null) => …)` islanded on the AssignmentPattern.
+
+Decided: a defaulted ref unwraps only for a `null`/`undefined` default. React
+calls the render function with `null`, never `undefined`, so a nullish default
+is unobservable there — any other default would take effect only in the
+unwrapped form, and that shape keeps the island with the divergence named in
+the message. A `= null` default is preserved through the rewrite (`?? null`
+for a props object, a destructuring default for a pattern) so an absent ref
+reads null, as React's render call would pass. The spec's "computed ref
+targets refused by name" is deliberately not implemented: the runtime helper
+takes the ref as a value (function or box), so `refs[i]` works — refusing a
+working shape to match spec prose would be refusal theater.
+
+Deferred: the plain-identifier unwrap still yields `undefined` where React
+passes `null` for an absent ref (pre-existing, unobserved by any fixture);
+normalizing it belongs with a differential fixture that reads `ref === null`
+explicitly.
+
+## 2026-08-23 — createPortal is a Portal view, and portals never claim (#47)
+
+Learned: the call form needed almost no lowering — `analyzePortalCall` builds
+the same ComponentView the JSX `<Portal>` takes (children as the view thunk,
+container as a `target` prop, accessor when reactive) and the existing
+runtime-component emission does the rest, react-dom import pruning included.
+The real work was in the runtime: Portal's `insert` ran under hydration claims,
+and portal content is never in the root's markup — the server writes it into a
+foreign target — so claiming for it consumed the host tree's nodes. `Claims`
+grew a `fresh()` escape (hydrate.ts suspends `hydrating` for the run) and
+Portal wraps its insert in it. Also superseded: Portal read a function target
+once via `untrack`; it now tracks it in an owned effect, tearing children down
+and rebuilding in the new container — React keys a portal by container, so a
+container change is a remount there too.
+
+Decided: the synthetic-bubbling difference is a warning (`portal-events`, so
+every lowered call reports `compat`), not an emulation — per the spec. React's
+optional third argument (a reconciliation key) is accepted and unused; nothing
+here reconciles portals by key. A createPortal call outside view position
+refuses by name (`portal-position`) rather than silently handing a React
+element to `insert` now that `react-import-unknown` no longer covers it.
+`REACT_NAMESPACED` excludes `dom: true` entries so a bailed unit keeps its
+react-dom binding instead of gaining a nonexistent `React.createPortal`.
+
+Deferred: other react-dom exports (`preload` still warns — pinned); a
+differential portal fixture against React as oracle. The event-bubbling
+difference means a shared fixture with ancestor handlers would assert
+divergence, and the divergence is documented instead; behavior parity for
+content/updates/cleanup is pinned in `test/create-portal.test.ts`.
+
 ## 2026-08-23 — Consumption claims a component: rendered as a tag means component (#40, v0.2.22)
 
 Learned: #39's stated edge ("a hook-free passthrough stays unclaimed —

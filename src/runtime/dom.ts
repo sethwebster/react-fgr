@@ -645,6 +645,13 @@ export interface Claims {
   deferFirstRun(until: Node | undefined): void;
   /** Puts a deferred boundary's server nodes back on the page. Null if it did not defer. */
   deferredNodes(marker: Comment | undefined): Node[] | null;
+  /**
+   * Runs `run` building fresh nodes even mid-adoption. A portal's content is
+   * never part of the markup being hydrated — the server wrote it into a
+   * foreign target, not into the root — so claiming for it would consume the
+   * host tree's nodes.
+   */
+  fresh<T>(run: () => T): T;
 }
 
 let claims: Claims | null = null;
@@ -741,6 +748,11 @@ export function claimCheckpoint(): () => void {
 /** True while a slot is adopting server markup rather than building it. */
 export function claimsActive(): boolean {
   return claims?.active() ?? false;
+}
+
+/** Builds fresh nodes even while hydrating: content the server never put in the root's markup. */
+export function buildFresh<T>(run: () => T): T {
+  return claims?.active() ? claims.fresh(run) : run();
 }
 
 /**
