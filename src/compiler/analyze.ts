@@ -272,6 +272,10 @@ class Env {
   /** Prop names bound by destructuring; null when the unit uses a props object. */
   destructured: Set<string> | null = null;
   usesPropsObject = false;
+  /** Every identifier declared in the body, so a module-level lookup knows when it is shadowed. */
+  localNames = new Set<string>();
+  /** Body-level bindings initialized with an array literal, resolvable as a named dependency array. */
+  localArrays = new Map<string, { node: t.ArrayExpression; kind: "const" | "let" | "var" }>();
 
   constructor(init?: Partial<Env>) {
     if (init) Object.assign(this, init);
@@ -286,6 +290,8 @@ class Env {
     next.propsName = this.propsName;
     next.destructured = this.destructured;
     next.usesPropsObject = this.usesPropsObject;
+    next.localNames = new Set(this.localNames);
+    next.localArrays = new Map(this.localArrays);
     return next;
   }
 
@@ -324,6 +330,12 @@ export interface ModuleScope extends ReactScope {
    * raw compiled export instead of islanding the bridge.
    */
   resolveLocalBoundary?: (name: string, specifier: string) => Mode | null;
+  /**
+   * Module-level bindings initialized with an array literal, so an effect's
+   * dependency argument written as an identifier can resolve to its elements.
+   * The declaration kind is kept: only a `const` array has fixed elements.
+   */
+  moduleArrays?: Map<string, { node: t.ArrayExpression; kind: "const" | "let" | "var" }>;
 }
 
 interface Ctx {
@@ -1459,6 +1471,11 @@ function analyzeDeclarator(
     return;
   }
 
+  for (const name of Object.keys(t.getBindingIdentifiers(declarator.id))) env.localNames.add(name);
+  if (declarator.id.type === "Identifier" && init.type === "ArrayExpression" && (kind === "const" || kind === "let" || kind === "var")) {
+    env.localArrays.set(declarator.id.name, { node: init, kind });
+  }
+
   if (kind === "let" || kind === "var") {
     if (isReactive(init, env)) {
       ctx.bail(
@@ -2128,6 +2145,50 @@ function declareHookCall(
   });
 }
 
+/**
+ * Resolves an effect's dependency argument to an array literal. An inline
+ * array is itself; an identifier resolves when it names a `const` declared
+ * with an array literal in the unit body or at module level — the extracted-
+ * for-reuse (or lint-appeasement) spelling, whose elements are as fixed as an
+ * inline array's. Anything reassignable, imported, or opaque refuses by name,
+ * since its elements cannot be seen.
+ */
+function resolveDepsArray(depsArg: t.Node, ctx: Ctx): t.ArrayExpression | null {
+  if (depsArg.type === "ArrayExpression") return depsArg;
+  if (depsArg.type === "Identifier") {
+    const name = depsArg.name;
+    const local = ctx.env.localArrays.get(name);
+    const declaration = local ?? (ctx.env.localNames.has(name) ? null : ctx.module.moduleArrays?.get(name));
+    if (declaration) {
+      if (declaration.kind !== "const") {
+        ctx.bail(
+          "effect-deps",
+          `\`${name}\` is declared with \`${declaration.kind}\`, so its elements are not fixed; declare it \`const\` or write the array inline.`,
+          depsArg,
+        );
+        return null;
+      }
+      return declaration.node;
+    }
+    if (ctx.module.imports.has(name)) {
+      ctx.bail(
+        "effect-deps",
+        `\`${name}\` is imported, so its elements cannot be seen; declare the dependency array in this module or write it inline.`,
+        depsArg,
+      );
+      return null;
+    }
+    ctx.bail(
+      "effect-deps",
+      `\`${name}\` does not resolve to a \`const\` declared with an array literal; write the dependency array inline or declare it as one.`,
+      depsArg,
+    );
+    return null;
+  }
+  ctx.bail("effect-deps", "The dependency argument must be an array literal or a `const` identifier declared with one.", depsArg);
+  return null;
+}
+
 function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   if (expression.type !== "CallExpression") return null;
   const ref = hookNameOf(expression.callee, ctx.module);
@@ -2157,11 +2218,9 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   const depsArg = expression.arguments[1];
   let declared: string[] | null = null;
   if (depsArg) {
-    if (depsArg.type !== "ArrayExpression") {
-      ctx.bail("effect-deps", "The dependency argument must be an array literal.", expression);
-      return null;
-    }
-    declared = depsArg.elements.map((element) =>
+    const resolved = resolveDepsArray(depsArg, ctx);
+    if (!resolved) return null;
+    declared = resolved.elements.map((element) =>
       element && element.type === "Identifier" ? element.name : "<expression>",
     );
   }
@@ -2224,11 +2283,9 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
   const body = t.callExpression(t.identifier("useImperativeHandle"), [ref as t.Expression, factory as t.Expression]);
   let declared: string[] | null = null;
   if (deps) {
-    if (deps.type !== "ArrayExpression") {
-      ctx.bail("effect-deps", "The dependency argument must be an array literal.", expression);
-      return null;
-    }
-    declared = deps.elements.map((element) => (element && element.type === "Identifier" ? element.name : "<expression>"));
+    const resolved = resolveDepsArray(deps, ctx);
+    if (!resolved) return null;
+    declared = resolved.elements.map((element) => (element && element.type === "Identifier" ? element.name : "<expression>"));
   }
   const inferred = reactiveDeps(factory, env);
   // Same rule as every other effect: dependencies come from the body, and a
@@ -3094,6 +3151,22 @@ export function analyzeModule(
   }
   const names = identifierNames(program, dead);
 
+  const moduleArrays = new Map<string, { node: t.ArrayExpression; kind: "const" | "let" | "var" }>();
+  for (const statement of program.body) {
+    const declaration =
+      statement.type === "VariableDeclaration"
+        ? statement
+        : statement.type === "ExportNamedDeclaration" && statement.declaration?.type === "VariableDeclaration"
+          ? statement.declaration
+          : null;
+    if (!declaration) continue;
+    for (const declarator of declaration.declarations) {
+      if (declarator.id.type === "Identifier" && declarator.init?.type === "ArrayExpression") {
+        moduleArrays.set(declarator.id.name, { node: declarator.init, kind: declaration.kind as "const" | "let" | "var" });
+      }
+    }
+  }
+
   const module: ModuleScope = {
     ...scope,
     locals: new Set([
@@ -3107,6 +3180,7 @@ export function analyzeModule(
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
     resolveLocalBoundary: options.resolveLocalBoundary,
+    moduleArrays,
   };
 
   // Hooks first, to a fixed point: a hook may consume another declared later
