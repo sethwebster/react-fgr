@@ -2775,10 +2775,10 @@ export function nameAnonymousDefaults(program: t.Program): void {
       if (!declaration.id) declaration.id = t.identifier(uniqueName("Default", identifierNames(program)));
       continue;
     }
-    const hoist =
-      isFunction(declaration) ||
-      declaration.type === "ClassExpression" ||
-      (declaration.type === "CallExpression" && !!declaration.arguments[0] && isFunction(declaration.arguments[0]));
+    // Any default-exported call hoists, not only `wrapper(<inline fn>)`: a
+    // `memo(X)` over a named local needs a binding of its own so the manifest
+    // and the client-boundary bridge can name it (#38).
+    const hoist = isFunction(declaration) || declaration.type === "ClassExpression" || declaration.type === "CallExpression";
     if (!hoist) continue;
     const name = uniqueName("Default", identifierNames(program));
     program.body.splice(
@@ -2926,6 +2926,7 @@ export function analyzeModule(
     hooks: hookResults,
     classComponents: survey.reactUnits,
     plainFunctions: survey.plainFunctions,
+    lazyComponents: survey.lazyComponents,
     names,
     diagnostics,
   };

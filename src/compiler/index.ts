@@ -1,7 +1,7 @@
 import { parse } from "@babel/parser";
 import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
-import { analyzeModule } from "./analyze.js";
+import { analyzeModule, reactExportOfExpression, reactScopeOf } from "./analyze.js";
 import { isClientBoundary, lowerModule } from "./lower.js";
 import { setKeepLocations } from "./ast.js";
 import { injectViteHmr } from "./hmr.js";
@@ -453,42 +453,67 @@ function exportModesOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
     ...ir.components.map((component) => [component.name, component.mode] as const),
     // Class components are React code: islanded like a bailout.
     ...ir.classComponents.map((name) => [name, "bailout"] as const),
+    // lazy(...) yields a compiled-convention component from the runtime.
+    ...ir.lazyComponents.map((name) => [name, "native"] as const),
   ]);
-  // A capitalized function the analyzer did not claim — a component with no
-  // JSX of its own, the `return children` gate — is still a React component
-  // to whoever imports it, and its hooks need React's dispatcher. Without an
-  // entry the export vanishes from the manifest and a compiled importer
-  // hard-bails with cross-module-component instead of islanding it (#37).
+  // A capitalized name the analyzer did not claim can still be a component to
+  // whoever imports it. Without an entry the export vanishes from the manifest
+  // and a compiled importer hard-bails with cross-module-component. Three
+  // shapes resolve here (#37, #38):
+  //   - a plain function with no JSX (a `return children` gate): a React
+  //     component whose hooks need React's dispatcher — `bailout`;
+  //   - `memo(X)` over a local: the runtime's memo is the identity, so the
+  //     export *is* X and carries X's mode;
+  //   - a plain alias (`const Y = X`): likewise X's mode.
+  // Aliases of imports and unknown wrappers stay unresolved on purpose: the
+  // truth is not knowable module-locally, and a wrong `bailout` would island
+  // a compiled function silently where today's null bails loudly.
   const claimed = new Set([
-    ...ir.components.map((component) => component.name),
+    ...local.keys(),
     ...ir.hooks.map((hook) => hook.name),
-    ...ir.classComponents,
     ...ir.plainFunctions,
   ]);
-  const unclaimedComponent = (name: string | null | undefined): name is string =>
-    !!name && /^[A-Z]/.test(name) && !claimed.has(name) && !local.has(name);
+  const scope = reactScopeOf(program);
+  const inits = new Map<string, t.Expression | "fn">();
   for (const statement of program.body) {
     const declaration =
       statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
         ? statement.declaration
         : statement;
     if (!declaration) continue;
-    if (declaration.type === "FunctionDeclaration" && unclaimedComponent(declaration.id?.name)) {
-      local.set(declaration.id!.name, "bailout");
+    if (declaration.type === "FunctionDeclaration" && declaration.id && /^[A-Z]/.test(declaration.id.name) && !claimed.has(declaration.id.name)) {
+      inits.set(declaration.id.name, "fn");
     }
     if (declaration.type === "VariableDeclaration") {
       for (const declarator of declaration.declarations) {
-        if (
-          declarator.id.type === "Identifier" &&
-          unclaimedComponent(declarator.id.name) &&
-          declarator.init &&
-          (declarator.init.type === "ArrowFunctionExpression" || declarator.init.type === "FunctionExpression")
-        ) {
-          local.set(declarator.id.name, "bailout");
+        if (declarator.id.type === "Identifier" && /^[A-Z]/.test(declarator.id.name) && !claimed.has(declarator.id.name) && declarator.init) {
+          inits.set(declarator.id.name, declarator.init);
         }
       }
     }
   }
+  const resolving = new Set<string>();
+  const modeOfName = (name: string): Mode | null => {
+    const known = local.get(name);
+    if (known) return known;
+    const init = inits.get(name);
+    if (!init || resolving.has(name)) return null;
+    resolving.add(name);
+    const mode = init === "fn" ? "bailout" : modeOfInit(init);
+    resolving.delete(name);
+    if (mode) local.set(name, mode);
+    return mode;
+  };
+  const modeOfInit = (init: t.Expression): Mode | null => {
+    if (init.type === "ArrowFunctionExpression" || init.type === "FunctionExpression") return "bailout";
+    if (init.type === "Identifier") return scope.imports.has(init.name) ? null : modeOfName(init.name);
+    if (init.type === "CallExpression" && reactExportOfExpression(init.callee, scope) === "memo") {
+      const wrapped = init.arguments[0];
+      if (wrapped?.type === "Identifier") return scope.imports.has(wrapped.name) ? null : modeOfName(wrapped.name);
+    }
+    return null;
+  };
+  for (const name of inits.keys()) modeOfName(name);
   const modes: Record<string, Mode> = {};
   const declared = (declaration: t.Node | null | undefined): string | null =>
     declaration && (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") && declaration.id

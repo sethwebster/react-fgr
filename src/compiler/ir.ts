@@ -349,6 +349,8 @@ export interface ModuleIR {
    * measured against hooks rather than against everything named like one.
    */
   plainFunctions: string[];
+  /** `lazy(...)` bindings: compiled-convention components the runtime provides. */
+  lazyComponents: string[];
   /** Every identifier the source occupies plus the names analysis synthesised; lowering allocates against it. */
   names: Set<string>;
   diagnostics: Diagnostic[];

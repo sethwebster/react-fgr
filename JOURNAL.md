@@ -3,6 +3,22 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — Wrapped and aliased exports resolve; memo(X) bridges at the seam (#38, v0.2.20)
+
+Learned: the manifest gap had a worse sibling on the seam side — `export
+default memo(X)` and `export const Y = lazy(...)` in a "use client" module
+shipped the raw compiled-convention function across the boundary, because
+`bridgeClientExports` bridged only lowered component names and the runtime's
+`memo` is the identity. Lowering now closes a `linked` set over lazy
+components and identity aliases (`memo(X)`, `const Y = X`) and bridges those
+too; `exportModesOf` resolves the same shapes to the underlying unit's mode
+(lazy → native). `nameAnonymousDefaults` now hoists any default-exported call
+so `memo(X)` gets a binding the bridge and manifest can name.
+
+Decided: aliases of imports and unknown wrappers (`styled(...)`, HOCs) stay
+unresolved — null keeps the loud cross-module-component refusal, where a
+guessed `bailout` would silently island a compiled function.
+
 ## 2026-08-22 — JSX-less component exports stay in the manifest (#37, v0.2.19)
 
 Learned: surveyModule claims a capitalized function only when it contains JSX,

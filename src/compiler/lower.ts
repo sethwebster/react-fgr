@@ -1511,6 +1511,36 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   }
   const lowered = new Set(module.components.filter((c) => c.mode !== "bailout").map((c) => c.name));
 
+  // What React-side code and the client boundary must bridge: the lowered
+  // units, lazy components (compiled-convention from the runtime), and their
+  // identity aliases — the runtime's `memo` is the identity, so a
+  // `const Y = memo(X)` or `const Y = X` binding holds the compiled function
+  // itself, and publishing it unbridged would hand React a DOM value (#38).
+  const linked = new Set([...lowered, ...module.lazyComponents]);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const statement of program.body) {
+      const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+      if (!declaration || declaration.type !== "VariableDeclaration") continue;
+      for (const declarator of declaration.declarations) {
+        if (declarator.id.type !== "Identifier" || linked.has(declarator.id.name) || !declarator.init) continue;
+        const init = declarator.init;
+        const target =
+          init.type === "Identifier"
+            ? init.name
+            : init.type === "CallExpression" &&
+                reactExportOfExpression(init.callee, scope) === "memo" &&
+                init.arguments[0]?.type === "Identifier"
+              ? init.arguments[0].name
+              : null;
+        if (target && linked.has(target)) {
+          linked.add(declarator.id.name);
+          changed = true;
+        }
+      }
+    }
+  }
+
   for (const hook of module.hooks) {
     if (hook.mode === "bailout") continue;
     compiled.set(hook.name, emitHook(hook, e));
@@ -1528,7 +1558,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   const reactSide = new Set([...e.bailouts, ...module.classComponents]);
   if (reactSide.size) {
     const ctx: CompatContext = {
-      compiled: lowered,
+      compiled: linked,
       requireBridge: e.requireBridge,
       reactExportOf: (name) => reactExportOf(name, scope),
       compiledHookOf: (name) => {
@@ -1602,7 +1632,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   // the module's compiled exports are republished as React components. Runs
   // before the bridges are emitted, so the constants it asks for are hoisted
   // with every other bridge.
-  if (options.clientBoundary) bridgeClientExports(program, lowered, e, options.resolveLocalComponent);
+  if (options.clientBoundary) bridgeClientExports(program, linked, e, options.resolveLocalComponent);
 
   // A bridge is created once per compiled component that React renders, so its
   // identity is stable and React never remounts the subtree.

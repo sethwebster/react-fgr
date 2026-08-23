@@ -167,3 +167,61 @@ describe("a JSX-less component export stays in the manifest (#37)", () => {
     expect(code).toMatch(/island\(CanReport, \{/);
   });
 });
+
+describe("wrapped and aliased component exports resolve (#38)", () => {
+  it("carries memo(local) and plain aliases at the local unit's mode", () => {
+    const { componentModes } = compile(`
+      import { memo } from "react";
+      function Card({ label }) { return <p>{label}</p>; }
+      const Fast = memo(Card);
+      const Same = Card;
+      export { Fast, Same };
+      export default memo(Card);
+    `);
+    expect(componentModes).toEqual({ Fast: "native", Same: "native", default: "native" });
+  });
+
+  it("resolves memo over a JSX-less gate to bailout, and lazy to native", () => {
+    const { componentModes } = compile(`
+      import { lazy, memo } from "react";
+      function Gate({ children }) { return children; }
+      export const Guarded = memo(Gate);
+      export const Deferred = lazy(() => import("./big"));
+    `);
+    expect(componentModes).toEqual({ Guarded: "bailout", Deferred: "native" });
+  });
+
+  it("keeps memo of an import and unknown wrappers loud", () => {
+    const { componentModes } = compile(`
+      import { memo } from "react";
+      import { Foreign } from "some-package";
+      import { styled } from "styler";
+      export const Wrapped = memo(Foreign);
+      export const Styled = styled("div");
+    `);
+    // Not knowable module-locally: no entry, so an importer still gets the
+    // explicit cross-module-component refusal instead of a silent island.
+    expect(componentModes).toEqual({});
+  });
+
+  it("bridges a memo default and a lazy export at a client boundary, with raw exports", () => {
+    const { code, componentModes, componentBoundary } = compile(
+      `"use client";
+       import { lazy, memo } from "react";
+       function Card({ label }) { return <p>{label}</p>; }
+       export const Deferred = lazy(() => import("./big"));
+       export default memo(Card);
+      `,
+      { clientBoundary: true },
+    );
+    expect(componentModes).toEqual({ Deferred: "bailout", default: "bailout" });
+    expect(componentBoundary).toEqual({ Deferred: "native", default: "native" });
+    // What crosses the seam is a bridge, never the raw compiled-convention
+    // function; the raw units leave under their mangled names for compiled
+    // importers.
+    expect(code).toMatch(/export \{ _\$bridge_Deferred as Deferred \}/);
+    expect(code).toMatch(/export \{ _\$bridge_Default as default \}/);
+    expect(code).toMatch(/Deferred as __fgr\$raw\$Deferred/);
+    expect(code).toMatch(/Default as __fgr\$raw\$default/);
+  });
+});
