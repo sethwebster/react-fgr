@@ -3,6 +3,25 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Consumption claims a component: rendered as a tag means component (#40, v0.2.22)
+
+Learned: #39's stated edge ("a hook-free passthrough stays unclaimed —
+nothing distinguishes it from a utility") was wrong the moment the module
+itself renders it: `<Gate>` is consumption evidence, the same
+positive-evidence discipline surveyUses already applies to hooks. And the
+cost was worse than an island — an in-module tag of an unclaimed local
+hard-bailed the consumer with unknown-component. The survey now collects
+capitalized JSX tag roots up front and claims tagged-and-never-called
+functions as component candidates; tagged-and-called is contradictory
+consumption and keeps the loud refusal (lowering would break the plain
+call). Consumption evidence reaches the manifest, so importers of a gate
+its own module renders call it direct too.
+
+Deferred: a gate consumed only by importers still islands via #37's bailout
+entry — claiming from importer-side evidence would make a module's compiled
+shape depend on who asked first, and the sibling registry is
+order-independent by design.
+
 ## 2026-08-23 — Capitalized hook-callers are components, JSX or not (#39, v0.2.21)
 
 Learned: the survey's JSX-presence test was a proxy for componentness, and the

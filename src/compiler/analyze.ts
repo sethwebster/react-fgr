@@ -2567,16 +2567,26 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
   // is a hook depends on the rest of the module, not on its own body.
   const undecided: Candidate[] = [];
 
+  // Usage evidence, collected up front so declarations can consult it: what
+  // this module calls, what it passes, and what it renders as a JSX tag.
+  const called = new Set<string>();
+  const passed = new Set<string>();
+  surveyUses(program, called, passed);
+  const tagged = jsxTagRoots(program);
+
   const consider = (name: string, fn: t.Function) => {
     if (/^use[A-Z]/.test(name)) {
       (callsAHook(fn) ? candidates : undecided).push({ name, fn, kind: "hook" });
-    } else if (/^[A-Z]/.test(name) && (containsJSX(fn) || callsAHook(fn))) {
-      // JSX is sufficient but not necessary: React's own classification says a
-      // capitalized function that calls a hook is a component — a `return
-      // children` gate is the common shape (#39). A capitalized function with
-      // neither signal stays unclaimed: nothing distinguishes a component
-      // from a plain utility there, and the manifest's bailout entry (#37)
-      // already islands it correctly at compiled call sites.
+    } else if (/^[A-Z]/.test(name) && (containsJSX(fn) || callsAHook(fn) || (tagged.has(name) && !called.has(name)))) {
+      // JSX is sufficient but not necessary. Two more positive signals decide
+      // a capitalized function: React's own classification — a function that
+      // calls a hook is a component (#39) — and consumption — a function this
+      // module renders as a JSX tag is consumed as one (#40), unless it is
+      // also called as a plain function, which is contradictory evidence and
+      // keeps the loud refusal. A capitalized function with no signal stays
+      // unclaimed: nothing distinguishes a component from a plain utility,
+      // and the manifest's bailout entry (#37) islands it correctly at
+      // compiled call sites.
       candidates.push({ name, fn, kind: "component" });
     }
   };
@@ -2662,15 +2672,30 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
   // Anything with neither signal stays a hook. A module that declares one and
   // does nothing with it says nothing about which it is, and the direction that
   // costs less when wrong is the one that still publishes a manifest entry.
-  const called = new Set<string>();
-  const passed = new Set<string>();
-  surveyUses(program, called, passed);
   for (const candidate of undecided) {
     if (!called.has(candidate.name) && passed.has(candidate.name)) plainFunctions.push(candidate.name);
     else candidates.push(candidate);
   }
 
   return { candidates, reactUnits, plainFunctions, lazyComponents };
+}
+
+/** Capitalized names this module renders as plain JSX tags (`<Gate>`, not `<Ctx.Provider>`). */
+function jsxTagRoots(program: t.Program): Set<string> {
+  const tagged = new Set<string>();
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current) return;
+    if (current.type === "JSXOpeningElement" && current.name.type === "JSXIdentifier" && /^[A-Z]/.test(current.name.name)) {
+      tagged.add(current.name.name);
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  program.body.forEach(visit);
+  return tagged;
 }
 
 /** Names this module calls, and names it hands to a call as a bare argument. */

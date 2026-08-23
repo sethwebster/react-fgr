@@ -260,3 +260,38 @@ describe("a capitalized hook-calling function is a component, JSX or not (#39)",
     expect(componentModes).toEqual({ Gate: "bailout" });
   });
 });
+
+describe("consumption claims a component: rendered as a tag means component (#40)", () => {
+  it("compiles a hook-free gate its own module renders, consumer and all", () => {
+    const { report, componentModes, diagnostics } = compile(`
+      function Gate({ children, fallback, on }) {
+        if (on) return fallback;
+        return children;
+      }
+      export function Page() {
+        return <div><Gate on={false} fallback={<i>off</i>}><p>content</p></Gate></div>;
+      }
+    `);
+    // Before: Gate unclaimed (no JSX, no hook call) and Page hard-bailed with
+    // unknown-component. Being rendered as <Gate> is the evidence.
+    expect(diagnostics.some((d) => d.code === "unknown-component")).toBe(false);
+    expect(report.find((unit) => unit.name === "Gate")?.mode).toBe("native");
+    expect(report.find((unit) => unit.name === "Page")?.mode).toBe("native");
+    // Consumption evidence reaches the manifest: importers call it direct too.
+    expect(componentModes).toEqual({ Page: "native" });
+  });
+
+  it("keeps a name both tagged and called as a function unclaimed and refused", () => {
+    const { report, diagnostics } = compile(`
+      function Badge(props) { return props.label; }
+      export function Page({ items }) {
+        const labels = items.map((item) => Badge({ label: item }));
+        return <div title={labels.join(",")}><Badge label="x" /></div>;
+      }
+    `);
+    // Contradictory consumption: lowering Badge to the compiled convention
+    // would break the plain call. The loud refusal stays.
+    expect(report.find((unit) => unit.name === "Badge")).toBeUndefined();
+    expect(diagnostics.some((d) => d.code === "unknown-component")).toBe(true);
+  });
+});
