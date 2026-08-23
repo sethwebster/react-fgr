@@ -667,6 +667,11 @@ function describeView(view: View, indent: string): string[] {
         ]),
         ...(view.fallback ? [`${indent}  default`, ...describeView(view.fallback.body, indent + "    ")] : []),
       ];
+    case "dispatch":
+      return [
+        `${indent}<{${describeTarget(view.tag)}}/> (dispatch: string -> element, component -> island)${describeProps(view.props)}`,
+        ...view.children.flatMap((child) => describeView(child, indent + "  ")),
+      ];
     case "each":
       return [
         `${indent}each <- ${view.deps.join(", ") || "static"}${view.key ? " (keyed)" : " (by index)"}`,

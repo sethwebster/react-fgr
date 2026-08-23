@@ -270,7 +270,8 @@ function isAccessorExpression(value: t.Expression, env: LEnv): boolean {
       value.callee.name === "when" ||
       value.callee.name === "each" ||
       value.callee.name === "eachSource" ||
-      value.callee.name === "match"
+      value.callee.name === "match" ||
+      value.callee.name === "dynamicTag"
     );
   }
   return false;
@@ -1216,7 +1217,11 @@ function emitSpreadSegments(
  */
 function deferEagerAfterSlot(views: View[], children: t.Expression[]): t.Expression[] {
   const isSlot = (view: View) =>
-    view.kind === "when" || view.kind === "match" || view.kind === "each" || (view.kind === "dynamic" && view.reactive);
+    view.kind === "when" ||
+    view.kind === "match" ||
+    view.kind === "each" ||
+    view.kind === "dispatch" ||
+    (view.kind === "dynamic" && view.reactive);
   const lazyAt = views.findIndex(isSlot);
   if (lazyAt === -1) return children;
   return children.map((child, index) => {
@@ -1361,6 +1366,42 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       return t.callExpression(target, [propsValue]);
     }
 
+    case "dispatch": {
+      // A data-carried tag: one props record in the island input convention
+      // (accessors for reactive values, plain handlers, a children thunk), so
+      // both runtime arms can consume it — the element arm reconciles it onto
+      // the created node through `spreadProps`, the island arm hands it to
+      // React through the ordinary island machinery.
+      const hasSpread = view.props.some((prop) => prop.spread);
+      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, false));
+      let childrenProperty: t.ObjectProperty | null = null;
+      if (view.children.length) {
+        const children = emitChildren(view.children, env, e);
+        const single = children.length === 1 && isAccessorExpression(children[0], env);
+        // Same claim-order rule as a component's children: the thunk runs
+        // inside the claimed element, so eager children after a lazy slot
+        // must defer to claim in document order.
+        const ordered = deferEagerAfterSlot(view.children, children);
+        childrenProperty = t.objectProperty(
+          t.identifier("children"),
+          single ? children[0] : thunk(ordered.length === 1 ? ordered[0] : t.arrayExpression(ordered)),
+        );
+        if (!hasSpread) props.push(childrenProperty);
+      }
+      const propsValue = hasSpread
+        ? t.callExpression(e.helper("mergeProps"), [
+            t.arrayExpression([
+              ...emitSpreadSegments(view.props, env, e, false),
+              ...(childrenProperty ? [t.objectExpression([childrenProperty])] : []),
+            ]),
+          ])
+        : t.objectExpression(props);
+      const tagAccessor = expr(t.arrowFunctionExpression([], t.cloneNode(view.tag, true)), env, e);
+      const args: t.Expression[] = [tagAccessor, propsValue];
+      if (view.namespace === "svg") args.push(t.booleanLiteral(true));
+      return t.callExpression(e.compatHelper("dynamicTag"), args);
+    }
+
     case "when": {
       const args: t.Expression[] = [
         accessor(expr(view.test, env, e), env),
@@ -1410,7 +1451,11 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       const parts = view.children.map((child) => {
         const emitted = emitView(child, env, e);
         const alreadySlot =
-          child.kind === "when" || child.kind === "match" || child.kind === "each" || (child.kind === "dynamic" && child.reactive);
+          child.kind === "when" ||
+          child.kind === "match" ||
+          child.kind === "each" ||
+          child.kind === "dispatch" ||
+          (child.kind === "dynamic" && child.reactive);
         return alreadySlot ? emitted : thunk(emitted);
       });
       const value = view.valueDeps.length
