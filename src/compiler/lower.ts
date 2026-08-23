@@ -12,6 +12,7 @@ import { isReferencePosition, rewrite, uniqueName, walk, type RewriteEnv } from 
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
+import { rawExportNameOf } from "./manifest.js";
 import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
@@ -69,6 +70,8 @@ class Emitter {
   bridges = new Map<string, string>();
   /** Static HTML -> hoisted template identifier, shared across call sites. */
   templates = new Map<string, string>();
+  /** Raw compiled exports imported from client-boundary siblings: `source\n exported` -> local. */
+  rawImports = new Map<string, string>();
   /** Number the dynamic-slot markers, so a hydrating client can find them. */
   hydratable = false;
   private locals = new Map<string, string>();
@@ -128,6 +131,17 @@ class Emitter {
     }
     return local;
   };
+
+  /** The local bound to a client-boundary sibling's raw compiled export. */
+  requireRawImport(source: string, exported: string): t.Identifier {
+    const key = `${source}\n${exported}`;
+    let local = this.rawImports.get(key);
+    if (!local) {
+      local = this.fresh(`_$raw_${exported.replace(/[^A-Za-z0-9_$]/g, "_")}`);
+      this.rawImports.set(key, local);
+    }
+    return t.identifier(local);
+  }
 
   template(html: string): t.Identifier {
     let name = this.templates.get(html);
@@ -1076,6 +1090,27 @@ function emitChildren(children: View[], env: LEnv, e: Emitter): t.Expression[] {
   return children.map((child) => emitView(child, env, e));
 }
 
+/**
+ * Evaluation order is claim order under hydration, same as the provider case:
+ * an eager child — a template, a compiled component call — built during array
+ * construction would claim the server's markup ahead of a lazy slot written
+ * before it (found by the store's /expand page once its sibling call compiled
+ * direct instead of islanding). Children after the first slot become slots
+ * themselves, so materialization claims in document order. Islands stay eager:
+ * they position through their own host mount.
+ */
+function deferEagerAfterSlot(views: View[], children: t.Expression[]): t.Expression[] {
+  const isSlot = (view: View) => view.kind === "when" || view.kind === "each" || (view.kind === "dynamic" && view.reactive);
+  const lazyAt = views.findIndex(isSlot);
+  if (lazyAt === -1) return children;
+  return children.map((child, index) => {
+    if (index <= lazyAt) return child;
+    const view = views[index];
+    if (isSlot(view) || (view.kind === "component" && (view.island || !!view.runtime))) return child;
+    return thunk(child);
+  });
+}
+
 function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
   switch (view.kind) {
     case "text":
@@ -1087,7 +1122,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     }
 
     case "fragment":
-      return t.arrayExpression(emitChildren(view.children, env, e));
+      return t.arrayExpression(deferEagerAfterSlot(view.children, emitChildren(view.children, env, e)));
 
     case "element": {
       const plan = planElement(view, env, e);
@@ -1146,6 +1181,10 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
             )
           : children;
         const single = children.length === 1 && isAccessorExpression(children[0], env);
+        // The children array claims when its thunk runs, so the same
+        // document-order rule as the fragment case applies inside it. Island
+        // children belong to React, which orders its own hydration.
+        const ordered = isIsland ? children : deferEagerAfterSlot(view.children, children);
         props.push(
           t.objectProperty(
             t.identifier("children"),
@@ -1155,14 +1194,21 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
                 : t.arrayExpression(foreign)
               : single
                 ? children[0]
-                : thunk(children.length === 1 ? children[0] : t.arrayExpression(children)),
+                : thunk(ordered.length === 1 ? ordered[0] : t.arrayExpression(ordered)),
           ),
         );
       }
       if (isIsland) {
         return t.callExpression(e.compatHelper("island"), [view.target, t.objectExpression(props)]);
       }
-      const target = view.runtime ? e.helper(view.runtime) : view.target;
+      // A client-boundary sibling's public export is its bridge; the call
+      // binds the sibling's raw compiled export instead, so both sides stay
+      // fine-grained with no React round trip.
+      const target = view.runtime
+        ? e.helper(view.runtime)
+        : view.rawImport
+          ? e.requireRawImport(view.rawImport.source, view.rawImport.exported)
+          : view.target;
       return t.callExpression(target, [t.objectExpression(props)]);
     }
 
@@ -1617,6 +1663,14 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
         ),
       );
     }
+    for (const [key, local] of e.rawImports) {
+      const separator = key.indexOf("\n");
+      const source = key.slice(0, separator);
+      const raw = rawExportNameOf(key.slice(separator + 1));
+      program.body.unshift(
+        t.importDeclaration([t.importSpecifier(t.identifier(local), moduleName(raw))], t.stringLiteral(source)),
+      );
+    }
     if (needsReact && !bindsReact(program)) {
       program.body.unshift(
         t.importDeclaration([t.importNamespaceSpecifier(t.identifier("React"))], t.stringLiteral("react")),
@@ -1630,6 +1684,11 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
 /** True when the module opens with the directive that names a client boundary. */
 export function isClientBoundary(program: t.Program): boolean {
   return program.directives.some((directive) => directive.value.value === "use client");
+}
+
+/** A module export/import name as AST: an identifier when it can be one, a string otherwise. */
+function moduleName(name: string): t.Identifier | t.StringLiteral {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
 }
 
 /**
@@ -1655,8 +1714,17 @@ function bridgeClientExports(
 ): void {
   if (!isClientBoundary(program)) return;
 
-  const published = (local: string, as: string): t.ExportSpecifier =>
-    t.exportSpecifier(t.identifier(compiled.has(local) ? e.requireBridge(local) : local), t.identifier(as));
+  // Beside each bridged export, the raw compiled unit leaves under a mangled
+  // name (`rawExportNameOf`): a compiled sibling importer binds it directly
+  // instead of paying the bridge's React round trip. Re-exports are not
+  // covered — the value is not local, and the manifest carries no boundary
+  // entry for them either.
+  const rawExports: t.ExportSpecifier[] = [];
+  const published = (local: string, as: string): t.ExportSpecifier => {
+    if (!compiled.has(local)) return t.exportSpecifier(t.identifier(local), t.identifier(as));
+    rawExports.push(t.exportSpecifier(t.identifier(local), moduleName(rawExportNameOf(as))));
+    return t.exportSpecifier(t.identifier(e.requireBridge(local)), t.identifier(as));
+  };
 
   const body: t.Statement[] = [];
   for (const statement of program.body) {
@@ -1745,6 +1813,7 @@ function bridgeClientExports(
     // bridged where the compiler lowered it and untouched where it did not.
     body.push(declaration as t.Statement, t.exportNamedDeclaration(null, names.map((name) => published(name, name))));
   }
+  if (rawExports.length) body.push(t.exportNamedDeclaration(null, rawExports));
   program.body = body;
 }
 

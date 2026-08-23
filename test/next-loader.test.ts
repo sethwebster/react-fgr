@@ -179,12 +179,14 @@ describe.skipIf(!built)("tsconfig paths aliases", () => {
     // becoming a hook island that drags the whole module back to React.
     expect(out?.warnings.join("\n")).not.toContain("hook-island");
     expect(out?.code).toContain("useSpot(");
-    // The component islands *by construction*: a clientBoundary module exports
-    // bridges, and a compiled sibling renders the bridge through the React
-    // boundary — the same treatment a relative compiled sibling gets. What the
-    // alias buys is recognition: no foreign-package warning, and the sibling
-    // plus the tsconfig chain become bundler dependencies.
-    expect(out?.code).toContain("island(Spot");
+    // The component call compiles direct (issue #36): the sibling's seam
+    // exports its raw compiled unit under a mangled name, and a compiled
+    // importer binds that instead of islanding the bridge. What the alias buys
+    // is recognition: no foreign-package warning, and the sibling plus the
+    // tsconfig chain become bundler dependencies.
+    expect(out?.code).toContain('import { __fgr$raw$Spot as _$raw_Spot } from "@/components/spot"');
+    expect(out?.code).toContain("_$raw_Spot({");
+    expect(out?.code).not.toContain("island(Spot");
     expect(out?.warnings.join("\n")).not.toContain("foreign-component");
     expect(out?.dependencies).toContain(join(root, "src/components/spot.tsx"));
     expect(out?.dependencies).toContain(join(root, "tsconfig.json"));

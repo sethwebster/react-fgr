@@ -267,7 +267,12 @@ export function siblingResolver(manifests: ManifestSet | undefined): SiblingReso
       const program = parseModule(text, path).program;
       return moduleManifestOf(
         program,
-        analyzeModule(program, { manifests, resolveLocalHook: resolvers.hooks, resolveLocalComponent: resolvers.components }),
+        analyzeModule(program, {
+          manifests,
+          resolveLocalHook: resolvers.hooks,
+          resolveLocalComponent: resolvers.components,
+          resolveLocalBoundary: resolvers.boundary,
+        }),
       );
     },
   });

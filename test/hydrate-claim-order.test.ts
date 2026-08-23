@@ -89,3 +89,59 @@ describe("claim order survives slot fusion", () => {
     dispose();
   });
 });
+
+describe("claim order survives an eager sibling after a lazy slot", () => {
+  it("hydrates a fragment whose conditional precedes a compiled component call", async () => {
+    // The store's /expand shape (issue #36): `{open && <div/>}` then a
+    // compiled sibling. The component call used to claim its <button> during
+    // array construction, before the conditional's lazily-claimed marker —
+    // "expected <button>, found comment". Islands masked this; a direct
+    // compiled call must defer behind the slot instead.
+    const { container, dispose } = roundTrip(`
+      function ReadMore({ onClick, children }) {
+        return <button data-testid="read-more" onClick={onClick}>{children}</button>;
+      }
+      function App() {
+        const [open, setOpen] = useState(false);
+        return (
+          <>
+            {open && <div className="body">body</div>}
+            <ReadMore onClick={() => setOpen(!open)}>{open ? "less" : "more"}</ReadMore>
+          </>
+        );
+      }
+    `);
+    const button = container.querySelector("[data-testid=read-more]") as HTMLElement;
+    expect(button.textContent).toBe("more");
+
+    // Adopted and alive: the toggle reveals the conditional and flips the label.
+    button.dispatchEvent(new Event("click", { bubbles: true }));
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(container.querySelector(".body")?.textContent).toBe("body");
+    expect(container.querySelector("[data-testid=read-more]")?.textContent).toBe("less");
+    dispose();
+  });
+});
+
+describe("claim order inside a component's children array", () => {
+  it("hydrates a conditional before a compiled call in children", async () => {
+    // Same family one level down: the children array claims when its thunk
+    // runs, and the compiled call used to claim during array construction,
+    // ahead of the leading conditional's marker.
+    const { container, dispose } = roundTrip(`
+      function Inner() { return <button>inner</button>; }
+      function Wrap({ children }) { return <section>{children}</section>; }
+      function App() {
+        const [open, setOpen] = useState(false);
+        return (
+          <Wrap>
+            {open && <div className="body">body</div>}
+            <Inner />
+          </Wrap>
+        );
+      }
+    `);
+    expect(container.querySelector("button")?.textContent).toBe("inner");
+    dispose();
+  });
+});

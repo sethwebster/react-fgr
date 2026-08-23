@@ -287,6 +287,7 @@ export default function reactFgr(options: PluginOptions = {}) {
           manifests,
           resolveLocalHook: resolvers.hooks,
           resolveLocalComponent: resolveComponent(path),
+          resolveLocalBoundary: resolvers.boundary,
           allowHookObjectSpread: transparent,
         }),
         clientBoundary() && isClientBoundary(program),
@@ -431,6 +432,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         manifests,
         resolveLocalHook: siblings.forImporter(filename),
         resolveLocalComponent: resolveComponent(filename),
+        resolveLocalBoundary: siblings.boundaryFor(filename),
         allowHookObjectSpread: transparent,
         hydratable: options.hydratable ?? false,
         clientBoundary: clientBoundary(),
@@ -438,7 +440,11 @@ export default function reactFgr(options: PluginOptions = {}) {
         ...(devServer ? { hmr: { moduleId: filename, runtimeModule: options.runtimeModule ?? "react-fgr/runtime" } } : {}),
       };
       const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
-      siblings.register(filename, { hooks: result.manifest, components: result.componentModes });
+      siblings.register(filename, {
+        hooks: result.manifest,
+        components: result.componentModes,
+        ...(Object.keys(result.componentBoundary).length ? { boundary: result.componentBoundary } : {}),
+      });
 
       // Fatal diagnostics mean the emitted module cannot execute; everything
       // else is a per-component outcome that still runs (natively or on React).

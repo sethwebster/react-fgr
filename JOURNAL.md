@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — clientBoundary siblings bind direct via raw exports (#36)
+
+Learned: the direct-call path immediately hit a pre-existing hydration bug that
+islands had been masking. A fragment child that is an eager claimer (a template
+or a compiled component call) evaluates at array construction, but a `when`/
+`and` slot before it claims its marker only at materialize — so the eager child
+claimed the server's markup out of document order ("expected <button>, found
+comment", reproducible fully in-module with `{open && <div/>}<Child/>` and no
+cross-module machinery at all). Islands never tripped it because `islandMount`
+positions inside `materialize`, in order. The same failure exists one level
+down, inside a component's children array — probed and confirmed, same error.
+Fix mirrors the provider case (`deferEagerAfterSlot` in lower.ts): children
+after the first lazy slot become slots themselves, applied to fragments and to
+non-island component children. Both pinned in
+`test/hydrate-claim-order.test.ts`.
+
+Decided: the raw export name is derived (`rawExportNameOf`, `__fgr$raw$<name>`)
+rather than carried in the manifest, so exporter and importer agree without
+plumbing; the manifest's new `boundary` map carries only the true mode. The
+importer rewrite adds a second import instead of retargeting the original
+binding, so a non-JSX use of the bridged export keeps its meaning.
+
+Deferred: re-exports (`export { X } from "./x"` inside a boundary) get no raw
+export and no boundary entry — those importers still island, silently, as
+before. Island children keep their eager construction (React orders its own
+hydration), and runtime-component children take the new deferral untested by a
+dedicated repro.
+
 ## 2026-08-22 — Type-only imports no longer trip react-import-unknown (v0.2.17)
 
 `ChangeEvent`, `ReactNode`, `TextareaHTMLAttributes` and the rest are erased

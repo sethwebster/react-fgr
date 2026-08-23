@@ -272,6 +272,7 @@ const siblings = createSiblingResolver({
       analyzeModule(program, {
         resolveLocalHook: resolvers.hooks,
         resolveLocalComponent: resolveComponent(path),
+        resolveLocalBoundary: resolvers.boundary,
       }),
       isClientBoundary(program),
     );
@@ -462,6 +463,7 @@ function compileForNext(
     reactCompatModule: "react-fgr/runtime/react",
     resolveLocalHook: siblings.forImporter(input.filename),
     resolveLocalComponent: resolveComponent(input.filename),
+    resolveLocalBoundary: siblings.boundaryFor(input.filename),
     manifests:
       adapted || linkAdapted || imageAdapted
         ? { ...(adapted ? MANIFESTS : {}), ...(linkAdapted ? LINK_MANIFEST : {}), ...(imageAdapted ? IMAGE_MANIFEST : {}) }
@@ -470,7 +472,11 @@ function compileForNext(
     clientBoundary: true,
     sourceMaps: true,
   });
-  siblings.register(input.filename, { hooks: result.manifest, components: result.componentModes });
+  siblings.register(input.filename, {
+    hooks: result.manifest,
+    components: result.componentModes,
+    ...(Object.keys(result.componentBoundary).length ? { boundary: result.componentBoundary } : {}),
+  });
 
   const fatal = result.diagnostics.filter(isFatal);
   if (fatal.length) throw new Error(fatal.map((diagnostic) => formatDiagnostic(diagnostic, input.filename)).join("\n"));

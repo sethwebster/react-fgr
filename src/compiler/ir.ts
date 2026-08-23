@@ -214,6 +214,12 @@ export interface ComponentView {
   runtime?: string;
   /** The target is a React component (foreign import or class); mount as an island. */
   island?: boolean;
+  /**
+   * The target is a client-boundary sibling's bridged export whose unit
+   * compiled: lowering imports the sibling's raw compiled export (under its
+   * mangled name) and calls that directly instead of islanding the bridge.
+   */
+  rawImport?: { source: string; exported: string };
 }
 
 /** `<Ctx.Provider value={...}>` — dynamic scoping over the owner tree. */

@@ -64,6 +64,24 @@ export interface PackageManifest {
   hooks: HookManifest;
   /** Compiled mode per exported component (`default` for the default export). */
   components?: Record<string, Mode>;
+  /**
+   * For a `"use client"` module: the true compiled mode behind each bridged
+   * export, keyed by the public export name. `components` reports these
+   * exports as `bailout` because the module's public value is the bridge, but
+   * the raw compiled unit is also exported under `rawExportNameOf(name)` — a
+   * compiled importer binds that instead of islanding the bridge.
+   */
+  boundary?: Record<string, Mode>;
+}
+
+/**
+ * The mangled name a client-boundary module exports its raw compiled unit
+ * under, beside the bridged public export. Deterministic, so the importing
+ * module's compiler and the exporting module's compiler agree without
+ * plumbing a name through the manifest.
+ */
+export function rawExportNameOf(exportName: string): string {
+  return `__fgr$raw$${exportName}`;
 }
 
 /** Manifests keyed by package specifier. */
@@ -244,6 +262,8 @@ export interface SiblingResolver {
   forImporter(importer: string): LocalHookResolver;
   /** A resolver bound to one importing file: answers its relative component imports. */
   componentsFor(importer: string): LocalComponentResolver;
+  /** A resolver bound to one importing file: the true mode behind a client-boundary export, when its unit compiled. */
+  boundaryFor(importer: string): LocalComponentResolver;
   /** The whole manifest of the module a specifier resolves to — for re-export barrels. */
   moduleFor(importer: string, specifier: string): PackageManifest | null;
   /** Records a compiled module's manifest (a transform already produced it). */
@@ -273,7 +293,7 @@ export function createSiblingResolver(deps: {
   analyze: (
     source: string,
     path: string,
-    resolvers: { hooks: LocalHookResolver; components: LocalComponentResolver },
+    resolvers: { hooks: LocalHookResolver; components: LocalComponentResolver; boundary: LocalComponentResolver },
   ) => PackageManifest;
   include?: (path: string) => boolean;
 }): SiblingResolver {
@@ -287,7 +307,11 @@ export function createSiblingResolver(deps: {
     const source = deps.readFile(path);
     if (source === null) return null;
     registry.set(path, { hooks: {}, components: {} });
-    const manifest = deps.analyze(source, path, { hooks: forImporter(path), components: componentsFor(path) });
+    const manifest = deps.analyze(source, path, {
+      hooks: forImporter(path),
+      components: componentsFor(path),
+      boundary: boundaryFor(path),
+    });
     registry.set(path, manifest);
     return manifest;
   };
@@ -327,6 +351,9 @@ export function createSiblingResolver(deps: {
   const componentsFor =
     (importer: string): LocalComponentResolver =>
     (name, specifier) => lookup(importer, specifier, (manifest) => manifest.components?.[name]);
+  const boundaryFor =
+    (importer: string): LocalComponentResolver =>
+    (name, specifier) => lookup(importer, specifier, (manifest) => manifest.boundary?.[name]);
 
-  return { forImporter, componentsFor, moduleFor, register: (path, manifest) => registry.set(path, manifest), registry };
+  return { forImporter, componentsFor, boundaryFor, moduleFor, register: (path, manifest) => registry.set(path, manifest), registry };
 }

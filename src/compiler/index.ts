@@ -31,6 +31,7 @@ export {
   COMPILED_ABI,
   abiMismatch,
   createSiblingResolver,
+  rawExportNameOf,
   type LocalHookResolver,
   type HookManifest,
   type ManifestSet,
@@ -56,6 +57,8 @@ export interface CompileOptions {
   resolveLocalHook?: (name: string, specifier: string) => HookSignature | null;
   /** Resolves the compiled mode of a component exported by a relative import; null when unknown. */
   resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
+  /** Resolves the true mode behind a client-boundary sibling's bridged export; null when unknown. */
+  resolveLocalBoundary?: (name: string, specifier: string) => Mode | null;
   /** Enables the experimental accessor-backed object-spread protocol. */
   allowHookObjectSpread?: boolean;
   /**
@@ -113,6 +116,13 @@ export interface CompileResult {
   manifest: HookManifest;
   /** Compiled mode of every component this module exports, keyed by export name. */
   componentModes: Record<string, Mode>;
+  /**
+   * For a compiled client boundary: the true mode behind each bridged export
+   * whose unit compiled, keyed by public export name. Empty otherwise. The
+   * sibling registry carries it so a compiled importer can bind the raw
+   * compiled export (`rawExportNameOf`) instead of islanding the bridge.
+   */
+  componentBoundary: Record<string, Mode>;
 }
 
 /** Build-facing output that releases Babel-backed IR after code generation. */
@@ -135,6 +145,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
+    resolveLocalBoundary: options.resolveLocalBoundary,
     allowHookObjectSpread: options.allowHookObjectSpread,
   });
 
@@ -145,6 +156,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   // statement shapes this reads would be gone by then.
   const clientBoundary = (options.clientBoundary ?? false) && isClientBoundary(file.program);
   const componentModes = componentModesOf(file.program, ir, clientBoundary);
+  const componentBoundary = clientBoundary ? componentBoundaryOf(file.program, ir) : {};
 
   const program = lowerModule(file.program, ir, {
     runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
@@ -192,7 +204,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   // Carry the original text, so a consumer resolving a frame does not have to
   // fetch the file — and so the slot cannot end up misaligned with `sources`.
   if (map) map.sourcesContent = map.sources.map(() => source);
-  return { code: generated.code, map, diagnostics, ir, report, manifest: manifestOf(ir), componentModes };
+  return { code: generated.code, map, diagnostics, ir, report, manifest: manifestOf(ir), componentModes, componentBoundary };
 }
 
 /**
@@ -414,6 +426,29 @@ export function manifestOf(ir: ModuleIR): HookManifest {
  * through the React boundary and everything else by the compiled convention.
  */
 export function componentModesOf(program: t.Program, ir: ModuleIR, clientBoundary = false): Record<string, Mode> {
+  const modes = exportModesOf(program, ir);
+  // Across a `"use client"` seam the module publishes bridges, so what an
+  // importer receives is a React component whichever mode the compiler reached.
+  if (clientBoundary) for (const name of Object.keys(modes)) modes[name] = "bailout";
+  return modes;
+}
+
+/**
+ * What a `"use client"` seam hides: the true mode of each bridged export whose
+ * unit actually compiled. The module also exports that raw unit under
+ * `rawExportNameOf(name)`, so a compiled importer can bind it directly instead
+ * of islanding the bridge `componentModesOf` reports.
+ */
+export function componentBoundaryOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
+  const boundary: Record<string, Mode> = {};
+  for (const [name, mode] of Object.entries(exportModesOf(program, ir))) {
+    if (mode !== "bailout") boundary[name] = mode;
+  }
+  return boundary;
+}
+
+/** True mode of each exported component, before any seam flattening. */
+function exportModesOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
   const local = new Map<string, Mode>([
     ...ir.components.map((component) => [component.name, component.mode] as const),
     // Class components are React code: islanded like a bailout.
@@ -452,15 +487,17 @@ export function componentModesOf(program: t.Program, ir: ModuleIR, clientBoundar
       }
     }
   }
-  // Across a `"use client"` seam the module publishes bridges, so what an
-  // importer receives is a React component whichever mode the compiler reached.
-  if (clientBoundary) for (const name of Object.keys(modes)) modes[name] = "bailout";
   return modes;
 }
 
 /** Everything a sibling module needs to link against this one. */
 export function moduleManifestOf(program: t.Program, ir: ModuleIR, clientBoundary = false): PackageManifest {
-  return { hooks: manifestOf(ir), components: componentModesOf(program, ir, clientBoundary) };
+  const manifest: PackageManifest = { hooks: manifestOf(ir), components: componentModesOf(program, ir, clientBoundary) };
+  if (clientBoundary) {
+    const boundary = componentBoundaryOf(program, ir);
+    if (Object.keys(boundary).length) manifest.boundary = boundary;
+  }
+  return manifest;
 }
 
 /* ------------------------------------------------------------------ */

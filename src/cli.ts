@@ -94,6 +94,7 @@ export function main(argv: string[]): number {
     manifests,
     resolveLocalHook: siblings.forImporter(resolvePath(file)),
     resolveLocalComponent: siblings.componentsFor(resolvePath(file)),
+    resolveLocalBoundary: siblings.boundaryFor(resolvePath(file)),
   });
 
   for (const diagnostic of result.diagnostics) {
@@ -102,7 +103,12 @@ export function main(argv: string[]): number {
 
   if (args.includes("--emit-manifest")) {
     const key = options["--as"] ?? file;
-    const manifest: PackageManifest = { abi: COMPILED_ABI, hooks: result.manifest, components: result.componentModes };
+    const manifest: PackageManifest = {
+      abi: COMPILED_ABI,
+      hooks: result.manifest,
+      components: result.componentModes,
+      ...(Object.keys(result.componentBoundary).length ? { boundary: result.componentBoundary } : {}),
+    };
     process.stdout.write(`${JSON.stringify({ [key]: manifest }, null, 2)}\n`);
   } else if (args.includes("--report")) {
     for (const unit of result.report) process.stdout.write(`${unit.mode.padEnd(8)} ${unit.kind} ${unit.name}\n`);
@@ -168,8 +174,13 @@ function buildTree(
       manifests,
       resolveLocalHook: siblings.forImporter(file),
       resolveLocalComponent: siblings.componentsFor(file),
+      resolveLocalBoundary: siblings.boundaryFor(file),
     });
-    siblings.register(file, { hooks: result.manifest, components: result.componentModes });
+    siblings.register(file, {
+      hooks: result.manifest,
+      components: result.componentModes,
+      ...(Object.keys(result.componentBoundary).length ? { boundary: result.componentBoundary } : {}),
+    });
     for (const diagnostic of result.diagnostics) process.stderr.write(`${formatDiagnostic(diagnostic, file)}\n`);
     bailouts += result.report.filter((unit) => unit.mode !== "native").length;
     if (result.diagnostics.some(strict ? (d) => d.severity === "error" : isFatal)) failed = true;

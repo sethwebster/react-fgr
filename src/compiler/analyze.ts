@@ -316,6 +316,14 @@ export interface ModuleScope extends ReactScope {
    * to, or null when the module cannot be seen (or does not export it).
    */
   resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
+  /**
+   * The true compiled mode behind a client-boundary export, when its unit
+   * compiled. `resolveLocalComponent` answers `bailout` for every export of a
+   * `"use client"` module because its public value is the bridge; this answers
+   * what the compiler actually reached, so a compiled importer can bind the
+   * raw compiled export instead of islanding the bridge.
+   */
+  resolveLocalBoundary?: (name: string, specifier: string) => Mode | null;
   /** Enables the experimental accessor-backed object-spread protocol. */
   allowHookObjectSpread?: boolean;
 }
@@ -909,6 +917,32 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
 
   const source = module.imports.get(root);
   if (source) {
+    // A sibling whose manifest says `bailout` may still hold a compiled unit:
+    // a `"use client"` module publishes bridges, so its public exports read as
+    // React's whatever the compiler reached. When the boundary resolver knows
+    // the unit compiled, the call binds the sibling's raw compiled export
+    // instead of paying a bridge round trip through React; islanding because
+    // of the seam alone is reported, since it is otherwise invisible.
+    const islandSibling = (exported: string) => {
+      const behind = module.resolveLocalBoundary?.(exported, source);
+      if (behind && behind !== "bailout" && view.target.type === "Identifier") {
+        view.rawImport = { source, exported };
+        ctx.note(
+          "client-boundary-direct",
+          `\`${tag}\` from "${source}" is bridged at its "use client" seam; this compiled call binds its raw compiled export directly.`,
+          node,
+        );
+        return;
+      }
+      view.island = true;
+      if (behind && behind !== "bailout") {
+        ctx.warn(
+          "client-boundary-island",
+          `\`${tag}\` compiled ${behind} in "${source}", but that module's "use client" seam publishes a bridge, so this call mounts it as a React island.`,
+          node,
+        );
+      }
+    };
     // Relative imports come from this application and are compiled by the same
     // pipeline. A build integration can claim the dependency automatically;
     // without one, preserve the compiler API's historical same-pipeline
@@ -927,7 +961,7 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
       }
       // A sibling that stayed on React is called through the boundary, not as
       // a compiled function; its hooks need React's dispatcher.
-      if (mode === "bailout") view.island = true;
+      if (mode === "bailout") islandSibling(exported);
       return;
     }
     // An application alias (tsconfig `paths`) looks exactly like a bare
@@ -939,7 +973,7 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
       const exported = module.importedAs.get(root) ?? root;
       const mode = module.resolveLocalComponent(exported, source);
       if (mode === "bailout") {
-        view.island = true;
+        islandSibling(exported);
         return;
       }
       if (mode !== null) return;
@@ -2815,6 +2849,7 @@ export function analyzeModule(
     manifests?: ManifestSet;
     resolveLocalHook?: ModuleScope["resolveLocalHook"];
     resolveLocalComponent?: ModuleScope["resolveLocalComponent"];
+    resolveLocalBoundary?: ModuleScope["resolveLocalBoundary"];
     allowHookObjectSpread?: boolean;
   } = {},
 ): ModuleIR {
@@ -2850,6 +2885,7 @@ export function analyzeModule(
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
+    resolveLocalBoundary: options.resolveLocalBoundary,
     allowHookObjectSpread: options.allowHookObjectSpread,
   };
 
