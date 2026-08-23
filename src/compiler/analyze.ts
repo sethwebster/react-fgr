@@ -12,6 +12,7 @@ import { INERT_REACT_EXPORTS, KNOWN_REACT_EXPORTS, REACT_API, REPLACED_REACT_EXP
 import { isEventAttributeName, reactEventName } from "../shared/dom-tables.js";
 import type {
   Binding,
+  BranchBinding,
   ComponentIR,
   DestructuredProp,
   Diagnostic,
@@ -336,6 +337,14 @@ interface Ctx {
   hooks: Map<string, HookSignature>;
   module: ModuleScope;
   unit: string;
+  /** What kind of unit the body belongs to; a hook has no view to branch between. */
+  kind: "component" | "hook";
+  /**
+   * True once the body has passed a guard (an early return or a returning
+   * switch). Everything after runs only when every guard failed, which is where
+   * React's rules of hooks draw their line: a hook call here is conditional.
+   */
+  guarded: boolean;
   bail: (code: string, message: string, node?: t.Node) => void;
   warn: (code: string, message: string, node?: t.Node) => void;
   note: (code: string, message: string, node?: t.Node) => void;
@@ -343,6 +352,7 @@ interface Ctx {
 
 function makeCtx(
   unit: string,
+  kind: Ctx["kind"],
   env: Env,
   hooks: Map<string, HookSignature>,
   module: ModuleScope,
@@ -365,6 +375,8 @@ function makeCtx(
     hooks,
     module,
     unit,
+    kind,
+    guarded: false,
     bail: emit("error"),
     warn: emit("warning"),
     note: emit("info"),
@@ -1091,7 +1103,90 @@ interface BodyResult {
   bindings: Binding[];
   effects: EffectIR[];
   returned: t.Expression | null;
-  tail: Array<{ test: t.Expression; value: t.Expression }>;
+  tail: TailEntry[];
+}
+
+/** One terminating branch of a guard: `const`s scoped to it, then the returned expression. */
+interface GuardBranch {
+  bindings: BranchBinding[];
+  value: t.Expression;
+}
+
+/**
+ * The body as a guard tree: a sequence of (condition, branch) pairs — early
+ * returns and returning switches — terminating in the final body. Hook calls
+ * are legal only before the first entry; each branch's `const`s scope to it.
+ */
+type TailEntry =
+  | { kind: "if"; test: t.Expression; branch: GuardBranch }
+  | {
+      kind: "switch";
+      discriminant: t.Expression;
+      cases: Array<{ key: string; literal: t.Expression; branch: GuardBranch }>;
+      fallback: GuardBranch | null;
+    };
+
+/** A branch that ends in a return but carries something a branch cannot hold. */
+interface BlockedBranch {
+  blocked: t.Statement;
+  /** The blocking statement calls a hook — React's conditional-hook rule names it. */
+  hook: boolean;
+}
+
+type BranchResult = { branch: GuardBranch } | BlockedBranch | null;
+
+/**
+ * Reads a statement as a terminating guard branch: simple `const` declarations
+ * followed by a `return`. Null when the statement does not end in a return (it
+ * is not a guard); a blocked record when it does but a statement in it cannot
+ * scope to the branch — the caller names the refusal.
+ */
+function guardBranch(node: t.Statement, env: Env): BranchResult {
+  if (node.type === "ReturnStatement") {
+    if (callsAHook(node)) return { blocked: node, hook: true };
+    return { branch: { bindings: [], value: (node.argument as t.Expression) ?? t.nullLiteral() } };
+  }
+  if (node.type !== "BlockStatement" || !node.body.length) return null;
+  const statements = foldGuardedLets(node.body);
+  const last = statements[statements.length - 1];
+  if (last.type !== "ReturnStatement") return null;
+
+  const branchEnv = env.fork([]);
+  const bindings: BranchBinding[] = [];
+  for (const statement of statements.slice(0, -1)) {
+    if (callsAHook(statement)) return { blocked: statement, hook: true };
+    if (statement.type !== "VariableDeclaration" || statement.kind === "var") return { blocked: statement, hook: false };
+    for (const declarator of statement.declarations) {
+      if (declarator.id.type !== "Identifier" || !declarator.init) return { blocked: statement, hook: false };
+      const reactive = isReactive(declarator.init, branchEnv);
+      if (statement.kind === "let" && reactive) return { blocked: statement, hook: false };
+      bindings.push({ name: declarator.id.name, expr: declarator.init, reactive });
+      if (reactive) branchEnv.accessors.add(declarator.id.name);
+      else branchEnv.accessors.delete(declarator.id.name);
+    }
+  }
+  if (callsAHook(last)) return { blocked: last, hook: true };
+  return { branch: { bindings, value: (last.argument as t.Expression) ?? t.nullLiteral() } };
+}
+
+/** The message for a hook call in a position React's rules of hooks forbid. */
+const CONDITIONAL_HOOK_MESSAGE =
+  "A hook is called conditionally here: it runs only when a branch is taken (or after an earlier " +
+  "guard has returned). React's rules of hooks require every hook call in the unconditional prefix " +
+  "of the body, before any branching return. Move the hook call above the first early return.";
+
+/** Refusal message for a branch statement that cannot scope to the branch. */
+function branchStatementMessage(statement: t.Statement): string {
+  const shape =
+    statement.type === "VariableDeclaration"
+      ? "a declaration that is not a plain `const name = value`"
+      : statement.type === "ExpressionStatement"
+        ? "a side-effecting statement"
+        : `a \`${statement.type}\``;
+  return (
+    `A branch that returns may only derive \`const\` values before its \`return\`; this branch contains ${shape}. ` +
+    "Move the statement above the branching, into an effect, or into a child component."
+  );
 }
 
 
@@ -1246,8 +1341,7 @@ function soleGuard(statement: t.Statement, name: string): { test: t.Expression; 
  * test nor value may read the binding, and nothing else in the unit may assign
  * it. Anything else is left exactly as it was, to refuse as before.
  */
-function foldGuardedLets(body: t.BlockStatement): t.Statement[] {
-  const statements = body.body;
+function foldGuardedLets(statements: t.Statement[]): t.Statement[] {
   const folded: t.Statement[] = [];
   for (let i = 0; i < statements.length; i++) {
     const statement = statements[i];
@@ -1269,7 +1363,8 @@ function foldGuardedLets(body: t.BlockStatement): t.Statement[] {
       guards.push(guard);
     }
 
-    if (!guards.length || writeCount(body, single.name) !== guards.length) {
+    const writes = statements.reduce((count, node) => count + writeCount(node, single.name), 0);
+    if (!guards.length || writes !== guards.length) {
       folded.push(statement);
       continue;
     }
@@ -1292,16 +1387,140 @@ function foldGuardedLets(body: t.BlockStatement): t.Statement[] {
   return folded;
 }
 
+/* ------------------------------------------------------------------ */
+/* Static loop accumulation -> `.map()`                                */
+/* ------------------------------------------------------------------ */
+
+/** Identifier reads of `name` (value space, not JSX tags) anywhere in the subtree. */
+function identifierReads(node: t.Node, name: string): t.Identifier[] {
+  const found: t.Identifier[] = [];
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current) return;
+    if (current.type === "Identifier" && current.name === name) found.push(current);
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
+}
+
+/** The JSX expression containers whose expression is exactly `name`. */
+function jsxChildReads(node: t.Node, name: string): t.JSXExpressionContainer[] {
+  const found: t.JSXExpressionContainer[] = [];
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current) return;
+    if (
+      current.type === "JSXExpressionContainer" &&
+      current.expression.type === "Identifier" &&
+      current.expression.name === name
+    ) {
+      found.push(current);
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
+}
+
+/**
+ * `const items = []; for (const item of list) { items.push(<li key=.../>); }`
+ * rendered once is `.map()` written imperatively. Folding it into the map call
+ * the analyzer already lowers keeps loop support exactly as wide as list
+ * support: the loop's only effect is appending renderable values to a fresh
+ * array, and the array is rendered in exactly one JSX position. Any other
+ * loop is left alone to refuse by name.
+ */
+function foldStaticLoops(statements: t.Statement[]): t.Statement[] {
+  const folded = [...statements];
+  for (let index = 0; index < folded.length - 1; index++) {
+    const declaration = folded[index];
+    const loop = folded[index + 1];
+    if (declaration.type !== "VariableDeclaration" || declaration.declarations.length !== 1) continue;
+    const declarator = declaration.declarations[0];
+    if (
+      declarator.id.type !== "Identifier" ||
+      declarator.init?.type !== "ArrayExpression" ||
+      declarator.init.elements.length !== 0
+    ) {
+      continue;
+    }
+    const name = declarator.id.name;
+    if (loop.type !== "ForOfStatement" || loop.await) continue;
+    if (loop.left.type !== "VariableDeclaration" || loop.left.kind === "var") continue;
+    const item = loop.left.declarations[0]?.id;
+    if (!item || item.type !== "Identifier") continue;
+
+    // The loop body: leading `const`s plus exactly one `name.push(<jsx>)`.
+    const body = loop.body.type === "BlockStatement" ? loop.body.body : [loop.body];
+    const last = body[body.length - 1];
+    if (!last || last.type !== "ExpressionStatement") continue;
+    const push = last.expression;
+    if (
+      push.type !== "CallExpression" ||
+      push.callee.type !== "MemberExpression" ||
+      push.callee.computed ||
+      push.callee.object.type !== "Identifier" ||
+      push.callee.object.name !== name ||
+      push.callee.property.type !== "Identifier" ||
+      push.callee.property.name !== "push" ||
+      push.arguments.length !== 1 ||
+      (push.arguments[0].type !== "JSXElement" && push.arguments[0].type !== "JSXFragment")
+    ) {
+      continue;
+    }
+    const leading = body.slice(0, -1);
+    if (!leading.every((s) => s.type === "VariableDeclaration")) continue;
+    if (leading.some((s) => identifierReads(s, name).length)) continue;
+
+    // Outside the declaration and the loop, the array must be read exactly
+    // once, as a JSX child — the "rendered once" of static accumulation.
+    const rest = [...folded.slice(0, index), ...folded.slice(index + 2)];
+    const container = t.blockStatement(rest);
+    const reads = identifierReads(container, name);
+    const children = jsxChildReads(container, name);
+    if (reads.length !== 1 || children.length !== 1) continue;
+
+    children[0].expression = t.callExpression(t.memberExpression(loop.right, t.identifier("map")), [
+      t.arrowFunctionExpression(
+        [t.cloneNode(item)],
+        leading.length
+          ? t.blockStatement([...leading, t.returnStatement(push.arguments[0] as t.Expression)])
+          : (push.arguments[0] as t.Expression),
+      ),
+    ]);
+    folded.splice(index, 2);
+    index--;
+  }
+  return folded;
+}
+
 function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
   const env = ctx.env;
   const bindings: Binding[] = [];
   const effects: EffectIR[] = [];
   const tail: BodyResult["tail"] = [];
   let returned: t.Expression | null = null;
+  /** Set by a switch whose `default` returns: every path is taken, like a final return. */
+  let terminated = false;
   const useCounts = countUses(body);
 
-  for (const statement of foldGuardedLets(body)) {
-    if (returned) {
+  // A queue rather than a plain loop, because a terminating `if`/`else`
+  // flattens: when one side returns, the other side's statements are exactly
+  // the code that runs after the guard, so they rejoin the body here.
+  const queue = foldStaticLoops(foldGuardedLets(body.body));
+  for (let index = 0; index < queue.length; index++) {
+    const statement = queue[index];
+    const splice = (node: t.Statement) => {
+      queue.splice(index + 1, 0, ...foldGuardedLets(node.type === "BlockStatement" ? node.body : [node]));
+    };
+    if (returned || terminated) {
       ctx.bail("unreachable", "Statements after the component's return are not supported.", statement);
       continue;
     }
@@ -1331,13 +1550,35 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
       }
 
       case "ExpressionStatement": {
+        // After a guard, an assignment runs only when every earlier branch was
+        // not taken — but a hoisted statement would run unconditionally, and a
+        // binding an earlier branch rendered would change under its view.
+        if (
+          ctx.guarded &&
+          (statement.expression.type === "AssignmentExpression" || statement.expression.type === "UpdateExpression")
+        ) {
+          ctx.bail(
+            "control-flow",
+            "A binding is reassigned after an earlier branch returned. A value that has entered a view cannot change by reassignment; derive it (`const x = cond ? a : b`) or use state.",
+            statement,
+          );
+          break;
+        }
         const effect = analyzeEffect(statement.expression, ctx);
         if (effect) {
+          if (ctx.guarded) {
+            ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
+            break;
+          }
           effects.push(effect);
           break;
         }
         const handle = analyzeImperativeHandle(statement.expression, ctx);
         if (handle) {
+          if (ctx.guarded) {
+            ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
+            break;
+          }
           effects.push(handle);
           break;
         }
@@ -1352,6 +1593,13 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
         // A custom hook called for its effects — `useEventListener("click", h)`
         // — is a hook call whose result is discarded, not a bare expression.
         // React's own hooks in this position are Effects and were taken above.
+        if (ctx.guarded && statement.expression.type === "CallExpression") {
+          const ref = hookNameOf(statement.expression.callee, ctx.module);
+          if (ref) {
+            ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
+            break;
+          }
+        }
         if (declareHookStatement(statement.expression, bindings, ctx)) break;
         if (isReactive(statement.expression, env)) {
           ctx.bail(
@@ -1366,16 +1614,29 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
       }
 
       case "IfStatement": {
-        const early = earlyReturn(statement);
-        if (early) {
-          tail.push({ test: statement.test, value: early });
+        const consequent = guardBranch(statement.consequent, env);
+        if (consequent && "branch" in consequent) {
+          tail.push({ kind: "if", test: statement.test, branch: consequent.branch });
+          ctx.guarded = true;
+          if (statement.alternate) splice(statement.alternate);
           break;
+        }
+        if (statement.alternate && !consequent) {
+          // `if (t) { ... } else { return x; }` is the same guard with the
+          // test negated: the else returns, and the then-side runs after it.
+          const alternate = guardBranch(statement.alternate, env);
+          if (alternate && "branch" in alternate) {
+            tail.push({ kind: "if", test: t.unaryExpression("!", statement.test), branch: alternate.branch });
+            ctx.guarded = true;
+            splice(statement.consequent);
+            break;
+          }
         }
         // An argument guard: `if (typeof x !== "boolean") throw new Error(...)`.
         // React checks it on every render, so a guard reading a reactive value
         // becomes a render effect and re-checks on change. One reading nothing
         // reactive can only ever fire at setup, so it stays a plain statement.
-        if (isThrowGuard(statement)) {
+        if (!statement.alternate && isThrowGuard(statement)) {
           bindings.push(
             isReactive(statement.test, env)
               ? { kind: "render-effect", statement }
@@ -1383,17 +1644,45 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
           );
           break;
         }
-        // One code, a message per shape the analyzer matched. The
-        // adjust-state-during-render one will not be supported, and saying so
-        // is the point: the old message described the shape it wanted rather
-        // than the one it found, which reads as work not yet done.
+        // One family, a message per shape the analyzer matched, most specific
+        // first. The adjust-state-during-render idiom will not be supported —
+        // it needs the in-flight render discarded and restarted, and a
+        // compiled body runs once. A hook call inside a branch is invalid
+        // React and gets its own code. Everything else names the statement
+        // that kept the branch from lowering.
+        if (
+          writesUnitState(statement.consequent, env) ||
+          (statement.alternate ? writesUnitState(statement.alternate, env) : false)
+        ) {
+          ctx.bail(
+            "control-flow",
+            "Writing state or a ref inside an `if` is React's adjust-state-during-render idiom: it needs the in-flight render to be discarded and restarted, and a compiled body runs once. Derive the value instead, or keep this unit on React.",
+            statement,
+          );
+          break;
+        }
+        if (callsAHook(statement)) {
+          ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
+          break;
+        }
+        const blocked =
+          consequent ?? (statement.alternate ? guardBranch(statement.alternate, env) : null);
         ctx.bail(
           "control-flow",
-          writesUnitState(statement.consequent, env)
-            ? "Writing state or a ref inside an `if` is React's adjust-state-during-render idiom: it needs the in-flight render to be discarded and restarted, and a compiled body runs once. Derive the value instead, or keep this unit on React."
-            : "Conditional logic in a component body must be a value or a single early return; this branch does more than return.",
+          blocked && "blocked" in blocked
+            ? branchStatementMessage(blocked.blocked)
+            : "This `if` neither returns from the branch it takes nor narrows a single `let`; a conditional in a unit body must be a derived value, a guard that returns, or a guarded `let`.",
           statement,
         );
+        break;
+      }
+
+      case "SwitchStatement": {
+        const outcome = analyzeSwitchTail(statement, env, ctx);
+        if (!outcome) break;
+        tail.push(outcome);
+        ctx.guarded = true;
+        if (outcome.fallback) terminated = true;
         break;
       }
 
@@ -1403,7 +1692,10 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
 
       default:
         if (isReactive(statement, env)) {
-          ctx.bail("unsupported-statement", `\`${statement.type}\` cannot be lowered into the reactive graph.`, statement);
+          const message = LOOP_STATEMENTS.has(statement.type)
+            ? "A loop over reactive values lowers only as static accumulation: `const items = [];` followed immediately by a `for...of` whose body only appends keyed JSX (`items.push(<li key={...}>...</li>)`), with the array rendered exactly once. Rewrite this loop as `.map()` or as that shape."
+            : `\`${statement.type}\` cannot be lowered into the reactive graph.`;
+          ctx.bail("unsupported-statement", message, statement);
         } else {
           bindings.push({ kind: "raw", statement });
         }
@@ -1413,15 +1705,109 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
   return { bindings, effects, returned, tail };
 }
 
-function earlyReturn(statement: t.IfStatement): t.Expression | null {
-  if (statement.alternate) return null;
-  const consequent = statement.consequent;
-  if (consequent.type === "ReturnStatement") return (consequent.argument as t.Expression) ?? t.nullLiteral();
-  if (consequent.type === "BlockStatement" && consequent.body.length === 1) {
-    const only = consequent.body[0];
-    if (only.type === "ReturnStatement") return (only.argument as t.Expression) ?? t.nullLiteral();
+const LOOP_STATEMENTS = new Set(["ForStatement", "ForOfStatement", "ForInStatement", "WhileStatement", "DoWhileStatement"]);
+
+/**
+ * A `switch` where every non-empty case ends in a return. Case labels must be
+ * literals — the runtime's `match` selects by key — and keys are typed
+ * (`s:`/`v:`) so a string discriminant never collides with a number spelled
+ * the same, preserving `switch`'s strict comparison. Emits its own refusal and
+ * returns null when the shape does not hold; in a hook body the discriminant is
+ * re-tested per case, so it must be a plain read.
+ */
+function analyzeSwitchTail(statement: t.SwitchStatement, env: Env, ctx: Ctx): (TailEntry & { kind: "switch" }) | null {
+  if (ctx.kind === "hook" && !isPlainRead(statement.discriminant)) {
+    ctx.bail(
+      "control-flow",
+      "A `switch` in a hook body lowers by re-testing the discriminant per case, so the discriminant must be a plain identifier or property read; bind it to a `const` first.",
+      statement.discriminant,
+    );
+    return null;
+  }
+  const cases: Array<{ key: string; literal: t.Expression; branch: GuardBranch }> = [];
+  let fallback: GuardBranch | null = null;
+  const seen = new Set<string>();
+  let pending: Array<{ key: string; literal: t.Expression }> = [];
+  let pendingDefault = false;
+
+  for (const clause of statement.cases) {
+    if (clause.test) {
+      const keyed = caseKey(clause.test);
+      if (!keyed) {
+        ctx.bail(
+          "control-flow",
+          "A `switch` case label must be a literal (string, number, boolean, or null); the runtime's `match` selects branches by key, and a computed label has none.",
+          clause.test,
+        );
+        return null;
+      }
+      if (seen.has(keyed.key)) {
+        ctx.bail("control-flow", "Two `switch` case labels select the same branch key.", clause.test);
+        return null;
+      }
+      seen.add(keyed.key);
+      pending.push(keyed);
+    } else {
+      pendingDefault = true;
+    }
+    if (!clause.consequent.length) continue; // empty case: shares the next body
+
+    const body = clause.consequent.length === 1 ? clause.consequent[0] : t.blockStatement(clause.consequent);
+    const result = guardBranch(body, env);
+    if (!result) {
+      ctx.bail(
+        "control-flow",
+        "Every non-empty `switch` case must end in a `return`; a case that falls through or breaks has no branch value to lower.",
+        clause,
+      );
+      return null;
+    }
+    if ("blocked" in result) {
+      ctx.bail(
+        result.hook ? "conditional-hook" : "control-flow",
+        result.hook ? CONDITIONAL_HOOK_MESSAGE : branchStatementMessage(result.blocked),
+        result.blocked,
+      );
+      return null;
+    }
+    for (const keyed of pending) cases.push({ ...keyed, branch: result.branch });
+    if (pendingDefault) fallback = result.branch;
+    pending = [];
+    pendingDefault = false;
+  }
+
+  if (pending.length || pendingDefault) {
+    ctx.bail("control-flow", "The last `switch` case has no body; every reachable case must return.", statement);
+    return null;
+  }
+  if (!cases.length) {
+    ctx.bail("control-flow", "A `switch` with no case labels has nothing to branch between.", statement);
+    return null;
+  }
+  return { kind: "switch", discriminant: statement.discriminant, cases, fallback };
+}
+
+/** The typed match key for a literal case label; null when the label is not a literal. */
+function caseKey(test: t.Expression): { key: string; literal: t.Expression } | null {
+  if (test.type === "StringLiteral") return { key: `s:${test.value}`, literal: test };
+  if (test.type === "NumericLiteral") return { key: `v:${String(test.value)}`, literal: test };
+  if (test.type === "BooleanLiteral") return { key: `v:${String(test.value)}`, literal: test };
+  if (test.type === "NullLiteral") return { key: "v:null", literal: test };
+  if (test.type === "UnaryExpression" && test.operator === "-" && test.argument.type === "NumericLiteral") {
+    return { key: `v:${String(-test.argument.value)}`, literal: test };
   }
   return null;
+}
+
+/** An identifier or a non-computed property chain: safe to evaluate more than once. */
+function isPlainRead(node: t.Expression): boolean {
+  if (node.type === "Identifier") return true;
+  return (
+    node.type === "MemberExpression" &&
+    !node.computed &&
+    node.property.type === "Identifier" &&
+    isPlainRead(node.object as t.Expression)
+  );
 }
 
 /** Reads of a binding, excluding the declaration that introduced the name. */
@@ -1474,6 +1860,12 @@ function analyzeDeclarator(
 
   const ref = init.type === "CallExpression" ? hookNameOf(init.callee, ctx.module) : null;
   if (init.type === "CallExpression" && ref) {
+    // A hook declared after a guard runs only when every earlier branch was
+    // not taken — a conditional hook call, which React's rules forbid.
+    if (ctx.guarded) {
+      ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, declarator);
+      return;
+    }
     const hook = ref.name;
     if (ref.namespaced && !ref.react) {
       ctx.bail(
@@ -2268,18 +2660,42 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
   return { destructured: [] as DestructuredProp[], defaults };
 }
 
+/** The branch's view, analyzed with its `const`s in scope (reactive ones as accessors). */
+function branchViewOf(branch: GuardBranch, ctx: Ctx): View {
+  const env = ctx.env.fork(branch.bindings.filter((binding) => binding.reactive).map((binding) => binding.name));
+  for (const binding of branch.bindings) if (!binding.reactive) env.accessors.delete(binding.name);
+  return viewFromExpression(branch.value, ctx, env);
+}
+
 function buildView(result: BodyResult, ctx: Ctx): View | null {
   const env = ctx.env;
-  if (!result.returned) return null;
-  let view = viewFromExpression(result.returned, ctx, env);
+  let view: View | null = result.returned ? viewFromExpression(result.returned, ctx, env) : null;
   for (let i = result.tail.length - 1; i >= 0; i--) {
-    const { test, value } = result.tail[i];
+    const entry = result.tail[i];
+    if (entry.kind === "if") {
+      if (!view) return null;
+      view = {
+        kind: "when",
+        test: entry.test,
+        deps: reactiveDeps(entry.test, env),
+        consequent: branchViewOf(entry.branch, ctx),
+        alternate: view,
+        ...(entry.branch.bindings.length ? { bindings: entry.branch.bindings } : {}),
+      };
+      continue;
+    }
+    const fallback = entry.fallback
+      ? { bindings: entry.fallback.bindings, body: branchViewOf(entry.fallback, ctx) }
+      : view
+        ? { bindings: [] as BranchBinding[], body: view }
+        : null;
+    if (!entry.fallback && !view) return null;
     view = {
-      kind: "when",
-      test,
-      deps: reactiveDeps(test, env),
-      consequent: viewFromExpression(value, ctx, env),
-      alternate: view,
+      kind: "match",
+      discriminant: entry.discriminant,
+      deps: reactiveDeps(entry.discriminant, env),
+      cases: entry.cases.map((c) => ({ key: c.key, bindings: c.branch.bindings, body: branchViewOf(c.branch, ctx) })),
+      fallback,
     };
   }
   return view;
@@ -2347,7 +2763,7 @@ function analyzeComponent(
 ): ComponentIR {
   const diagnostics: Diagnostic[] = [];
   const env = new Env();
-  const ctx = makeCtx(name, env, hooks, module, diagnostics);
+  const ctx = makeCtx(name, "component", env, hooks, module, diagnostics);
   refuseServerDirectives(fn, ctx);
   const { destructured, defaults } = readParams(fn, ctx, env);
 
@@ -2389,7 +2805,7 @@ function analyzeHook(
 ): HookIR {
   const diagnostics: Diagnostic[] = [];
   const env = new Env();
-  const ctx = makeCtx(name, env, hooks, module, diagnostics);
+  const ctx = makeCtx(name, "hook", env, hooks, module, diagnostics);
 
   refuseServerDirectives(fn, ctx);
 
@@ -2465,7 +2881,12 @@ function analyzeHook(
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"] };
 
-  const signature = hookSignature(name, result.returned, env, ctx);
+  // A guard ladder in a hook folds into one conditional return: the runtime
+  // has no view slots to select between, and a nested conditional preserves
+  // exactly React's evaluation — a later arm (and its branch-local consts)
+  // evaluates only when every earlier guard failed.
+  const returned = result.tail.length ? mergedGuardReturn(result) : result.returned;
+  const signature = hookSignature(name, returned, env, ctx);
 
   const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")
     ? "bailout"
@@ -2484,9 +2905,51 @@ function analyzeHook(
     mode,
     diagnostics,
     node: fn,
-    returns: result.returned,
+    returns: returned,
     signature,
   };
+}
+
+/** A branch arm as an expression: its `const`s scope inside an arrow the arm calls, so they re-evaluate per read, as React re-evaluates them per render. */
+function branchExpression(branch: GuardBranch): t.Expression {
+  if (!branch.bindings.length) return branch.value;
+  return t.callExpression(
+    t.arrowFunctionExpression(
+      [],
+      t.blockStatement([
+        ...branch.bindings.map((binding) =>
+          t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), binding.expr)]),
+        ),
+        t.returnStatement(branch.value),
+      ]),
+    ),
+    [],
+  );
+}
+
+/** The guard tree as one nested conditional expression, for a hook's return. */
+function mergedGuardReturn(result: BodyResult): t.Expression {
+  let merged: t.Expression = result.returned ?? t.identifier("undefined");
+  for (let i = result.tail.length - 1; i >= 0; i--) {
+    const entry = result.tail[i];
+    if (entry.kind === "if") {
+      merged = t.conditionalExpression(entry.test, branchExpression(entry.branch), merged);
+      continue;
+    }
+    // A switch desugars to strict comparisons against the (plain-read)
+    // discriminant; the analyzer refused any discriminant with effects.
+    let inner: t.Expression = entry.fallback ? branchExpression(entry.fallback) : merged;
+    for (let j = entry.cases.length - 1; j >= 0; j--) {
+      const branch = entry.cases[j];
+      inner = t.conditionalExpression(
+        t.binaryExpression("===", t.cloneNode(entry.discriminant, true), branch.literal),
+        branchExpression(branch.branch),
+        inner,
+      );
+    }
+    merged = inner;
+  }
+  return merged;
 }
 
 function hookSignature(name: string, returned: t.Expression | null, env: Env, ctx: Ctx): HookSignature {

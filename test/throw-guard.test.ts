@@ -169,7 +169,7 @@ describe("what control-flow says", () => {
     expect(message).toContain("adjust-state-during-render");
   });
 
-  it("says the branch does too much when it is not that idiom", () => {
+  it("names the side-effecting statement when the branch does more than derive and return", () => {
     const message = messageFor(`
       function useInfo(name) {
         if (name) {
@@ -180,7 +180,7 @@ describe("what control-flow says", () => {
         return { info: null };
       }
     `);
-    expect(message).toContain("single early return");
+    expect(message).toContain("side-effecting statement");
     expect(message).not.toContain("adjust-state-during-render");
   });
 });
