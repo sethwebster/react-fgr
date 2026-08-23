@@ -2570,7 +2570,15 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
   const consider = (name: string, fn: t.Function) => {
     if (/^use[A-Z]/.test(name)) {
       (callsAHook(fn) ? candidates : undecided).push({ name, fn, kind: "hook" });
-    } else if (/^[A-Z]/.test(name) && containsJSX(fn)) candidates.push({ name, fn, kind: "component" });
+    } else if (/^[A-Z]/.test(name) && (containsJSX(fn) || callsAHook(fn))) {
+      // JSX is sufficient but not necessary: React's own classification says a
+      // capitalized function that calls a hook is a component — a `return
+      // children` gate is the common shape (#39). A capitalized function with
+      // neither signal stays unclaimed: nothing distinguishes a component
+      // from a plain utility there, and the manifest's bailout entry (#37)
+      // already islands it correctly at compiled call sites.
+      candidates.push({ name, fn, kind: "component" });
+    }
   };
 
   /** The React export a call's callee resolves to (`memo`, `React.memo`, `memo as m`). */

@@ -2,14 +2,17 @@ import { describe, expect, it } from "vitest";
 import { compileLean } from "../src/compiler/index.js";
 
 /**
- * One calling convention per module edge. Found in the wild: a component with
- * no JSX (`return children`) is emitted verbatim — React-mode — while the
- * sibling hook it calls compiled to the accessor convention, and the emitted
- * module handed React code an accessor where the source had a string
- * (`slug is not a function`, after two silently wrong reads).
+ * One calling convention per module edge. Found in the wild: a React-mode
+ * component — while the sibling hook it calls compiled to the accessor
+ * convention, and the emitted module handed React code an accessor where the
+ * source had a string (`slug is not a function`, after two silently wrong
+ * reads). The original trigger was a no-JSX `return children` gate emitted
+ * verbatim; #39 now claims and compiles that shape, so these fixtures bail
+ * their caller the remaining honest way — spread/rest props — which keeps it
+ * on React and keeps the demotion rule under test.
  */
 describe("convention consistency across a module", () => {
-  it("demotes a hook called by a verbatim no-JSX component", () => {
+  it("demotes a hook called by a component that stays on React", () => {
     const result = compileLean(
       `
       function useHasReported(slug) {
@@ -19,10 +22,9 @@ describe("convention consistency across a module", () => {
         }, [slug]);
         return value;
       }
-      export default function CanReport({ slug, children, fallback }) {
-        const hasReported = useHasReported(slug);
-        if (hasReported) return fallback;
-        return children;
+      export default function CanReport(props) {
+        const hasReported = useHasReported(props.slug);
+        return <p {...props} data-on={hasReported} />;
       }
       `,
       { inject: true, clientBoundary: true, hydratable: true },
@@ -48,16 +50,17 @@ describe("convention consistency across a module", () => {
         const label = usePanel(k);
         return <p>{label}</p>;
       }
-      export function Verbatim({ k, children }) {
+      export function Verbatim({ k, ...rest }) {
         useShared(k);
-        return children;
+        return <div {...rest} />;
       }
       `,
       { inject: true, clientBoundary: true, hydratable: true },
     );
     const modes = Object.fromEntries(result.report.map((unit) => [unit.name, unit.mode]));
-    // Verbatim (no JSX) is React-mode; useShared must bail for it; usePanel
-    // and Panel call into the demoted chain and follow it.
+    // Verbatim bails (rest + spread props) and stays React-mode; useShared
+    // must bail for it; usePanel and Panel call into the demoted chain and
+    // follow it.
     expect(modes.useShared).toBe("bailout");
     expect(modes.usePanel).toBe("bailout");
     expect(modes.Panel).toBe("bailout");
@@ -78,9 +81,9 @@ describe("convention consistency across a module", () => {
         const [n, setN] = useCount();
         return <button onClick={() => setN(n + 1)}>{n}</button>;
       }
-      export function Verbatim({ k, children }) {
+      export function Verbatim({ k, ...rest }) {
         useShared(k);
-        return children;
+        return <div {...rest} />;
       }
       `,
       { inject: true, clientBoundary: true, hydratable: true },

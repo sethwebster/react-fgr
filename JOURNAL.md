@@ -3,6 +3,25 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Capitalized hook-callers are components, JSX or not (#39, v0.2.21)
+
+Learned: the survey's JSX-presence test was a proxy for componentness, and the
+field falsified it — changing `return children` to `return <>{children}</>`
+in LTP's CanReport flipped the whole module from React-mode (hook demoted,
+importer islands) to fully native. One character of JSX must not choose the
+execution model. React's own classification closes it: a capitalized function
+that calls a hook is a component (a hook call anywhere else is invalid React),
+so `consider` now claims `/^[A-Z]/ && callsAHook` without JSX and the analyzer
+decides the mode. The `return children` body already lowers (single early
+return + dynamic view).
+
+Decided: a capitalized JSX-less function calling no hook stays unclaimed —
+nothing distinguishes it from a plain utility, and #37's bailout manifest
+entry islands it correctly at call sites. The convention-consistency fixtures
+were rebuilt on spread/rest-prop bailouts, since their old no-JSX trigger now
+compiles; the demotion rule's remaining honest trigger is a claimed unit that
+bails.
+
 ## 2026-08-22 — Wrapped and aliased exports resolve; memo(X) bridges at the seam (#38, v0.2.20)
 
 Learned: the manifest gap had a worse sibling on the seam side — `export

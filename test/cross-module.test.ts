@@ -148,11 +148,13 @@ describe("a JSX-less component export stays in the manifest (#37)", () => {
 
   it("reports an unclaimed capitalized function export as bailout", () => {
     const { componentModes, componentBoundary } = compile(GATE, { clientBoundary: true });
-    // The analyzer never claims it (no JSX), but the importer still needs an
-    // answer: it is a React component and islands like a class component.
+    // Across the seam both publish as React components. Behind it, CanReport
+    // calls a hook, so #39 claims and compiles it — the boundary map carries
+    // it for compiled importers. The hook-free Gate stays unclaimed: its
+    // bailout entry is this test's subject, and it never masquerades as
+    // compiled behind the seam.
     expect(componentModes).toEqual({ default: "bailout", Gate: "bailout" });
-    // And it never masquerades as compiled behind the seam.
-    expect(componentBoundary).toEqual({});
+    expect(componentBoundary).toEqual({ default: "native" });
   });
 
   it("lets the importer compile and island instead of hard-bailing", () => {
@@ -223,5 +225,38 @@ describe("wrapped and aliased component exports resolve (#38)", () => {
     expect(code).toMatch(/export \{ _\$bridge_Default as default \}/);
     expect(code).toMatch(/Deferred as __fgr\$raw\$Deferred/);
     expect(code).toMatch(/Default as __fgr\$raw\$default/);
+  });
+});
+
+describe("a capitalized hook-calling function is a component, JSX or not (#39)", () => {
+  it("claims the `return children` gate and compiles it native, hook included", () => {
+    const { report, componentModes, diagnostics } = compile(`
+      import { useEffect, useState } from "react";
+      function useHasReported(slug) {
+        const [value, setValue] = useState(false);
+        useEffect(() => { setValue(window.localStorage.getItem("reported-" + slug) === "true"); }, [slug]);
+        return value;
+      }
+      export default function CanReport({ slug, children, fallback }) {
+        const hasReported = useHasReported(slug);
+        if (hasReported) return fallback;
+        return children;
+      }
+    `);
+    // The field fix used to be adding `<>{children}</>` — one character of
+    // JSX flipping the module's execution model. React's own rule decides
+    // instead: capitalized + calls a hook = component.
+    expect(report.find((unit) => unit.name === "CanReport")?.mode).toBe("native");
+    expect(report.find((unit) => unit.name === "useHasReported")?.mode).toBe("native");
+    expect(componentModes).toEqual({ default: "native" });
+    expect(diagnostics.filter((d) => d.code === "convention-follows-caller")).toEqual([]);
+  });
+
+  it("leaves a hook-free passthrough unclaimed, on the #37 bailout path", () => {
+    const { report, componentModes } = compile(`
+      export function Gate({ children }) { return children; }
+    `);
+    expect(report.find((unit) => unit.name === "Gate")).toBeUndefined();
+    expect(componentModes).toEqual({ Gate: "bailout" });
   });
 });
