@@ -128,3 +128,42 @@ export function App() { return <div><Child value="a" /><Leaf value="b" /></div>;
     expect(missing.ctx.warnings.some((w) => w.includes("[cross-module-component]"))).toBe(true);
   });
 });
+
+describe("a JSX-less component export stays in the manifest (#37)", () => {
+  // The field shape: a "use client" gate that renders nothing of its own.
+  const GATE = `"use client";
+    import { useEffect, useState } from "react";
+    function useHasReported(slug) {
+      const [value, setValue] = useState(false);
+      useEffect(() => { setValue(window.localStorage.getItem("reported-" + slug) === "true"); }, [slug]);
+      return value;
+    }
+    export default function CanReport({ slug, children, fallback }) {
+      const hasReported = useHasReported(slug);
+      if (hasReported) return fallback;
+      return children;
+    }
+    export const Gate = ({ children }) => children;
+  `;
+
+  it("reports an unclaimed capitalized function export as bailout", () => {
+    const { componentModes, componentBoundary } = compile(GATE, { clientBoundary: true });
+    // The analyzer never claims it (no JSX), but the importer still needs an
+    // answer: it is a React component and islands like a class component.
+    expect(componentModes).toEqual({ default: "bailout", Gate: "bailout" });
+    // And it never masquerades as compiled behind the seam.
+    expect(componentBoundary).toEqual({});
+  });
+
+  it("lets the importer compile and island instead of hard-bailing", () => {
+    const { code, report, diagnostics } = compile(
+      `import CanReport from "./CanReport";
+       export function More({ slug }) { return <CanReport slug={slug} fallback={<i>done</i>}><b>report</b></CanReport>; }
+      `,
+      { inject: true, resolveLocalComponent: (name) => (name === "default" ? "bailout" : null) },
+    );
+    expect(diagnostics.some((d) => d.code === "cross-module-component")).toBe(false);
+    expect(report.find((u) => u.name === "More")?.mode).toBe("native");
+    expect(code).toMatch(/island\(CanReport, \{/);
+  });
+});

@@ -454,6 +454,41 @@ function exportModesOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
     // Class components are React code: islanded like a bailout.
     ...ir.classComponents.map((name) => [name, "bailout"] as const),
   ]);
+  // A capitalized function the analyzer did not claim — a component with no
+  // JSX of its own, the `return children` gate — is still a React component
+  // to whoever imports it, and its hooks need React's dispatcher. Without an
+  // entry the export vanishes from the manifest and a compiled importer
+  // hard-bails with cross-module-component instead of islanding it (#37).
+  const claimed = new Set([
+    ...ir.components.map((component) => component.name),
+    ...ir.hooks.map((hook) => hook.name),
+    ...ir.classComponents,
+    ...ir.plainFunctions,
+  ]);
+  const unclaimedComponent = (name: string | null | undefined): name is string =>
+    !!name && /^[A-Z]/.test(name) && !claimed.has(name) && !local.has(name);
+  for (const statement of program.body) {
+    const declaration =
+      statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
+        ? statement.declaration
+        : statement;
+    if (!declaration) continue;
+    if (declaration.type === "FunctionDeclaration" && unclaimedComponent(declaration.id?.name)) {
+      local.set(declaration.id!.name, "bailout");
+    }
+    if (declaration.type === "VariableDeclaration") {
+      for (const declarator of declaration.declarations) {
+        if (
+          declarator.id.type === "Identifier" &&
+          unclaimedComponent(declarator.id.name) &&
+          declarator.init &&
+          (declarator.init.type === "ArrowFunctionExpression" || declarator.init.type === "FunctionExpression")
+        ) {
+          local.set(declarator.id.name, "bailout");
+        }
+      }
+    }
+  }
   const modes: Record<string, Mode> = {};
   const declared = (declaration: t.Node | null | undefined): string | null =>
     declaration && (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") && declaration.id
