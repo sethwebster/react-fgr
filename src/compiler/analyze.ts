@@ -6,7 +6,7 @@
  */
 
 import * as t from "@babel/types";
-import { defersWork, freeIdentifiers, identifierNames, isReferencePosition, patternNames, uniqueName, walk } from "./ast.js";
+import { defersWork, freeIdentifiers, identifierNames, isReferencePosition, patternNames, propsKeyOf, uniqueName, walk } from "./ast.js";
 import { abiMismatch, resolveExternalHook, type ManifestSet } from "./manifest.js";
 import { INERT_REACT_EXPORTS, KNOWN_REACT_EXPORTS, REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
 import { isEventAttributeName, reactEventName } from "../shared/dom-tables.js";
@@ -3521,6 +3521,134 @@ function refuseServerDirectives(fn: t.Function, ctx: Ctx): void {
   visit(fn.body);
 }
 
+/**
+ * Rewrites every statically-keyed read off the rest binding (`rest.id`,
+ * `rest["aria-label"]`) into the same read off the props record, before the
+ * body is analyzed. The remainder record hands out exactly what the props
+ * record hands out for a key, so one normalization puts rest reads on every
+ * path a props-object member read already travels: reactive per key in a view
+ * or derived, snapshotted at invocation in a handler, key-level in an effect's
+ * dependencies. A key the pattern destructured is not in the remainder, so it
+ * reads `undefined` — what React's rest object answers.
+ *
+ * The props parameter takes a synthesised name first: the source of a
+ * destructuring unit may bind `props` itself, and these reads must not collide
+ * with it.
+ */
+function normalizeRestReads(
+  body: t.BlockStatement,
+  ctx: Ctx,
+  env: Env,
+  restLocal: string,
+  excluded: string[],
+): t.BlockStatement | null {
+  let found = false;
+  walk(body, {
+    enter(node, parent, key, _replace, scope) {
+      if (propsKeyOf(node, restLocal, scope) !== null && !isWriteTarget(parent, key)) found = true;
+    },
+  });
+  if (!found) return null;
+
+  // A clone, because a unit that bails for an unrelated reason is re-emitted
+  // from the source AST: normalized reads there would name a parameter React
+  // never receives.
+  const normalized = t.cloneNode(body, true) as t.BlockStatement;
+  env.propsName = ctx.module.fresh("_$props");
+  env.usesPropsObject = true;
+  const skip = new Set(excluded);
+  const identifierKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+  walk(normalized, {
+    enter(node, parent, key, replace, scope) {
+      const read = propsKeyOf(node, restLocal, scope);
+      if (read === null || isWriteTarget(parent, key)) return;
+      replace(
+        skip.has(read)
+          ? t.identifier("undefined")
+          : t.memberExpression(
+              t.identifier(env.propsName),
+              identifierKey.test(read) ? t.identifier(read) : t.stringLiteral(read),
+              !identifierKey.test(read),
+            ),
+      );
+      return false;
+    },
+  });
+  return normalized;
+}
+
+/** Assignment, update and `delete` targets are not reads, and the record has no writes. */
+function isWriteTarget(parent: t.Node | null | undefined, key: string | number | null | undefined): boolean {
+  if (!parent) return false;
+  if (parent.type === "AssignmentExpression" && key === "left") return true;
+  if (parent.type === "UpdateExpression") return true;
+  return parent.type === "UnaryExpression" && parent.operator === "delete";
+}
+
+/**
+ * Why a reference to the rest binding survived normalization. The remainder
+ * record is a proxy over reactive inputs, not a plain object: these are the
+ * ways user code could tell the difference, so each refuses under its own name
+ * rather than behind one generic message.
+ */
+function restMisuseMessage(body: t.Node, local: string): string {
+  let kind: string = "escape";
+  walk(body, {
+    enter(node, parent, key, _replace, scope) {
+      if (
+        (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") &&
+        node.object.type === "Identifier" &&
+        node.object.name === local &&
+        !scope.has(local) &&
+        isWriteTarget(parent, key)
+      ) {
+        kind = "write";
+        return false;
+      }
+      if (node.type !== "Identifier" || node.name !== local) return;
+      if (!isReferencePosition(node, parent, key) || scope.has(local)) return;
+      if (parent?.type === "JSXSpreadAttribute") return;
+      if (
+        (parent?.type === "MemberExpression" || parent?.type === "OptionalMemberExpression") &&
+        key === "object" &&
+        parent.computed
+      ) {
+        kind = "dynamic-key";
+        return false;
+      }
+      if (parent?.type === "SpreadElement" || isEnumerationCall(parent)) {
+        kind = "enumeration";
+        return false;
+      }
+      return false;
+    },
+  });
+  const supported = `A rest props binding may be forwarded with a JSX spread (\`{...${local}}\`) and read by a statically known key (\`${local}.value\`, \`${local}["aria-label"]\`).`;
+  if (kind === "dynamic-key") {
+    return `\`${local}\` is read with a computed key, which the remainder record cannot answer: it resolves each key when that key is read. ${supported} Destructure the key you need, or read it by name.`;
+  }
+  if (kind === "enumeration") {
+    return `\`${local}\` is enumerated (\`Object.keys\`/\`entries\`/\`values\`, or spread into an object), which would hand user code the record's reactive inputs instead of values. ${supported}`;
+  }
+  if (kind === "write") {
+    return `\`${local}\` is written to, but a rest props binding is a view of the props it excludes keys from, and React freezes props anyway. ${supported} Derive the value you need instead.`;
+  }
+  return `\`${local}\` is a rest props binding used as a value, where the receiver would see the record rather than props. ${supported}`;
+}
+
+/** `Object.keys(rest)` and its family — the enumeration shapes that stay refused. */
+function isEnumerationCall(parent: t.Node | null | undefined): boolean {
+  if (!parent || (parent.type !== "CallExpression" && parent.type !== "OptionalCallExpression")) return false;
+  const callee = parent.callee;
+  return (
+    callee.type === "MemberExpression" &&
+    callee.object.type === "Identifier" &&
+    callee.object.name === "Object" &&
+    callee.property.type === "Identifier" &&
+    ["keys", "entries", "values", "assign", "fromEntries", "getOwnPropertyNames"].includes(callee.property.name)
+  );
+}
+
 /** Unshadowed value references to `name` in a subtree. */
 function referenceCount(root: t.Node, name: string): number {
   let count = 0;
@@ -3578,7 +3706,9 @@ function analyzeComponent(
   refuseServerDirectives(fn, ctx);
   const { destructured, defaults, rest } = readParams(fn, ctx, env);
 
-  const body = bodyOf(fn, ctx);
+  const source = bodyOf(fn, ctx);
+  const normalized = rest && source ? normalizeRestReads(source, ctx, env, rest.local, rest.excluded) : null;
+  const body = normalized ?? source;
   const result = body
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
@@ -3589,16 +3719,13 @@ function analyzeComponent(
     ctx.bail("no-view", "A component must return markup.", fn);
   }
 
-  // The remainder record is not a plain object: reading it as a value would
-  // hand user code accessors. Every reference must be a JSX spread; the count
-  // of spreads is compared against the count of references so a stray read
-  // anywhere — a handler, a hook argument, a log — refuses by name.
+  // The remainder record is not a plain object: handing it to user code would
+  // hand over accessors. Static-key reads were normalized onto the props record
+  // above, so every surviving reference must be a JSX spread; the count of
+  // spreads is compared against the count of references so a dynamic key, an
+  // enumeration, or an escape into an opaque call refuses by name.
   if (rest && body && referenceCount(body, rest.local) !== (ctx.rest?.uses ?? 0)) {
-    ctx.bail(
-      "rest-props",
-      `\`${rest.local}\` is a rest props binding; it may only be forwarded with a JSX spread (\`{...${rest.local}}\`). Reading it as a value is not supported.`,
-      fn,
-    );
+    ctx.bail("rest-props", restMisuseMessage(body, rest.local), fn);
   }
 
   const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")
@@ -3613,6 +3740,7 @@ function analyzeComponent(
     rest,
     defaults,
     propsName: env.propsName,
+    readsProps: !!normalized,
     bindings: result.bindings,
     effects: result.effects,
     view,

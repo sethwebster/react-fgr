@@ -200,21 +200,34 @@ export interface FreeIdentifiers {
   props: Set<string>;
 }
 
+/**
+ * The prop key a member expression reads off the props record, or null when the
+ * node is not one. A statically known key is either a plain member (`props.x`)
+ * or a computed one spelled with a string literal (`props["aria-label"]`) —
+ * the same read, and the only spelling for a key that is not an identifier.
+ */
+export function propsKeyOf(
+  node: t.Node,
+  propsName: string | undefined,
+  scope: { has(name: string): boolean },
+): string | null {
+  if (!propsName) return null;
+  if (node.type !== "MemberExpression" && node.type !== "OptionalMemberExpression") return null;
+  if (node.object.type !== "Identifier" || node.object.name !== propsName) return null;
+  if (scope.has(propsName)) return null;
+  if (!node.computed && node.property.type === "Identifier") return node.property.name;
+  if (node.computed && node.property.type === "StringLiteral") return node.property.value;
+  return null;
+}
+
 /** Free (unshadowed) value references in a subtree. */
 export function freeIdentifiers(root: t.Node, propsName?: string): FreeIdentifiers {
   const result: FreeIdentifiers = { names: new Set(), props: new Set() };
   walk(root, {
     enter(node, parent, key, _replace, scope) {
-      if (
-        propsName &&
-        (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") &&
-        !node.computed &&
-        node.object.type === "Identifier" &&
-        node.object.name === propsName &&
-        node.property.type === "Identifier" &&
-        !scope.has(propsName)
-      ) {
-        result.props.add(node.property.name);
+      const propKey = propsKeyOf(node, propsName, scope);
+      if (propKey !== null) {
+        result.props.add(propKey);
         return false;
       }
       if (node.type !== "Identifier") return;
@@ -293,18 +306,12 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
         current.key = t.identifier(current.key.name);
       }
 
-      // props.x  ->  props.x()  (or a snapshot local)
-      if (
-        env.propsName &&
-        (current.type === "MemberExpression" || current.type === "OptionalMemberExpression") &&
-        !current.computed &&
-        current.object.type === "Identifier" &&
-        current.object.name === env.propsName &&
-        current.property.type === "Identifier" &&
-        !scope.has(env.propsName)
-      ) {
-        if (env.isHandlerProp?.(current.property.name)) return false;
-        const snapshot = env.propSnapshots?.get(current.property.name);
+      // props.x  ->  readInput(props.x)  (or a snapshot local). A rest binding's
+      // static reads were normalized onto this same path by the analyzer.
+      const propKey = propsKeyOf(current, env.propsName, scope);
+      if (propKey !== null) {
+        if (env.isHandlerProp?.(propKey)) return false;
+        const snapshot = env.propSnapshots?.get(propKey);
         replace(
           snapshot
             ? t.identifier(snapshot)
