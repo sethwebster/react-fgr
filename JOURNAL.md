@@ -3,6 +3,22 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-22 — JSX-less component exports stay in the manifest (#37, v0.2.19)
+
+Learned: surveyModule claims a capitalized function only when it contains JSX,
+so a `return children` gate (LTP's CanReport — a localStorage guard calling
+its own hook) landed in no IR bucket at all and vanished from
+componentModesOf. Its importer resolved null → cross-module-component →
+bailout → the adapted-bailout rule pushed the whole next/navigation module
+back to React. One five-line guard cost the page's biggest interactive
+module. Fixed in exportModesOf: unclaimed capitalized plain functions report
+as bailout, like class components. Field-verified on LTP: LetterMoreButton
+left the diagnostics block, census went 16→18 native, 3→2 modules on React.
+
+Deferred: a wrapped export whose argument is an identifier
+(`export default memo(CanReport)`) still resolves null — no field sighting
+yet, noted in #37's closing comment.
+
 ## 2026-08-22 — clientBoundary siblings bind direct via raw exports (#36)
 
 Learned: the direct-call path immediately hit a pre-existing hydration bug that
