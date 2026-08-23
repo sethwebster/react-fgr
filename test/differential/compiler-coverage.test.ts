@@ -104,6 +104,77 @@ describe("a let narrowed by a guard", () => {
   });
 });
 
+describe("a conditional narrowing several lets", () => {
+  const SOURCE = `
+    function useWarmth(count) {
+      let level = 0;
+      let color = "#cold";
+      if (count >= 20) { level = 2; color = "#hot"; }
+      else if (count >= 10) { level = 1; color = "#hot"; }
+      return { level, color };
+    }
+    function App() {
+      const [count, setCount] = useState(0);
+      const { level, color } = useWarmth(count);
+      useEffect(() => { record("level:" + level); }, [level]);
+      useEffect(() => { record("color:" + color); }, [color]);
+      return (
+        <div>
+          <button id="warm" onClick={() => setCount(10)}>warm</button>
+          <button id="hot" onClick={() => setCount(20)}>hot</button>
+          <button id="cold" onClick={() => setCount(0)}>cold</button>
+          <p id="out">{level}/{color}</p>
+        </div>
+      );
+    }
+  `;
+
+  it("agrees with React on every arm of the chain, and on which value changed", async () => {
+    native(SOURCE, "useWarmth", "App");
+    const { react, fgr } = await differential(SOURCE, async (engine, trace) => {
+      const steps: Array<{ out: string; effects: string[] }> = [
+        { out: engine.find("#out").textContent!, effects: trace.take() },
+      ];
+      for (const id of ["#warm", "#hot", "#cold", "#hot"]) {
+        await engine.click(id);
+        steps.push({ out: engine.find("#out").textContent!, effects: trace.take() });
+      }
+      return steps;
+    });
+    expect(fgr).toEqual(react);
+    // Named rather than left implicit: the fall-through keeps the declared
+    // initializers, and warm -> hot changes the level while the colour holds,
+    // so React's own dep comparison re-runs one effect and not the other.
+    expect(react[0]).toEqual({ out: "0/#cold", effects: ["level:0", "color:#cold"] });
+    expect(react[2]).toEqual({ out: "2/#hot", effects: ["level:2"] });
+    expect(react[3]).toEqual({ out: "0/#cold", effects: ["level:0", "color:#cold"] });
+  });
+
+  it("agrees with React when an else covers every path", async () => {
+    const ELSE = `
+      function useBand(n) {
+        let band = "none";
+        let weight = 0;
+        if (n > 10) { band = "high"; weight = 3; } else { band = "low"; weight = 1; }
+        return { band, weight };
+      }
+      function App() {
+        const [n, setN] = useState(0);
+        const { band, weight } = useBand(n);
+        return <div><button id="b" onClick={() => setN(50)}>b</button><p id="out">{band}/{weight}</p></div>;
+      }
+    `;
+    native(ELSE, "useBand", "App");
+    const { react, fgr } = await differential(ELSE, async (engine) => {
+      const initial = engine.find("#out").textContent;
+      await engine.click("#b");
+      return { initial, raised: engine.find("#out").textContent };
+    });
+    expect(fgr).toEqual(react);
+    expect(react).toEqual({ initial: "low/1", raised: "high/3" });
+  });
+});
+
 describe("a default in a destructuring of a reactive value", () => {
   const SOURCE = `
     function useBox(options) {

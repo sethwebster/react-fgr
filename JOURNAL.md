@@ -3,6 +3,60 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Narrowing a set of `let`s, and why purity is the gate (#56)
+
+Learned: the single-`let` fold generalized without a single new runtime
+primitive. `guarded(init, test, () => value)` composes, so an `if`/`else if`
+ladder is just the same marker built from the last branch outwards — the first
+`if` ends up the outermost test, because an earlier guard must win where the
+sequential-guard form let the later one win. Every value the fold emits is what
+a hand-written ternary chain per name would be, which is why the emitted hook
+reads `computed(() => guarded(guarded(0, c >= 100, () => 1), c >= 300, () => 2))`
+per narrowed name and nothing else moved.
+
+Learned: the purity gate cannot be unconditional without regressing #43.
+Duplicating a condition is only forced when *two or more* names narrow over it,
+and `let x = 0; if (check(n)) x = 2;` compiles today with `check` called once.
+So `isPureExpression` gates the test only when `order.length > 1`; a single
+narrowed name keeps evaluating an opaque condition exactly once, as React does.
+Pinned both ways (`test/control-flow.test.ts`, "still folds a single `let`
+behind an opaque condition").
+
+Learned: the initializer is the fall-through *and* the stand-in for any branch
+that leaves a name alone, so the fold counts how many times it materializes.
+Used once it is carried as-is; used zero times (an `else` assigns on every path)
+or more than once (some branch skips this name) it has to be duplicable, which
+is the same purity predicate. That is why `let tier = seed()` with a skipping
+branch refuses by name rather than dropping or double-calling `seed`. The
+folder's own `guarded`/`defaulted` markers count as pure functions of their
+arguments, so a value this folder built stays duplicable for a following chain.
+
+Decided: a mixed chain resolves as the guard tree, and what the guard tree says
+about an assignment in it stands — `if (on) return <p/>; label = "second";`
+still refuses with the post-view-reassignment message, now for a set as for one
+name. Making an outer `let` writable from inside a returning branch would need
+the binding to be branch-scoped after it may already have entered a view; the
+composition that *is* real and now compiles is a set narrowed entirely inside a
+returning branch (`guardBranch` runs the folder over its body).
+
+Decided: "nested chains" means the `else if` ladder, not an `if` inside a
+branch. A nested conditional needs each branch's contribution to compose against
+an arbitrary prior value rather than the declared initializer, which pushes the
+duplication gate onto branch values and roughly doubles the builder. It refuses
+with the flattening spelled out (`if (a && b)` … `else if (a)` … `else`), which
+is a mechanical rewrite the author can make.
+
+Deferred: nested conditionals inside a branch, per above. Loops assigning to
+`let`s and non-returning `switch`es stay out of scope, as the spec listed. No
+fuzzer plan segment for narrowing — the differential arm in
+`test/differential/compiler-coverage.test.ts` compares every branch and both
+effect traces against React 19, which is the bar the spec set.
+
+Noted for the fixture lesson: nothing in the suite used a multi-`let` `if` as
+its bailout trigger, so nothing needed rotating. The two `if`-based bailout
+fixtures that remain (`if (value) { void 0; }` in `test/cross-module.test.ts`)
+refuse on a non-assignment statement and are unaffected by this or any
+narrowing-shaped spec.
 ## 2026-08-23 — An inline IIFE is a named helper without the name (#57)
 
 Learned: the feature was almost entirely wiring, as the spec guessed. #42's

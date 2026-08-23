@@ -422,6 +422,348 @@ describe("static loop accumulation", () => {
   });
 });
 
+/**
+ * The field's shape (letterstopushkin `FocusMode/useFocusMode.ts`): a word
+ * count decides a level and the colour that presents it. Pinned here because
+ * it is the reason the set fold exists — before it, one `if` assigning two
+ * `let`s refused, and the refusal landed on a hook, stranding its consumer
+ * behind `cross-module-hook`.
+ */
+const WARMTH = `
+  function useWordCountWarmth(text) {
+    const wordCount = text.split(/\\s+/).filter((w) => w.length > 0).length;
+    let warmthLevel = 0;
+    let warmthColor = "#FAF8F5";
+    if (wordCount >= 300) { warmthLevel = 2; warmthColor = "#FAF4ED"; }
+    else if (wordCount >= 100) { warmthLevel = 1; warmthColor = "#FAF6F0"; }
+    return { wordCount, warmthLevel, warmthColor };
+  }
+`;
+
+const words = (count: number) => new Array(count).fill("w").join(" ");
+
+describe("a conditional narrowing several lets", () => {
+  const APP = `
+    ${WARMTH}
+    function App() {
+      const [text, setText] = useState("one two three");
+      const { wordCount, warmthLevel, warmthColor } = useWordCountWarmth(text);
+      return (
+        <div>
+          <button id="warm" onClick={() => setText(warm)}>warm</button>
+          <button id="hot" onClick={() => setText(hot)}>hot</button>
+          <button id="cold" onClick={() => setText("one two three")}>cold</button>
+          <p id="level">{warmthLevel}</p>
+          <p id="color">{warmthColor}</p>
+          <p id="count">{wordCount}</p>
+        </div>
+      );
+    }
+  `;
+
+  it("compiles the field's hook native and gives each branch's pair of values", () => {
+    (globalThis as any).warm = words(150);
+    (globalThis as any).hot = words(400);
+    const { exports, report, diagnostics } = build(APP);
+    expect(report).toContainEqual({ name: "useWordCountWarmth", kind: "hook", mode: "native" });
+    expect(report).toContainEqual({ name: "App", kind: "component", mode: "native" });
+    expect(diagnostics.filter((d) => d.severity !== "info")).toEqual([]);
+
+    const view = mount(exports.App);
+    // No branch taken: both bindings keep their declared initializers.
+    expect([view.find("#level").textContent, view.find("#color").textContent]).toEqual(["0", "#FAF8F5"]);
+    view.click("#warm");
+    expect([view.find("#level").textContent, view.find("#color").textContent]).toEqual(["1", "#FAF6F0"]);
+    view.click("#hot");
+    expect([view.find("#level").textContent, view.find("#color").textContent]).toEqual(["2", "#FAF4ED"]);
+    view.click("#cold");
+    expect([view.find("#level").textContent, view.find("#color").textContent]).toEqual(["0", "#FAF8F5"]);
+    view.dispose();
+  });
+
+  it("updates only the value whose branch changed it, in place", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+    const { exports } = build(`
+      function useWarmth(count) {
+        let level = 0;
+        let color = "#cold";
+        if (count >= 20) { level = 2; color = "#hot"; }
+        else if (count >= 10) { level = 1; color = "#hot"; }
+        return { level, color };
+      }
+      function App() {
+        const [count, setCount] = useState(0);
+        const { level, color } = useWarmth(count);
+        useEffect(() => { record("level:" + level); }, [level]);
+        useEffect(() => { record("color:" + color); }, [color]);
+        return (
+          <div>
+            <button id="warm" onClick={() => setCount(10)}>w</button>
+            <button id="hot" onClick={() => setCount(20)}>h</button>
+            <p id="level">{level}</p>
+            <p id="color">{color}</p>
+          </div>
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    const colorNode = view.find("#color");
+    const levelNode = view.find("#level");
+    expect(seen).toEqual(["level:0", "color:#cold"]);
+    view.click("#warm");
+    expect(seen).toEqual(["level:0", "color:#cold", "level:1", "color:#hot"]);
+    // The second flip crosses a threshold that changes the level and not the
+    // colour: each narrowed value is its own derived, so only one re-runs.
+    view.click("#hot");
+    expect(seen).toEqual(["level:0", "color:#cold", "level:1", "color:#hot", "level:2"]);
+    expect(view.find("#level").textContent).toBe("2");
+    expect(view.find("#color").textContent).toBe("#hot");
+    expect(view.find("#color")).toBe(colorNode);
+    expect(view.find("#level")).toBe(levelNode);
+    view.dispose();
+  });
+
+  it("narrows a set in a component body, into attributes and text alike", () => {
+    const { exports, report } = build(`
+      function Card({ n }) {
+        let label = "cold";
+        let tone = "blue";
+        if (n >= 10) { label = "hot"; tone = "red"; }
+        return <p id="c" className={tone}>{label}</p>;
+      }
+      function App() {
+        const [n, setN] = useState(0);
+        return <div><button id="b" onClick={() => setN(20)}>b</button><Card n={n} /></div>;
+      }
+    `);
+    expect(report).toContainEqual({ name: "Card", kind: "component", mode: "native" });
+    const view = mount(exports.App);
+    const node = view.find("#c");
+    expect([node.textContent, node.className]).toEqual(["cold", "blue"]);
+    view.click("#b");
+    expect([view.find("#c").textContent, view.find("#c").className]).toEqual(["hot", "red"]);
+    expect(view.find("#c")).toBe(node);
+    view.dispose();
+  });
+
+  it("takes an else that covers every path, and the initializer when none does", () => {
+    const { exports, report } = build(`
+      function useBand(n) {
+        let band = "none";
+        let weight = 0;
+        if (n > 10) { band = "high"; weight = 3; } else { band = "low"; weight = 1; }
+        let extra = "-";
+        if (n > 100) { extra = "!"; }
+        return { band, weight, extra };
+      }
+      function App() {
+        const [n, setN] = useState(0);
+        const { band, weight, extra } = useBand(n);
+        return <div><button id="b" onClick={() => setN(50)}>b</button><p id="o">{band}/{weight}/{extra}</p></div>;
+      }
+    `);
+    expect(report).toContainEqual({ name: "useBand", kind: "hook", mode: "native" });
+    const view = mount(exports.App);
+    expect(view.find("#o").textContent).toBe("low/1/-");
+    view.click("#b");
+    expect(view.find("#o").textContent).toBe("high/3/-");
+    view.dispose();
+  });
+
+  it("narrows a set inside a branch that returns, composing with the guard tree", () => {
+    const { exports, report } = build(`
+      function Gate({ user, n }) {
+        if (user) {
+          let label = "cold";
+          let tone = "blue";
+          if (n >= 10) { label = "hot"; tone = "red"; }
+          return <p id="hi" className={tone}>{label}</p>;
+        }
+        return <p id="anon">sign in</p>;
+      }
+      function App() {
+        const [n, setN] = useState(0);
+        const [user, setUser] = useState(null);
+        return (
+          <div>
+            <button id="in" onClick={() => setUser({})}>in</button>
+            <button id="up" onClick={() => setN(20)}>up</button>
+            <Gate user={user} n={n} />
+          </div>
+        );
+      }
+    `);
+    expect(report).toContainEqual({ name: "Gate", kind: "component", mode: "native" });
+    const view = mount(exports.App);
+    expect(view.find("#anon").textContent).toBe("sign in");
+    view.click("#in");
+    expect([view.find("#hi").textContent, view.find("#hi").className]).toEqual(["cold", "blue"]);
+    view.click("#up");
+    expect([view.find("#hi").textContent, view.find("#hi").className]).toEqual(["hot", "red"]);
+    view.dispose();
+  });
+
+  it("resolves natively in a consumer module, clearing the cross-module cascade", () => {
+    const producer = build(WARMTH);
+    expect(producer.report).toContainEqual({ name: "useWordCountWarmth", kind: "hook", mode: "native" });
+    expect(producer.manifest.useWordCountWarmth).toEqual({
+      shape: "object",
+      fields: { wordCount: "accessor", warmthLevel: "accessor", warmthColor: "accessor" },
+    });
+    (globalThis as any).useWordCountWarmth = producer.exports.useWordCountWarmth;
+
+    const consumer = build(
+      `
+        import { useWordCountWarmth } from "focus-lib";
+        function App() {
+          const [text, setText] = useState("one two three");
+          const { warmthLevel, warmthColor } = useWordCountWarmth(text);
+          return <div><button id="b" onClick={() => setText(warm)}>b</button><p id="o">{warmthLevel}/{warmthColor}</p></div>;
+        }
+      `,
+      { manifests: { "focus-lib": { hooks: producer.manifest } } },
+    );
+    expect(consumer.report[0].mode).toBe("native");
+    expect(consumer.diagnostics.map((d) => d.code)).not.toContain("cross-module-hook");
+    expect(consumer.code).not.toContain("useReactHook");
+
+    (globalThis as any).warm = words(150);
+    const view = mount(consumer.exports.App);
+    expect(view.find("#o").textContent).toBe("0/#FAF8F5");
+    view.click("#b");
+    expect(view.find("#o").textContent).toBe("1/#FAF6F0");
+    view.dispose();
+  });
+});
+
+describe("narrowing refusals", () => {
+  it("refuses a condition it cannot prove pure once more than one `let` narrows", () => {
+    const { report, diagnostics } = build(`
+      function useTier(n) {
+        let tier = 0;
+        let color = "a";
+        if (check(n)) { tier = 2; color = "b"; }
+        return { tier, color };
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    const message = diagnostics.find((d) => d.code === "control-flow")?.message ?? "";
+    expect(message).toContain("once per value");
+    expect(message).toContain("check(...)");
+  });
+
+  it("still folds a single `let` behind an opaque condition, which is evaluated once", () => {
+    const { report } = build(`
+      function useTier(n) {
+        let tier = 0;
+        if (check(n)) { tier = 2; }
+        return { tier };
+      }
+    `);
+    expect(report).toContainEqual({ name: "useTier", kind: "hook", mode: "native" });
+  });
+
+  it("refuses a branch that does more than assign, naming what it saw", () => {
+    const { report, diagnostics } = build(`
+      function useTier(n) {
+        let tier = 0;
+        let color = "a";
+        if (n > 1) { tier = 2; color = "b"; report(tier); }
+        return { tier, color };
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain("a side-effecting statement");
+  });
+
+  it("refuses a nested conditional inside a branch, naming the flattening", () => {
+    const { report, diagnostics } = build(`
+      function useTier(n, m) {
+        let tier = 0;
+        let color = "a";
+        if (n > 1) { if (m) { tier = 2; color = "c"; } else { tier = 3; color = "d"; } }
+        else { tier = 1; color = "b"; }
+        return { tier, color };
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain("Flatten it into one");
+  });
+
+  it("keeps refusing a hook called inside a narrowing branch, as conditional-hook", () => {
+    const { report, diagnostics } = build(`
+      function useTier(n) {
+        let tier = 0;
+        let color = "a";
+        if (n > 1) { tier = useMemo(() => 2, []); color = "b"; }
+        return { tier, color };
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.map((d) => d.code)).toContain("conditional-hook");
+  });
+
+  it("refuses a narrowed name the body also assigns outside the chain", () => {
+    const { report, diagnostics } = build(`
+      function useTier(n) {
+        let tier = 0;
+        let color = "a";
+        if (n > 1) { tier = 2; color = "b"; }
+        tier = tier + 1;
+        return { tier, color };
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain("assigned elsewhere in the body");
+  });
+
+  it("refuses an initializer with effects when a branch leaves its name alone", () => {
+    const { report, diagnostics } = build(`
+      function useTier(n) {
+        let tier = seed();
+        let color = "a";
+        if (n > 10) { tier = 2; } else if (n > 5) { color = "b"; }
+        return { tier, color };
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain("not assigned by every branch");
+  });
+
+  it("keeps refusing reassignment after a set has entered a view", () => {
+    const { report, diagnostics } = build(`
+      function Gate({ on }) {
+        let label = "first";
+        let tone = "t";
+        if (on) return <p>{label}{tone}</p>;
+        label = "second";
+        tone = "u";
+        return <p>{label}{tone}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain(
+      "reassigned after an earlier branch returned",
+    );
+  });
+
+  it("refuses a narrowed name read while it still holds its initializer", () => {
+    const { report, diagnostics } = build(`
+      function useTier(n) {
+        let tier = 0;
+        let doubled = tier * 2;
+        if (n > 1) { tier = 2; doubled = 9; }
+        return { tier, doubled };
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain(
+      "read between its declaration and the conditional",
+    );
+  });
+});
+
 describe("conditional hook refusals", () => {
   it("refuses a hook declared after an early return, by name", () => {
     const { report, diagnostics } = build(`

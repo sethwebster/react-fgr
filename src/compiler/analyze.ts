@@ -2039,18 +2039,227 @@ function soleBinding(declarator: t.VariableDeclarator): { name: string; value: t
   return null;
 }
 
-/** `if (test) { name = value; }` with nothing else in it. */
-function soleGuard(statement: t.Statement, name: string): { test: t.Expression; value: t.Expression } | null {
-  if (statement.type !== "IfStatement" || statement.alternate) return null;
-  const consequent = statement.consequent;
-  const inner = consequent.type === "BlockStatement" ? consequent.body : [consequent];
-  if (inner.length !== 1) return null;
-  const only = inner[0];
-  if (only.type !== "ExpressionStatement") return null;
-  const assignment = only.expression;
-  if (assignment.type !== "AssignmentExpression" || assignment.operator !== "=") return null;
-  if (assignment.left.type !== "Identifier" || assignment.left.name !== name) return null;
-  return { test: statement.test, value: assignment.right };
+/**
+ * A conditional's branches in source order, each with the assignments it makes
+ * to the narrowed set. A trailing `test: null` branch is the `else`.
+ */
+interface NarrowingChain {
+  node: t.IfStatement;
+  branches: Array<{ test: t.Expression | null; assigns: Array<{ name: string; value: t.Expression }> }>;
+}
+
+/** Why a conditional that looked like a narrowing could not fold, keyed by its `if`. */
+const NARROWING_REFUSALS = new WeakMap<t.Node, string>();
+
+/** Globals whose call the compiler treats as free of observable effects. */
+const PURE_GLOBAL_CALLS = new Set(["String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite"]);
+
+/** Namespace members that are pure, by namespace. `Math.random` is the one exclusion that matters. */
+const PURE_NAMESPACE_CALLS: Record<string, RegExp> = {
+  Math: /^(?!random$)[a-zA-Z0-9]+$/,
+  Array: /^isArray$/,
+  Number: /^(isNaN|isFinite|isInteger|isSafeInteger|parseInt|parseFloat)$/,
+  Object: /^(keys|values|entries|hasOwn|is)$/,
+};
+
+function isPureCallee(callee: t.Node): boolean {
+  // `guarded`/`defaulted` are the folder's own markers: pure functions of their
+  // arguments, so a value this folder built stays duplicable for a later chain.
+  if (callee.type === "Identifier") {
+    return PURE_GLOBAL_CALLS.has(callee.name) || callee.name === "guarded" || callee.name === "defaulted";
+  }
+  if (callee.type !== "MemberExpression" || callee.computed) return false;
+  if (callee.object.type !== "Identifier" || callee.property.type !== "Identifier") return false;
+  const allowed = PURE_NAMESPACE_CALLS[callee.object.name];
+  return allowed ? allowed.test(callee.property.name) : false;
+}
+
+/**
+ * Whether evaluating this expression more than once is unobservable. Narrowing
+ * several `let`s duplicates each condition — one per derived value — so the
+ * fold may only do that for expressions with no side effects. A call is impure
+ * unless its callee is a known-pure global.
+ */
+function isPureExpression(node: t.Node | null | undefined): boolean {
+  if (!node) return true;
+  switch (node.type) {
+    case "Identifier":
+    case "StringLiteral":
+    case "NumericLiteral":
+    case "BooleanLiteral":
+    case "NullLiteral":
+    case "BigIntLiteral":
+    case "RegExpLiteral":
+    case "ThisExpression":
+      return true;
+    case "TemplateLiteral":
+      return node.expressions.every((expression) => isPureExpression(expression));
+    case "UnaryExpression":
+      return node.operator !== "delete" && isPureExpression(node.argument);
+    case "BinaryExpression":
+    case "LogicalExpression":
+      return isPureExpression(node.left) && isPureExpression(node.right);
+    case "ConditionalExpression":
+      return isPureExpression(node.test) && isPureExpression(node.consequent) && isPureExpression(node.alternate);
+    case "SequenceExpression":
+      return node.expressions.every((expression) => isPureExpression(expression));
+    case "ParenthesizedExpression":
+    case "TSAsExpression":
+    case "TSNonNullExpression":
+    case "TSSatisfiesExpression":
+      return isPureExpression((node as unknown as { expression: t.Expression }).expression);
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return isPureExpression(node.object) && (!node.computed || isPureExpression(node.property as t.Expression));
+    case "ArrayExpression":
+      return node.elements.every((element) =>
+        !element
+          ? true
+          : element.type === "SpreadElement"
+            ? isPureExpression(element.argument)
+            : isPureExpression(element),
+      );
+    case "ObjectExpression":
+      return node.properties.every((property) =>
+        property.type === "SpreadElement"
+          ? isPureExpression(property.argument)
+          : property.type === "ObjectProperty"
+            ? (!property.computed || isPureExpression(property.key as t.Expression)) &&
+              isPureExpression(property.value as t.Expression)
+            : false,
+      );
+    // Creating a closure is pure; a callback that reaches a pure callee is
+    // checked as that call's argument, which is why only an expression body
+    // qualifies here.
+    case "ArrowFunctionExpression":
+      return node.body.type !== "BlockStatement" && isPureExpression(node.body);
+    case "CallExpression":
+    case "OptionalCallExpression":
+      return (
+        isPureCallee(node.callee) &&
+        node.arguments.every((argument) =>
+          argument.type === "SpreadElement"
+            ? isPureExpression(argument.argument)
+            : isPureExpression(argument as t.Expression),
+        )
+      );
+    default:
+      return false;
+  }
+}
+
+/** The first call in this subtree the compiler cannot prove pure, named for a message. */
+function impureCallName(node: t.Node): string | null {
+  let found: string | null = null;
+  const visit = (current: t.Node | null | undefined) => {
+    if (!current || found) return;
+    if (
+      (current.type === "CallExpression" || current.type === "OptionalCallExpression") &&
+      !isPureCallee(current.callee)
+    ) {
+      const callee = current.callee;
+      found =
+        callee.type === "Identifier"
+          ? `${callee.name}(...)`
+          : callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier"
+            ? `.${callee.property.name}(...)`
+            : "a call";
+      return;
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
+      const child = (current as any)[key];
+      if (Array.isArray(child)) child.forEach(visit);
+      else visit(child);
+    }
+  };
+  visit(node);
+  return found;
+}
+
+/**
+ * A branch body as the assignments it makes: every statement must be
+ * `name = value` for a `name` in the narrowed set. `extra` names the statement
+ * that disqualified the branch, so the caller can refuse by name when the
+ * branch clearly meant to narrow.
+ */
+function branchAssignments(
+  node: t.Statement,
+  declared: Set<string>,
+): { assigns: Array<{ name: string; value: t.Expression }>; extra: t.Statement | null } {
+  const body = node.type === "BlockStatement" ? node.body : [node];
+  const assigns: Array<{ name: string; value: t.Expression }> = [];
+  for (const statement of body) {
+    const assignment =
+      statement.type === "ExpressionStatement" && statement.expression.type === "AssignmentExpression"
+        ? statement.expression
+        : null;
+    const target = assignment?.left.type === "Identifier" ? assignment.left.name : null;
+    if (!assignment || assignment.operator !== "=" || target === null || !declared.has(target)) {
+      return { assigns, extra: statement };
+    }
+    if (assigns.some((assign) => assign.name === target)) return { assigns, extra: statement };
+    assigns.push({ name: target, value: assignment.right });
+  }
+  return { assigns, extra: null };
+}
+
+/**
+ * An `if`/`else if`/`else` chain read as branches of assignments to the
+ * narrowed set. `null` when it is not that shape at all; a `reason` when it
+ * assigned into the set but carried something else too.
+ */
+function narrowingChain(
+  statement: t.Statement,
+  declared: Set<string>,
+): { chain: NarrowingChain } | { reason: string } | null {
+  if (statement.type !== "IfStatement") return null;
+  const branches: NarrowingChain["branches"] = [];
+  let touched = false;
+  let cursor: t.Statement | null | undefined = statement;
+  while (cursor && cursor.type === "IfStatement") {
+    const read = branchAssignments(cursor.consequent, declared);
+    touched ||= read.assigns.length > 0 || (read.extra !== null && assignsAny(read.extra, declared));
+    if (read.extra) return touched ? { reason: branchExtraMessage(read.extra) } : null;
+    branches.push({ test: cursor.test, assigns: read.assigns });
+    cursor = cursor.alternate;
+  }
+  if (cursor) {
+    const read = branchAssignments(cursor, declared);
+    touched ||= read.assigns.length > 0 || (read.extra !== null && assignsAny(read.extra, declared));
+    if (read.extra) return touched ? { reason: branchExtraMessage(read.extra) } : null;
+    branches.push({ test: null, assigns: read.assigns });
+  }
+  return touched ? { chain: { node: statement, branches } } : null;
+}
+
+/** Whether this subtree assigns any of the narrowed names. */
+function assignsAny(node: t.Node, declared: Set<string>): boolean {
+  for (const name of declared) if (writeCount(node, name)) return true;
+  return false;
+}
+
+/** Names the statement that kept a narrowing branch from folding. */
+function branchExtraMessage(statement: t.Statement): string {
+  if (statement.type === "IfStatement") {
+    return (
+      "A conditional that narrows `let` bindings may only assign them, and a branch cannot hold a nested conditional. " +
+      "Flatten it into one `if`/`else if`/`else` chain (`if (a && b)` … `else if (a)` … `else`), whose every branch assigns only `let`s declared immediately above it."
+    );
+  }
+  const shape =
+    statement.type === "ReturnStatement"
+      ? "a `return`"
+      : statement.type === "ExpressionStatement"
+        ? statement.expression.type === "AssignmentExpression"
+          ? "an assignment to something other than a `let` declared just above the chain, or a second assignment to the same one"
+          : "a side-effecting statement"
+        : statement.type === "VariableDeclaration"
+          ? "a declaration"
+          : `a \`${statement.type}\``;
+  return (
+    `A conditional that narrows \`let\` bindings may only assign them; this branch also contains ${shape}. ` +
+    "Every branch must assign only `let`s declared immediately above the chain, or the whole chain must return."
+  );
 }
 
 /**
@@ -2060,56 +2269,207 @@ function soleGuard(statement: t.Statement, name: string): { test: t.Expression; 
  * reactive value (`mutable-reactive`) and the `if` returns no markup
  * (`control-flow`).
  *
- * Folded to `const x = T ? V : INIT` it is an ordinary derived value. The rules
- * are deliberately narrow, because the rewrite is only sound when the guards
- * are the *whole* story: they must follow the declaration immediately, neither
- * test nor value may read the binding, and nothing else in the unit may assign
- * it. Anything else is left exactly as it was, to refuse as before.
+ * Folded to `const x = T ? V : INIT` it is an ordinary derived value. A chain
+ * may narrow a *set* of `let`s — "derive a level and its presentation together"
+ * is the field's shape — and each name folds into its own derived value over
+ * the same conditions, exactly the ternary chain per value someone would have
+ * written by hand. Duplicating the conditions is what keeps the values
+ * independently reactive, so with more than one narrowed name every condition
+ * must be provably pure.
+ *
+ * The rules stay deliberately narrow, because the rewrite is only sound when
+ * the chain is the *whole* story: it must follow the declarations immediately,
+ * neither test nor value may read a narrowed name, and nothing else in the unit
+ * may assign one. Anything else is left exactly as it was, to refuse as before.
  */
 function foldGuardedLets(statements: t.Statement[]): t.Statement[] {
   const folded: t.Statement[] = [];
-  for (let i = 0; i < statements.length; i++) {
-    const statement = statements[i];
-    const single =
-      statement.type === "VariableDeclaration" && statement.kind !== "const" && statement.declarations.length === 1
-        ? soleBinding(statement.declarations[0])
-        : null;
-    if (!single) {
-      folded.push(statement);
+  for (let index = 0; index < statements.length; index++) {
+    const outcome = foldNarrowing(statements, index);
+    if (!outcome) {
+      folded.push(statements[index]);
       continue;
     }
-
-    const guards: Array<{ test: t.Expression; value: t.Expression }> = [];
-    let next = i + 1;
-    for (; next < statements.length; next++) {
-      const guard = soleGuard(statements[next], single.name);
-      if (!guard) break;
-      if (reads(guard.test, single.name) || reads(guard.value, single.name)) break;
-      guards.push(guard);
-    }
-
-    const writes = statements.reduce((count, node) => count + writeCount(node, single.name), 0);
-    if (!guards.length || writes !== guards.length) {
-      folded.push(statement);
-      continue;
-    }
-
-    // Later guards win, so each wraps the value built so far. `guarded` rather
-    // than a conditional expression because React evaluates the initializer
-    // whether or not the guard fires: a conditional would skip an initializer
-    // that throws and hide a mistake React would have surfaced.
-    let value = single.value;
-    for (const guard of guards) {
-      value = t.callExpression(t.identifier("guarded"), [
-        value,
-        guard.test,
-        t.arrowFunctionExpression([], guard.value),
-      ]);
-    }
-    folded.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(single.name), value)]));
-    i = next - 1;
+    folded.push(...outcome.statements);
+    index = outcome.next - 1;
   }
   return folded;
+}
+
+/** The candidate `let`s of the declaration run starting at `start`, and where it ends. */
+function declarationRun(
+  statements: t.Statement[],
+  start: number,
+): { end: number; candidates: Map<string, { value: t.Expression; at: number }> } | null {
+  if (statements[start]?.type !== "VariableDeclaration") return null;
+  let end = start;
+  const candidates = new Map<string, { value: t.Expression; at: number }>();
+  while (end < statements.length && statements[end].type === "VariableDeclaration") {
+    const declaration = statements[end] as t.VariableDeclaration;
+    if (declaration.kind !== "const") {
+      if (declaration.declarations.length === 1) {
+        const single = soleBinding(declaration.declarations[0]);
+        if (single) candidates.set(single.name, { value: single.value, at: end });
+      } else {
+        for (const declarator of declaration.declarations) {
+          if (declarator.id.type === "Identifier" && declarator.init) {
+            candidates.set(declarator.id.name, { value: declarator.init, at: end });
+          }
+        }
+      }
+    }
+    end++;
+  }
+  return candidates.size ? { end, candidates } : null;
+}
+
+/**
+ * Folds the declaration run at `start` together with the conditional chains
+ * that narrow it, or returns null to leave every statement as it was.
+ */
+function foldNarrowing(statements: t.Statement[], start: number): { statements: t.Statement[]; next: number } | null {
+  const run = declarationRun(statements, start);
+  if (!run) return null;
+  const declared = new Set(run.candidates.keys());
+
+  const chains: NarrowingChain[] = [];
+  let next = run.end;
+  for (; next < statements.length; next++) {
+    const read = narrowingChain(statements[next], declared);
+    if (!read) break;
+    if ("reason" in read) {
+      NARROWING_REFUSALS.set(statements[next], read.reason);
+      break;
+    }
+    chains.push(read.chain);
+  }
+  if (!chains.length) return null;
+
+  const refuse = (reason: string): null => {
+    NARROWING_REFUSALS.set(chains[0].node, reason);
+    return null;
+  };
+
+  // A hook inside a branch is invalid React; leaving the chain alone lets the
+  // `conditional-hook` rule name it.
+  if (chains.some((chain) => callsAHook(chain.node))) return null;
+
+  const order: string[] = [];
+  const chainWrites = new Map<string, number>();
+  for (const chain of chains) {
+    for (const branch of chain.branches) {
+      for (const assign of branch.assigns) {
+        if (!chainWrites.has(assign.name)) order.push(assign.name);
+        chainWrites.set(assign.name, (chainWrites.get(assign.name) ?? 0) + 1);
+      }
+    }
+  }
+  if (!order.length) return null;
+
+  // Nothing outside the chains may assign a narrowed name, and nothing may read
+  // one while it still holds the initializer.
+  for (const name of order) {
+    const writes = statements.reduce((count, node) => count + writeCount(node, name), 0);
+    if (writes !== chainWrites.get(name)) {
+      return refuse(
+        `\`${name}\` is narrowed by this conditional but assigned elsewhere in the body too; a narrowed binding must be settled by the chain alone.`,
+      );
+    }
+    const declaredAt = run.candidates.get(name)!.at;
+    for (let at = start; at < run.end; at++) {
+      if (at !== declaredAt && reads(statements[at], name)) {
+        return refuse(
+          `\`${name}\` is read between its declaration and the conditional that narrows it, where it still holds the initializer; move the read below the chain.`,
+        );
+      }
+    }
+  }
+
+  for (const chain of chains) {
+    for (const branch of chain.branches) {
+      for (const expression of [branch.test, ...branch.assigns.map((assign) => assign.value)]) {
+        if (!expression) continue;
+        const read = order.find((name) => reads(expression, name));
+        if (read) {
+          return refuse(
+            `This conditional narrows \`${read}\` and also reads it; a narrowed binding's own value cannot feed the chain that decides it.`,
+          );
+        }
+      }
+      // One narrowed name evaluates each condition once, as React does. Two or
+      // more evaluate it once per value, so it has to be free of effects.
+      if (branch.test && order.length > 1 && !isPureExpression(branch.test)) {
+        return refuse(
+          `Narrowing ${order.length} \`let\`s at once evaluates each condition once per value, so every condition must be provably free of effects; ` +
+            `this one calls \`${impureCallName(branch.test) ?? "something opaque"}\`. Hoist it into a \`const\` above the chain and test that instead.`,
+        );
+      }
+    }
+  }
+
+  const built = new Map<string, t.Expression>();
+  for (const name of order) {
+    let value: t.Expression = run.candidates.get(name)!.value;
+    for (const chain of chains) {
+      const carried = value;
+      let uses = 0;
+      const carry = (): t.Expression => (++uses === 1 ? carried : t.cloneNode(carried, true));
+      const last = chain.branches[chain.branches.length - 1];
+      const hasElse = last.test === null;
+      const taken = hasElse ? last.assigns.find((assign) => assign.name === name) : undefined;
+      let accumulated: t.Expression = hasElse && taken ? taken.value : carry();
+      for (let at = chain.branches.length - (hasElse ? 2 : 1); at >= 0; at--) {
+        const branch = chain.branches[at];
+        const hit = branch.assigns.find((assign) => assign.name === name);
+        // Later guards lose to earlier ones, so the chain builds from the last
+        // branch outwards: the first `if` ends up the outermost test.
+        accumulated = t.callExpression(t.identifier("guarded"), [
+          accumulated,
+          t.cloneNode(branch.test as t.Expression, true),
+          t.arrowFunctionExpression([], hit ? hit.value : carry()),
+        ]);
+      }
+      // The initializer is React's fall-through value. Used once it is simply
+      // carried; used zero times (an `else` covers every path) or more than
+      // once (some branch leaves this name alone) it has to be duplicable.
+      if (uses !== 1 && !isPureExpression(carried)) {
+        return refuse(
+          `\`${name}\` is not assigned by every branch of this conditional, so its initializer also stands in for the branches that skip it; ` +
+            "that initializer is not a plain value, so it cannot be evaluated once per branch. Assign the binding in every branch, or hoist the initializer.",
+        );
+      }
+      value = accumulated;
+    }
+    built.set(name, value);
+  }
+
+  // Rebuild the declaration run, each folded name a `const` in its old place.
+  const declaredName = (declaration: t.VariableDeclaration, declarator: t.VariableDeclarator): string | null => {
+    const single = declaration.declarations.length === 1 ? soleBinding(declarator) : null;
+    if (single) return single.name;
+    return declarator.id.type === "Identifier" ? declarator.id.name : null;
+  };
+  const emitted: t.Statement[] = [];
+  for (let at = start; at < run.end; at++) {
+    const declaration = statements[at] as t.VariableDeclaration;
+    const folds = (declarator: t.VariableDeclarator): string | null => {
+      const name = declaredName(declaration, declarator);
+      return name !== null && built.has(name) && run.candidates.get(name)!.at === at ? name : null;
+    };
+    if (!declaration.declarations.some((declarator) => folds(declarator))) {
+      emitted.push(declaration);
+      continue;
+    }
+    for (const declarator of declaration.declarations) {
+      const name = folds(declarator);
+      emitted.push(
+        name
+          ? t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), built.get(name)!)])
+          : t.variableDeclaration(declaration.kind, [declarator]),
+      );
+    }
+  }
+  return { statements: emitted, next };
 }
 
 /* ------------------------------------------------------------------ */
@@ -2402,7 +2762,8 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
           "control-flow",
           blocked && "blocked" in blocked
             ? branchStatementMessage(blocked.blocked)
-            : "This `if` neither returns from the branch it takes nor narrows a single `let`; a conditional in a unit body must be a derived value, a guard that returns, or a guarded `let`.",
+            : (NARROWING_REFUSALS.get(statement) ??
+              "This `if` neither returns from the branch it takes nor narrows `let`s declared immediately above it; a conditional in a unit body must be a derived value, a guard that returns, or a chain whose every branch only assigns those `let`s."),
           statement,
         );
         break;
