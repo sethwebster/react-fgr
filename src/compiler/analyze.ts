@@ -3368,6 +3368,7 @@ function referenceCount(root: t.Node, name: string): number {
     },
   });
   return count;
+}
 
 /**
  * Every source read of a JSX `const` or a JSX-returning helper must have been

@@ -83,8 +83,9 @@ describe("render props on a compiled callee", () => {
 
 describe("render props on a React island", () => {
   const source = `
-    function Table({ items, renderItem, ...rest }) {
-      return <ul id="tbl" {...rest}>{items.map((item) => <li key={item} className="row">{renderItem(item)}</li>)}</ul>;
+    function Table({ items, renderItem, stuck }) {
+      while (stuck) {}
+      return <ul id="tbl">{items.map((item) => <li key={item} className="row">{renderItem(item)}</li>)}</ul>;
     }
     function App() {
       const [n, setN] = useState(0);
@@ -153,8 +154,9 @@ describe("function-as-children render props", () => {
 
   it("hands React function-as-children it can call", async () => {
     const { report, exports } = build(`
-      function Provider({ children, ...rest }) {
-        return <div id="frame" {...rest}>{children(42)}</div>;
+      function Provider({ children, stuck }) {
+        while (stuck) {}
+        return <div id="frame">{children(42)}</div>;
       }
       function App() {
         const [n, setN] = useState(0);
