@@ -23,12 +23,13 @@ import {
   runWithOwner,
   source,
   isCompactSource,
+  readInput,
   readSource,
   writeSourceValue,
   untrack,
   isServerRendering,
 } from "./signal.js";
-import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, cssValue, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, DELEGATABLE_EVENTS, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, cssValue, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -556,6 +557,289 @@ function setSelectValue(el: HTMLSelectElement, value: unknown): void {
 
 function hyphenate(name: string) {
   return name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+}
+
+/* ------------------------------------------------------------------ */
+/* Spread props                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One segment of a JSX spread merge, in source order. An object is a props
+ * record: its values follow the compiled input convention (an accessor, a
+ * compact source, or a plain value; handlers, refs and children plain). A
+ * function is a snapshot thunk for an arbitrary spread expression: it yields a
+ * plain object whose values are used as-is, and calling it inside a reactive
+ * context tracks whatever the expression reads — including which keys exist.
+ */
+export type SpreadSegment = Record<string, unknown> | (() => Record<string, unknown> | null | undefined);
+
+const HANDLER_KEY = /^on[A-Z]/;
+
+/** String own keys of a record or snapshot object. */
+function stringKeys(record: object): string[] {
+  const keys: string[] = [];
+  for (const key of Reflect.ownKeys(record)) if (typeof key === "string") keys.push(key);
+  return keys;
+}
+
+/**
+ * The reactive remainder of a props record: `function Field({ label, ...rest })`
+ * binds `rest` to this. It is a passthrough view — each key answers with the
+ * underlying input (accessor, compact source, or value), so per-key reads
+ * subscribe individually — minus the destructured keys. Key enumeration reads
+ * the underlying record's own enumeration, which is itself reactive when the
+ * props came through a merge or a bridge, so additions and removals propagate
+ * to whichever spread consumes this.
+ */
+export function restProps(props: Record<string, any>, excluded: readonly string[]): Record<string, unknown> {
+  const skip = new Set(excluded);
+  const visible = (key: PropertyKey): key is string => typeof key === "string" && !skip.has(key);
+  return new Proxy(Object.create(null) as Record<string, unknown>, {
+    get: (_target, key) => (visible(key) ? props[key] : undefined),
+    has: (_target, key) => visible(key) && Object.hasOwn(props, key),
+    ownKeys: () => Reflect.ownKeys(props).filter(visible),
+    getOwnPropertyDescriptor: (_target, key) =>
+      visible(key) && Object.hasOwn(props, key)
+        ? { configurable: true, enumerable: true, value: props[key] }
+        : undefined,
+  });
+}
+
+/**
+ * The merged props record for a component call site with spread attributes:
+ * `<Inner {...rest} className="x" />` becomes `Inner(mergeProps([rest, {...}]))`.
+ * Segments are in source order and later segments win, as React merges JSX
+ * spreads. The result speaks the ordinary input convention — each key answers
+ * with an accessor resolving the current winner — so the callee cannot tell it
+ * from a literal props object, and a key that appears or disappears at runtime
+ * changes what the accessor answers rather than which props exist at setup.
+ */
+export function mergeProps(segments: SpreadSegment[]): Record<string, unknown> {
+  const cache = new Map<string, unknown>();
+
+  /** The winning entry for a key, later segments first. Presence checks on the
+   *  way subscribe to the snapshot thunks that could change the winner. */
+  const resolve = (key: string): { value: unknown; record: boolean } | null => {
+    for (let index = segments.length - 1; index >= 0; index--) {
+      const segment = segments[index];
+      if (typeof segment === "function") {
+        const snapshot = segment();
+        if (snapshot != null && Object.hasOwn(snapshot, key)) return { value: (snapshot as any)[key], record: false };
+      } else if (Object.hasOwn(segment, key)) {
+        return { value: (segment as any)[key], record: true };
+      }
+    }
+    return null;
+  };
+
+  const hasKey = (key: string): boolean => {
+    for (let index = segments.length - 1; index >= 0; index--) {
+      const segment = segments[index];
+      if (typeof segment === "function") {
+        const snapshot = segment();
+        if (snapshot != null && Object.hasOwn(snapshot, key)) return true;
+      } else if (Object.hasOwn(segment, key)) return true;
+    }
+    return false;
+  };
+
+  const keys = (): string[] => {
+    const seen = new Set<string>();
+    for (const segment of segments) {
+      const object = typeof segment === "function" ? segment() : segment;
+      if (object == null) continue;
+      for (const key of stringKeys(object)) seen.add(key);
+    }
+    return [...seen];
+  };
+
+  return new Proxy(Object.create(null) as Record<string, unknown>, {
+    get(_target, key) {
+      if (typeof key !== "string") return undefined;
+      // Children and refs cross as they are stored: a children thunk or array,
+      // a ref box or callback. Wrapping either in an accessor would make a
+      // consumer's read invoke it.
+      if (key === "children" || key === "ref") {
+        const hit = resolve(key);
+        return hit ? hit.value : undefined;
+      }
+      if (HANDLER_KEY.test(key)) {
+        let forwarder = cache.get(key);
+        if (!forwarder) {
+          // Stable identity, latest winner: the callee binds the handler once
+          // and a handler replaced through a spread still reaches the new one.
+          forwarder = (...args: unknown[]) => {
+            const hit = untrack(() => resolve(key));
+            const handler = hit?.value;
+            return typeof handler === "function" ? (handler as (...a: unknown[]) => unknown)(...args) : undefined;
+          };
+          cache.set(key, forwarder);
+        }
+        return forwarder;
+      }
+      let accessor = cache.get(key);
+      if (!accessor) {
+        // A JSX-valued prop keeps its marker, so an island composes it as an
+        // element rather than reading it as data.
+        const probe = untrack(() => resolve(key));
+        if (typeof probe?.value === "function" && (probe.value as any)[JSX_PROP]) return probe.value;
+        accessor = () => {
+          const hit = resolve(key);
+          if (!hit) return undefined;
+          return hit.record ? readInput(hit.value) : hit.value;
+        };
+        cache.set(key, accessor);
+      }
+      return accessor;
+    },
+    has: (_target, key) => typeof key === "string" && hasKey(key),
+    ownKeys: () => keys(),
+    getOwnPropertyDescriptor: (_target, key) =>
+      typeof key === "string" && hasKey(key) ? { configurable: true, enumerable: true, value: undefined } : undefined,
+  });
+}
+
+/**
+ * Applies a spread-carrying element's merged attribute set and keeps it
+ * reconciled: `<input {...rest} className="x" />` routes every prop — static
+ * and spread alike — through here, in source order with later-wins merging.
+ * Event-name keys bind once to a forwarder that resolves the current winning
+ * handler at dispatch; controlled values, class and style go through the same
+ * `setProp` paths as statically known props; a key that disappears is removed.
+ * DOM writes are gated on change, and the first application compares against
+ * the element first, so hydration adopts server attributes instead of
+ * rewriting them.
+ */
+export function spreadProps(el: Element, segments: SpreadSegment[]): void {
+  const handlers = new Map<string, unknown>();
+  const boundEvents = new Set<string>();
+  let previous: Map<string, unknown> | null = null;
+  let previousStyle: Map<string, string> | null = null;
+
+  // The ref attaches once, at setup, like the static ref op. It is resolved
+  // outside the reconcile effect: `applyRef` registers its cleanup with the
+  // owning scope, and a tracked resolution would re-run — and detach — it on
+  // every spread change.
+  const ref = untrack(() => {
+    for (let index = segments.length - 1; index >= 0; index--) {
+      const segment = segments[index];
+      const object = typeof segment === "function" ? segment() : segment;
+      if (object != null && Object.hasOwn(object, "ref")) return (object as any).ref;
+    }
+    return undefined;
+  });
+  if (ref != null) applyRef(el, ref);
+
+  effectOwned(() => {
+    const merged = new Map<string, unknown>();
+    for (const segment of segments) {
+      const record = typeof segment !== "function";
+      const object = record ? segment : segment();
+      if (object == null) continue;
+      for (const key of stringKeys(object)) {
+        const raw = (object as any)[key];
+        // Handlers, refs and marked JSX values are stored plain in a record;
+        // everything else in a record is an input to read. A snapshot's
+        // values are already plain.
+        const plain =
+          !record ||
+          key === "ref" ||
+          key === "children" ||
+          isEventAttributeName(key) ||
+          (typeof raw === "function" && (raw as any)[JSX_PROP]);
+        merged.set(key, plain ? raw : readInput(raw));
+      }
+    }
+
+    const first = previous === null;
+    for (const [key, value] of merged) {
+      if (key === "children" || key === "key" || key === "ref") continue;
+      const event = reactEventName(key);
+      if (event) {
+        handlers.set(key, value);
+        if (!boundEvents.has(key)) {
+          boundEvents.add(key);
+          const forwarder = (...args: unknown[]) => {
+            const handler = handlers.get(key);
+            return typeof handler === "function" ? (handler as (...a: unknown[]) => unknown)(...args) : undefined;
+          };
+          if (!event.capture && DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, forwarder);
+          else el.addEventListener(event.type, forwarder as EventListener, event.capture);
+        }
+        continue;
+      }
+      if (key === "style") {
+        if (value && typeof value === "object") {
+          const properties = new Map<string, string>();
+          for (const name in value as Record<string, unknown>) {
+            properties.set(hyphenate(name), cssValue(name, (value as Record<string, unknown>)[name]));
+          }
+          if (previousStyle) {
+            for (const name of previousStyle.keys()) {
+              if (!properties.has(name)) (el as HTMLElement).style.removeProperty(name);
+            }
+          }
+          for (const [name, text] of properties) {
+            if (previousStyle?.get(name) !== text) (el as HTMLElement).style.setProperty(name, text);
+          }
+          previousStyle = properties;
+        } else {
+          previousStyle = null;
+          if (first || !Object.is(previous!.get(key), value)) setProp(el, key, value);
+        }
+        continue;
+      }
+      if (!first && Object.is(previous!.get(key), value) && (value === null || typeof value !== "object")) continue;
+      if (first && domAgrees(el, key, value)) continue;
+      setProp(el, key, value);
+    }
+    if (previous) {
+      for (const key of previous.keys()) {
+        if (merged.has(key) || key === "children" || key === "key" || key === "ref") continue;
+        if (reactEventName(key)) {
+          handlers.delete(key);
+          continue;
+        }
+        if (key === "style") previousStyle = null;
+        setProp(el, key, null);
+      }
+    }
+    previous = merged;
+  });
+}
+
+/**
+ * Whether the element already carries exactly what `setProp` would write —
+ * the compare-before-set that keeps a spread's first application from
+ * rewriting adopted server markup. Conservative: anything it cannot decide
+ * cheaply answers false and takes the ordinary write, which `setProp` already
+ * guards for property-backed keys.
+ */
+function domAgrees(el: Element, key: string, value: unknown): boolean {
+  if (typeof (el as any).getAttribute !== "function") return false;
+  if (RESERVED_PROPS.has(key)) return true;
+  if (isEventAttributeName(key) && !reactEventName(key)) return true; // dropped either way
+  if (key === "style" || key === "dangerouslySetInnerHTML" || DEFAULT_PROPS.has(key) || PROPERTY_PROPS.has(key)) {
+    return false;
+  }
+  if (key === "className" || key === "class") {
+    return el.getAttribute("class") === (value == null || value === false ? "" : String(value));
+  }
+  const name = attributeName(key);
+  if (attributeNamespace(name)) return false;
+  if (ENUMERATED_ATTRIBUTES.has(key) && (value === true || value === false)) {
+    return el.getAttribute(name) === String(value);
+  }
+  if (typeof value === "string" || typeof value === "number") {
+    return el.getAttribute(name) === sanitizeUrlAttribute(key, String(value));
+  }
+  if (value == null) return el.getAttribute(name) === null;
+  if (value === true || value === false) {
+    if (/^(data|aria)-/.test(name)) return el.getAttribute(name) === String(value);
+    if (value === true) return BOOLEAN_ATTRIBUTES.has(key) ? el.getAttribute(name) === "" : true;
+    return el.getAttribute(name) === null;
+  }
+  return false;
 }
 
 /* ------------------------------------------------------------------ */

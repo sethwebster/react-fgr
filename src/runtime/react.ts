@@ -717,9 +717,21 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     current.latest = props;
 
     // Every prop the child has read so far is a source; the commit writes the
-    // new value (or `undefined` for a prop the parent stopped passing).
+    // new value (or `undefined` for a prop the parent stopped passing). When
+    // something enumerated the props (a forwarded rest spread), a changed key
+    // set bumps the keys tick so the enumeration re-runs.
     React.useEffect(() => {
-      for (const [key, propSource] of current.signals) writeSourceValue(propSource, (props as any)[key]);
+      batch(() => {
+        for (const [key, propSource] of current.signals) writeSourceValue(propSource, (props as any)[key]);
+        if (current.keys) {
+          const next = Object.keys(props);
+          const before = current.lastKeys;
+          if (!before || before.length !== next.length || next.some((key, index) => key !== before[index])) {
+            current.lastKeys = next;
+            writeSourceValue(current.keys, untrack(() => readSource(current.keys!)) + 1);
+          }
+        }
+      });
     });
 
     // Fast Refresh re-runs the module and re-renders this fiber with a *new*
@@ -797,6 +809,14 @@ interface BridgeState<P> {
   /** One source per prop the compiled child has read; created on first read. */
   signals: Map<string, Source<any>>;
   /**
+   * Bumped when React's prop key set changes; created on first enumeration.
+   * A rest-props record over the bridged props reads it while enumerating, so
+   * a key the parent adds or removes wakes the spread that forwards it.
+   */
+  keys: Source<number> | null;
+  /** The key set as of the last commit, to detect a change worth bumping. */
+  lastKeys: string[] | null;
+  /**
    * Where React's `children` are portalled for the compiled child to place.
    * Created on demand: a bridge that renders on a server has no document to
    * create it in, and a subtree with no React children never needs one.
@@ -854,8 +874,17 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
       return childHost;
     },
     bridged: {},
+    keys: null,
+    lastKeys: null,
   };
   const handlers = new Map<string, (...args: any[]) => any>();
+  // Enumeration (a rest-props record spreading the bridged props) subscribes
+  // to the keys tick, so a prop the React parent adds or removes reaches the
+  // spread that forwards it even though no per-key source changed.
+  const touchKeys = () => {
+    if (!state.keys) state.keys = source(0);
+    readSource(state.keys);
+  };
   state.bridged = new Proxy(Object.create(null) as Record<string, any>, {
     get(_target, key) {
       if (typeof key !== "string") return undefined;
@@ -874,6 +903,21 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
         state.signals.set(key, propSource);
       }
       return propSource;
+    },
+    has(_target, key) {
+      if (typeof key !== "string") return false;
+      touchKeys();
+      return Object.hasOwn(state.latest as object, key);
+    },
+    ownKeys() {
+      touchKeys();
+      return Reflect.ownKeys(state.latest as object);
+    },
+    getOwnPropertyDescriptor(_target, key) {
+      if (typeof key !== "string") return undefined;
+      touchKeys();
+      if (!Object.hasOwn(state.latest as object, key)) return undefined;
+      return { configurable: true, enumerable: true, value: undefined };
     },
   });
   return state;

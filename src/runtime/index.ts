@@ -69,6 +69,10 @@ export {
   applyRef,
   hostSlot,
   setNodeHidden,
+  restProps,
+  mergeProps,
+  spreadProps,
+  type SpreadSegment,
   type Child,
 } from "./dom.js";
 
