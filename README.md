@@ -455,9 +455,11 @@ must resolve to something whose execution model is known: a compiled component,
 a runtime-provided one, a relative import (compiled by the same pipeline), a
 declared React unit (a class component), or a bare package import
 (islanded, with a warning). Anything else is a compile error, not a runtime
-crash. JSX in arbitrary expression positions, render props, spread props,
+crash. Render props, JSX assigned to `const` locals, and local JSX-returning
+helpers compile as views; JSX that escapes into positions the module cannot
+see (opaque calls, mutated collections, handler captures), spread props,
 unknown hooks and reassignable reactive bindings all produce diagnostics naming
-the reason.
+the reason and the supported rewrite.
 
 
 ### The compilation census
