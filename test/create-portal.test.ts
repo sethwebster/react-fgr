@@ -67,11 +67,13 @@ describe("createPortal lowers to the runtime portal", () => {
   it("leaves a react-side unit's call on React's real createPortal", () => {
     const result = compileModule(`
       import { createPortal } from "react-dom";
-      export function Stuck({ open, ...rest }) {
-        return <div {...rest}>{open && createPortal(<b>hi</b>, document.body)}</div>;
+      export function Stuck({ open }) {
+        while (open) {}
+        return <div>{open && createPortal(<b>hi</b>, document.body)}</div>;
       }
     `);
-    // rest props bail the unit; its call must reach react-dom's own export,
+    // The loop bails the unit (spread/rest compile since #41, so the old
+    // trigger stopped bailing); its call must reach react-dom's own export,
     // not be namespaced onto React (react has no createPortal).
     expect(result.report).toEqual([{ name: "Stuck", kind: "component", mode: "bailout" }]);
     expect(result.code).toContain('import { createPortal } from "react-dom"');

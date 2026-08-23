@@ -242,7 +242,9 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     // the loader's own console never could. Exactly once per build.
     for (const output of [turbopackBuild, webpackBuild]) {
       const summaries = output.split("\n").filter((line) => line.startsWith("react-fgr: "));
-      expect(summaries).toEqual(["react-fgr: 15 native, 1 bailout"]);
+      // FocusPanel graduated bailout → compat once createPortal (#47), guard
+      // trees (#43) and spread props (#41) landed; the compat is portal-events.
+      expect(summaries).toEqual(["react-fgr: 15 native, 1 compat"]);
     }
 
     // Compiled means compiled: bridge hosts in the DOM, and hydration adopted
@@ -259,7 +261,7 @@ describe.skipIf(!installed)("the Next store, compiled against mainline React", (
     // Turbopack — both were hand-checked against the components directory.
     const censusPath = join(appRoot, "react-fgr-census.json");
     const censusArtifact = JSON.parse(readFileSync(censusPath, "utf8"));
-    expect(censusArtifact.totals).toEqual({ native: 15, compat: 0, bailout: 1, plain: 0, fallbackModules: 0 });
+    expect(censusArtifact.totals).toEqual({ native: 15, compat: 1, bailout: 0, plain: 0, fallbackModules: 0 });
     expect(censusArtifact.islands).toEqual({});
 
     await buildAndStart(false, 4362);
