@@ -3,6 +3,51 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Dynamic tags: value sets branch, the `as` prop dispatches (#44)
+
+Learned: the `as`-prop dispatch needed almost no new runtime. `claims.template`
+over a bare freshly-created element adopts the server's node and stages its
+children as one unanchored slot — the exact shape a spread element's bare-tag
+template already takes — so the element arm is `claimedElement` + `spreadProps`
++ `insert`, and hydration agrees by construction because server and client run
+the same dispatch (pinned in test/dynamic-tags.test.ts's roundTrips). Keying
+the returned accessor on `computed(() => tag())` gives React's
+remount-on-type-change for free: the hosting slot re-runs only on identity
+change, so a prop-only change stays inside the arm.
+
+Learned: React's oracle answer for an `as` flip is narrower than "remount the
+subtree" — the *element* remounts, but the component holding the state does
+not, so Card's `n` survives a div→button change. The first differential
+expectation guessed "state resets" and React refuted it
+(test/differential/dynamic-tags.test.ts, "the as prop agrees with React").
+
+Learned: foldGuardedLets emits `guarded(init, test, () => value)`, so teaching
+`tagTreeOf` that one marker bought the `let Tag = "div"; if (c) Tag = "a"`
+idiom without touching the folder.
+
+Decided: a component arriving as bare data islands, per the spec — no brand
+exists to tell a compiled function from a React one at runtime, and guessing
+the convention is the stop condition. The `dynamic-tag-island` warning names
+the assumption (the unit reports compat). Known consequence, documented not
+guessed: a *compiled* component passed as `as` data would be called by React's
+convention and break — the same convention-leak class as any compiled function
+handed out as a value.
+
+Decided: value sets are `const`-only; a capitalized `let`/`var` rendered as a
+tag refuses by name (the folder already converts the guarded shape). Props and
+children are analyzed once, with component conventions, and the PropIR/View
+arrays are shared across arms — re-analysis per arm would double-count
+rest-spread uses (breaking the `rest-props` reference check) and duplicate
+diagnostics; the cost is element arms taking accessor-valued props where a
+plain element would have serialized statics.
+
+Deferred: logical initializers (`const Tag = as ?? "div"`, `|| "div"`) refuse —
+`??`/`||` need nullish/truthy-keyed branches `when` does not express, and the
+destructure default `{ as: Tag = "div" }` covers the idiom. A fuzzer
+tag-dispatch plan segment, following #43's precedent: the differential suite
+pins identity changes, traces and hydration directly. Member-expression tags
+(namespace imports) stay refused per the spec's out-of-scope list.
+
 ## 2026-08-23 — Spread and rest props compile via a keyed spread protocol (#41)
 
 Learned: no new signal machinery was needed for the "keys-change dimension".
