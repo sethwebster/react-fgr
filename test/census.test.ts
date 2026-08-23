@@ -173,7 +173,7 @@ describe("the Vite plugin census wiring", () => {
     const plugin: any = reactFgr({ include: (id) => id.endsWith(".tsx"), censusBaseline: baselinePath, diagnostics: "inline" });
     const { context } = drive(plugin, {
       "/app/box.tsx": `
-        export function Box({ items, ...rest }) { return <div {...rest}>{items.length}</div>; }
+        export function Box({ items }) { if (items) { void 0; } return <div>{items.length}</div>; }
       `,
     });
     expect(() => plugin.buildEnd.call(context)).toThrow(/regressed from native/);

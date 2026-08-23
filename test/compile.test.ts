@@ -990,23 +990,28 @@ describe("bailout", () => {
         return <button onClick={() => setN(n + 1)}>{n}</button>;
       }
       function Legacy(props) {
-        return <p {...(props.extra || {})}>old</p>;
+        if (props.extra) { void 0; }
+        return <p>old</p>;
       }
     `);
     expect(report).toEqual([
       { name: "Fine", kind: "component", mode: "native" },
       { name: "Legacy", kind: "component", mode: "bailout" },
     ]);
-    expect(diagnostics.find((d) => d.code === "spread-props")?.component).toBe("Legacy");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.component).toBe("Legacy");
   });
 
-  it("rejects spread props rather than guessing their reactivity", () => {
-    const { diagnostics } = build(`
-      function App(props) {
-        return <div {...props} />;
+  it("rejects a rest binding read as a value rather than guessing its shape", () => {
+    // The remainder record is reactive, not a plain object; only a JSX spread
+    // may consume it. Any other read keeps the narrowed `rest-props` refusal.
+    const { diagnostics, report } = build(`
+      function App({ label, ...rest }) {
+        console.log(rest);
+        return <div {...rest}>{label}</div>;
       }
     `);
-    expect(diagnostics.map((d) => d.code)).toContain("spread-props");
+    expect(diagnostics.map((d) => d.code)).toContain("rest-props");
+    expect(report).toEqual([{ name: "App", kind: "component", mode: "bailout" }]);
   });
 
   it("rejects an unknown hook instead of assuming a shape", () => {

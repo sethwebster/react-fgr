@@ -83,7 +83,7 @@ describe("vite: two-file component linking", () => {
   it("islands a bailed-out sibling whether it is transformed before or after its importer", () => {
     dir = mkdtempSync(join(tmpdir(), "rfx-link-"));
     const child = `import { useState } from "react";
-export default function Child({ value, ...rest }) { const [n] = useState(0); return <p {...rest}>{value}{n}</p>; }
+export default function Child({ value }) { const [n] = useState(0); if (value) { void 0; } return <p>{value}{n}</p>; }
 export function Leaf({ value }) { return <em>{value}</em>; }`;
     const parent = `import Child, { Leaf } from "./Child";
 export function App() { return <div><Child value="a" /><Leaf value="b" /></div>; }`;
@@ -102,7 +102,7 @@ export function App() { return <div><Child value="a" /><Leaf value="b" /></div>;
     // Sibling first: its registered result answers the importer.
     const second = reactFgr({ diagnostics: "inline" });
     const childResult = transformWith(second, child, childPath);
-    expect(childResult.ctx.warnings.some((w) => w.includes("[rest-props]"))).toBe(true);
+    expect(childResult.ctx.warnings.some((w) => w.includes("[control-flow]"))).toBe(true);
     const afterChild = transformWith(second, parent, parentPath);
     expect(afterChild.code).toMatch(/island\(Child, \{/);
     expect(afterChild.code).toMatch(/Leaf\(\{/);

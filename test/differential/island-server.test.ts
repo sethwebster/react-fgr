@@ -30,10 +30,11 @@ function build(source: string) {
   };
 }
 
-/** A bailout: the spread is what the compiler declines, so `Legacy` stays React. */
+/** A bailout: the `if` branch is what the compiler declines (spreads compile since #41), so `Legacy` stays React. */
 const SOURCE = `
-  function Legacy({ label, ...rest }) {
-    return <em id="legacy" {...rest}>{label}</em>;
+  function Legacy({ label }) {
+    if (label) { void 0; }
+    return <em id="legacy">{label}</em>;
   }
   function App() {
     const [name] = useState("world");
@@ -60,9 +61,10 @@ describe("a React island inside a server-rendered compiled tree", () => {
 
   it("is adopted on the client, not rebuilt, and stays interactive", async () => {
     const { exports } = build(`
-      function Legacy({ label, ...rest }) {
+      function Legacy({ label }) {
         const [clicks, setClicks] = React.useState(0);
-        return <button id="legacy" {...rest} onClick={() => setClicks(clicks + 1)}>{label}:{clicks}</button>;
+        if (label) { void 0; }
+        return <button id="legacy" onClick={() => setClicks(clicks + 1)}>{label}:{clicks}</button>;
       }
       function App() {
         const [name, setName] = useState("world");
@@ -119,8 +121,9 @@ describe("a React island inside a server-rendered compiled tree", () => {
       function Inner({ text }) {
         return <b id="inner">{text}</b>;
       }
-      function Shell({ children, ...rest }) {
-        return <div id="shell" {...rest}>{children}</div>;
+      function Shell({ children }) {
+        if (children) { void 0; }
+        return <div id="shell">{children}</div>;
       }
       function App() {
         const [text] = useState("deep");

@@ -226,8 +226,9 @@ describe("a package whose exports are partly compiled and partly islanded", () =
     export function Themed() {
       return <span id="compiled">{useContext(Theme)}</span>;
     }
-    export function Legacy({ ...rest }) {
-      return <span id="islanded" {...rest}>{useContext(Theme)}</span>;
+    export function Legacy({ legacy }) {
+      if (legacy) { void 0; }
+      return <span id="islanded">{useContext(Theme)}</span>;
     }
   `;
 
@@ -268,7 +269,7 @@ describe("a package whose exports are partly compiled and partly islanded", () =
 describe("server rendering registers itself", () => {
   const compiled = `export function Leaf() { return <p>x</p>; }`;
   const withIsland = `
-    function Legacy({ ...rest }) { return <b {...rest}>react</b>; }
+    function Legacy({ legacy }) { if (legacy) { void 0; } return <b>react</b>; }
     export function Leaf() { return <p><Legacy /></p>; }
   `;
   const transform = (source: string, environment: unknown, id = "/app/src/Leaf.jsx") => {

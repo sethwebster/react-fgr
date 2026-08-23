@@ -41,9 +41,10 @@ describe("the bailed-unit rewrite", () => {
     const result = compile(
       `
       import { useFocus } from "./use-focus";
-      export function Panel({ ...rest }) {
+      export function Panel({ legacy }) {
         const { isActive, enter } = useFocus({ eager: true });
-        return <div {...rest}>{isActive ? "on" : "off"}</div>;
+        if (legacy) { void 0; }
+        return <div>{isActive ? "on" : "off"}</div>;
       }
       `,
       {

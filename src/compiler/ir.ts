@@ -195,6 +195,14 @@ export interface PropIR {
   snapshots: string[];
   propSnapshots: string[];
   deps: string[];
+  /**
+   * A JSX spread attribute (`{...rest}`), merged with its sibling props in
+   * source order with later-wins semantics, as React merges them. `record`:
+   * the argument is a reactive props record (a rest binding or the props
+   * object) forwarded as-is; `expr`: an arbitrary expression whose object is
+   * snapshotted at each merged read.
+   */
+  spread?: "record" | "expr";
 }
 
 export interface ElementView {
@@ -290,6 +298,11 @@ export interface ComponentIR {
   name: string;
   /** Destructured props (`{ value: label }` -> key `value`, local `label`), or null for a props object. */
   destructured: DestructuredProp[] | null;
+  /**
+   * `{ label, ...rest }`: the rest binding's name and the destructured keys it
+   * excludes. Lowered to a reactive remainder record over the props input.
+   */
+  rest?: { local: string; excluded: string[] } | null;
   /** Default expressions keyed by local name. */
   defaults: Record<string, t.Expression>;
   propsName: string;

@@ -336,6 +336,12 @@ interface Ctx {
   hooks: Map<string, HookSignature>;
   module: ModuleScope;
   unit: string;
+  /**
+   * The unit's rest-props binding, when it has one. `uses` counts JSX spread
+   * positions consuming it; any other reference is a value read the remainder
+   * record cannot honor, so the unit refuses (checked after the body).
+   */
+  rest: { local: string; uses: number } | null;
   bail: (code: string, message: string, node?: t.Node) => void;
   warn: (code: string, message: string, node?: t.Node) => void;
   note: (code: string, message: string, node?: t.Node) => void;
@@ -365,6 +371,7 @@ function makeCtx(
     hooks,
     module,
     unit,
+    rest: null,
     bail: emit("error"),
     warn: emit("warning"),
     note: emit("info"),
@@ -495,11 +502,33 @@ function analyzeProps(
 
   for (const attribute of attributes) {
     if (attribute.type === "JSXSpreadAttribute") {
-      ctx.bail(
-        "spread-props",
-        "JSX spread attributes are not supported; the compiler cannot know which props are reactive.",
-        attribute,
-      );
+      const argument = attribute.argument;
+      if (containsJSX(argument)) {
+        ctx.bail("spread-props", "A JSX spread whose argument contains JSX cannot be lowered.", attribute);
+        continue;
+      }
+      // A rest binding or the whole props object is a reactive record and is
+      // forwarded as-is; per-key reads subscribe individually and key
+      // additions/removals propagate. Any other expression is snapshotted at
+      // each merged read, tracking whatever the expression itself reads.
+      const record =
+        argument.type === "Identifier" &&
+        !env.accessors.has(argument.name) &&
+        ((ctx.rest && argument.name === ctx.rest.local) ||
+          (env.usesPropsObject && argument.name === env.propsName));
+      if (record && ctx.rest && (argument as t.Identifier).name === ctx.rest.local) ctx.rest.uses++;
+      const deps = record ? [] : reactiveDeps(argument, env);
+      if (!record) warnRefReads(argument, ctx);
+      props.push({
+        name: "...",
+        value: argument,
+        spread: record ? "record" : "expr",
+        dynamic: deps.length > 0,
+        handler: false,
+        deps,
+        snapshots: [],
+        propSnapshots: [],
+      });
       continue;
     }
     const name = jsxName(attribute.name);
@@ -621,7 +650,13 @@ function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env): View[] {
         break;
       }
       case "JSXSpreadChild":
-        ctx.bail("spread-child", "JSX spread children are not supported.", child);
+        // React renders an array child identically, so the spread form buys
+        // nothing; refusing by name keeps the rewrite obvious.
+        ctx.bail(
+          "spread-child",
+          "JSX spread children (`{...expr}`) are not supported; React renders an array child the same way, so write `{expr}` instead.",
+          child,
+        );
         break;
     }
   }
@@ -2121,19 +2156,28 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
   const param = fn.params[0];
   if (!param) {
     env.destructured = new Set();
-    return { destructured: [] as DestructuredProp[], defaults };
+    return { destructured: [] as DestructuredProp[], defaults, rest: null };
   }
   if (param.type === "Identifier") {
     env.propsName = param.name;
     env.usesPropsObject = true;
     env.destructured = null;
-    return { destructured: null, defaults };
+    return { destructured: null, defaults, rest: null };
   }
   if (param.type === "ObjectPattern") {
     const props: DestructuredProp[] = [];
+    let rest: { local: string; excluded: string[] } | null = null;
     for (const property of param.properties) {
       if (property.type === "RestElement") {
-        ctx.bail("rest-props", "Rest props are not supported; the compiler cannot enumerate them statically.", property);
+        // `{ label, ...rest }`: the remainder becomes a reactive record over
+        // the props input minus the destructured keys. Its only supported
+        // consumption is a JSX spread; anything else is checked after the body.
+        if (property.argument.type !== "Identifier") {
+          ctx.bail("rest-props", "A rest props binding must be a plain identifier.", property);
+          continue;
+        }
+        rest = { local: property.argument.name, excluded: [] };
+        ctx.rest = { local: property.argument.name, uses: 0 };
         continue;
       }
       if (property.computed || (property.key.type !== "Identifier" && property.key.type !== "StringLiteral")) {
@@ -2160,10 +2204,16 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
       if (!isHandlerProp(key)) env.accessors.add(value.name);
     }
     env.destructured = new Set(props.map((prop) => prop.local));
-    return { destructured: props, defaults };
+    if (rest) {
+      rest.excluded = props.map((prop) => prop.key);
+      // `{ ...props }` naming the rest after the props parameter would collide
+      // with the emitted parameter; give the parameter a fresh name instead.
+      if (rest.local === env.propsName) env.propsName = ctx.module.fresh("_$props");
+    }
+    return { destructured: props, defaults, rest };
   }
   ctx.bail("props-pattern", "A component's parameter must be a props object or a destructuring pattern.", param);
-  return { destructured: [] as DestructuredProp[], defaults };
+  return { destructured: [] as DestructuredProp[], defaults, rest: null };
 }
 
 function buildView(result: BodyResult, ctx: Ctx): View | null {
@@ -2237,6 +2287,19 @@ function refuseServerDirectives(fn: t.Function, ctx: Ctx): void {
   visit(fn.body);
 }
 
+/** Unshadowed value references to `name` in a subtree. */
+function referenceCount(root: t.Node, name: string): number {
+  let count = 0;
+  walk(root, {
+    enter(node, parent, key, _replace, scope) {
+      if (node.type === "Identifier" && node.name === name && isReferencePosition(node, parent, key) && !scope.has(name)) {
+        count++;
+      }
+    },
+  });
+  return count;
+}
+
 function analyzeComponent(
   name: string,
   fn: t.Function,
@@ -2247,7 +2310,7 @@ function analyzeComponent(
   const env = new Env();
   const ctx = makeCtx(name, env, hooks, module, diagnostics);
   refuseServerDirectives(fn, ctx);
-  const { destructured, defaults } = readParams(fn, ctx, env);
+  const { destructured, defaults, rest } = readParams(fn, ctx, env);
 
   const body = bodyOf(fn, ctx);
   const result = body
@@ -2259,6 +2322,18 @@ function analyzeComponent(
     ctx.bail("no-view", "A component must return markup.", fn);
   }
 
+  // The remainder record is not a plain object: reading it as a value would
+  // hand user code accessors. Every reference must be a JSX spread; the count
+  // of spreads is compared against the count of references so a stray read
+  // anywhere — a handler, a hook argument, a log — refuses by name.
+  if (rest && body && referenceCount(body, rest.local) !== (ctx.rest?.uses ?? 0)) {
+    ctx.bail(
+      "rest-props",
+      `\`${rest.local}\` is a rest props binding; it may only be forwarded with a JSX spread (\`{...${rest.local}}\`). Reading it as a value is not supported.`,
+      fn,
+    );
+  }
+
   const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")
     ? "bailout"
     : diagnostics.some((d) => d.severity === "warning")
@@ -2268,6 +2343,7 @@ function analyzeComponent(
   return {
     name,
     destructured,
+    rest,
     defaults,
     propsName: env.propsName,
     bindings: result.bindings,
