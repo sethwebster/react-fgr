@@ -1845,12 +1845,41 @@ function declareHookIsland(
       return true;
     }
     if (pattern.type === "ObjectPattern") {
+      const bound: string[] = [];
       for (const property of pattern.properties) {
         if (property.type === "RestElement") {
-          ctx.bail("hook-pattern", "Rest patterns on a hook island result are not supported.", node);
-          return false;
+          // A remainder is enumerable only where the island's fields are: the
+          // top level of a manifest-declared object result. The record is a
+          // derived read off the island's one published signal, so it carries
+          // the same granularity as the explicit per-field reads beside it.
+          const declared =
+            access.type === "Identifier" && signature?.shape === "object" && !signature.rest
+              ? Object.keys(signature.fields)
+              : null;
+          if (!declared || property.argument.type !== "Identifier") {
+            ctx.bail(
+              "hook-pattern",
+              access.type === "Identifier" && signature?.shape !== "object"
+                ? `A rest pattern needs \`${hook}\`'s field list, and its result shape is undeclared (the whole result is one reactive value). Ship a manifest declaring its fields, or bind the result to one name and read fields off it.`
+                : `A rest pattern here cannot be enumerated: only the top level of a declared object result lists its fields. Bind the value to one name and read fields off it.`,
+              node,
+            );
+            return false;
+          }
+          const remainder = declared.filter((field) => !bound.includes(field));
+          const record = t.objectExpression(
+            remainder.map((field) =>
+              t.objectProperty(
+                /^[A-Za-z_$][\w$]*$/.test(field) ? t.identifier(field) : t.stringLiteral(field),
+                t.optionalMemberExpression(access, t.identifier(field), false, true),
+              ),
+            ),
+          );
+          emit(property.argument.name, record, "accessor");
+          continue;
         }
         const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
+        bound.push(key);
         const next = t.optionalMemberExpression(access, t.identifier(key), false, true);
         const nestedRole = access.type === "Identifier" ? roleOf(key) : role;
         if (!bindPattern(property.value as t.LVal, next, nestedRole)) return false;
@@ -1868,8 +1897,16 @@ function declareHookIsland(
       return true;
     }
     if (pattern.type === "AssignmentPattern") {
-      ctx.bail("hook-pattern", "Default values in a hook island destructuring are not supported.", node);
-      return false;
+      // The default lowers to the same fallback-read wrapper a destructured
+      // reactive value uses: applied on every read, to `undefined` only. An
+      // island's result is also undefined until its first commit, so the
+      // default shows during that window — the view React paints while the
+      // hook's first render is pending.
+      const wrapped = t.callExpression(t.identifier("defaulted"), [
+        access,
+        t.arrowFunctionExpression([], pattern.right as t.Expression),
+      ]);
+      return bindPattern(pattern.left as t.LVal, wrapped, role);
     }
     ctx.bail("hook-pattern", "Unsupported destructuring of a hook island result.", node);
     return false;
