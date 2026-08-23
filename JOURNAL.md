@@ -3,6 +3,59 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — An inline IIFE is a named helper without the name (#57)
+
+Learned: the feature was almost entirely wiring, as the spec guessed. #42's
+`analyzeViewCallback` and #43's `guardBranch`/`analyzeSwitchTail` already do
+the work; what was missing was a syntactic recognizer in
+`analyzeChildExpression` ahead of the `jsx-expression` bail, and an env
+parameter on `buildView`/`branchViewOf` so a guard tree can resolve against
+something other than `ctx.env`. The IIFE's own statements never touch the
+unit's binding list, which is what makes an IIFE inside a `.map()` row work
+unchanged — row bindings are just the env it forks from.
+
+Learned: the claims accounting needed nothing. Reads of a unit-level JSX
+`const` inside the IIFE body resolve through the same `viewLocals` records
+(`Env.fork` copies the map but shares the record objects), so `uses` still
+aggregates and `verifyUnitViewClaims` balances. The double-refusal the spec
+warned about does not appear: the refusal path returns a placeholder view
+instead of falling through, so an escaping JSX `const` declared *inside* the
+IIFE reports exactly one `jsx-expression` (pinned by a `toHaveLength(1)`).
+
+Decided: leading `const`s become a new `ScopeView`, not branch bindings. A
+`when`'s `bindings` are emitted inside the consequent thunk, and the field
+shape reads `count` in the guard *test* — so those bindings have to outlive
+any one branch. The scope lowers to a wrapper arrow that runs exactly once,
+where the view it carries would otherwise have been built; claim order is
+therefore the view's own, and `isSlotView` judges a scope by what it wraps so
+`deferEagerAfterSlot` still defers it correctly behind an earlier slot. "The
+frame disappears" is true in the sense that matters: nothing re-invokes it per
+update — the branches inside are `when`/`match` slots reading the bindings
+live.
+
+Decided: an IIFE with *declared parameters* refuses alongside one called with
+arguments, even though a zero-argument call would bind them `undefined`.
+Same message, and the shape is vanishingly rare; the alternative is unbinding
+names for a frame that does not exist.
+
+Decided: a non-literal callee stays refused as a syntactic rule, pinned with
+`(0, () => <b/>)()` and `(() => <b/>).call(null)` — both are the same
+semantics as the claimed shape and both keep the old message. This is a shape
+claim, not an inlining pass, and the tests say so by name.
+
+Noted, pre-existing and not touched: `{helper()}` where `helper` is a
+module-level lowercase function returning JSX compiles `native` as a plain
+dynamic slot and emits the raw call — `containsJSX` sees no JSX in the call
+expression, so no gate fires. Unrelated to this change (v0.2.23 does the same),
+but it is the hole a future "module-level view helper" spec should close.
+
+Deferred: guard ladders inside a render-prop body still refuse with #42's
+single-trailing-return message. The machinery now exists in a reusable shape
+(`analyzeInlineIIFE` is `analyzeViewCallback` with a guard tree instead of one
+return), so folding them together is a smaller job than it was — but no field
+sighting asked. Deferred: a fuzzer plan segment for IIFEs; the differential
+suite (`test/differential/inline-iife.test.ts`) is the React-as-oracle bar
+here, and the fuzz suite stayed green over the building blocks.
 ## 2026-08-23 — Rest reads normalize onto the props path (#55)
 
 Learned: the whole feature is a pre-pass. `rest.defaultValue` and

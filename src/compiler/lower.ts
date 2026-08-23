@@ -224,26 +224,40 @@ function thunk(body: t.Expression): t.ArrowFunctionExpression {
  */
 function branchThunk(bindings: BranchBinding[] | undefined, view: View, env: LEnv, e: Emitter): t.ArrowFunctionExpression {
   if (!bindings?.length) return thunk(emitView(view, env, e));
-  const branchEnv = fork(env);
+  const scope = scopeDeclarations(bindings, env, e);
+  return t.arrowFunctionExpression(
+    [],
+    t.blockStatement([...scope.declarations, t.returnStatement(emitView(view, scope.env, e))]),
+  );
+}
+
+/**
+ * `const`s scoped to a closure: a reactive one as a thunk that recomputes per
+ * read (the same shape a list row's bindings take), a static one as a plain
+ * value. Each shadows any outer binding of the same name for what follows.
+ */
+function scopeDeclarations(
+  bindings: readonly BranchBinding[],
+  env: LEnv,
+  e: Emitter,
+): { declarations: t.Statement[]; env: LEnv } {
+  const inner = fork(env);
   const declarations: t.Statement[] = [];
   for (const binding of bindings) {
-    const value = expr(binding.expr, branchEnv, e);
+    const value = expr(binding.expr, inner, e);
     declarations.push(
       t.variableDeclaration("const", [
         t.variableDeclarator(t.identifier(binding.name), binding.reactive ? t.arrowFunctionExpression([], value) : value),
       ]),
     );
-    if (binding.reactive) branchEnv.accessors.add(binding.name);
+    if (binding.reactive) inner.accessors.add(binding.name);
     else {
-      branchEnv.accessors.delete(binding.name);
-      branchEnv.sources.delete(binding.name);
-      branchEnv.inputs.delete(binding.name);
+      inner.accessors.delete(binding.name);
+      inner.sources.delete(binding.name);
+      inner.inputs.delete(binding.name);
     }
   }
-  return t.arrowFunctionExpression(
-    [],
-    t.blockStatement([...declarations, t.returnStatement(emitView(view, branchEnv, e))]),
-  );
+  return { declarations, env: inner };
 }
 
 /**
@@ -615,6 +629,23 @@ function flattenChildren(children: View[]): View[] {
 
 function isMarkerChild(view: View): boolean {
   return view.kind !== "text" && view.kind !== "element";
+}
+
+/**
+ * A view that materializes lazily — the runtime calls it, so it claims server
+ * markup at its own position rather than during array construction. A scope
+ * wrapper is whatever it wraps: it runs once, at the moment the view it
+ * carries would have been built.
+ */
+function isSlotView(view: View): boolean {
+  if (view.kind === "scope") return isSlotView(view.body);
+  return (
+    view.kind === "when" ||
+    view.kind === "match" ||
+    view.kind === "each" ||
+    view.kind === "dispatch" ||
+    (view.kind === "dynamic" && view.reactive)
+  );
 }
 
 /** Exact static dependency vector available for safe scalar-sink fusion. */
@@ -1174,6 +1205,7 @@ function collectSelectorSources(view: View, env: LEnv): string[] {
       if (current.fallback) walk(current.fallback.body);
     }
     if (current.kind === "each") walk(current.body);
+    if (current.kind === "scope") walk(current.body);
   };
   walk(view);
   return [...sources];
@@ -1304,12 +1336,7 @@ function emitSpreadSegments(
  * they position through their own host mount.
  */
 function deferEagerAfterSlot(views: View[], children: t.Expression[]): t.Expression[] {
-  const isSlot = (view: View) =>
-    view.kind === "when" ||
-    view.kind === "match" ||
-    view.kind === "each" ||
-    view.kind === "dispatch" ||
-    (view.kind === "dynamic" && view.reactive);
+  const isSlot = isSlotView;
   const lazyAt = views.findIndex(isSlot);
   if (lazyAt === -1) return children;
   return children.map((child, index) => {
@@ -1337,6 +1364,20 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       // A render prop in children position: a marked view-returning function
       // the callee invokes. Constructing it claims nothing.
       return t.callExpression(e.helper("renderProp"), [emitViewCallback(view.callback, env, e)]);
+
+    case "scope": {
+      // An inline IIFE's leading `const`s. The wrapper runs exactly once, when
+      // the view it carries would otherwise have been built, so claim order is
+      // the view's own; nothing re-invokes it on update — the branches inside
+      // are `when`/`match` slots reading these bindings live.
+      const scope = scopeDeclarations(view.bindings, env, e);
+      const body = emitView(view.body, scope.env, e);
+      if (!scope.declarations.length) return body;
+      return t.callExpression(
+        t.arrowFunctionExpression([], t.blockStatement([...scope.declarations, t.returnStatement(body)])),
+        [],
+      );
+    }
 
     case "element": {
       const plan = planElement(view, env, e);
@@ -1547,13 +1588,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       // order, on the server and the client alike.
       const parts = view.children.map((child) => {
         const emitted = emitView(child, env, e);
-        const alreadySlot =
-          child.kind === "when" ||
-          child.kind === "match" ||
-          child.kind === "each" ||
-          child.kind === "dispatch" ||
-          (child.kind === "dynamic" && child.reactive);
-        return alreadySlot ? emitted : thunk(emitted);
+        return isSlotView(child) ? emitted : thunk(emitted);
       });
       const value = view.valueDeps.length
         ? accessor(expr(view.value, env, e), env)

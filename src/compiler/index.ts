@@ -689,6 +689,11 @@ function describeView(view: View, indent: string): string[] {
       ];
     case "callback":
       return [`${indent}(...) =>`, ...describeView(view.callback.view, indent + "  ")];
+    case "scope":
+      return [
+        `${indent}scope ${view.bindings.map((binding) => binding.name).join(", ")}`,
+        ...describeView(view.body, indent + "  "),
+      ];
   }
 }
 
