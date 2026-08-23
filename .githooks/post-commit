@@ -1,0 +1,4 @@
+#!/bin/sh
+# Notifies when a commit changes what the benchmark measures.
+# Installed via: git config core.hooksPath .githooks
+node "$(git rev-parse --show-toplevel)/bench/driver/bench-check.mjs" || true
