@@ -7,9 +7,10 @@ import { compileLean } from "../src/compiler/index.js";
  * convention, and the emitted module handed React code an accessor where the
  * source had a string (`slug is not a function`, after two silently wrong
  * reads). The original trigger was a no-JSX `return children` gate emitted
- * verbatim; #39 now claims and compiles that shape, so these fixtures bail
- * their caller the remaining honest way — spread/rest props — which keeps it
- * on React and keeps the demotion rule under test.
+ * verbatim; #39 claimed that shape and #41 compiled the spread/rest fixtures
+ * that replaced it, so these fixtures now bail their caller the remaining
+ * honest way — an `if` whose branch does more than return (control-flow) —
+ * which keeps it on React and keeps the demotion rule under test.
  */
 describe("convention consistency across a module", () => {
   it("demotes a hook called by a component that stays on React", () => {
@@ -24,7 +25,8 @@ describe("convention consistency across a module", () => {
       }
       export default function CanReport(props) {
         const hasReported = useHasReported(props.slug);
-        return <p {...props} data-on={hasReported} />;
+        if (props.legacy) { void 0; }
+        return <p data-on={hasReported} />;
       }
       `,
       { inject: true, clientBoundary: true, hydratable: true },
@@ -50,15 +52,16 @@ describe("convention consistency across a module", () => {
         const label = usePanel(k);
         return <p>{label}</p>;
       }
-      export function Verbatim({ k, ...rest }) {
+      export function Verbatim({ k }) {
         useShared(k);
-        return <div {...rest} />;
+        if (k) { void 0; }
+        return <div />;
       }
       `,
       { inject: true, clientBoundary: true, hydratable: true },
     );
     const modes = Object.fromEntries(result.report.map((unit) => [unit.name, unit.mode]));
-    // Verbatim bails (rest + spread props) and stays React-mode; useShared
+    // Verbatim bails (control-flow) and stays React-mode; useShared
     // must bail for it; usePanel and Panel call into the demoted chain and
     // follow it.
     expect(modes.useShared).toBe("bailout");
@@ -81,9 +84,10 @@ describe("convention consistency across a module", () => {
         const [n, setN] = useCount();
         return <button onClick={() => setN(n + 1)}>{n}</button>;
       }
-      export function Verbatim({ k, ...rest }) {
+      export function Verbatim({ k }) {
         useShared(k);
-        return <div {...rest} />;
+        if (k) { void 0; }
+        return <div />;
       }
       `,
       { inject: true, clientBoundary: true, hydratable: true },

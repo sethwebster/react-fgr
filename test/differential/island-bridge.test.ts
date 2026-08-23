@@ -27,12 +27,14 @@ import { tick } from "../harness.js";
 
 const injected = { ...runtime, ...reactCompat, React };
 
-// `Legacy` bails out (the spread), so it runs as a React island between two
-// native elements — the island must claim its server host so the sentinel
-// after it still claims a <div>.
+// `Legacy` bails out (the `if` whose branch does more than return; spreads
+// compile since #41), so it runs as a React island between two native
+// elements — the island must claim its server host so the sentinel after it
+// still claims a <div>.
 const SOURCE = `
-  function Legacy({ items, ...rest }) {
-    return <em id="legacy" {...rest}>{items.join(",")}</em>;
+  function Legacy({ items }) {
+    if (items) { void 0; }
+    return <em id="legacy">{items.join(",")}</em>;
   }
   function Sentinel() {
     return <div id="sentinel">after</div>;

@@ -25,8 +25,9 @@ describe("differential: context across the React seam", () => {
     const results = await differential(
       `
       const Ctx = createContext("default");
-      function Legacy({ ...rest }) {
-        return <p id="legacy" {...rest}>{useContext(Ctx)}</p>;
+      function Legacy({ legacy }) {
+        if (legacy) { void 0; }
+        return <p id="legacy">{useContext(Ctx)}</p>;
       }
       function App() {
         const [theme, setTheme] = useState("dark");
@@ -53,10 +54,11 @@ describe("differential: context across the React seam", () => {
     const results = await differential(
       `
       const Ctx = createContext("default");
-      function Legacy({ children, ...rest }) {
+      function Legacy({ children, legacy }) {
         const [theme, setTheme] = useState("dark");
+        if (legacy) { void 0; }
         return (
-          <div id="legacy" {...rest}>
+          <div id="legacy">
             <button id="swap" onClick={() => setTheme("light")}>swap</button>
             <Ctx.Provider value={theme}>{children}</Ctx.Provider>
           </div>
@@ -84,8 +86,9 @@ describe("differential: context across the React seam", () => {
     const results = await differential(
       `
       const Ctx = createContext("default");
-      function Legacy({ children, ...rest }) {
-        return <div {...rest}><Ctx.Provider value="react">{children}</Ctx.Provider></div>;
+      function Legacy({ children, legacy }) {
+        if (legacy) { void 0; }
+        return <div><Ctx.Provider value="react">{children}</Ctx.Provider></div>;
       }
       function Leaf({ id }) {
         return <p id={id}>{useContext(Ctx)}</p>;
@@ -154,8 +157,9 @@ describe("differential: context across the React seam", () => {
     const results = await differential(
       `
       const Ctx = createContext("default");
-      function Legacy({ ...rest }) {
-        return <p id="legacy" {...rest}>{useContext(Ctx)}</p>;
+      function Legacy({ legacy }) {
+        if (legacy) { void 0; }
+        return <p id="legacy">{useContext(Ctx)}</p>;
       }
       function Leaf() {
         return <p id="leaf">{useContext(Ctx)}</p>;
@@ -291,8 +295,9 @@ describe("a tapped context updating under Strict Mode's double render", () => {
     const source = `
       const Ctx = createContext("default");
       globalThis.__strictSeamContext = Ctx;
-      function Spread({ label, ...rest }) {
-        return <em data-island {...rest}>{label}</em>;
+      function Spread({ label }) {
+        if (label) { void 0; }
+        return <em data-island>{label}</em>;
       }
       function Reader() {
         const theme = useContext(Ctx);

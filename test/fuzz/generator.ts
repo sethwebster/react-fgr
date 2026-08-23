@@ -44,6 +44,12 @@ export interface FuzzPlan {
   driven: { kind: "string" | "list"; toggle: boolean } | null;
   stateCount: 1 | 2;
   reorder: boolean;
+  /**
+   * A rest-props wrapper (`Chip`) forwarding a spread onto its element,
+   * called with mixed static/spread attributes — compiles native since #41
+   * and exercises later-wins merge order against React as oracle.
+   */
+  spread: boolean;
 }
 
 export interface FuzzCase {
@@ -127,6 +133,9 @@ export function makePlan(seed: number): FuzzPlan {
       : null,
     stateCount: ctx.chance(0.5) ? 2 : 1,
     reorder: ctx.chance(0.3),
+    // Drawn last so earlier fields keep their per-seed values from before the
+    // spread segment existed.
+    spread: ctx.chance(0.35),
   };
 }
 
@@ -215,8 +224,14 @@ export function realize(plan: FuzzPlan): FuzzCase {
   }
 
   if (plan.island) {
+    // Spread/rest compiles now (#41); the `if` branch is what keeps Badge on
+    // React, so the island family stays covered.
     islands.push("Badge");
-    lines.push(`function Badge({ label, ...rest }) {\n  return <em data-badge {...rest}>{label}</em>;\n}`);
+    lines.push(`function Badge({ label }) {\n  if (label) { void 0; }\n  return <em data-badge>{label}</em>;\n}`);
+  }
+
+  if (plan.spread) {
+    lines.push(`function Chip({ label, ...rest }) {\n  return <span data-chip {...rest}>{label}</span>;\n}`);
   }
 
   if (plan.grandchild) {
@@ -352,6 +367,21 @@ export function realize(plan: FuzzPlan): FuzzCase {
     const inner = renderOf(ctx, values[0]);
     body += `<Wrap><b data-kid>${inner}</b></Wrap>`;
   }
+  if (plan.spread) {
+    const label = values.find((v) => v.kind === "string")?.read ?? `"chp"`;
+    const extra = values.find((v) => v.kind === "number" || v.kind === "string")?.read ?? `"x"`;
+    const gate = values.find((v) => v.kind === "boolean")?.read ?? null;
+    // Three merge shapes: rest-only forwarding, later-static-wins over a
+    // spread, and a key that appears/disappears through a conditional spread.
+    const shape = ctx.int(gate ? 3 : 2);
+    const element =
+      shape === 0
+        ? `<Chip label={${label}} data-x={String(${extra})} title="fixed" />`
+        : shape === 1
+          ? `<Chip {...{ label: "spread-loses", "data-x": String(${extra}) }} label={${label}} />`
+          : `<Chip label={${label}} {...(${gate} ? { "data-x": String(${extra}) } : {})} />`;
+    body += element;
+  }
 
   const provided = plan.context
     ? (() => {
@@ -428,5 +458,6 @@ export function shrinkCandidates(plan: FuzzPlan): FuzzPlan[] {
   if (plan.driven) knock({ driven: null });
   if (plan.reorder) knock({ reorder: false });
   if (plan.stateCount === 2) knock({ stateCount: 1 });
+  if (plan.spread) knock({ spread: false });
   return candidates;
 }

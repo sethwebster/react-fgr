@@ -13,7 +13,7 @@ import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RU
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
 import { rawExportNameOf } from "./manifest.js";
-import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, DELEGATABLE_EVENTS, ENUMERATED_ATTRIBUTES, FORM_ACTION_SENTINEL, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, isEventAttributeName, parserFostersText, parserRestructures, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 import type {
   Binding,
   BranchBinding,
@@ -506,12 +506,6 @@ function isFormActionProp(tag: string, name: string): boolean {
   return name === "formAction" && (tag === "button" || tag === "input");
 }
 
-/** Events that bubble reliably and are safe to delegate to the document. */
-const DELEGATABLE_EVENTS = new Set([
-  "click", "dblclick", "mousedown", "mouseup", "input", "change",
-  "keydown", "keyup", "keypress", "pointerdown", "pointerup", "touchstart", "touchend",
-]);
-
 function escapeText(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -526,6 +520,7 @@ type TplOp =
   | { kind: "event"; path: number[]; event: string; capture: boolean; handler: t.Expression }
   | { kind: "ref"; path: number[]; value: t.Expression }
   | { kind: "formAction"; path: number[]; name: string; value: t.Expression }
+  | { kind: "spread"; path: number[]; segments: t.Expression[] }
   | {
       kind: "insert";
       path: number[];
@@ -616,6 +611,38 @@ function serializeElement(
   if (view.namespace === "svg") return false;
   plan.html.push(`<${view.tag}`);
 
+  // A spread cannot join the static attribute text: its keys are unknown until
+  // runtime and merge with the static props in source order (later-wins). The
+  // template keeps the bare tag — hydration compares structure, not attributes
+  // — and one runtime op reconciles the whole merged set on the claimed or
+  // freshly cloned node. Ref, event and controlled-value keys route through
+  // their existing paths inside that op.
+  if (view.props.some((prop) => prop.spread)) {
+    for (const prop of view.props) {
+      if (prop.spread) continue;
+      if (prop.jsxView) {
+        plan.ops.push({ kind: "set", path, name: prop.name, value: thunk(emitView(prop.jsxView, env, e)) });
+        continue;
+      }
+      if (prop.name === "suppressHydrationWarning") {
+        if (e.hydratable && staticAttrText(prop.value) === true) plan.html.push(` ${SUPPRESS_HYDRATION_ATTR}=""`);
+        continue;
+      }
+      if (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null) {
+        plan.html.push(` ${prop.name.toLowerCase()}="${escapeAttr(FORM_ACTION_SENTINEL)}"`);
+        plan.ops.push({ kind: "formAction", path, name: prop.name, value: thunk(expr(prop.value, env, e)) });
+      }
+    }
+    const segments = emitSpreadSegments(view.props, env, e, false, (prop) =>
+      !!prop.jsxView ||
+      prop.name === "suppressHydrationWarning" ||
+      (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null),
+    );
+    plan.ops.push({ kind: "spread", path, segments });
+    plan.html.push(">");
+    return serializeElementChildren(view, path, plan, env, e);
+  }
+
   for (const prop of view.props) {
     if (prop.jsxView) {
       plan.ops.push({ kind: "set", path, name: prop.name, value: thunk(emitView(prop.jsxView, env, e)) });
@@ -705,6 +732,17 @@ function serializeElement(
   }
 
   plan.html.push(">");
+  return serializeElementChildren(view, path, plan, env, e);
+}
+
+/** The children half of `serializeElement`, shared by the static and spread prop paths. */
+function serializeElementChildren(
+  view: View & { kind: "element" },
+  path: number[],
+  plan: TplPlan,
+  env: LEnv,
+  e: Emitter,
+): boolean {
   if (VOID_ELEMENTS.has(view.tag)) return true;
 
   // A dynamic slot that is its element's only child needs no marker: insert
@@ -956,6 +994,13 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
           ),
         );
         break;
+      case "spread":
+        statements.push(
+          t.expressionStatement(
+            t.callExpression(e.helper("spreadProps"), [nodeRef(op.path), t.arrayExpression(op.segments)]),
+          ),
+        );
+        break;
       case "ref": {
         const statement = t.expressionStatement(
           t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value]),
@@ -1126,6 +1171,41 @@ function emitChildren(children: View[], env: LEnv, e: Emitter): t.Expression[] {
 }
 
 /**
+ * The ordered segment list a spread-carrying prop set merges from: runs of
+ * static props become record objects (each value in the compiled input
+ * convention emitProp establishes), a `record` spread forwards the remainder
+ * record itself, and an `expr` spread becomes a thunk snapshotted per read.
+ * Source order is preserved, which is what gives React's later-wins merge.
+ */
+function emitSpreadSegments(
+  props: PropIR[],
+  env: LEnv,
+  e: Emitter,
+  compactInput: boolean,
+  skip?: (prop: PropIR) => boolean,
+): t.Expression[] {
+  const segments: t.Expression[] = [];
+  let current: t.ObjectProperty[] = [];
+  const flush = () => {
+    if (current.length) {
+      segments.push(t.objectExpression(current));
+      current = [];
+    }
+  };
+  for (const prop of props) {
+    if (skip?.(prop)) continue;
+    if (prop.spread) {
+      flush();
+      segments.push(prop.spread === "record" ? (prop.value as t.Expression) : thunk(expr(prop.value, env, e)));
+      continue;
+    }
+    current.push(emitProp(prop, env, e, compactInput));
+  }
+  flush();
+  return segments;
+}
+
+/**
  * Evaluation order is claim order under hydration, same as the provider case:
  * an eager child — a template, a compiled component call — built during array
  * construction would claim the server's markup ahead of a lazy slot written
@@ -1167,19 +1247,37 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       // the parser would restructure); Action props still bind through their
       // own helper, not as attributes.
       const actions = view.props.filter((prop) => isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null);
-      const props = view.props.filter((prop) => !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
+      const hasSpread = view.props.some((prop) => prop.spread);
+      const props = hasSpread
+        ? []
+        : view.props.filter((prop) => !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
       const children = emitChildren(view.children, env, e);
       const args: t.Expression[] = [t.stringLiteral(view.tag)];
       if (props.length || children.length) args.push(props.length ? t.objectExpression(props) : t.nullLiteral());
       if (children.length) args.push(t.arrayExpression(children));
       const call = t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
-      if (!actions.length) return call;
+      if (!actions.length && !hasSpread) return call;
       const element = t.identifier(e.local("_$el"));
       return t.callExpression(
         t.arrowFunctionExpression(
           [],
           t.blockStatement([
             t.variableDeclaration("const", [t.variableDeclarator(element, call)]),
+            // A spread element's whole prop set — static and spread alike —
+            // merges in source order through the runtime applier, exactly as
+            // on the template path.
+            ...(hasSpread
+              ? [
+                  t.expressionStatement(
+                    t.callExpression(e.helper("spreadProps"), [
+                      element,
+                      t.arrayExpression(
+                        emitSpreadSegments(view.props, env, e, false, (prop) => actions.includes(prop)),
+                      ),
+                    ]),
+                  ),
+                ]
+              : []),
             ...actions.map((prop) =>
               t.expressionStatement(
                 t.callExpression(e.helper("formAction"), [
@@ -1199,8 +1297,11 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "component": {
       const name = view.target.type === "Identifier" ? view.target.name : null;
       const isIsland = view.island || (name && e.bailouts.has(name));
-      const props = view.props.map((prop) => emitProp(prop, env, e, !isIsland && !view.runtime));
+      const compactInput = !isIsland && !view.runtime;
+      const hasSpread = view.props.some((prop) => prop.spread);
+      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, compactInput));
 
+      let childrenProperty: t.ObjectProperty | null = null;
       if (view.children.length) {
         const children = emitChildren(view.children, env, e);
         // An island whose children are themselves all foreign components (a
@@ -1221,21 +1322,33 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
         // document-order rule as the fragment case applies inside it. Island
         // children belong to React, which orders its own hydration.
         const ordered = isIsland ? children : deferEagerAfterSlot(view.children, children);
-        props.push(
-          t.objectProperty(
-            t.identifier("children"),
-            allForeign
-              ? foreign.length === 1
-                ? foreign[0]
-                : t.arrayExpression(foreign)
-              : single
-                ? children[0]
-                : thunk(ordered.length === 1 ? ordered[0] : t.arrayExpression(ordered)),
-          ),
+        childrenProperty = t.objectProperty(
+          t.identifier("children"),
+          allForeign
+            ? foreign.length === 1
+              ? foreign[0]
+              : t.arrayExpression(foreign)
+            : single
+              ? children[0]
+              : thunk(ordered.length === 1 ? ordered[0] : t.arrayExpression(ordered)),
         );
+        if (!hasSpread) props.push(childrenProperty);
       }
+      // A spread call site merges its segments in source order through the
+      // runtime's keyed record; JSX children land last, beating any children
+      // arriving through a spread, as under React. The merged record answers
+      // per-key reads reactively, so the seam stays the ordinary accessor
+      // convention — an island snapshots it to plain values per commit.
+      const propsValue = hasSpread
+        ? t.callExpression(e.helper("mergeProps"), [
+            t.arrayExpression([
+              ...emitSpreadSegments(view.props, env, e, compactInput),
+              ...(childrenProperty ? [t.objectExpression([childrenProperty])] : []),
+            ]),
+          ])
+        : t.objectExpression(props);
       if (isIsland) {
-        return t.callExpression(e.compatHelper("island"), [view.target, t.objectExpression(props)]);
+        return t.callExpression(e.compatHelper("island"), [view.target, propsValue]);
       }
       // A client-boundary sibling's public export is its bridge; the call
       // binds the sibling's raw compiled export instead, so both sides stay
@@ -1245,7 +1358,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
         : view.rawImport
           ? e.requireRawImport(view.rawImport.source, view.rawImport.exported)
           : view.target;
-      return t.callExpression(target, [t.objectExpression(props)]);
+      return t.callExpression(target, [propsValue]);
     }
 
     case "when": {
@@ -1398,6 +1511,22 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
     return [];
   }
   const statements: t.Statement[] = [];
+  // The rest binding is a reactive remainder record over the props input minus
+  // the destructured keys. It is not an accessor: its only consumption is a
+  // JSX spread (the analyzer refused anything else), where it crosses as-is.
+  if (ir.rest) {
+    statements.push(
+      t.variableDeclaration("const", [
+        t.variableDeclarator(
+          t.identifier(ir.rest.local),
+          t.callExpression(e.helper("restProps"), [
+            t.identifier(ir.propsName),
+            t.arrayExpression(ir.rest.excluded.map((key) => t.stringLiteral(key))),
+          ]),
+        ),
+      ]),
+    );
+  }
   for (const { key, local: name } of ir.destructured) {
     const property = propKey(key);
     const access = t.memberExpression(t.identifier(ir.propsName), property, property.type === "StringLiteral");

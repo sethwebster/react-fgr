@@ -3,6 +3,49 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Spread and rest props compile via a keyed spread protocol (#41)
+
+Learned: no new signal machinery was needed for the "keys-change dimension".
+Key presence only changes at two origins — an arbitrary-expression spread
+(whose snapshot thunk already tracks the expression's deps) and a bridge
+seam (where React re-renders with a different prop set) — so `mergeProps`
+resolution just checks presence *through* those reactive reads (`Object.hasOwn`
+on a proxy triggers its trap; a nested merge subscribes recursively), and the
+bridge grew a lazily-created keys tick bumped from its commit effect. The
+ABI never moved: the remainder record is a passthrough proxy whose values are
+ordinary inputs, so `readInput` was already the whole seam.
+
+Learned: a spread element still templates. The bare tag joins the hoisted
+template (hydration's `lift` compares structure, not attributes) and one
+`spreadProps` op reconciles the merged set on the claimed node — which is what
+makes spread SSR/hydration work at all, since the h()-builder path has no
+claim hook (probed: an svg root next to a `<p>` mismatches today, pre-existing
+and unchanged). Statics must ride in the segments, not the template text:
+a key removed from a later spread has to fall back to the earlier static.
+
+Learned: `applyRef` inside the reconcile effect detaches the ref on every
+spread change — its `onCleanup` binds to the running computation. Refs resolve
+once, untracked, outside the effect; a ref *changing* through a spread is a
+documented non-feature.
+
+Decided: the only rest-binding consumption is a JSX spread, enforced by
+comparing reference count against spread-use count and refusing with the
+narrowed `rest-props` message. The record is a proxy handing out accessors;
+letting `Object.keys(rest)` or a logged `rest` reach user code would leak
+representations — the exact bug class `guardValue` exists to stop.
+
+Decided: `spread-child` stays refused (sharper message): React renders an
+array child identically, so `{...expr}` buys nothing and `{expr}` is the
+rewrite.
+
+Deferred: `key` inside a spread does not key a compiled list row
+(`extractKey` reads only the literal attribute; islands still get it via
+`createElement`). A jsx-marked prop whose key first resolves absent and later
+becomes JSX-valued loses its marker. Both edge-of-the-edge, both documented
+in STATUS. The old spread-bail test fixtures (react-island, context-seam,
+island-server/bridge, census, convention-consistency, cross-module) were
+rebuilt on the control-flow bail (`if (x) { void 0; }`), the remaining honest
+trigger — same rotation #39 forced when it claimed the no-JSX gates.
 ## 2026-08-23 — Unit bodies are guard trees; the dropped-guard hook bug (#43)
 
 Learned: a hook with an early return has been compiling *wrong*, not refusing.

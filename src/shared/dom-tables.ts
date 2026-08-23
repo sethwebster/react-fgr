@@ -289,6 +289,17 @@ export function isEventAttributeName(name: string): boolean {
   return name.length > 2 && (name[0] === "o" || name[0] === "O") && (name[1] === "n" || name[1] === "N");
 }
 
+/**
+ * Events that bubble reliably and are safe to delegate to the document — the
+ * same strategy React uses at its root. Shared because both the compiler (a
+ * statically known handler prop) and the runtime (a handler arriving through a
+ * JSX spread) make the delegate-or-listen decision.
+ */
+export const DELEGATABLE_EVENTS: ReadonlySet<string> = new Set([
+  "click", "dblclick", "mousedown", "mouseup", "input", "change",
+  "keydown", "keyup", "keypress", "pointerdown", "pointerup", "touchstart", "touchend",
+]);
+
 /** Elements that never have children, in markup or in a serialized tree. */
 export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",

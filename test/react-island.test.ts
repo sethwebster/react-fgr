@@ -14,10 +14,13 @@ import { build, compileModule, mount, tick } from "./harness.js";
  *   fine-grained application
  */
 
+// Spread/rest props compile now (#41), so these fixtures bail the honest way
+// that remains: an \`if\` whose branch does more than return (control-flow).
 describe("fine-grained parent, React island child", () => {
   const source = `
-    function Legacy({ label, count, ...rest }) {
-      return <p id="legacy" {...rest}>{label}:{count}</p>;
+    function Legacy({ label, count }) {
+      if (label) { void 0; }
+      return <p id="legacy">{label}:{count}</p>;
     }
     function App() {
       const [count, setCount] = useState(0);
@@ -60,7 +63,8 @@ describe("fine-grained parent, React island child", () => {
   it("tears the React root down when the branch unmounts", async () => {
     const { exports } = build(`
       function Legacy(props) {
-        return <p id="legacy" {...(props.extra || {})}>on</p>;
+        if (props.legacy) { void 0; }
+        return <p id="legacy">on</p>;
       }
       function App() {
         const [show, setShow] = useState(true);
@@ -91,8 +95,9 @@ describe("React parent, fine-grained child", () => {
     }
     function Legacy(props) {
       const [reported, setReported] = React.useState(0);
+      if (props.legacy) { void 0; }
       return (
-        <section {...(props.extra || {})}>
+        <section>
           <span id="reported">{reported}</span>
           <Counter start={props.seed} onReport={setReported} />
         </section>
@@ -195,8 +200,9 @@ describe("the full sandwich", () => {
         return <em id="leaf">{value}</em>;
       }
       function Island(props) {
+        if (props.legacy) { void 0; }
         return (
-          <div id="island" {...(props.extra || {})}>
+          <div id="island">
             <span>island</span>
             <Leaf value={props.value} />
           </div>
@@ -231,7 +237,8 @@ describe("the full sandwich", () => {
   it("passes children through an island", async () => {
     const { exports } = build(`
       function Frame(props) {
-        return <div id="frame" data-border="solid" {...(props.extra || {})}>{props.children}</div>;
+        if (props.legacy) { void 0; }
+        return <div id="frame" data-border="solid">{props.children}</div>;
       }
       function App() {
         const [n, setN] = useState(0);
@@ -254,7 +261,8 @@ describe("reactive island children", () => {
   it("re-evaluates a conditional passed as island children", async () => {
     const { exports } = build(`
       function Frame(props) {
-        return <section id="frame" {...(props.extra || {})}>{props.children}</section>;
+        if (props.legacy) { void 0; }
+        return <section id="frame">{props.children}</section>;
       }
       function App() {
         const [show, setShow] = useState(true);
@@ -290,7 +298,8 @@ describe("reactive island children", () => {
   it("keeps a list in island children keyed to its source", async () => {
     const { exports } = build(`
       function Frame(props) {
-        return <ul id="frame" {...(props.extra || {})}>{props.children}</ul>;
+        if (props.legacy) { void 0; }
+        return <ul id="frame">{props.children}</ul>;
       }
       function App() {
         const [items, setItems] = useState(["a", "b"]);
@@ -329,7 +338,8 @@ describe("boundary hygiene", () => {
   it("imports the compatibility entry only where a boundary exists", () => {
     const { code } = build(`
       function Legacy(props) {
-        return <p {...(props.extra || {})}>old</p>;
+        if (props.legacy) { void 0; }
+        return <p>old</p>;
       }
       function App() {
         return <div><Legacy /></div>;
@@ -342,7 +352,8 @@ describe("boundary hygiene", () => {
     const { code } = compileModule(`
       import React from "react";
       function Legacy(props) {
-        return <p {...(props.extra || {})}>old</p>;
+        if (props.legacy) { void 0; }
+        return <p>old</p>;
       }
       function App() {
         return <div><Legacy /></div>;
