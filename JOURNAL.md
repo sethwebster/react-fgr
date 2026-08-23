@@ -3,7 +3,48 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
-## 2026-08-23 — #45 was mostly done; what remained was deps reporting and ref-param defaults
+## 2026-08-23 — Hook shape limits: spread default, island rest/defaults, named deps, context bindings (#46)
+
+Learned: the spread protocol was complete end to end (hookSignature's
+validation, `spreadAccessors` lowering, the manifest `rest` role and its
+consumer path through `fields[k] ?? rest`) but had zero test coverage — the
+spec expected suite updates for refusal-asserting tests that did not exist.
+Graduating exposed a real hazard the flag had hidden: a field claimed through
+`rest` binds as an accessor whether or not the result carries it, so a
+misspelled or late-added field was a call of `undefined`. Fixed in lowering
+(`withRestDefaults` defaults rest-resolved names to `() => undefined` in the
+destructuring), which also makes a missing field read `undefined` — React's
+answer. The FormTextArea "binding shape" refusal turned out to be *any* object
+destructuring of a `useContext` result, not just aliased/nested — the
+value-shaped built-in path only took a plain identifier.
+
+Decided: `allowHookObjectSpread` stays accepted as a documented no-op on
+`CompileOptions`/`analyzeModule` for one release, then retires; nothing gates
+on it anymore, so no flag-off refusal test survives. The spread's
+captured-at-setup key set is a documented divergence, not a gate back to
+flag-land: the emitted `{ ...spreadAccessors(x), extra }` enumerates keys when
+the hook runs, so a key the source gains later stays undefined where React
+would surface it — pinned by name in `test/hook-object-spread.test.ts`, and
+inherent to returning a plain object rather than something the fuzzer could
+have voted on. Island rest materializes over *declared* fields only; an
+unknown-shape island's remainder is refused with the fix named rather than
+lowered to a runtime key-diff, because the whole result is one accessor and
+the manifest is the contract for enumeration. Nested `useContext`/`useState`
+destructuring is refused by name rather than lowered lazily: a derived member
+read would move React's destructure-time throw on an undefined intermediate to
+first read. `let`-declared dep arrays refuse by name even though the elements
+are re-evaluated per render in React, because a reassigned identifier's
+declaration is not its value.
+
+Deferred: destructuring for the other value-shaped built-ins
+(`useDeferredValue`, `useSyncExternalStore`) — same mechanics, gated off
+enumeratively until a field sighting argues for them. Array-element defaults
+in `useState`'s tuple (`const [v = 0] = useState()`) — no sighting, and the
+signal-name-is-the-binding shape makes it a different rewrite. A differential
+fixture for island rest/defaults against React as oracle — the island tests
+run the genuine React hook inside the island, which exercises the same
+semantics, but a `test/differential/` fixture would need foreign-import
+support in that harness first.
 
 Learned: the spec's premise — "`useImperativeHandle` refuses with
 `imperative-handle`" — was stale against this HEAD. The hook already lowers to
