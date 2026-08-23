@@ -205,7 +205,8 @@ export type View =
   | EachView
   | FragmentView
   | ProviderView
-  | CallbackView;
+  | CallbackView
+  | DispatchView;
 
 /**
  * A render prop in children position (`<List>{(item) => <Row/>}</List>`).
@@ -292,6 +293,24 @@ export interface ComponentView {
    * mangled name) and calls that directly instead of islanding the bridge.
    */
   rawImport?: { source: string; exported: string };
+}
+
+/**
+ * A tag whose value arrives as data (an `as` prop rendered as `<Tag>`). The
+ * execution model is decided at runtime by inspecting the value: a string
+ * renders as an element with full element semantics, anything else mounts as a
+ * React island — a component received as bare data has an unknown calling
+ * convention, and React's is the behavior-preserving default. Tag identity
+ * change unmounts and remounts the subtree, as React does on a type change.
+ */
+export interface DispatchView {
+  kind: "dispatch";
+  /** The expression yielding the tag value (a destructured prop read). */
+  tag: t.Expression;
+  deps: string[];
+  namespace: "html" | "svg";
+  props: PropIR[];
+  children: View[];
 }
 
 /** `<Ctx.Provider value={...}>` — dynamic scoping over the owner tree. */

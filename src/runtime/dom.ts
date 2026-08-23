@@ -1068,6 +1068,19 @@ export function claimHost(tagName: string): Element | null {
   return claims?.active() ? claims.host(tagName) : null;
 }
 
+/**
+ * An element whose tag is only known at runtime (a dispatched `as` prop):
+ * created fresh, or — while hydrating — claimed from the server's markup. The
+ * bare element stands in as the template prototype, so the claim adopts the
+ * server node and stages its children as one unanchored slot for the `insert`
+ * that follows, exactly as a spread element's bare-tag template does.
+ */
+export function claimedElement(tag: string, svg = false): Element {
+  const el =
+    svg || tag === "svg" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag);
+  return claims?.active() ? claims.template(el) : el;
+}
+
 /** The renderer to use for a bridged subtree, or null when not server-rendering. */
 export function bridgeServerHtml(): ((view: () => Child) => ServerRender) | null {
   if (!serverHtml) return null;

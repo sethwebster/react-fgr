@@ -14,12 +14,13 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
-import { bridgeServerHtml, claimHost, claimContainer, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount } from "./dom.js";
+import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
   batch,
   commitEffects,
+  computed,
   createRoot,
   effectOwned,
   getContext,
@@ -349,6 +350,39 @@ function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.Rea
  */
 export function island(Component: React.ElementType, props: Record<string, any>): IslandDescriptor {
   return { [REACT_ISLAND]: true, Component, props, owner: getOwner() };
+}
+
+/**
+ * A tag whose value arrives as data (`function Card({ as: Tag = "div" })`):
+ * the compiler cannot pick an execution model, so this dispatches by
+ * inspecting the value. A string renders as an element — attributes, events,
+ * controlled values and refs all reconcile through `spreadProps`, so a "button
+ * or a" dispatch is exactly equivalent to writing the element. Anything else
+ * mounts as a React island: a component received as bare data has an unknown
+ * calling convention, and React's is the behavior-preserving default (classes,
+ * memo/forwardRef exotics, and lazy components all render there too).
+ *
+ * The returned accessor is keyed on the tag value, so an identity change
+ * disposes the subtree and rebuilds it — React's remount-on-type-change.
+ * Props are one record in the compiled input convention, shared by both arms.
+ */
+export function dynamicTag(tag: Accessor<unknown>, props: Record<string, any>, svg = false): Accessor<Child> {
+  const current = computed(() => tag());
+  return () => {
+    const value = current();
+    return untrack(() => {
+      if (typeof value === "string") {
+        const el = claimedElement(value, svg);
+        spreadProps(el, [props]);
+        const children = props.children;
+        if (children != null) insert(el, children as Child);
+        return el;
+      }
+      // An island descriptor is a Child to the DOM layer, which mounts it
+      // through the registered hook; the Child union does not name it.
+      return island(value as React.ElementType, props) as unknown as Child;
+    });
+  };
 }
 
 /**

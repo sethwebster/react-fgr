@@ -400,6 +400,14 @@ interface Ctx {
    * record cannot honor, so the unit refuses (checked after the body).
    */
   rest: { local: string; uses: number } | null;
+  /**
+   * Unit-local `const` bindings with a capitalized name, recorded so a JSX tag
+   * naming one resolves through its initializer's value set (a conditional over
+   * known components and string literals) instead of refusing.
+   */
+  tagBindings: Map<string, t.Expression>;
+  /** Capitalized `let`/`var` bindings: a tag over one refuses by name. */
+  mutableTags: Set<string>;
   bail: (code: string, message: string, node?: t.Node) => void;
   warn: (code: string, message: string, node?: t.Node) => void;
   note: (code: string, message: string, node?: t.Node) => void;
@@ -433,6 +441,8 @@ function makeCtx(
     kind,
     guarded: false,
     rest: null,
+    tagBindings: new Map(),
+    mutableTags: new Set(),
     bail: emit("error"),
     warn: emit("warning"),
     note: emit("info"),
@@ -1324,6 +1334,14 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
     // <Fragment> / <React.Fragment>: grouping only.
     if (reactExportOfTag(tag, ctx.module) === "Fragment") return { kind: "fragment", children };
 
+    // A tag naming a unit-local binding shadows module scope: a computed tag
+    // (`const Tag = cond ? A : "button"`) lowers by its value set, and a tag
+    // that is a destructured prop (`{ as: Tag }`) dispatches at runtime.
+    if (nameNode.type === "JSXIdentifier") {
+      const dynamic = analyzeDynamicTag(tag, props, children, ctx, env, node);
+      if (dynamic) return dynamic;
+    }
+
     const view: View = { kind: "component", target: jsxNameToExpression(nameNode), props, children };
     resolveComponentTarget(tag, view, ctx, node);
     return view;
@@ -1444,9 +1462,142 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
 
   ctx.bail(
     "unknown-component",
-    `\`${tag}\` is not defined in this module or its imports; its execution model is unknown.`,
+    `\`${tag}\` is not defined in this module or its imports; its execution model is unknown. ${TAG_EVIDENCE}`,
     node,
   );
+}
+
+/** What resolves a computed tag — named in every refusal so the rewrite is mechanical. */
+const TAG_EVIDENCE =
+  "A computed tag lowers when its value set is statically known: a `const` conditional (or a guarded `let`) " +
+  "over string literals and known components, or a destructured prop rendered as a tag " +
+  '(`{ as: Tag = "div" }`), which dispatches by value at runtime.';
+
+/**
+ * The value set of a computed tag: a tree of conditionals over leaves that are
+ * string literals or identifiers. Null when the set cannot be established (an
+ * opaque call, a member expression, a template string).
+ */
+type TagTree =
+  | { kind: "leaf"; value: t.StringLiteral | t.Identifier }
+  | { kind: "branch"; test: t.Expression; consequent: TagTree; alternate: TagTree };
+
+function tagTreeOf(init: t.Expression, ctx: Ctx, seen: Set<string>): TagTree | null {
+  if (init.type === "StringLiteral") return { kind: "leaf", value: init };
+  if (init.type === "Identifier") {
+    // A leaf naming another tag binding inlines its tree (`const Base = c ?
+    // "a" : "b"; const Tag = d ? Base : Card`). `seen` breaks self-reference.
+    const nested = seen.has(init.name) ? undefined : ctx.tagBindings.get(init.name);
+    if (nested) return tagTreeOf(nested, ctx, new Set([...seen, init.name]));
+    return { kind: "leaf", value: init };
+  }
+  if (init.type === "ConditionalExpression") {
+    const consequent = tagTreeOf(init.consequent, ctx, seen);
+    const alternate = tagTreeOf(init.alternate, ctx, seen);
+    return consequent && alternate ? { kind: "branch", test: init.test, consequent, alternate } : null;
+  }
+  // The guarded-let folder's marker: `guarded(init, test, () => value)` is
+  // "test ? value : init" for the effect-free leaves accepted here.
+  if (
+    init.type === "CallExpression" &&
+    init.callee.type === "Identifier" &&
+    init.callee.name === "guarded" &&
+    init.arguments.length === 3 &&
+    init.arguments[2].type === "ArrowFunctionExpression" &&
+    t.isExpression(init.arguments[2].body)
+  ) {
+    const base = tagTreeOf(init.arguments[0] as t.Expression, ctx, seen);
+    const taken = tagTreeOf(init.arguments[2].body, ctx, seen);
+    return base && taken
+      ? { kind: "branch", test: init.arguments[1] as t.Expression, consequent: taken, alternate: base }
+      : null;
+  }
+  return null;
+}
+
+/** True when `name` is a destructured prop whose value crosses as data. */
+function isDataTag(name: string, env: Env): boolean {
+  return (env.destructured?.has(name) ?? false) && env.accessors.has(name);
+}
+
+function dispatchOf(name: string, props: PropIR[], children: View[], ctx: Ctx, node: t.Node): View {
+  ctx.warn(
+    "dynamic-tag-island",
+    `\`${name}\` is a prop rendered as a tag, so a component value's calling convention is unknown at compile time: ` +
+      "a string renders as an element with full element semantics; any other value mounts as a React island. " +
+      "Pass ordinary React components (or tag strings) through this prop.",
+    node,
+  );
+  return { kind: "dispatch", tag: t.identifier(name), deps: [name], namespace: ctx.namespace, props, children };
+}
+
+/**
+ * Lowers a computed tag's value tree to a branch of ordinary lowerings: a
+ * string leaf is the element, an identifier leaf resolves through the same
+ * component-target rules a written tag takes, a prop leaf dispatches at
+ * runtime. The branch is keyed on the condition, so a flip unmounts and
+ * remounts the subtree exactly as React does when a tag's type changes.
+ */
+function lowerTagTree(tree: TagTree, props: PropIR[], children: View[], ctx: Ctx, env: Env, node: t.Node): View {
+  if (tree.kind === "branch") {
+    return {
+      kind: "when",
+      test: tree.test,
+      deps: reactiveDeps(tree.test, env),
+      consequent: lowerTagTree(tree.consequent, props, children, ctx, env, node),
+      alternate: lowerTagTree(tree.alternate, props, children, ctx, env, node),
+    };
+  }
+  if (tree.value.type === "StringLiteral") {
+    const tag = tree.value.value;
+    return { kind: "element", tag, namespace: tag === "svg" ? "svg" : ctx.namespace, props, children };
+  }
+  const name = tree.value.name;
+  if (isDataTag(name, env)) return dispatchOf(name, props, children, ctx, node);
+  const view: View & { kind: "component" } = { kind: "component", target: t.identifier(name), props, children };
+  resolveComponentTarget(name, view, ctx, node);
+  return view;
+}
+
+/**
+ * A capitalized tag that names a unit-local binding rather than a module-level
+ * unit: a `const` whose initializer enumerates its values lowers as a branch,
+ * a destructured prop dispatches at runtime, and anything else refuses naming
+ * the accepted evidence. Null when the tag is not unit-local at all.
+ */
+function analyzeDynamicTag(
+  tag: string,
+  props: PropIR[],
+  children: View[],
+  ctx: Ctx,
+  env: Env,
+  node: t.Node,
+): View | null {
+  if (isDataTag(tag, env)) return dispatchOf(tag, props, children, ctx, node);
+
+  const init = ctx.tagBindings.get(tag);
+  if (init) {
+    const tree = tagTreeOf(init, ctx, new Set([tag]));
+    if (tree) return lowerTagTree(tree, props, children, ctx, env, node);
+    ctx.bail(
+      "unknown-component",
+      `\`${tag}\` is computed by an expression whose value set cannot be established. ${TAG_EVIDENCE}`,
+      node,
+    );
+    return { kind: "component", target: t.identifier(tag), props, children };
+  }
+
+  if (ctx.mutableTags.has(tag)) {
+    ctx.bail(
+      "unknown-component",
+      `\`${tag}\` is a reassignable binding, so its value set cannot be established; ` +
+        `make it a \`const\` (or a guarded \`let\`, whose reassignments all sit in \`if\` guards). ${TAG_EVIDENCE}`,
+      node,
+    );
+    return { kind: "component", target: t.identifier(tag), props, children };
+  }
+
+  return null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2226,6 +2377,11 @@ function analyzeDeclarator(
   }
 
   if (kind === "let" || kind === "var") {
+    // A capitalized mutable binding could be rendered as a tag later; record
+    // it so that use refuses by name (a computed tag must be unreassigned).
+    if (declarator.id.type === "Identifier" && /^[A-Z]/.test(declarator.id.name)) {
+      ctx.mutableTags.add(declarator.id.name);
+    }
     if (isReactive(init, env)) {
       ctx.bail(
         "mutable-reactive",
@@ -2356,6 +2512,14 @@ function analyzeDeclarator(
       declarator,
     );
     return;
+  }
+
+  // A capitalized `const` may be rendered as a tag (`const Tag = cond ? A :
+  // "button"`); its initializer is the tag's value set. `const` only — the
+  // guarded-let folder has already rewritten the one supported mutation idiom
+  // into a `guarded(...)` initializer by the time this runs.
+  if (kind === "const" && declarator.id.type === "Identifier" && /^[A-Z]/.test(declarator.id.name)) {
+    ctx.tagBindings.set(declarator.id.name, init);
   }
 
   const deps = reactiveDeps(init, env);
