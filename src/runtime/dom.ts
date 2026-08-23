@@ -317,6 +317,19 @@ export function jsxProp(view: () => unknown): () => unknown {
 }
 
 /**
+ * Marks a render prop — a compiled function whose return is a view. Compiled
+ * consumers just call it and materialize the result; a React island receiving
+ * one wraps it into a callback returning real React elements, so third-party
+ * render-prop APIs compose it per commit.
+ */
+export const RENDER_PROP = Symbol("render-prop");
+
+export function renderProp(fn: (...args: unknown[]) => unknown): (...args: unknown[]) => unknown {
+  (fn as any)[RENDER_PROP] = true;
+  return fn;
+}
+
+/**
  * Marks children whose every branch is a foreign component, so a React island
  * reads them inside its own render instead of hosting them in a compiled slot.
  * Structural changes then travel through React, which is what a library that

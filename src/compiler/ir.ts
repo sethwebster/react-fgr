@@ -31,6 +31,7 @@ export type Binding =
   | ConstBinding
   | StableBinding
   | FunctionBinding
+  | ViewFunctionBinding
   | RefBinding
   | RenderEffectBinding
   | HookBinding
@@ -89,6 +90,32 @@ export interface FunctionBinding {
   /** Reactive values it reads, captured at invocation entry (React snapshot semantics). */
   snapshots: string[];
   propSnapshots: string[];
+}
+
+/**
+ * A local helper that returns markup, claimed as part of the unit: its JSX
+ * compiles through the view machinery, so a call from a view position yields a
+ * view the runtime materializes at that position. Emitted wrapped in the
+ * runtime's `renderProp` marker, so a React island receiving it by name can
+ * wrap it into an element-producing callback.
+ */
+export interface ViewFunctionBinding {
+  kind: "view-function";
+  name: string;
+  /** The source function; `callback` is filled once the whole body has been read. */
+  fn: t.FunctionExpression | t.ArrowFunctionExpression | t.FunctionDeclaration;
+  callback?: ViewCallback;
+}
+
+/**
+ * A function whose return is a view: a render prop, or a local JSX-returning
+ * helper. Params bind plain per-invocation values; `bindings` are the leading
+ * `const`s of a block body, scoped like a list row's.
+ */
+export interface ViewCallback {
+  params: t.Function["params"];
+  bindings: BranchBinding[];
+  view: View;
 }
 
 /** `useRef(init)` — a stable box, deliberately outside the graph. */
@@ -170,7 +197,18 @@ export type View =
   | MatchView
   | EachView
   | FragmentView
-  | ProviderView;
+  | ProviderView
+  | CallbackView;
+
+/**
+ * A render prop in children position (`<List>{(item) => <Row/>}</List>`).
+ * Claimed only directly under a component tag — the component calls it; a
+ * host element would render a function child as nothing, which stays refused.
+ */
+export interface CallbackView {
+  kind: "callback";
+  callback: ViewCallback;
+}
 
 /**
  * A `const` scoped to one branch of a guard, a switch case, or a list row.
@@ -188,6 +226,13 @@ export interface PropIR {
   value: t.Expression;
   /** Set when the prop value is itself JSX; emitted as a thunked view. */
   jsxView?: View;
+  /**
+   * A render prop: a function-valued prop whose return is a view. Emitted as a
+   * view-returning function behind the `renderProp` marker; a compiled callee
+   * calls it and materializes the result, a React island wraps it into an
+   * element-producing callback.
+   */
+  renderProp?: ViewCallback;
   /** Reactive: emitted as an accessor and bound independently of its siblings. */
   dynamic: boolean;
   /**

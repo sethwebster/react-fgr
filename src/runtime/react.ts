@@ -14,7 +14,7 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
-import { bridgeServerHtml, claimHost, claimContainer, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, registerIslandMount } from "./dom.js";
+import { bridgeServerHtml, claimHost, claimContainer, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   type Accessor,
@@ -314,9 +314,28 @@ function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.Rea
       resolved[key] = toReactNode(value, owner);
       continue;
     }
-    resolved[key] = readInput(value);
+    const plain = readInput(value);
+    // A compiled render prop returns a view, which React cannot render. React
+    // receives a callback returning real elements instead: each invocation
+    // wraps the produced view as its own compiled subtree, so the callback's
+    // result is composable per commit — island semantics, re-materialized per
+    // invocation rather than reconciled.
+    resolved[key] =
+      typeof plain === "function" && (plain as any)[RENDER_PROP]
+        ? (...args: unknown[]) => toReactNode(() => (plain as (...inner: unknown[]) => unknown)(...args), owner)
+        : plain;
   }
-  const children = props.children !== undefined ? toReactNode(props.children, owner) : undefined;
+  // Function-as-children: a compiled render prop in children position arrives
+  // as the bare marked function, and React must receive a callback — the
+  // component calls it — not a composed node.
+  const rawChildren = props.children;
+  const children =
+    rawChildren === undefined
+      ? undefined
+      : typeof rawChildren === "function" && (rawChildren as any)[RENDER_PROP]
+        ? ((...args: unknown[]) =>
+            toReactNode(() => (rawChildren as (...inner: unknown[]) => unknown)(...args), owner)) as unknown as React.ReactNode
+        : toReactNode(rawChildren, owner);
   return children === undefined
     ? React.createElement(Component, resolved)
     : React.createElement(Component, resolved, children);
@@ -457,7 +476,8 @@ function PortalIsland({
         // Touch every accessor prop so this effect tracks them.
         for (const key in descriptor.props) {
           const v = descriptor.props[key];
-          if (typeof v === "function" && !isHandler(key) && key !== "children" && !(v as any)[JSX_PROP]) v();
+          // A render prop is never touched: invoking it would build a view.
+          if (typeof v === "function" && !isHandler(key) && key !== "children" && !(v as any)[JSX_PROP] && !(v as any)[RENDER_PROP]) v();
         }
         // And every context value, so a provider change re-renders this too.
         for (const entry of entries) entry.value();

@@ -23,6 +23,7 @@ import type {
   ModuleIR,
   PropIR,
   View,
+  ViewCallback,
   ParamBinding,
 } from "./ir.js";
 
@@ -261,6 +262,28 @@ export function isHandlerProp(name: string): boolean {
   return /^on[A-Z]/.test(name);
 }
 
+/**
+ * A `const` holding JSX, resolvable from view positions. The expression is
+ * re-analyzed (cloned) per use, so each position gets its own materialization —
+ * matching React, which re-evaluates the element per render position rather
+ * than sharing DOM. `env` is the declaration-time environment: React evaluates
+ * the JSX at the declaration, so its reads bind there.
+ */
+interface ViewLocalRecord {
+  expr: t.Expression;
+  env: Env;
+  /** View-position resolutions, checked against source reads so an opaque escape refuses. */
+  uses: number;
+}
+
+/** A local function whose return is markup, claimed as a view function. */
+interface ViewFunctionRecord {
+  fn: t.FunctionExpression | t.ArrowFunctionExpression | t.FunctionDeclaration;
+  uses: number;
+  /** True while its own body is being analyzed; a recursive `.map(self)` must not inline. */
+  analyzing?: boolean;
+}
+
 /** Bookkeeping for one function body being analyzed. */
 class Env {
   accessors = new Set<string>();
@@ -269,6 +292,10 @@ class Env {
   /** Local functions whose bodies read reactive values (so calling them is reactive), with the reads each performs. */
   reactiveFunctions = new Map<string, SnapshotTargets>();
   refs = new Set<string>();
+  /** `const` bindings holding JSX; resolved at view-position uses. Records are shared across forks so use counts aggregate. */
+  viewLocals = new Map<string, ViewLocalRecord>();
+  /** Local JSX-returning helpers claimed as view functions. */
+  viewFunctions = new Map<string, ViewFunctionRecord>();
   propsName = "props";
   /** Prop names bound by destructuring; null when the unit uses a props object. */
   destructured: Set<string> | null = null;
@@ -284,10 +311,22 @@ class Env {
     next.setters = new Map(this.setters);
     next.reactiveFunctions = new Map(this.reactiveFunctions);
     next.refs = new Set(this.refs);
+    next.viewLocals = new Map(this.viewLocals);
+    next.viewFunctions = new Map(this.viewFunctions);
     next.propsName = this.propsName;
     next.destructured = this.destructured;
     next.usesPropsObject = this.usesPropsObject;
     return next;
+  }
+
+  /** Removes every trace of `name`: a callback parameter shadows outer bindings. */
+  unbind(name: string): void {
+    this.accessors.delete(name);
+    this.setters.delete(name);
+    this.reactiveFunctions.delete(name);
+    this.refs.delete(name);
+    this.viewLocals.delete(name);
+    this.viewFunctions.delete(name);
   }
 
   isAccessor = (name: string) => this.accessors.has(name);
@@ -556,6 +595,31 @@ function analyzeProps(
       continue;
     }
 
+    // A `const` holding JSX passed by name is the JSX itself, one position of
+    // its shared evaluation: `header={header}` composes exactly as the inline
+    // element would.
+    if (value.type === "Identifier") {
+      const local = env.viewLocals.get(value.name);
+      if (local) {
+        local.uses++;
+        props.push({
+          name,
+          value: t.nullLiteral(),
+          jsxView: analyzeChildExpression(t.cloneNode(local.expr, true), ctx, local.env),
+          dynamic: false,
+          handler: false,
+          deps: [],
+          snapshots: [],
+          propSnapshots: [],
+        });
+        continue;
+      }
+      // A view function passed by name crosses as the marked view-returning
+      // function its binding already is; the reference is a claimed use.
+      const viewFn = env.viewFunctions.get(value.name);
+      if (viewFn) viewFn.uses++;
+    }
+
     const handler = isHandlerProp(name);
     const deps = reactiveDeps(value, env);
     const isFunctionValue =
@@ -570,7 +634,38 @@ function analyzeProps(
     const cutoff = isComponent && dynamic && deps.length > 0 && isCutoffShaped(value);
     const imperative = handler || isFunctionValue;
     if (imperative && containsJSX(value)) {
-      ctx.bail("jsx-in-function", "A callback prop that returns markup is a render prop; not supported yet.", attribute);
+      // A function-valued prop on a component whose return is a view is a
+      // render prop: it compiles as a view-returning function. The callee
+      // calls it and materializes the result through the normal child-view
+      // machinery; a React island wraps it into an element-producing callback.
+      if (functionValue && ctx.kind === "component") {
+        const callback = analyzeViewCallback(
+          value as t.ArrowFunctionExpression | t.FunctionExpression,
+          ctx,
+          env,
+          "render prop",
+        );
+        if (callback) {
+          props.push({
+            name,
+            value: t.nullLiteral(),
+            renderProp: callback,
+            dynamic: false,
+            handler: false,
+            deps: [],
+            snapshots: [],
+            propSnapshots: [],
+          });
+        }
+        continue;
+      }
+      ctx.bail(
+        "jsx-in-function",
+        handler
+          ? `\`${name}\` is a handler that builds markup, which hands JSX to code the compiler cannot see (state, an imperative API). Render the markup in the view behind state, or keep this unit on React.`
+          : "A function-valued attribute on a host element cannot return markup; pass the render prop to a component, or move the JSX into the view.",
+        attribute,
+      );
       continue;
     }
     if (dynamic) warnRefReads(value, ctx);
@@ -613,7 +708,7 @@ function isCutoffShaped(node: t.Expression): boolean {
   }
 }
 
-function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env): View[] {
+function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env, componentParent = false): View[] {
   const views: View[] = [];
   for (const child of children) {
     switch (child.type) {
@@ -629,6 +724,20 @@ function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env): View[] {
       case "JSXExpressionContainer": {
         const expression = (child as t.JSXExpressionContainer).expression;
         if (expression.type === "JSXEmptyExpression") break;
+        // Function-as-children directly under a component tag is a render prop
+        // (`<List>{(item) => <Row/>}</List>`): the component calls it. Under a
+        // host element React renders a function child as nothing, so the shape
+        // stays refused there.
+        if (
+          componentParent &&
+          ctx.kind === "component" &&
+          (expression.type === "ArrowFunctionExpression" || expression.type === "FunctionExpression") &&
+          containsJSX(expression)
+        ) {
+          const callback = analyzeViewCallback(expression, ctx, env, "render prop");
+          if (callback) views.push({ kind: "callback", callback });
+          break;
+        }
         views.push(analyzeChildExpression(expression as t.Expression, ctx, env));
         break;
       }
@@ -663,6 +772,41 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     };
   }
 
+  // A `const` holding JSX, referenced from a view position: the JSX inlines
+  // here, analyzed against its declaration-time environment (React evaluates
+  // it at the declaration) but materialized at this position. A clone per use,
+  // because React re-evaluates per render position — positions never share DOM.
+  if (expression.type === "Identifier") {
+    const local = env.viewLocals.get(expression.name);
+    if (local) {
+      local.uses++;
+      return analyzeChildExpression(t.cloneNode(local.expr, true), ctx, local.env);
+    }
+  }
+
+  // `guarded(init, test, () => value)` is the analyzer's own folding of
+  // `let x = init; if (test) x = value;`. When a branch carries JSX the value
+  // is a view, not data, so it lowers as the conditional it always was.
+  if (
+    expression.type === "CallExpression" &&
+    expression.callee.type === "Identifier" &&
+    expression.callee.name === "guarded" &&
+    !ctx.module.bound.has("guarded") &&
+    expression.arguments.length === 3 &&
+    containsJSX(expression)
+  ) {
+    const [base, test, alt] = expression.arguments as t.Expression[];
+    if (alt.type === "ArrowFunctionExpression" && alt.body.type !== "BlockStatement") {
+      return {
+        kind: "when",
+        test,
+        deps: reactiveDeps(test, env),
+        consequent: analyzeChildExpression(alt.body as t.Expression, ctx, env),
+        alternate: analyzeChildExpression(base, ctx, env),
+      };
+    }
+  }
+
   const each = analyzeMap(expression, ctx, env);
   if (each) return each;
 
@@ -673,6 +817,13 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   const portal = analyzePortalCall(expression, ctx, env);
   if (portal) return portal;
 
+  // A direct call of a claimed view function in view position: the call
+  // returns a view the slot materializes, so the reference is a claimed use.
+  if (expression.type === "CallExpression" && expression.callee.type === "Identifier") {
+    const viewFn = env.viewFunctions.get(expression.callee.name);
+    if (viewFn) viewFn.uses++;
+  }
+
   if (containsPortalCall(expression, ctx.module)) {
     ctx.bail(
       "portal-position",
@@ -682,7 +833,9 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   } else if (containsJSX(expression)) {
     ctx.bail(
       "jsx-expression",
-      "JSX inside an arbitrary expression cannot be lowered; use a conditional, a keyed `.map()`, or a component.",
+      "JSX here flows into a position the module cannot see (an argument to an opaque call, a mutated collection). " +
+        "Supported positions: a returned view, a conditional, a keyed `.map()`, a `const` holding JSX, a render prop, " +
+        "or a local helper returning JSX. Move the JSX into one of those, or into its own component.",
       expression,
     );
   }
@@ -821,7 +974,23 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
   const callee = expression.callee;
   if (callee.type !== "MemberExpression" || callee.computed) return null;
   if (callee.property.type !== "Identifier" || callee.property.name !== "map") return null;
-  const [callback] = expression.arguments;
+  let [callback] = expression.arguments;
+  // `.map(renderRow)` naming a claimed view function inlines the function, so
+  // a by-reference callback lowers to the same keyed list an inline arrow does.
+  if (callback && callback.type === "Identifier") {
+    const viewFn = env.viewFunctions.get(callback.name);
+    if (viewFn) {
+      viewFn.uses++;
+      // A recursive `.map(self)` keeps the by-reference call: the function
+      // lowers once as a view function and the list re-materializes through it.
+      if (viewFn.analyzing) return null;
+      const fn = t.cloneNode(viewFn.fn, true);
+      callback =
+        fn.type === "FunctionDeclaration"
+          ? t.functionExpression(null, fn.params, fn.body, fn.generator, fn.async)
+          : fn;
+    }
+  }
   if (!callback || (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression")) return null;
 
   const callbackBody = returnedJSX(callback);
@@ -858,6 +1027,7 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
   // moves when the route changes. Anything beyond simple declarations bails
   // with a diagnostic naming the rewrite.
   const rowBindings: Array<{ name: string; expr: t.Expression; reactive: boolean }> = [];
+  const scoped: ScopedView[] = [];
   for (const statement of leading) {
     if (statement.type !== "VariableDeclaration" || statement.kind === "var") {
       ctx.bail(
@@ -876,6 +1046,20 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
         );
         return null;
       }
+      // A row `const` holding JSX is a view local scoped to the row: it
+      // inlines where the returned JSX renders it, never lowering as a value.
+      if (containsJSX(declarator.init)) {
+        if (statement.kind !== "const") {
+          ctx.bail(
+            "jsx-expression",
+            "JSX in a reassignable binding cannot be tracked; use `const`, or a conditional expression.",
+            declarator,
+          );
+          return null;
+        }
+        scoped.push(scopeViewLocal(declarator.id.name, declarator.init, rowEnv));
+        continue;
+      }
       const reactive = isReactive(declarator.init, rowEnv);
       if (statement.kind === "let" && reactive) {
         ctx.bail(
@@ -893,6 +1077,7 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
 
   const body = analyzeJSX(returned, ctx, rowEnv);
   const key = extractKey(returned, ctx, rowEnv);
+  verifyScopedViews(scoped, [returned, ...rowBindings.map((binding) => binding.expr)], ctx);
 
   return {
     kind: "each",
@@ -904,6 +1089,130 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
     bindings: rowBindings,
     body,
   };
+}
+
+interface ScopedView {
+  name: string;
+  record: ViewLocalRecord;
+}
+
+/** Registers a branch/row-scoped `const` holding JSX as a view local on `env`. */
+function scopeViewLocal(name: string, expr: t.Expression, env: Env): ScopedView {
+  env.unbind(name);
+  const record: ViewLocalRecord = { expr, env: env.fork([]), uses: 0 };
+  env.viewLocals.set(name, record);
+  return { name, record };
+}
+
+/**
+ * After the consuming view has been analyzed: every source read of a scoped
+ * JSX local should have resolved from a view position. One that did not means
+ * the JSX escaped into a value expression the module cannot see, and lowering
+ * would leave an unbound name — refuse by name instead.
+ */
+function verifyScopedViews(scoped: ScopedView[], consumers: t.Node[], ctx: Ctx): void {
+  for (const { name, record } of scoped) {
+    const siblings = scoped.filter((entry) => entry.record !== record).map((entry) => entry.record.expr);
+    const expected = [...consumers, ...siblings].reduce(
+      (count, node) => count + identifierReads(node, name).length,
+      0,
+    );
+    if (record.uses < expected) {
+      ctx.bail(
+        "jsx-expression",
+        `\`${name}\` holds JSX but also flows into a value position the module cannot see; a JSX \`const\` may only be rendered in view positions or passed as a component prop.`,
+        record.expr,
+      );
+    }
+  }
+}
+
+/**
+ * A function whose return is a view: a render prop, or a local JSX-returning
+ * helper. Parameters bind plain per-invocation values — the callee re-invokes
+ * the function when they change, re-materializing the result like a
+ * when-branch — while reads of the unit's own reactive bindings stay live, so
+ * the produced view updates fine-grained without re-invocation. The body is a
+ * list-row shape: leading `const`s, then one trailing return of a view.
+ */
+function analyzeViewCallback(
+  fn: t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration,
+  ctx: Ctx,
+  env: Env,
+  what: string,
+): ViewCallback | null {
+  const inner = env.fork([]);
+  for (const param of fn.params) for (const name of patternNames(param)) inner.unbind(name);
+
+  let leading: t.Statement[] = [];
+  let returned: t.Expression;
+  if (fn.body.type !== "BlockStatement") {
+    returned = fn.body;
+  } else {
+    const statements = foldGuardedLets(fn.body.body);
+    const last = statements[statements.length - 1];
+    if (!last || last.type !== "ReturnStatement" || !last.argument) {
+      ctx.bail(
+        "jsx-in-function",
+        `A ${what} lowers as \`const\` declarations followed by one trailing \`return\` of a view; move other statements out, or extract a module-level component.`,
+        fn,
+      );
+      return null;
+    }
+    leading = statements.slice(0, -1);
+    returned = last.argument;
+  }
+
+  const bindings: BranchBinding[] = [];
+  const scoped: ScopedView[] = [];
+  for (const statement of leading) {
+    if (statement.type !== "VariableDeclaration" || statement.kind === "var") {
+      ctx.bail(
+        "jsx-in-function",
+        `Only \`const\`/\`let\` declarations may precede the return in a ${what}; move other logic out, or extract a module-level component.`,
+        statement,
+      );
+      return null;
+    }
+    for (const declarator of statement.declarations) {
+      if (declarator.id.type !== "Identifier" || !declarator.init) {
+        ctx.bail(
+          "jsx-in-function",
+          `A declaration before the return in a ${what} must bind a plain identifier with an initializer.`,
+          declarator,
+        );
+        return null;
+      }
+      if (containsJSX(declarator.init)) {
+        if (statement.kind !== "const") {
+          ctx.bail(
+            "jsx-expression",
+            "JSX in a reassignable binding cannot be tracked; use `const`, or a conditional expression.",
+            declarator,
+          );
+          return null;
+        }
+        scoped.push(scopeViewLocal(declarator.id.name, declarator.init, inner));
+        continue;
+      }
+      const reactive = isReactive(declarator.init, inner);
+      if (statement.kind === "let" && reactive) {
+        ctx.bail(
+          "mutable-reactive",
+          "A reassignable binding cannot hold a reactive value; use a derived const.",
+          declarator,
+        );
+        return null;
+      }
+      bindings.push({ name: declarator.id.name, expr: declarator.init, reactive });
+      if (reactive) inner.accessors.add(declarator.id.name);
+      else inner.unbind(declarator.id.name);
+    }
+  }
+
+  const view = viewFromExpression(returned, ctx, inner);
+  verifyScopedViews(scoped, [returned, ...bindings.map((binding) => binding.expr)], ctx);
+  return { params: fn.params, bindings, view };
 }
 
 interface CallbackBody {
@@ -949,7 +1258,7 @@ function analyzeJSX(node: t.JSXElement | t.JSXFragment, ctx: Ctx, env: Env): Vie
   const outer = ctx.namespace;
   ctx.namespace = tag === "foreignObject" ? "html" : namespace;
   const { props } = analyzeProps(node.openingElement.attributes, ctx, env, component);
-  const children = analyzeChildren(node.children, ctx, env);
+  const children = analyzeChildren(node.children, ctx, env, component);
   ctx.namespace = outer;
 
   if (component) {
@@ -1104,6 +1413,8 @@ interface BodyResult {
   effects: EffectIR[];
   returned: t.Expression | null;
   tail: TailEntry[];
+  /** The statements actually analyzed, after guarded-let and loop folding; use counts read these. */
+  statements: t.Statement[];
 }
 
 /** One terminating branch of a guard: `const`s scoped to it, then the returned expression. */
@@ -1535,9 +1846,15 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
       case "FunctionDeclaration": {
         if (!statement.id) break;
         if (containsJSX(statement)) {
+          if (ctx.kind === "component") {
+            env.unbind(statement.id.name);
+            env.viewFunctions.set(statement.id.name, { fn: statement, uses: 0 });
+            bindings.push({ kind: "view-function", name: statement.id.name, fn: statement });
+            break;
+          }
           ctx.bail(
             "jsx-in-function",
-            "A local function that returns markup is a component; declare it at module level so it compiles.",
+            "A hook cannot own markup; a function that returns JSX belongs to a component. Move it into one, or declare it at module level so it compiles.",
             statement,
           );
           break;
@@ -1702,7 +2019,18 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
     }
   }
 
-  return { bindings, effects, returned, tail };
+  // View functions are analyzed only now, with every binding in place: a
+  // closure body runs at call time, so it may read state declared after it.
+  for (const binding of bindings) {
+    if (binding.kind !== "view-function") continue;
+    const record = env.viewFunctions.get(binding.name);
+    if (record) record.analyzing = true;
+    const callback = analyzeViewCallback(binding.fn, ctx, env, "JSX-returning helper");
+    if (record) record.analyzing = false;
+    if (callback) binding.callback = callback;
+  }
+
+  return { bindings, effects, returned, tail, statements: queue };
 }
 
 const LOOP_STATEMENTS = new Set(["ForStatement", "ForOfStatement", "ForInStatement", "WhileStatement", "DoWhileStatement"]);
@@ -1934,9 +2262,19 @@ function analyzeDeclarator(
       return;
     }
     if (containsJSX(init)) {
+      // A local helper whose return is markup is part of this unit's view:
+      // it compiles as a view-returning function, analyzed once the whole
+      // body has been read (a closure runs at call time, so it may read
+      // bindings declared after it).
+      if (ctx.kind === "component") {
+        env.unbind(declarator.id.name);
+        env.viewFunctions.set(declarator.id.name, { fn: init, uses: 0 });
+        bindings.push({ kind: "view-function", name: declarator.id.name, fn: init });
+        return;
+      }
       ctx.bail(
         "jsx-in-function",
-        "A local function that returns markup is a component; declare it at module level so it compiles.",
+        "A hook cannot own markup; a function that returns JSX belongs to a component. Move it into one, or declare it at module level so it compiles.",
         declarator,
       );
       return;
@@ -1949,9 +2287,22 @@ function analyzeDeclarator(
   }
 
   if (containsJSX(init)) {
+    // `const header = <h1>{title}</h1>` is a view local: the JSX inlines at
+    // each view-position use, analyzed against this declaration-time
+    // environment. Nothing is emitted here; an escape into a value position
+    // is refused once the whole unit has been read.
+    if (ctx.kind === "component" && kind === "const" && declarator.id.type === "Identifier") {
+      env.unbind(declarator.id.name);
+      env.viewLocals.set(declarator.id.name, { expr: init, env: env.fork([]), uses: 0 });
+      return;
+    }
     ctx.bail(
       "jsx-expression",
-      "JSX outside a component's returned view cannot be lowered; return it, or move it into its own component.",
+      ctx.kind !== "component"
+        ? "JSX belongs to a component's view; a hook cannot own markup."
+        : kind === "const"
+          ? "JSX must bind to a plain `const` name to compose into the view; simplify the binding, or move the markup into its own component."
+          : "JSX in a reassignable binding cannot be tracked; use `const` (a `let x = A; if (t) x = B;` ladder folds to one), or a conditional expression.",
       declarator,
     );
     return;
@@ -2660,11 +3011,31 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
   return { destructured: [] as DestructuredProp[], defaults };
 }
 
-/** The branch's view, analyzed with its `const`s in scope (reactive ones as accessors). */
+/**
+ * The branch's view, analyzed with its `const`s in scope (reactive ones as
+ * accessors). A branch `const` holding JSX becomes a branch-scoped view local
+ * — it inlines where the branch's value renders it — and leaves the lowered
+ * binding list, which may only carry values. Mutated in place, because the
+ * guard-tree entries hand the same array to the emitted When/Match view.
+ */
 function branchViewOf(branch: GuardBranch, ctx: Ctx): View {
-  const env = ctx.env.fork(branch.bindings.filter((binding) => binding.reactive).map((binding) => binding.name));
-  for (const binding of branch.bindings) if (!binding.reactive) env.accessors.delete(binding.name);
-  return viewFromExpression(branch.value, ctx, env);
+  const env = ctx.env.fork([]);
+  const scoped: ScopedView[] = [];
+  const kept: BranchBinding[] = [];
+  for (const binding of branch.bindings) {
+    if (containsJSX(binding.expr)) {
+      scoped.push(scopeViewLocal(binding.name, binding.expr, env));
+      continue;
+    }
+    kept.push(binding);
+    if (binding.reactive) env.accessors.add(binding.name);
+    else env.unbind(binding.name);
+  }
+  branch.bindings.length = 0;
+  branch.bindings.push(...kept);
+  const view = viewFromExpression(branch.value, ctx, env);
+  verifyScopedViews(scoped, [branch.value, ...kept.map((binding) => binding.expr)], ctx);
+  return view;
 }
 
 function buildView(result: BodyResult, ctx: Ctx): View | null {
@@ -2755,6 +3126,38 @@ function refuseServerDirectives(fn: t.Function, ctx: Ctx): void {
   visit(fn.body);
 }
 
+/**
+ * Every source read of a JSX `const` or a JSX-returning helper must have been
+ * resolved from a claimable position (a view slot, a `.map` callback, a prop).
+ * One that was not — an argument to an opaque call, a mutated collection, a
+ * handler capture — is a position the module cannot see; the emitted unit
+ * would reference an unbound name, so it refuses by name instead.
+ */
+function verifyUnitViewClaims(env: Env, statements: t.Statement[], ctx: Ctx): void {
+  if (!env.viewLocals.size && !env.viewFunctions.size) return;
+  const counts = countUses(t.blockStatement(statements));
+  for (const [name, record] of env.viewLocals) {
+    if (record.uses < consumersOf(name, counts)) {
+      ctx.bail(
+        "jsx-expression",
+        `\`${name}\` holds JSX but also flows into a position the module cannot see (an argument, a collection, a handler); ` +
+          "a JSX `const` may only be rendered in view positions or passed as a component prop. Move the escaping use into a component.",
+        record.expr,
+      );
+    }
+  }
+  for (const [name, record] of env.viewFunctions) {
+    if (record.uses < consumersOf(name, counts)) {
+      ctx.bail(
+        "jsx-in-function",
+        `\`${name}\` returns markup but escapes into a position the module cannot see; a JSX-returning helper may be called ` +
+          "from view positions, used as a `.map()` callback, or passed as a prop. Anything else needs a module-level component.",
+        record.fn,
+      );
+    }
+  }
+}
+
 function analyzeComponent(
   name: string,
   fn: t.Function,
@@ -2770,8 +3173,9 @@ function analyzeComponent(
   const body = bodyOf(fn, ctx);
   const result = body
     ? analyzeBody(body, ctx)
-    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"] };
+    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
   const view = buildView(result, ctx);
+  verifyUnitViewClaims(env, result.statements, ctx);
 
   if (!view && !diagnostics.some((d) => d.severity === "error")) {
     ctx.bail("no-view", "A component must return markup.", fn);
@@ -2879,13 +3283,18 @@ function analyzeHook(
   const body = bodyOf(fn, ctx);
   const result = body
     ? analyzeBody(body, ctx)
-    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"] };
+    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
 
   // A guard ladder in a hook folds into one conditional return: the runtime
   // has no view slots to select between, and a nested conditional preserves
   // exactly React's evaluation — a later arm (and its branch-local consts)
   // evaluates only when every earlier guard failed.
   const returned = result.tail.length ? mergedGuardReturn(result) : result.returned;
+  // A hook has no view to lower markup into; a returned element would be
+  // emitted raw. Refuse loudly rather than ship JSX to the bundler.
+  if (returned && containsJSX(returned)) {
+    ctx.bail("jsx-in-function", "A hook cannot return markup; a function that returns JSX is a component.", fn);
+  }
   const signature = hookSignature(name, returned, env, ctx);
 
   const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")

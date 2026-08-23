@@ -60,6 +60,8 @@ export {
   selectorSource,
   jsxProp,
   JSX_PROP,
+  renderProp,
+  RENDER_PROP,
   FOREIGN_VIEW,
   foreignChildren,
   stableField,
