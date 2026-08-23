@@ -5,7 +5,10 @@ import { differential } from "./engines.js";
  * React-vs-FGR differential traces for spread and rest props (#41): merge
  * order in both directions, a rest record forwarded through a component
  * chain, handlers and controlled values arriving through spreads, and keys
- * appearing and disappearing through a conditional spread.
+ * appearing and disappearing through a conditional spread. Read-and-forward
+ * wrappers (#55) join them: a static-key read off the rest binding must agree
+ * with React in the DOM and in effect re-runs, including for a key that comes
+ * and goes.
  */
 
 describe("differential: spread and rest props", () => {
@@ -109,6 +112,85 @@ describe("differential: spread and rest props", () => {
     );
     expect(results.fgr).toEqual(results.react);
     expect(results.react.trace).toEqual(["change:ab"]);
+  });
+
+  it("a wrapper that reads one rest key and forwards the remainder agrees", async () => {
+    const results = await differential(
+      `
+      function Textarea(props) {
+        return <textarea {...props} />;
+      }
+      function TextArea({ name, ...otherProps }) {
+        useEffect(() => {
+          record("init:" + name + ":" + String(otherProps.defaultValue ?? otherProps.value));
+        }, [name, otherProps.defaultValue, otherProps.value]);
+        return <Textarea {...otherProps} id={otherProps.id ?? name} name={name} />;
+      }
+      function App() {
+        const [dv, setDv] = useState("seed");
+        const [ph, setPh] = useState("hint");
+        return (
+          <div>
+            <button id="dv" onClick={() => setDv("changed")}>dv</button>
+            <button id="ph" onClick={() => setPh("other")}>ph</button>
+            <TextArea name="body" defaultValue={dv} placeholder={ph} aria-label="notes" />
+          </div>
+        );
+      }
+      `,
+      async (engine, trace) => {
+        const read = () => {
+          const t = engine.find("textarea");
+          return [
+            `id=${t.getAttribute("id")}`,
+            `name=${t.getAttribute("name")}`,
+            `placeholder=${t.getAttribute("placeholder")}`,
+            `aria=${t.getAttribute("aria-label")}`,
+          ];
+        };
+        const steps = [{ dom: read(), trace: trace.take() }];
+        await engine.click("#ph");
+        steps.push({ dom: read(), trace: trace.take() });
+        await engine.click("#dv");
+        steps.push({ dom: read(), trace: trace.take() });
+        return steps;
+      },
+    );
+    expect(results.fgr).toEqual(results.react);
+    expect(results.react[0].trace).toEqual(["init:body:seed"]);
+    expect(results.react[0].dom).toContain("id=body");
+    expect(results.react[2].trace).toEqual(["init:body:changed"]);
+  });
+
+  it("a rest key that appears and disappears reads undefined on both engines", async () => {
+    const results = await differential(
+      `
+      function Field({ name, ...rest }) {
+        return <p id="p" {...rest}>{String(rest.title)}|{String(rest["aria-label"])}</p>;
+      }
+      function App() {
+        const [on, setOn] = useState(false);
+        return (
+          <div>
+            <button id="t" onClick={() => setOn(!on)}>t</button>
+            <Field name="n" {...(on ? { title: "up", "aria-label": "shown" } : {})} />
+          </div>
+        );
+      }
+      `,
+      async (engine) => {
+        const read = () => `${engine.find("#p").textContent} title=${engine.find("#p").getAttribute("title")}`;
+        const steps = [read()];
+        await engine.click("#t");
+        steps.push(read());
+        await engine.click("#t");
+        steps.push(read());
+        return steps;
+      },
+    );
+    expect(results.fgr).toEqual(results.react);
+    expect(results.react[0]).toContain("undefined|undefined");
+    expect(results.react[1]).toContain("up|shown");
   });
 
   it("handlers replaced through a spread call the newest implementation, as React does", async () => {

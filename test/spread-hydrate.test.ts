@@ -11,7 +11,9 @@ import { hydrate } from "../src/runtime/hydrate.js";
  * bare tag, the server emits the merged attributes, and the client's first
  * merged application compares before setting so adopted markup is not
  * rewritten. Claim order must survive spreads sitting before and after lazy
- * conditional slots (the discipline pinned by hydrate-claim-order).
+ * conditional slots (the discipline pinned by hydrate-claim-order). A value a
+ * rest read produced (#55) is the same attribute to the server and the client,
+ * so it must adopt without a rewrite too.
  */
 
 const injected = { ...runtime, ...reactCompat, React };
@@ -108,6 +110,45 @@ describe("spread elements hydrate by adoption", () => {
     container.querySelector("#before")!.setAttribute("data-probe", "1");
     expect(observer.takeRecords().length).toBe(1);
     observer.disconnect();
+    dispose();
+  });
+
+  it("adopts an attribute whose value came from a rest read, without rewriting it", () => {
+    const source = `
+      function Field({ name, ...rest }) {
+        return <input {...rest} id={rest.id ?? name} name={name} />;
+      }
+      function App() {
+        const [n, setN] = useState(0);
+        return (
+          <div>
+            <button id="drive" onClick={() => setN(n + 1)}>d</button>
+            <Field name="body" placeholder={"p" + n} aria-label="notes" />
+          </div>
+        );
+      }
+    `;
+    const exports = build(source);
+    const html = renderToString(() => exports.App({}));
+    expect(html).toContain('id="body"');
+    expect(html).toContain('aria-label="notes"');
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = html;
+    const serverField = container.querySelector("input");
+    const observer = new MutationObserver(() => {});
+    observer.observe(container, { attributes: true, subtree: true, attributeOldValue: true });
+    const dispose = hydrate(() => exports.App({}), container);
+    expect(observer.takeRecords()).toEqual([]);
+    observer.disconnect();
+
+    expect(container.querySelector("input")).toBe(serverField);
+    expect(serverField?.getAttribute("id")).toBe("body");
+    container.querySelector<HTMLElement>("#drive")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(container.querySelector("input")).toBe(serverField);
+    expect(serverField?.getAttribute("placeholder")).toBe("p1");
+    expect(serverField?.getAttribute("id")).toBe("body");
     dispose();
   });
 
