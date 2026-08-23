@@ -467,9 +467,14 @@ Spread and rest props compile: `function Field({ label, ...rest })` binds a
 reactive remainder record, `<input {...rest} />` reconciles the merged
 attribute set in source order (later-wins, as React merges), and a spread onto
 a component forwards the record through the ordinary prop seam — an island
-receives plain values. The one remaining refusal is reading a rest binding as
-a value (`rest-props` names it); JSX spread children keep their `spread-child`
-refusal since `{expr}` renders an array identically.
+receives plain values. A statically keyed read off the binding (`rest.value`,
+`rest["aria-label"]`) compiles too, reactive per key and `undefined` for a key
+the record does not carry, so the common wrapper that reads one prop and
+forwards the rest compiles whole. What `rest-props` still refuses is where a
+remainder record and a plain object differ: a computed key, enumeration
+(`Object.keys`, spreading into an object), and handing the record to an opaque
+call. JSX spread children keep their `spread-child` refusal since `{expr}`
+renders an array identically.
 
 
 ### The compilation census
