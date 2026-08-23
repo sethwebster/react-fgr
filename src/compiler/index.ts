@@ -59,7 +59,10 @@ export interface CompileOptions {
   resolveLocalComponent?: (name: string, specifier: string) => Mode | null;
   /** Resolves the true mode behind a client-boundary sibling's bridged export; null when unknown. */
   resolveLocalBoundary?: (name: string, specifier: string) => Mode | null;
-  /** Enables the experimental accessor-backed object-spread protocol. */
+  /**
+   * @deprecated The accessor-backed object-spread hook-return protocol is the
+   * default; the flag is accepted as a no-op for one release and then retires.
+   */
   allowHookObjectSpread?: boolean;
   /**
    * Number dynamic-slot markers so server-rendered output can be hydrated
@@ -146,7 +149,6 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
     resolveLocalBoundary: options.resolveLocalBoundary,
-    allowHookObjectSpread: options.allowHookObjectSpread,
   });
 
   enforceConventionConsistency(ir, file.program);

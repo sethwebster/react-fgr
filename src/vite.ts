@@ -288,7 +288,6 @@ export default function reactFgr(options: PluginOptions = {}) {
           resolveLocalHook: resolvers.hooks,
           resolveLocalComponent: resolveComponent(path),
           resolveLocalBoundary: resolvers.boundary,
-          allowHookObjectSpread: transparent,
         }),
         clientBoundary() && isClientBoundary(program),
       );
@@ -433,7 +432,6 @@ export default function reactFgr(options: PluginOptions = {}) {
         resolveLocalHook: siblings.forImporter(filename),
         resolveLocalComponent: resolveComponent(filename),
         resolveLocalBoundary: siblings.boundaryFor(filename),
-        allowHookObjectSpread: transparent,
         hydratable: options.hydratable ?? false,
         clientBoundary: clientBoundary(),
         sourceMaps: true,

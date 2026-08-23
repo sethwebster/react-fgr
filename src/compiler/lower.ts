@@ -338,6 +338,30 @@ function emitImperative(
 /* Bindings                                                            */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A field claimed through a signature's `rest` role has no declared entry, so
+ * the hook's result may not carry it (a misspelling, or a spread source that
+ * gains the key later). Destructuring defaults it to an accessor that reads
+ * `undefined` — what React's destructuring of the missing field reads — instead
+ * of leaving a bare `undefined` that the accessor rewrite would then call.
+ */
+function withRestDefaults(pattern: t.LVal, restAccessors: string[] | undefined): t.LVal {
+  if (!restAccessors?.length || pattern.type !== "ObjectPattern") return pattern;
+  const names = new Set(restAccessors);
+  return t.objectPattern(
+    pattern.properties.map((property) => {
+      if (property.type !== "ObjectProperty" || property.value.type !== "Identifier" || !names.has(property.value.name)) {
+        return property;
+      }
+      return t.objectProperty(
+        property.key,
+        t.assignmentPattern(property.value, t.arrowFunctionExpression([], t.identifier("undefined"))),
+        property.computed,
+      );
+    }),
+  );
+}
+
 function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   switch (binding.kind) {
     case "signal": {
@@ -421,7 +445,11 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       // A call in statement position stays one: the hook runs for its effects
       // and there is no result to name.
       if (!binding.pattern) return [t.expressionStatement(call)];
-      return [t.variableDeclaration("const", [t.variableDeclarator(binding.pattern, call)])];
+      return [
+        t.variableDeclaration("const", [
+          t.variableDeclarator(withRestDefaults(binding.pattern, binding.restAccessors), call),
+        ]),
+      ];
     }
 
     case "render-effect":

@@ -107,6 +107,13 @@ export interface HookBinding {
   hook: string;
   /** Names bound by the pattern that are reactive accessors. */
   accessors: string[];
+  /**
+   * Accessor names resolved through the signature's `rest` role rather than an
+   * explicit field. A spread-composed result carries no field list, so such a
+   * field may be absent at runtime; lowering defaults it to an `undefined`
+   * accessor, which is what React's destructuring of a missing field reads.
+   */
+  restAccessors?: string[];
   /** Setter name -> signal name, for hooks that return `[value, setValue]`. */
   setters: Record<string, string>;
   /** Set for built-ins: the runtime helper and how each argument crosses. */

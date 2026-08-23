@@ -324,8 +324,6 @@ export interface ModuleScope extends ReactScope {
    * raw compiled export instead of islanding the bridge.
    */
   resolveLocalBoundary?: (name: string, specifier: string) => Mode | null;
-  /** Enables the experimental accessor-backed object-spread protocol. */
-  allowHookObjectSpread?: boolean;
 }
 
 interface Ctx {
@@ -2025,6 +2023,7 @@ function declareHookCall(
   }
 
   const accessors: string[] = [];
+  const restAccessors: string[] = [];
   const setters: Record<string, string> = {};
 
   if (island) {
@@ -2036,6 +2035,7 @@ function declareHookCall(
     const role = signature!.fields[field] ?? signature!.rest;
     if (role === "accessor") {
       accessors.push(name);
+      if (!(field in signature!.fields)) restAccessors.push(name);
       env.accessors.add(name);
     }
   };
@@ -2080,7 +2080,15 @@ function declareHookCall(
     return;
   }
 
-  bindings.push({ kind: "hook", pattern, call: init, hook, accessors, setters });
+  bindings.push({
+    kind: "hook",
+    pattern,
+    call: init,
+    hook,
+    accessors,
+    ...(restAccessors.length ? { restAccessors } : {}),
+    setters,
+  });
 }
 
 function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
@@ -2513,10 +2521,6 @@ function hookSignature(name: string, returned: t.Expression | null, env: Env, ct
     let sawExplicitField = false;
     for (const property of returned.properties) {
       if (property.type === "SpreadElement") {
-        if (!ctx.module.allowHookObjectSpread) {
-          ctx.bail("hook-return", "A hook must return an object with explicit fields, an array, or a value.", property);
-          continue;
-        }
         if (property.argument.type !== "Identifier" || !env.accessors.has(property.argument.name)) {
           ctx.bail(
             "hook-return",
@@ -3029,6 +3033,7 @@ export function analyzeModule(
     resolveLocalHook?: ModuleScope["resolveLocalHook"];
     resolveLocalComponent?: ModuleScope["resolveLocalComponent"];
     resolveLocalBoundary?: ModuleScope["resolveLocalBoundary"];
+    /** @deprecated The accessor-backed object-spread protocol is the default; accepted as a no-op. */
     allowHookObjectSpread?: boolean;
   } = {},
 ): ModuleIR {
@@ -3065,7 +3070,6 @@ export function analyzeModule(
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
     resolveLocalBoundary: options.resolveLocalBoundary,
-    allowHookObjectSpread: options.allowHookObjectSpread,
   };
 
   // Hooks first, to a fixed point: a hook may consume another declared later
