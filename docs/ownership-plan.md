@@ -209,3 +209,16 @@ mutations inside it. This keeps context, keys, refs, and hydration identity in
 one React tree without moving unrelated declarations to React. See
 `docs/adr/0002-react-owned-slot-host-closures.md` and
 `test/react-slot-feasibility.test.ts`.
+
+## Phase 4 context-adapter decision
+
+A cross-owner context edge selects `context-adapter` only when the shared
+context identity is known. The contract carries role `context`, knowledge
+`known`, and cause `shared-context-identity`; an opaque identity is refused
+rather than guessed. Known React-provider values seed through public
+`useContext`; React 19's loop-safe `use(Context)` handles late server discovery.
+Values publish to compiled cells only during layout commit. Compiled providers
+remain accessor-backed for compiled consumers and become real React Providers
+for React consumers. No direction changes the owner of an unrelated
+declaration. See ADR 0003 and the directional regressions in
+`test/foreign-context.test.ts` and `test/package-manifest.test.ts`.

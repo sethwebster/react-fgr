@@ -8,6 +8,9 @@ export type SerializedIncludePolicy =
 
 export type PlanOwner = "react" | "compiled";
 export const OWNERSHIP_PLAN_SCHEMA = 1;
+const PLAN_ROLES = new Set(["plain", "reactive", "react-renderable", "compiled-view", "compiled-component", "context", "render-callback", "dom-node"]);
+const PLAN_KNOWLEDGE = new Set(["known", "opaque"]);
+const PLAN_STRATEGIES = new Set(["direct-value", "react-owned-slot", "context-adapter", "refusal"]);
 
 export interface PlanDecision {
   id: string;
@@ -19,7 +22,9 @@ export interface PlanContract {
   id: string;
   source: string;
   sink: string;
-  strategy: "direct-value" | "refusal";
+  role: "plain" | "reactive" | "react-renderable" | "compiled-view" | "compiled-component" | "context" | "render-callback" | "dom-node";
+  knowledge: "known" | "opaque";
+  strategy: "direct-value" | "react-owned-slot" | "context-adapter" | "refusal";
   causes: string[];
 }
 
@@ -108,6 +113,17 @@ export function createOwnershipPlan(input: OwnershipPlanInput): ImmutableOwnersh
   if (causeIds.some((id) => !id.trim())) throw new Error("ownership plan cause identities must be nonblank");
   if (input.contracts.some((contract) => !contract.source.trim() || !contract.sink.trim())) {
     throw new Error("ownership plan contract source and sink identities must be nonblank");
+  }
+  if (input.contracts.some((contract) =>
+    !PLAN_ROLES.has(contract.role) || !PLAN_KNOWLEDGE.has(contract.knowledge) || !PLAN_STRATEGIES.has(contract.strategy)
+  )) {
+    throw new Error("ownership plan contract has an unknown role, knowledge, or strategy");
+  }
+  if (input.contracts.some((contract) =>
+    (contract.strategy === "context-adapter" && (contract.role !== "context" || contract.knowledge !== "known")) ||
+    (contract.strategy === "react-owned-slot" && contract.role !== "react-renderable")
+  )) {
+    throw new Error("ownership plan crossing strategy does not match its value role and knowledge");
   }
   if (input.dependencies.some((dependency) => !dependency.trim())) {
     throw new Error("ownership plan dependency identities must be nonblank");

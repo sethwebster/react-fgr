@@ -4404,6 +4404,11 @@ function analyzeComponent(
     : diagnostics.some((d) => d.severity === "warning")
       ? "compat"
       : "native";
+  const contextDependencies = contextDependenciesOf(fn, module, {
+    propsName: env.propsName,
+    destructured: new Map((destructured ?? []).map((entry) => [entry.local, entry.key])),
+    defaults,
+  });
 
   return {
     name,
@@ -4417,6 +4422,10 @@ function analyzeComponent(
     view,
     mode,
     diagnostics,
+    contextReferences: contextDependencies.contexts,
+    importedContextHooks: contextDependencies.importedHooks,
+    importedContextComponents: contextDependencies.importedComponents,
+    contextPropKeys: contextDependencies.propKeys,
     node: fn,
   };
 }
@@ -4522,6 +4531,7 @@ function analyzeHook(
     : diagnostics.some((d) => d.severity === "warning")
       ? "compat"
       : "native";
+  const contextDependencies = contextDependenciesOf(fn, module);
 
   return {
     name,
@@ -4533,10 +4543,157 @@ function analyzeHook(
     effects: result.effects,
     mode,
     diagnostics,
+    contextReferences: contextDependencies.contexts,
+    importedContextHooks: contextDependencies.importedHooks,
+    importedContextComponents: contextDependencies.importedComponents,
+    contextPropKeys: contextDependencies.propKeys,
     node: fn,
     returns: returned,
     signature,
   };
+}
+
+/**
+ * Context facts belong to analysis, not lowering. Only module-stable identity
+ * expressions can seed a bridge; dynamic/local expressions remain opaque and
+ * are handled by the runtime discovery path until the planner can prove them.
+ */
+function contextDependenciesOf(
+  fn: t.Function,
+  module: ModuleScope,
+  props?: { propsName: string; destructured: Map<string, string>; defaults: Record<string, t.Expression> },
+): { contexts: t.Expression[]; importedHooks: string[]; importedComponents: string[]; propKeys: string[] } {
+  const contexts = new Map<string, t.Expression>();
+  const importedHooks = new Set<string>();
+  const importedComponents = new Set<string>();
+  const propKeys = new Set<string>();
+  const aliases = staticContextAliasesOf(fn);
+  const keyOf = (expression: t.Expression): string => {
+    if (expression.type === "Identifier") return `id:${expression.name}`;
+    if (
+      expression.type === "MemberExpression" &&
+      !expression.computed &&
+      expression.object.type === "Identifier" &&
+      expression.property.type === "Identifier"
+    ) {
+      return `member:${expression.object.name}.${expression.property.name}`;
+    }
+    return `source:${expression.start ?? -1}:${expression.end ?? -1}`;
+  };
+  walk(fn, {
+    enter(node, _parent, _key, _replace, scope) {
+      if (
+        node.type === "JSXOpeningElement" &&
+        node.name.type === "JSXIdentifier" &&
+        /^[A-Z]/.test(node.name.name) &&
+        module.imports.has(node.name.name) &&
+        !scope.has(node.name.name)
+      ) {
+        importedComponents.add(node.name.name);
+      }
+      if (node.type !== "CallExpression") return;
+      if (node.callee.type === "Identifier" && !scope.has(node.callee.name)) {
+        const name = node.callee.name;
+        if (/^use[A-Z]/.test(name) && module.imports.has(name) && reactExportOf(name, module) === null) {
+          importedHooks.add(name);
+        }
+      }
+      const callee = node.callee;
+      const hook =
+        callee.type === "Identifier" && !scope.has(callee.name)
+          ? reactExportOf(callee.name, module)
+          : callee.type === "MemberExpression" &&
+              callee.object.type === "Identifier" &&
+              !scope.has(callee.object.name)
+            ? reactExportOfExpression(callee, module)
+            : null;
+      if (hook !== "useContext") return;
+      const context = node.arguments[0];
+      if (!context || context.type === "SpreadElement" || context.type === "ArgumentPlaceholder") return;
+      if (context.type === "Identifier" && scope.has(context.name)) {
+        const aliased = aliases.get(context.name);
+        // The walker represents a function body's direct declarations in both
+        // its function frame and block frame. Exactly two bindings therefore
+        // means this direct immutable alias; a nested parameter/block shadow
+        // adds another frame and must not inherit the outer identity.
+        if (aliased && scope.count(context.name) === 2) {
+          contexts.set(keyOf(aliased), aliased);
+          return;
+        }
+        const key = props?.destructured.get(context.name);
+        if (key && !props?.defaults[context.name]) propKeys.add(key);
+        return;
+      }
+      if (context.type === "MemberExpression" && context.object.type === "Identifier" && scope.has(context.object.name)) {
+        if (
+          props &&
+          context.object.name === props.propsName &&
+          ((!context.computed && context.property.type === "Identifier") || (context.computed && context.property.type === "StringLiteral"))
+        ) {
+          propKeys.add(context.property.type === "Identifier" ? context.property.name : context.property.value);
+        }
+        return;
+      }
+      if (context.type !== "Identifier" && context.type !== "MemberExpression") return;
+      if (
+        context.type === "MemberExpression" &&
+        (context.object.type !== "Identifier" ||
+          (context.computed && context.property.type !== "StringLiteral") ||
+          (!context.computed && context.property.type !== "Identifier"))
+      ) return;
+      contexts.set(keyOf(context), context);
+    },
+  });
+  return {
+    contexts: [...contexts.entries()]
+      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+      .map(([, context]) => context),
+    importedHooks: [...importedHooks].sort(),
+    importedComponents: [...importedComponents].sort(),
+    propKeys: [...propKeys].sort(),
+  };
+}
+
+/** Direct immutable aliases of module context identities inside one unit. */
+function staticContextAliasesOf(fn: t.Function): Map<string, t.Expression> {
+  if (fn.body.type !== "BlockStatement") return new Map();
+  const localNames = new Set(fn.params.flatMap((param) => patternNames(param)));
+  for (const statement of fn.body.body) {
+    if (statement.type !== "VariableDeclaration") continue;
+    for (const declarator of statement.declarations) for (const name of patternNames(declarator.id)) localNames.add(name);
+  }
+  const candidates = new Map<string, t.Expression>();
+  for (const statement of fn.body.body) {
+    if (statement.type !== "VariableDeclaration" || statement.kind !== "const") continue;
+    for (const declarator of statement.declarations) {
+      if (
+        declarator.id.type === "Identifier" &&
+        declarator.init &&
+        (declarator.init.type === "Identifier" ||
+          (declarator.init.type === "MemberExpression" && declarator.init.object.type === "Identifier"))
+      ) {
+        candidates.set(declarator.id.name, declarator.init);
+      }
+    }
+  }
+  const resolved = new Map<string, t.Expression>();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [name, candidate] of candidates) {
+      if (resolved.has(name)) continue;
+      const target = candidate.type === "Identifier" ? resolved.get(candidate.name) ?? candidate : candidate;
+      const root =
+        target.type === "Identifier"
+          ? target.name
+          : target.type === "MemberExpression" && target.object.type === "Identifier"
+            ? target.object.name
+            : null;
+      if (!root || (localNames.has(root) && !resolved.has(root))) continue;
+      resolved.set(name, target);
+      changed = true;
+    }
+  }
+  return resolved;
 }
 
 /** A branch arm as an expression: its `const`s scope inside an arrow the arm calls, so they re-evaluate per read, as React re-evaluates them per render. */

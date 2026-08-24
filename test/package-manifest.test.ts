@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import reactFgr from "../src/vite.js";
 import { COMPILED_ABI } from "../src/compiler/index.js";
 import { isFatal } from "../src/compiler/diagnostics.js";
-import { build, buildWithModules, compileModule, mount, tick } from "./harness.js";
+import { build, buildWithModules, compileModule, measure, mount, tick } from "./harness.js";
 
 /**
  * A package that ships a react-fgr build declares it in a manifest: hook
@@ -221,12 +221,15 @@ describe("a package whose exports are partly compiled and partly islanded", () =
     import { createContext, useContext } from "react";
     const Theme = createContext("none");
     export function ThemeProvider({ theme, children }) {
+      globalThis.__contextSetups && (globalThis.__contextSetups.ThemeProvider = (globalThis.__contextSetups.ThemeProvider || 0) + 1);
       return <Theme.Provider value={theme}>{children}</Theme.Provider>;
     }
     export function Themed() {
+      globalThis.__contextSetups && (globalThis.__contextSetups.Themed = (globalThis.__contextSetups.Themed || 0) + 1);
       return <span id="compiled">{useContext(Theme)}</span>;
     }
     export function Legacy({ legacy }) {
+      globalThis.__legacyContextRenders = (globalThis.__legacyContextRenders || 0) + 1;
       if (legacy) { void 0; }
       return <span id="islanded">{useContext(Theme)}</span>;
     }
@@ -254,6 +257,92 @@ describe("a package whose exports are partly compiled and partly islanded", () =
     await tick();
     expect(view.find("#compiled").textContent).toBe("dark");
     expect(view.find("#islanded").textContent).toBe("dark");
+    view.dispose();
+  });
+
+  it("updates only the context edge and keeps unrelated compiled work native", async () => {
+    (globalThis as any).__legacyContextRenders = 0;
+    (globalThis as any).__contextSetups = {};
+    const library = build(THEMED_LIBRARY);
+    const modes = compileModule(THEMED_LIBRARY).componentModes;
+    const app = await buildWithModules(
+      `import { ThemeProvider, Themed, Legacy } from "ui-kit";
+       export function Unrelated({ value }) {
+         globalThis.__contextSetups.Unrelated = (globalThis.__contextSetups.Unrelated || 0) + 1;
+         return <output id="unrelated">{value}</output>;
+       }
+       export function App() {
+         globalThis.__contextSetups.App = (globalThis.__contextSetups.App || 0) + 1;
+         const [theme, setTheme] = useState("dark");
+         const [count, setCount] = useState(0);
+         return (
+           <ThemeProvider theme={theme}>
+             <button id="theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>theme</button>
+             <button id="count" onClick={() => setCount(count + 1)}>count</button>
+             <Themed />
+             <Legacy legacy />
+             <Unrelated value={count} />
+           </ThemeProvider>
+         );
+       }`,
+      { "ui-kit": library.exports },
+      { manifests: { "ui-kit": { hooks: library.manifest, components: modes } } },
+    );
+    expect(app.report).toEqual([
+      { name: "Unrelated", kind: "component", mode: "native" },
+      { name: "App", kind: "component", mode: "compat" },
+    ]);
+
+    const view = mount(app.exports.App);
+    await tick(3);
+    const islandNode = view.find("#islanded");
+    const initialRenders = (globalThis as any).__legacyContextRenders;
+    expect(initialRenders).toBe(1);
+    expect(view.find("#compiled").textContent).toBe("dark");
+    expect(islandNode.textContent).toBe("dark");
+
+    const observeMutations = () => {
+      const seen: Array<{ type: MutationRecord["type"]; owner: "react" | "compiled" }> = [];
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          const element = record.target.nodeType === Node.TEXT_NODE ? record.target.parentElement : record.target as Element;
+          seen.push({ type: record.type, owner: element?.closest("#islanded") ? "react" : "compiled" });
+        }
+      });
+      observer.observe(view.container, { attributes: true, characterData: true, childList: true, subtree: true });
+      return { seen, stop: () => observer.disconnect() };
+    };
+
+    const unrelatedMutations = observeMutations();
+    const unrelatedWork = measure(() => view.click("#count"));
+    await tick(2);
+    unrelatedMutations.stop();
+    expect(view.find("#unrelated").textContent).toBe("1");
+    expect(view.find("#islanded")).toBe(islandNode);
+    expect((globalThis as any).__legacyContextRenders).toBe(initialRenders);
+    expect(unrelatedMutations.seen).toEqual([{ type: "characterData", owner: "compiled" }]);
+    expect(unrelatedWork).toMatchObject({ computations: 0, effects: 1 });
+
+    const contextMutations = observeMutations();
+    const contextWork = measure(() => view.click("#theme"));
+    await tick(3);
+    contextMutations.stop();
+    expect(view.find("#compiled").textContent).toBe("light");
+    expect(view.find("#islanded").textContent).toBe("light");
+    expect(view.find("#islanded")).toBe(islandNode);
+    expect((globalThis as any).__legacyContextRenders).toBe(initialRenders + 1);
+    expect(view.find("#unrelated").textContent).toBe("1");
+    expect(contextMutations.seen).toEqual([
+      { type: "characterData", owner: "compiled" },
+      { type: "characterData", owner: "react" },
+    ]);
+    expect(contextWork).toMatchObject({ computations: 0, effects: 2 });
+    expect((globalThis as any).__contextSetups).toEqual({
+      App: 1,
+      ThemeProvider: 1,
+      Themed: 1,
+      Unrelated: 1,
+    });
     view.dispose();
   });
 });

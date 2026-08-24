@@ -550,6 +550,8 @@ function localHookPlan(references: LocalHookReference[], input: LoaderInput, imp
       id: `${edgeId}:contract`,
       source: `${input.filename}#module`,
       sink: `${target}#${reference.name}`,
+      role: "reactive",
+      knowledge: "known",
       strategy: refusal ? "refusal" : "direct-value",
       causes: refusal
         ? [...importerDecision.causes, ...targetDecision.causes]

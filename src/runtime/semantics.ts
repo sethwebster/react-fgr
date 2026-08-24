@@ -504,10 +504,10 @@ export function isContextEntry(value: unknown): value is ContextEntry {
 }
 
 /**
- * React's value for every context, read at the point this is called. Only
- * meaningful during a React render, which is the only time `_currentValue`
- * holds the value React would hand a consumer at that position — the seam
- * calls it there and replays the result into the compiled subtree.
+ * The client renderer's value for every adopted context, read during its React
+ * render and replayed into a compiled subtree that mounts after commit. Server
+ * rendering must use React's public `use(Context)` instead: server renderers
+ * are free to use a different internal value slot.
  */
 export function reactContextValues(): Map<symbol, unknown> {
   const values = new Map<symbol, unknown>();

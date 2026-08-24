@@ -104,6 +104,8 @@ function flushWhenAllowed(work: () => void): void {
  * function into the owner scope; useReactHook finds the nearest one.
  */
 const REACT_HOST = Symbol("react-host");
+const BRIDGE_CONTEXTS = Symbol.for("react-fgr.bridge-contexts");
+const BRIDGE_CONTEXT_PROPS = Symbol.for("react-fgr.bridge-context-props");
 
 type Mount = (element: React.ReactElement) => () => void;
 
@@ -139,7 +141,8 @@ function withContexts(
 ): React.ReactNode {
   let node = element;
   entries.forEach((entry, i) => {
-    node = React.createElement(entry.context as any, { value: values[i] }, node);
+    const Provider = (entry.context as unknown as React.Context<unknown>).Provider ?? entry.context;
+    node = React.createElement(Provider as any, { value: values[i] }, node);
   });
   return node;
 }
@@ -170,14 +173,20 @@ interface ContextSeam {
   seam: ReactContextSeam;
   /** Records React's view of every context. Call during a React render. */
   capture: () => void;
+  /** Seeds a context read publicly by the enclosing bridge before setup. */
+  seed: (context: Context<unknown>, value: unknown) => void;
   /** The contexts the compiled subtree has asked for, in request order. */
   taps: () => Context<unknown>[];
-  publish: (context: Context<unknown>, value: unknown) => void;
+  /** Requested identities that were not publicly seeded by bridge metadata. */
+  unseededTaps: () => Context<unknown>[];
+  /** Publishes a value and reports whether the seam changed. */
+  publish: (context: Context<unknown>, value: unknown) => boolean;
 }
 
 function contextSeam(onRequest: () => void): ContextSeam {
   const sources = new Map<symbol, Source<unknown>>();
   const requested: Context<unknown>[] = [];
+  const seeded = new Set<symbol>();
   let latest = new Map<symbol, unknown>();
   return {
     seam: {
@@ -198,18 +207,29 @@ function contextSeam(onRequest: () => void): ContextSeam {
     capture() {
       latest = reactContextValues();
     },
+    seed(context, value) {
+      const id = adoptReactContext(context).id;
+      seeded.add(id);
+      latest.set(id, value);
+    },
     taps: () => requested,
+    unseededTaps: () => requested.filter((context) => !seeded.has(adoptReactContext(context).id)),
     publish(context, value) {
       const target = sources.get(adoptReactContext(context).id);
-      if (target) writeSourceValue(target, value);
+      if (!target || Object.is(untrack(() => readSource(target)), value)) return false;
+      writeSourceValue(target, value);
+      return true;
     },
   };
 }
 
 /** A real React consumer, so React wakes the seam when this context changes. */
 function ContextTap({ context, publish }: { context: Context<unknown>; publish: ContextSeam["publish"] }) {
-  useCommitHold();
-  publish(context, React.useContext(context as unknown as React.Context<unknown>));
+  const value = React.useContext(context as unknown as React.Context<unknown>);
+  // The render may be abandoned. Stage the value in this closure and publish
+  // only from the layout phase of a commit, while the shared hold still keeps
+  // every context tap in that commit atomic to compiled observers.
+  useCommitHold(() => publish(context, value));
   return null;
 }
 
@@ -598,7 +618,15 @@ function serverHost(ref: React.Ref<HTMLElement> | null, html: string): React.Rea
   });
 }
 
-function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner: unknown }) {
+function ReactiveChildren({
+  accessor,
+  owner,
+  contextSeeds = [],
+}: {
+  accessor: () => unknown;
+  owner: unknown;
+  contextSeeds?: Array<readonly [Context<unknown>, unknown]>;
+}) {
   const ref = React.useRef<HTMLElement | null>(null);
   const [nested, setNested] = React.useState<Nested[]>([]);
   const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
@@ -613,6 +641,7 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
     // server renderer has no use for.
     if (!bridgeServerHtml()) requested();
   });
+  for (const [context, value] of contextSeeds) seam.current.seed(context, value);
 
   /**
    * The host is built once and returned by reference on every later render, so
@@ -637,20 +666,35 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
   let markup = "";
   const render = bridgeServerHtml();
   if (render) {
-    // The server pass needs the seam too, or a compiled `useContext` of a
-    // React-provided context server-renders with the default while the client
-    // renders the real value — a hydration mismatch manufactured by us.
-    // Capture happens before the subtree runs (React's values are live right
-    // now), and the seam is installed on the scope the subtree sets up in.
-    seam.current.capture();
+    // A compiled server pass discovers context reads while it runs. React 19's
+    // public `use(Context)` may be called in a loop, so the outer React render
+    // reads each discovered identity and republishes it into the compiled seam.
+    // Repeat only while a value changed or another context was discovered: no
+    // `_currentValue` renderer slot, detached React render, or guessed default.
     const view = () => scope(() => {
       setContext(REACT_CONTEXT_SEAM, seam.current!.seam);
       return accessor();
     }) as never;
-    let rendered = render(view);
-    while (rendered.pending.length) {
-      React.use(Promise.all(rendered.pending) as unknown as Promise<unknown>);
+    let seen = 0;
+    let rendered;
+    for (let guard = 0; ; guard++) {
+      if (guard > 100) throw new Error("react-fgr: React context discovery did not converge");
       rendered = render(view);
+      const contexts = seam.current.unseededTaps();
+      let changed = false;
+      for (const context of contexts) {
+        if (typeof React.use !== "function") {
+          throw new Error(
+            "react-fgr: server-rendering a dynamically discovered React context requires React 19 `use(Context)`. " +
+              "Use a statically named context or pass it directly as a component prop so the compiler can seed the bridge.",
+          );
+        }
+        const value = React.use(context as unknown as React.Context<unknown>);
+        changed = seam.current.publish(context, value) || changed;
+      }
+      if (rendered.pending.length) React.use(Promise.all(rendered.pending) as unknown as Promise<unknown>);
+      if (!changed && contexts.length === seen) break;
+      seen = contexts.length;
     }
     markup = rendered.html;
   }
@@ -661,7 +705,16 @@ function ReactiveChildren({ accessor, owner }: { accessor: () => unknown; owner:
   // and hold our own flush until React has committed, exactly as a hook island
   // publishing during render does.
   useCommitHold();
-  seam.current.capture();
+  // Server context values were already read through public `React.use` above.
+  // `_currentValue` is the client renderer's slot; reading it on the server
+  // would silently capture defaults because React DOM Server uses another slot.
+  if (!render) {
+    seam.current.capture();
+    // Capture replaces the fallback map wholesale; reapply public bridge
+    // seeds so known identities win while unrelated adopted contexts remain
+    // available to nested compiled components on their first read.
+    for (const [context, value] of contextSeeds) seam.current.seed(context, value);
+  }
 
   React.useLayoutEffect(() => {
     const container = ref.current;
@@ -770,6 +823,19 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     const state = React.useRef<BridgeState<P> | null>(null);
     if (!state.current) state.current = createBridgeState<P>(props);
     const current = state.current;
+    const metadata = Compiled as typeof Compiled & {
+      [BRIDGE_CONTEXTS]?: Context<unknown>[];
+      [BRIDGE_CONTEXT_PROPS]?: string[];
+    };
+    const contexts = [
+      ...(metadata[BRIDGE_CONTEXTS] ?? []),
+      ...(metadata[BRIDGE_CONTEXT_PROPS] ?? []).map((key) => (props as Record<string, unknown>)[key] as Context<unknown>),
+    ];
+    // The metadata list is fixed for this compiled function, so ordinary
+    // useContext obeys hook ordering and keeps the React 18 peer contract.
+    const contextSeeds = contexts.map((context) =>
+      [context, React.useContext(context as unknown as React.Context<unknown>)] as const,
+    );
     // The latest React props, read by handler forwarders and by any prop the
     // compiled child first touches after mount.
     current.latest = props;
@@ -829,7 +895,7 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     return React.createElement(
       React.Fragment,
       null,
-      React.createElement(ReactiveChildren, { key: `${hotRevision}:${generation}`, accessor, owner }),
+      React.createElement(ReactiveChildren, { key: `${hotRevision}:${generation}`, accessor, owner, contextSeeds }),
       // The compiled child places `childHost` in the document; React fills it.
       // The host is created lazily by the compiled child, never here on a
       // server — creating it at React render time touched
@@ -1301,7 +1367,7 @@ function HookCall({ hook, args, publish }: { hook: (...args: any[]) => unknown; 
  * consumer of two of them would otherwise run between the two. A hold is
  * taken for the render and released in a layout effect after commit.
  */
-function useCommitHold() {
+function useCommitHold(beforeRelease?: () => void) {
   // A hold is released by a layout effect, and layout effects do not run on a
   // server — so taking one there would leak it into every later flush in that
   // process. React renders on the server exactly when it asks for the server
@@ -1341,6 +1407,7 @@ function useCommitHold() {
     previous?.();
   }
   React.useLayoutEffect(() => {
+    beforeRelease?.();
     release.current?.();
     release.current = null;
   });

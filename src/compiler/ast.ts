@@ -30,6 +30,13 @@ export class ScopeChain {
     for (let i = this.frames.length - 1; i > 0; i--) if (this.frames[i].has(name)) return true;
     return false;
   }
+
+  /** Number of nested lexical frames that bind this name. */
+  count(name: string): number {
+    let count = 0;
+    for (let i = this.frames.length - 1; i > 0; i--) if (this.frames[i].has(name)) count++;
+    return count;
+  }
 }
 
 /** Names introduced by a binding pattern (params, declarators, catch clauses). */

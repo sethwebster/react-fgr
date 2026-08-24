@@ -3,6 +3,51 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Context identities seed publicly; values publish on commit (#73)
+
+Learned: holding fine-grained flushes did not make a render-phase context write
+safe. A React transition that rendered a new provider value and then suspended
+changed the compiled DOM to the abandoned value once the task-boundary hold
+released. `ContextTap` now stages the render value and publishes it in layout
+before releasing the shared hold. Evidence: the transition/Suspense regression
+in `test/foreign-context.test.ts` failed with `abandoned` before the change.
+
+Learned: React DOM Server keeps its active context value in a different internal
+slot than the client. The bridge rendered `default` under a provider when it
+read `_currentValue`. Generated bridge metadata now reads its fixed identities
+through public `useContext`; React 19 server discovery uses loop-safe public
+`React.use(Context)`, while React 18 refuses only a late dynamic server
+identity. Metadata propagates through imported compiled hooks and direct
+context props; its facts are collected by analysis and only projected by
+lowering.
+
+Learned: a Consensus worker's temporary probes separated two superficially
+similar failures. `const alias = Ctx; useContext(alias)` was a real metadata
+gap and produced a transient default on every bridge mount; analysis now
+resolves direct immutable aliases before projection. The chained-stream probe
+was not a runtime failure: it searched raw HTML for `one:two`, while correct
+hydratable output is `one<!--slot-->:two`. Only the valid alias case became a
+maintained regression.
+
+Learned: the focused follow-up Consensus found two ways metadata could stop
+being a module identity: `CONTEXTS[index]` hoisted the component-local index,
+and a nested parameter named like an outer context alias inherited that alias
+by spelling. Analysis now accepts only identifier/noncomputed-or-literal-member
+module expressions and resolves a direct alias only at the walker's exact
+function-body binding depth. Imported compiled components propagate their
+symbol metadata too; client capture is retained for unrelated nested contexts
+and public seeds are reapplied afterward.
+
+Decided: `context-adapter` is a known-identity value-edge contract, not a module
+mode. Compiled→compiled stays owner-scoped and fine-grained; compiled→React
+uses a real Provider around the consumer; React→compiled seeds publicly and
+publishes on commit. The mixed package fixture keeps `Unrelated` native and does
+not rerender its React consumer for an unrelated compiled update.
+
+Deferred: opaque computed identities and context-prop defaults do not receive a
+context-adapter claim. PromptInput field success remains B-class behind #58;
+#50 stays a comparison arm rather than active fallback.
+
 ## 2026-08-24 — React owns the narrow slot-bearing host closure (#72)
 
 Learned: public React composition is feasible without a nested root or detached

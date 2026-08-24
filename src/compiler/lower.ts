@@ -1888,6 +1888,10 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   // `const Y = memo(X)` or `const Y = X` binding holds the compiled function
   // itself, and publishing it unbridged would hand React a DOM value (#38).
   const linked = new Set([...lowered, ...module.lazyComponents]);
+  const bridgeContexts = contextExpressionsOf(module);
+  const importedContextHooks = importedContextHookNamesOf(module);
+  const importedContextComponents = importedContextComponentNamesOf(module);
+  const importedContextUnits = [...new Set([...importedContextHooks, ...importedContextComponents])].sort();
   for (let changed = true; changed; ) {
     changed = false;
     for (const statement of program.body) {
@@ -1999,6 +2003,72 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   // contract with them.
   resolveRuntimeGlobals(program, e, scope, reactSide);
 
+  // A bridge renders inside React before compiled setup runs. Publishing the
+  // statically known context identities on the raw component lets the bridge
+  // read them with public `React.use(Context)` and seed the seam without
+  // guessing at React renderer internals. Module-wide is conservative but
+  // finite; lowering/ownership still stays per component and per value edge.
+  if (bridgeContexts.length || importedContextUnits.length) {
+    const metadata = () => t.arrayExpression([
+      ...bridgeContexts.map((context) => t.cloneNode(context, true)),
+      ...importedContextUnits.map((hook) =>
+        t.spreadElement(
+          t.conditionalExpression(
+            t.logicalExpression(
+              "||",
+              t.binaryExpression("===", t.unaryExpression("typeof", t.identifier(hook)), t.stringLiteral("undefined")),
+              t.binaryExpression("===", t.identifier(hook), t.nullLiteral()),
+            ),
+            t.arrayExpression([]),
+            t.logicalExpression(
+              "??",
+              t.memberExpression(
+                t.identifier(hook),
+                t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.bridge-contexts")]),
+                true,
+              ),
+              t.arrayExpression([]),
+            ),
+          ),
+        ),
+      ),
+    ]);
+    // Hooks carry the same metadata across module boundaries; components
+    // consume it when they are bridged. The module-wide union is conservative
+    // but prevents an imported compiled hook from hiding its context read.
+    for (const unit of compiled.keys()) {
+      program.body.push(
+        t.expressionStatement(
+          t.assignmentExpression(
+            "=",
+            t.memberExpression(
+              t.identifier(unit),
+              t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.bridge-contexts")]),
+              true,
+            ),
+            metadata(),
+          ),
+        ),
+      );
+    }
+  }
+  for (const component of module.components) {
+    if (component.mode === "bailout" || !component.contextPropKeys?.length) continue;
+    program.body.push(
+      t.expressionStatement(
+        t.assignmentExpression(
+          "=",
+          t.memberExpression(
+            t.identifier(component.name),
+            t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.bridge-context-props")]),
+            true,
+          ),
+          t.arrayExpression(component.contextPropKeys.map((key) => t.stringLiteral(key))),
+        ),
+      ),
+    );
+  }
+
   // In an RSC build, `"use client"` names the seam React resolves across, so
   // the module's compiled exports are republished as React components. Runs
   // before the bridges are emitted, so the constants it asks for are hoisted
@@ -2080,6 +2150,50 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   }
 
   return program;
+}
+
+/** Context identities directly named by compiled units in this module. */
+function contextExpressionsOf(module: ModuleIR): t.Expression[] {
+  const contexts = new Map<string, t.Expression>();
+  const keyOf = (expression: t.Expression): string => {
+    if (expression.type === "Identifier") return `id:${expression.name}`;
+    if (
+      expression.type === "MemberExpression" &&
+      !expression.computed &&
+      expression.object.type === "Identifier" &&
+      expression.property.type === "Identifier"
+    ) {
+      return `member:${expression.object.name}.${expression.property.name}`;
+    }
+    return `source:${expression.start ?? -1}:${expression.end ?? -1}`;
+  };
+  for (const unit of [...module.hooks, ...module.components]) {
+    if (unit.mode === "bailout") continue;
+    for (const context of unit.contextReferences ?? []) contexts.set(keyOf(context), context);
+  }
+  return [...contexts.entries()]
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([, context]) => context);
+}
+
+/** Imported compiled hooks whose own static context metadata must propagate. */
+function importedContextHookNamesOf(module: ModuleIR): string[] {
+  const hooks = new Set<string>();
+  for (const unit of [...module.hooks, ...module.components]) {
+    if (unit.mode === "bailout") continue;
+    for (const hook of unit.importedContextHooks ?? []) hooks.add(hook);
+  }
+  return [...hooks].sort();
+}
+
+/** Imported compiled components whose nested context metadata must propagate. */
+function importedContextComponentNamesOf(module: ModuleIR): string[] {
+  const components = new Set<string>();
+  for (const unit of [...module.hooks, ...module.components]) {
+    if (unit.mode === "bailout") continue;
+    for (const component of unit.importedContextComponents ?? []) components.add(component);
+  }
+  return [...components].sort();
 }
 
 /** True when the module opens with the directive that names a client boundary. */

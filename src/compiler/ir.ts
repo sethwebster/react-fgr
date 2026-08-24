@@ -430,6 +430,14 @@ export interface ComponentIR {
   view: View | null;
   mode: Mode;
   diagnostics: Diagnostic[];
+  /** Statically named module context identities consumed by this unit. */
+  contextReferences?: t.Expression[];
+  /** Imported custom hooks whose own context metadata must propagate. */
+  importedContextHooks?: string[];
+  /** Imported component values whose compiled context metadata must propagate. */
+  importedContextComponents?: string[];
+  /** React prop keys that carry a context identity read directly by this component. */
+  contextPropKeys?: string[];
   /** Original node, kept so a bailout can re-emit the component verbatim. */
   node: t.Function;
 }

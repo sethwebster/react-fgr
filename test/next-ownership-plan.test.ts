@@ -56,6 +56,8 @@ describe.skipIf(!built)("the production ownership-plan interface", () => {
         id: "/app/importer.tsx#module->/app/hook.ts#useThing:reactive:0:contract",
         source: "/app/importer.tsx#module",
         sink: "/app/hook.ts#useThing",
+        role: "reactive",
+        knowledge: "known",
         strategy: "refusal",
         causes: ["compiled-hook", "react-fallback"],
       }],
@@ -79,6 +81,8 @@ describe.skipIf(!built)("the production ownership-plan interface", () => {
         id: "/checkout/importer.tsx#module->/checkout/hook.ts#useThing:reactive:0:contract",
         source: "/checkout/importer.tsx#module",
         sink: "/checkout/hook.ts#useThing",
+        role: "reactive",
+        knowledge: "known",
         strategy: "refusal",
         causes: ["compiled-hook", "react-fallback"],
       }],
@@ -106,6 +110,8 @@ describe.skipIf(!built)("the production ownership-plan interface", () => {
         id: "/app/importer.tsx#module->/app/hook.ts#useThing:reactive:0:contract",
         source: "/app/importer.tsx#module",
         sink: "/app/hook.ts#useThing",
+        role: "reactive" as const,
+        knowledge: "known" as const,
         strategy: "refusal" as const,
         causes: ["/app/importer.tsx:fact:fallback"],
       }],
@@ -118,5 +124,66 @@ describe.skipIf(!built)("the production ownership-plan interface", () => {
       contracts: [{ ...valid.contracts[0], source: "" }],
     })).toThrow(/contract source and sink identities.*nonblank/);
     expect(() => createOwnershipPlan({ ...valid, dependencies: [""] })).toThrow(/dependency identities.*nonblank/);
+  });
+
+  it("represents a known shared context as a context-adapter edge", async () => {
+    const { createOwnershipPlan } = await load();
+    const id = "/app/provider.tsx#Ctx->/app/consumer.tsx#useContext:context:0:contract";
+    const plan = createOwnershipPlan({
+      file: "/app/provider.tsx",
+      owner: "compiled",
+      causes: ["/app/provider.tsx:fact:include-eligible"],
+      units: [],
+      contracts: [{
+        id,
+        source: "/app/provider.tsx#Ctx",
+        sink: "/app/consumer.tsx#useContext",
+        role: "context",
+        knowledge: "known",
+        strategy: "context-adapter",
+        causes: ["/app/provider.tsx#Ctx:fact:shared-context-identity"],
+      }],
+      dependencies: ["/app/consumer.tsx"],
+      manifest: {},
+    });
+    expect(plan.contractFor(id)).toMatchObject({
+      role: "context",
+      knowledge: "known",
+      strategy: "context-adapter",
+    });
+    expect(() => createOwnershipPlan({
+      file: "/app/provider.tsx",
+      owner: "compiled",
+      causes: ["/app/provider.tsx:fact:include-eligible"],
+      units: [],
+      contracts: [{
+        id,
+        source: "/app/provider.tsx#Ctx",
+        sink: "/app/consumer.tsx#useContext",
+        role: "context",
+        knowledge: "opaque",
+        strategy: "context-adapter",
+        causes: ["/app/provider.tsx#Ctx:fact:opaque-context"],
+      }],
+      dependencies: ["/app/consumer.tsx"],
+      manifest: {},
+    })).toThrow(/strategy does not match/);
+    expect(() => createOwnershipPlan({
+      file: "/app/provider.tsx",
+      owner: "compiled",
+      causes: ["/app/provider.tsx:fact:include-eligible"],
+      units: [],
+      contracts: [{
+        id,
+        source: "/app/provider.tsx#Ctx",
+        sink: "/app/consumer.tsx#useContext",
+        role: "mystery",
+        knowledge: "known",
+        strategy: "context-adapter",
+        causes: ["/app/provider.tsx#Ctx:fact:shared-context-identity"],
+      }],
+      dependencies: ["/app/consumer.tsx"],
+      manifest: {},
+    } as never)).toThrow(/unknown role/);
   });
 });

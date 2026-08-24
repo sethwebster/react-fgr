@@ -1149,7 +1149,15 @@ a React context, so a bailed-out component reads it with `useContext` and
 provides it with `<Ctx.Provider>` exactly as it always did, while compiled code
 reads the same object through the owner tree. Wherever a provider and its
 consumer end up on opposite sides of the seam, the nearer provider wins — the
-same rule React applies within one tree.
+same rule React applies within one tree. Generated bridges carry statically
+known context identities (including identities used by imported compiled
+hooks) and read their fixed list with public `useContext`. React 19's loop-safe
+`use(Context)` handles a context first discovered during a server pass; React
+18 requires that server identity to be statically named or passed directly.
+React-provider updates
+publish to compiled consumers only from layout commit, so an abandoned render
+cannot leak a speculative value. Server bridges use the same public read rather
+than React renderer-private value slots.
 
 The demo carries one class component. Its counter climbs on every prop change
 while its fine-grained neighbours stay at one call:
