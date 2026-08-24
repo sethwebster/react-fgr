@@ -12,6 +12,7 @@ describe("the Phase 0 corpus registry", () => {
     expect(result.phase0Foundation).toBe("partial");
     expect(result.consumerGate).toBe("blocked");
     expect(result.entries.map((entry) => entry.id)).toEqual([
+      "bundle-byte-attribution",
       "compiled-shell-control",
       "ecosystem-browser",
       "next-store",
@@ -40,12 +41,6 @@ describe("the Phase 0 corpus registry", () => {
         class: "foundation",
         status: "pending",
         evidence: "individual identities are pinned; aggregate foundation digest is not yet frozen",
-      },
-      {
-        id: "production-bundle-byte-attribution",
-        class: "foundation",
-        status: "pending",
-        evidence: "schema exists; no corpus production build partitions runtime and adapter bytes yet",
       },
       {
         id: "runnable-reference-runtime-arms",

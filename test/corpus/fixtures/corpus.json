@@ -13,6 +13,15 @@
       "artifacts": ["runtime-work", "dom-identity", "mutation-attribution"]
     },
     {
+      "id": "bundle-byte-attribution",
+      "kind": "runner",
+      "paths": [
+        "test/corpus/bundle-attribution.test.ts",
+        "test/corpus/bundle-attribution.ts"
+      ],
+      "artifacts": ["production-js-bytes", "runtime-partition", "adapter-partition"]
+    },
+    {
       "id": "vercel-chatbot-weather",
       "kind": "upstream",
       "paths": [
@@ -139,8 +148,8 @@
     {
       "id": "production-bundle-byte-attribution",
       "class": "foundation",
-      "status": "pending",
-      "evidence": "schema exists; no corpus production build partitions runtime and adapter bytes yet"
+      "status": "passed",
+      "evidence": "test/corpus/bundle-attribution.test.ts validates exact totals and proportional category attribution on real minified React and compiled-runtime Vite builds"
     }
   ]
 }

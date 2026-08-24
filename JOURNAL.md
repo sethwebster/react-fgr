@@ -3,6 +3,25 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Bundle totals are exact; post-minification ownership is attributed (#68)
+
+Learned: Rollup exposes per-module `renderedLength` before Vite's final
+minification, while the emitted chunk has the exact shipped byte length after
+minification. There is no honest exact module boundary in minified output.
+Method v1 therefore apportions each chunk's exact UTF-8 bytes by those weights,
+using deterministic largest-remainder rounding; category shares are estimates,
+but React + compiled + adapters + application always equals the exact emitted
+JS total and every shared chunk is visited once.
+
+Decided: wrapper/minifier overhead has no surviving module boundary, so method
+v1 distributes it proportionally with the rest of the exact chunk bytes;
+application means attributed bytes from unclassified modules or all bytes in a
+zero-weight chunk. React, compiled-runtime, hydration, React-interop, and Next
+adapter classifications are scoped to explicit react-fgr checkout roots or the
+installed package roots, never generic consumer `src/` or `packages/` names. Real
+minified Vite builds pin both sides: React has React bytes and zero compiled
+bytes; the compiled arm has compiled bytes and zero React bytes.
+
 ## 2026-08-23 — A green measurement gate must have rejected a mutant (#67)
 
 Learned: the compiled-shell control had proven repeatability but had not run a

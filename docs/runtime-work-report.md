@@ -8,7 +8,7 @@ The machine-readable contract is `test/corpus/runtime-work.ts`. Schema version 1
 
 `test/corpus/fixtures/corpus.json` is the canonical registry for Phase 0. It names the compiled-shell control, recorded chatbot inputs, RSC storefront, Next store, ecosystem browser, React differential/fuzz runners, and the immutable #50/#60 reference commits. `test/corpus/corpus-registry.test.ts` verifies every active-tree path and refuses duplicate identities, malformed references, or a false completion claim.
 
-`phase0Foundation` is currently `partial`; `consumerGate` is `blocked`. The compiled-shell harness now rejects deliberate recomputation and mutation-attribution mutants. Foundation work still lacks runnable React-control/#50/#60 replay, a canonical monitored #58 failure signature, an aggregate frozen identity, and production bundle-byte attribution. The final consumer gate remains blocked by #58. Neither state is represented as zero or as completed work.
+`phase0Foundation` is currently `partial`; `consumerGate` is `blocked`. The compiled-shell harness rejects deliberate recomputation and mutation-attribution mutants, and production bundle-byte attribution is implemented. Foundation work still lacks runnable React-control/#50/#60 replay, a canonical monitored #58 failure signature, and an aggregate frozen identity. The final consumer gate remains blocked by #58. Neither state is represented as zero or as completed work.
 
 ## Run boundary
 
@@ -52,6 +52,8 @@ The last three states require a non-blank reason. Each fixture declares the fiel
 | `shippedBytes` | Raw production output bytes partitioned into React runtime, compiled runtime, named adapters, and application code, plus their checked total. Source maps and compression are excluded. Shared chunks are counted once per arm. Module attribution comes from the bundler graph, not substring matching. |
 
 Timing is outside schema version 1. A later timing contract must name the instrumented build, warm-up, repetition count, environment controls, and variance threshold.
+
+`test/corpus/bundle-attribution.ts` implements shipped-JS attribution method version 1. It takes each emitted Vite/Rollup chunk once, uses the exact minified UTF-8 chunk length as the total, and apportions all chunk bytes—including wrapper/minifier overhead that has no surviving boundary—across module categories in proportion to Rollup's pre-minification `renderedLength` weights with deterministic largest-remainder rounding. Classification is scoped to explicit react-fgr workspace roots or installed `react-fgr` / `@react-fgr/next` package roots, so similarly named consumer directories remain application code. React runtime, compiled runtime, named adapters, and application reconcile exactly to emitted bytes. Category shares are attribution estimates because minification removes exact per-module byte boundaries; the total is exact. Source maps, CSS, and compression are outside this counter.
 
 ## Attribution and scheduling
 
