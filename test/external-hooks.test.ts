@@ -27,6 +27,10 @@ function useDoubled(value: number) {
   return value * 2;
 }
 
+function useForeignRecord(value: number) {
+  return { "data-x": value, stable: () => "stable" };
+}
+
 describe("hook islands (unknown foreign hooks)", () => {
   it("islands an unknown foreign hook and warns", () => {
     (globalThis as any).useForeignCounter = useForeignCounter;
@@ -82,6 +86,97 @@ describe("hook islands (unknown foreign hooks)", () => {
     await tick();
     expect(view.text).toBe("4");
     view.dispose();
+  });
+
+  it("forwards an unknown foreign hook's direct return through one hook island", async () => {
+    (globalThis as any).useDoubled = useDoubled;
+    const { exports, diagnostics, manifest } = build(`
+      import { useDoubled } from "some-hooks-lib";
+      function useForwardedDoubled(value) {
+        return useDoubled(value);
+      }
+      function App() {
+        const [value, setValue] = useState(2);
+        const doubled = useForwardedDoubled(value);
+        return <button onClick={() => setValue(value + 1)}>{doubled}</button>;
+      }
+    `);
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toContain("hook-island");
+    expect(manifest.useForwardedDoubled).toEqual({ shape: "value", fields: { value: "accessor" } });
+    const view = mount(exports.App);
+    await tick();
+    expect(view.text).toBe("4");
+    view.click("button");
+    await tick();
+    expect(view.text).toBe("6");
+    view.dispose();
+  });
+
+  it("forwards a closed foreign object shape with computed and stable fields", async () => {
+    (globalThis as any).useForeignRecord = useForeignRecord;
+    const { code, exports, manifest } = build(
+      `
+        import { useForeignRecord } from "record-hooks";
+        function useForwardedRecord(value) {
+          return useForeignRecord(value);
+        }
+        function App() {
+          const [value, setValue] = useState(1);
+          const { "data-x": dataX, stable } = useForwardedRecord(value);
+          return <button onClick={() => setValue(value + 1)}>{dataX}:{stable()}</button>;
+        }
+      `,
+      {
+        manifests: {
+          "record-hooks": {
+            hooks: {
+              useForeignRecord: {
+                shape: "object",
+                fields: { "data-x": "accessor", stable: "value" },
+                runtime: "react",
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(manifest.useForwardedRecord).toEqual({
+      shape: "object",
+      fields: { "data-x": "accessor", stable: "value" },
+    });
+    expect(code).toContain('?.["data-x"]');
+    const view = mount(exports.App);
+    await tick();
+    expect(view.text).toBe("1:stable");
+    view.click("button");
+    await tick();
+    expect(view.text).toBe("2:stable");
+    view.dispose();
+  });
+
+  it("refuses to forward a foreign hook whose declared array shape is empty", () => {
+    (globalThis as any).useEmpty = () => ["opaque"];
+    const { diagnostics, report } = build(
+      `
+        import { useEmpty } from "empty-hooks";
+        function useForwardedEmpty() {
+          return useEmpty();
+        }
+      `,
+      {
+        manifests: {
+          "empty-hooks": {
+            hooks: {
+              useEmpty: { shape: "array", fields: {}, runtime: "react" },
+            },
+          },
+        },
+      },
+    );
+    expect(report).toEqual([{ name: "useForwardedEmpty", kind: "hook", mode: "bailout" }]);
+    expect(diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "hook-return", component: "useForwardedEmpty" }),
+    ]));
   });
 
   it("supports the explicit useReactHook form", async () => {

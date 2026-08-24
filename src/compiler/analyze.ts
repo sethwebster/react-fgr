@@ -3585,6 +3585,15 @@ function declareHookIsland(
 ) {
   const env = ctx.env;
   const resultName = ctx.module.fresh(`_$hook${bindings.length}`);
+  const fieldAccess = (object: t.Expression, field: string) => {
+    const identifier = /^[A-Za-z_$][\w$]*$/.test(field);
+    return t.optionalMemberExpression(
+      object,
+      identifier ? t.identifier(field) : t.stringLiteral(field),
+      !identifier,
+      true,
+    );
+  };
   // With a known shape, a field the manifest calls a stable value (a setter, a
   // register function) is read once off the first result rather than tracked.
   const roleOf = (field: string) => signature?.fields[field] ?? signature?.rest ?? "accessor";
@@ -3653,7 +3662,7 @@ function declareHookIsland(
             remainder.map((field) =>
               t.objectProperty(
                 /^[A-Za-z_$][\w$]*$/.test(field) ? t.identifier(field) : t.stringLiteral(field),
-                t.optionalMemberExpression(access, t.identifier(field), false, true),
+                fieldAccess(access, field),
               ),
             ),
           );
@@ -3662,7 +3671,7 @@ function declareHookIsland(
         }
         const key = property.key.type === "Identifier" ? property.key.name : String((property.key as t.StringLiteral).value);
         bound.push(key);
-        const next = t.optionalMemberExpression(access, t.identifier(key), false, true);
+        const next = fieldAccess(access, key);
         const nestedRole = access.type === "Identifier" ? roleOf(key) : role;
         if (!bindPattern(property.value as t.LVal, next, nestedRole)) return false;
       }
@@ -3783,15 +3792,13 @@ function declareHookStatement(expression: t.Expression, bindings: Binding[], ctx
   return true;
 }
 
-function declareHookCall(
-  node: t.Node,
-  pattern: t.LVal | null,
-  init: t.CallExpression,
-  hook: string,
-  bindings: Binding[],
-  ctx: Ctx,
-) {
-  const env = ctx.env;
+interface ResolvedCustomHookCall {
+  signature: HookSignature;
+  island: boolean;
+}
+
+/** Resolve a custom hook's calling convention without binding its result shape. */
+function resolveCustomHookCall(hook: string, node: t.Node, ctx: Ctx): ResolvedCustomHookCall | null {
   let signature = ctx.hooks.get(hook);
   let island = false;
 
@@ -3803,7 +3810,7 @@ function declareHookCall(
         `\`${hook}\` is not defined in this module or imported, so its reactive shape is unknown.`,
         node,
       );
-      return;
+      return null;
     }
     if (source.startsWith(".") || source.startsWith("/")) {
       // A relative import is compiled by the same pipeline. The build
@@ -3822,7 +3829,7 @@ function declareHookCall(
           `\`${hook}\` is imported from "${source}", which has not been compiled yet (or does not export it). Under the Vite plugin, sibling modules resolve automatically once compiled; otherwise emit its manifest with \`rfx --emit-manifest\` and pass it, or wrap the call in useReactHook().`,
           node,
         );
-        return;
+        return null;
       }
       signature = local;
     } else {
@@ -3842,7 +3849,7 @@ function declareHookCall(
         const mismatch = abiMismatch(source, ctx.module.manifests?.[source]);
         if (mismatch) {
           ctx.bail("manifest-abi", mismatch, node);
-          return;
+          return null;
         }
         signature = external.signature;
       } else if (external) {
@@ -3870,6 +3877,22 @@ function declareHookCall(
       }
     }
   }
+
+  return { signature, island };
+}
+
+function declareHookCall(
+  node: t.Node,
+  pattern: t.LVal | null,
+  init: t.CallExpression,
+  hook: string,
+  bindings: Binding[],
+  ctx: Ctx,
+) {
+  const env = ctx.env;
+  const resolved = resolveCustomHookCall(hook, node, ctx);
+  if (!resolved) return;
+  const { signature, island } = resolved;
 
   const accessors: string[] = [];
   const restAccessors: string[] = [];
@@ -4751,6 +4774,174 @@ function classifyRawCallbackEscapes(bindings: Binding[], ctx: Ctx): void {
   }
 }
 
+function copiedHookSignature(name: string, signature: HookSignature): HookSignature {
+  return {
+    name,
+    shape: signature.shape,
+    fields: { ...signature.fields },
+    ...(signature.rest ? { rest: signature.rest } : {}),
+    setterOf: { ...signature.setterOf },
+  };
+}
+
+function builtinHookSignature(name: string, builtin: BuiltinHook): HookSignature {
+  return {
+    name,
+    shape: builtin.shape,
+    fields: { ...builtin.fields },
+    setterOf: {},
+  };
+}
+
+function islandForwardPattern(
+  signature: HookSignature,
+  module: ModuleScope,
+): { pattern: t.LVal; returned: t.Expression } | null {
+  if (signature.shape === "value") {
+    const name = module.fresh("_$forwardedHook");
+    return { pattern: t.identifier(name), returned: t.identifier(name) };
+  }
+  if (signature.shape === "array") {
+    const indexes = Object.keys(signature.fields)
+      .map(Number)
+      .filter((index) => Number.isSafeInteger(index) && index >= 0);
+    if (!indexes.length) return null;
+    const length = Math.max(...indexes) + 1;
+    const names = Array.from({ length }, (_, index) =>
+      indexes.includes(index) ? module.fresh(`_$forwardedHook${index}`) : null
+    );
+    return {
+      pattern: t.arrayPattern(names.map((name) => name ? t.identifier(name) : null)),
+      returned: t.arrayExpression(names.map((name) => name ? t.identifier(name) : null)),
+    };
+  }
+  if (signature.rest) return null;
+  const entries = Object.keys(signature.fields).map((field) => ({
+    field,
+    identifier: /^[A-Za-z_$][\w$]*$/.test(field),
+    local: module.fresh("_$forwardedHook"),
+  }));
+  return {
+    pattern: t.objectPattern(entries.map(({ field, identifier, local }) =>
+      t.objectProperty(
+        identifier ? t.identifier(field) : t.stringLiteral(field),
+        t.identifier(local),
+        false,
+      )
+    )),
+    returned: t.objectExpression(entries.map(({ field, identifier, local }) =>
+      t.objectProperty(
+        identifier ? t.identifier(field) : t.stringLiteral(field),
+        t.identifier(local),
+        false,
+      )
+    )),
+  };
+}
+
+/**
+ * `return useThing(...)` forwards the hook's compiled calling convention. A
+ * direct call has no declarator for the normal hook-binding analysis to claim,
+ * so without this step its accessor result is misclassified as a plain value
+ * and its arguments are lowered in the wrong convention.
+ */
+function forwardDirectHookReturn(
+  name: string,
+  written: t.Expression,
+  bindings: Binding[],
+  ctx: Ctx,
+): { returned: t.Expression; signature?: HookSignature } | null {
+  let returned = written;
+  while (
+    returned.type === "ParenthesizedExpression" ||
+    returned.type === "TSAsExpression" ||
+    returned.type === "TSNonNullExpression" ||
+    returned.type === "TSSatisfiesExpression" ||
+    returned.type === "TypeCastExpression"
+  ) {
+    returned = returned.expression;
+  }
+  if (returned.type !== "CallExpression") return null;
+  const ref = hookNameOf(returned.callee, ctx.module);
+  if (!ref) return null;
+  if (ref.namespaced && !ref.react) {
+    ctx.bail(
+      "unknown-hook",
+      `\`${ref.name}\` is reached through a namespace, so its reactive shape cannot be resolved statically.`,
+      written,
+    );
+    return { returned };
+  }
+
+  const bindWhole = (hook: string, signature: HookSignature, builtin?: BuiltinHook) => {
+    const local = ctx.module.fresh("_$forwardedHook");
+    const accessors =
+      signature.shape === "value" && signature.fields.value === "accessor"
+        ? [local]
+        : [];
+    for (const accessor of accessors) ctx.env.accessors.add(accessor);
+    bindings.push({
+      kind: "hook",
+      pattern: t.identifier(local),
+      call: returned,
+      hook,
+      accessors,
+      setters: {},
+      ...(builtin ? { builtin: { helper: builtin.helper, args: builtin.args } } : {}),
+    });
+    return { returned: t.identifier(local), signature: copiedHookSignature(name, signature) };
+  };
+
+  if (!ref.react) {
+    const resolved = resolveCustomHookCall(ref.name, written, ctx);
+    if (!resolved) return { returned: written };
+    if (!resolved.island) return bindWhole(ref.name, resolved.signature);
+    const forwarded = islandForwardPattern(resolved.signature, ctx.module);
+    if (!forwarded) {
+      const reason =
+        resolved.signature.shape === "array"
+          ? "an empty declared array shape"
+          : "an open-ended object result";
+      ctx.bail(
+        "hook-return",
+        `\`${ref.name}\` has ${reason}, which cannot be forwarded out of a React hook island without a closed field list. Bind the fields you use and return them explicitly.`,
+        written,
+      );
+      return { returned: written };
+    }
+    declareHookIsland(written, forwarded.pattern, returned, ref.name, bindings, ctx, resolved.signature);
+    return { returned: forwarded.returned, signature: copiedHookSignature(name, resolved.signature) };
+  }
+
+  const builtin = BUILTIN_HOOKS[ref.name];
+  if (builtin) return bindWhole(ref.name, builtinHookSignature(name, builtin), builtin);
+
+  const direct = (pattern: t.LVal, expression: t.Expression) => {
+    const declarator = t.variableDeclarator(pattern, returned);
+    t.inherits(declarator, returned);
+    const uses = new Map<string, number>();
+    for (const local of Object.keys(t.getBindingIdentifiers(pattern))) uses.set(local, 2);
+    analyzeDeclarator(declarator, "const", bindings, ctx, uses);
+    return { returned: expression };
+  };
+
+  if (ref.name === "useState") {
+    const value = ctx.module.fresh("_$forwardedState");
+    const setter = ctx.module.fresh("_$forwardedSetter");
+    return direct(
+      t.arrayPattern([t.identifier(value), t.identifier(setter)]),
+      t.arrayExpression([t.identifier(value), t.identifier(setter)]),
+    );
+  }
+  if (ref.name === "useRef" || ref.name === "useMemo" || ref.name === "useCallback") {
+    const local = ctx.module.fresh("_$forwardedHook");
+    return direct(t.identifier(local), t.identifier(local));
+  }
+
+  ctx.bail("hook-return", `\`${ref.name}\` does not produce a value that a custom hook can forward.`, written);
+  return { returned: written };
+}
+
 function analyzeHook(
   name: string,
   fn: t.Function,
@@ -4841,24 +5032,33 @@ function analyzeHook(
   // has no view slots to select between, and a nested conditional preserves
   // exactly React's evaluation — a later arm (and its branch-local consts)
   // evaluates only when every earlier guard failed.
-  const returned = result.tail.length ? mergedGuardReturn(result) : result.returned;
+  const writtenReturn = result.tail.length ? mergedGuardReturn(result) : result.returned;
+  let returned = writtenReturn;
+  let forwardedSignature: HookSignature | undefined;
+  if (returned) {
+    const forwarded = forwardDirectHookReturn(name, returned, result.bindings, ctx);
+    if (forwarded) {
+      returned = forwarded.returned;
+      forwardedSignature = forwarded.signature;
+    }
+  }
   if (
-    returned &&
+    writtenReturn &&
     !ctx.diagnostics.some((diagnostic) => diagnostic.code === "react-value-position") &&
-    (containsReactValueProducerCall(returned, module) || containsReactValueLocal(returned, env))
+    (containsReactValueProducerCall(writtenReturn, module) || containsReactValueLocal(writtenReturn, env))
   ) {
     ctx.bail(
       "react-value-position",
       "A hook cannot return a React-renderable helper result through its data shape. Return plain data and render the React value at an adapted component child edge.",
-      returned,
+      writtenReturn,
     );
   }
   // A hook has no view to lower markup into; a returned element would be
   // emitted raw. Refuse loudly rather than ship JSX to the bundler.
-  if (returned && containsJSX(returned)) {
+  if (writtenReturn && containsJSX(writtenReturn)) {
     ctx.bail("jsx-in-function", "A hook cannot return markup; a function that returns JSX is a component.", fn);
   }
-  const signature = hookSignature(name, returned, env, ctx);
+  const signature = forwardedSignature ?? hookSignature(name, returned, env, ctx);
 
   const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")
     ? "bailout"

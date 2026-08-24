@@ -234,6 +234,12 @@ spread of a non-reactive value, or one written after explicit fields, produces
 a `hook-return` bailout; preserve behavior when expanding such a spread into
 explicit fields.
 
+A custom hook may also directly return another supported hook call. The
+compiler forwards that hook's object, array, or value shape and preserves each
+accessor, setter, and stable-value role; hook arguments keep the callee's
+compiled calling convention. Hooks with no result, such as `useEffect`, cannot
+be returned and refuse under `hook-return`.
+
 Components imported from bare npm packages and local class components stay on
 React through automatic islands. Unknown third-party hooks use hook islands.
 Those paths preserve behavior but retain React's runtime and update costs inside

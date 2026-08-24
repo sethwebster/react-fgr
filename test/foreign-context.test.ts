@@ -243,6 +243,40 @@ describe("a React-created context across the seams", () => {
     expect(html).toContain("through-hook");
   });
 
+  it("preserves the accessor role when a custom hook directly returns useContext", async () => {
+    (globalThis as any).ProviderCtx = React.createContext({ files: "provider-0" });
+    (globalThis as any).LocalCtx = React.createContext<{ files: string } | null>(null);
+    const { exports, manifest } = build(`
+      function useOptionalProvider() {
+        return useContext(ProviderCtx);
+      }
+      function useAttachments() {
+        const provider = useOptionalProvider();
+        const local = useContext(LocalCtx);
+        return local ?? provider;
+      }
+      function Consumer() {
+        const attachments = useAttachments();
+        return <output id="forwarded-context">{attachments.files}</output>;
+      }
+      function App() {
+        const [files, setFiles] = useState("provider-0");
+        return (
+          <ProviderCtx.Provider value={{ files }}>
+            <button id="update-forwarded-context" onClick={() => setFiles("provider-1")}>update</button>
+            <Consumer />
+          </ProviderCtx.Provider>
+        );
+      }
+    `);
+    expect(manifest.useOptionalProvider).toEqual({ shape: "value", fields: { value: "accessor" } });
+    const view = mount(exports.App);
+    expect(view.find("#forwarded-context").textContent).toBe("provider-0");
+    view.click("#update-forwarded-context");
+    expect(view.find("#forwarded-context").textContent).toBe("provider-1");
+    view.dispose();
+  });
+
   it("reads a context identity supplied through a bridged prop without a default frame", async () => {
     const Ctx = React.createContext("default");
     const { exports, code } = build(`

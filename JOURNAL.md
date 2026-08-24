@@ -3,6 +3,26 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — A direct hook return had no binding to carry its role (#76)
+
+Learned: `useOptionalProviderAttachments` compiled `return useContext(...)`
+but advertised a plain value because signature inference saw only a call
+expression. Its caller therefore emitted `local() ?? provider`, returning the
+provider accessor function; `attachments.files` then read a property from that
+function. `rfx --graph` exposed the cause as “no reactive fields” in one
+command.
+
+Decided: direct hook-call returns reuse the existing hook-call resolver and
+lowering policy. Compiled and built-in results pass through whole with their
+shape/roles; specialized state/ref/memo/callback hooks reuse their normal
+declarations; React-owned hooks use one island and reconstruct only a closed
+known shape. No component, hook, or module falls back to React.
+
+Deferred: a React hook island with an open-ended object-rest signature cannot
+be forwarded without enumerating unknown fields and refuses by name. Clean
+chatbot replay waits for a Consensus-approved implementation commit, so the
+active artifact remains the pre-fix uncaught context failure.
+
 ## 2026-08-24 — Clean field replay clears #58 and stops at context (#75)
 
 Learned: a fresh consumer at `c2f8235`, built from clean package commit
