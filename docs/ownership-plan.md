@@ -197,3 +197,15 @@ retries the failed edge.
 - #48, #49, and #52 map to complete facts, canonical identities, and shared projections in Phase 2.
 
 Phase 1 itself does not change compiler modes, lowering, runtime adapters, manifests, diagnostics, or consumer behavior. Phase 2 implements only the binding, include/fallback, hook-edge, and canonical projection slice without adding a join or scheduler phase. Reference fallbacks remain comparison arms.
+
+## Phase 3 feasibility decision
+
+A known React-renderable value selected by compiled topology uses a
+`react-owned-slot` contract at the smallest host closure containing that slot.
+React owns the closure's exact author DOM topology in the outer server render,
+hydration, and later commits. Compiled execution may own computation behind the
+closure, but publishes committed plain snapshots and performs zero DOM
+mutations inside it. This keeps context, keys, refs, and hydration identity in
+one React tree without moving unrelated declarations to React. See
+`docs/adr/0002-react-owned-slot-host-closures.md` and
+`test/react-slot-feasibility.test.ts`.

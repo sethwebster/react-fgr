@@ -3,6 +3,27 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — React owns the narrow slot-bearing host closure (#72)
+
+Learned: public React composition is feasible without a nested root or detached
+child render when ownership moves at the host closure, not at the component.
+The real fine-grained signal/effect runtime can keep computation compiled and
+publish a committed snapshot through `useSyncExternalStore`; React then renders
+the exact author topology and opaque child in the outer server/hydration tree.
+The spike retained the server region and keyed child across a compiled update,
+preserved context and ref, kept compiled setup at one, and recorded zero
+compiled DOM mutations. Evidence: `test/react-slot-feasibility.test.ts`.
+
+Decided: a `react-owned-slot` transfers host ownership for the smallest closure
+containing the opaque value. React alone mutates that closure; the compiled
+parent and unrelated declarations remain compiled. Rejected detached rendering,
+nested roots, raw-HTML fragment wrappers, portal-after-hydration replacement,
+and whole-component fallback. See ADR 0002.
+
+Deferred: the spike is test-only by design. Production compiler projection,
+context adapters, RSC/Flight representation, streaming, and later payloads stay
+in Phases 4–6. The active chatbot remains `blocked-by-#58` B-class evidence.
+
 ## 2026-08-24 — Deferred local edges relink through one Next ownership plan (#71)
 
 Learned: #52 was not a statement-hoisting problem. `surveyModule` already read
