@@ -82,6 +82,24 @@ describe("the compiled-shell runtime-work control", () => {
     expect(() => compareRuntimeWorkReports([first.candidate, second.candidate], { requiredObserved: required })).not.toThrow();
   });
 
+  it("rejects deliberate counter and mutation-attribution mutants", async () => {
+    const { candidate } = await collectCompiledShellControl();
+
+    const recomputationMutant = structuredClone(candidate);
+    recomputationMutant.compiledReactiveRecomputations = { status: "observed", value: 1 };
+    expect(() =>
+      compareRuntimeWorkReports([candidate, recomputationMutant], { requiredObserved: required }),
+    ).toThrow("repeated candidate reports are not byte-identical");
+
+    const attributionMutant = structuredClone(candidate);
+    if (attributionMutant.domMutations.status === "observed") {
+      attributionMutant.domMutations.value.compiled.characterData = 1;
+    }
+    expect(() => compareRuntimeWorkReports([attributionMutant], { requiredObserved: required })).toThrow(
+      "candidate attributed DOM mutations do not match its observer total",
+    );
+  });
+
   it("restores both globals and unmounts when collection or cleanup throws", async () => {
     const recorder = () => undefined;
     const globals = globalThis as any;

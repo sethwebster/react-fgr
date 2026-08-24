@@ -3,6 +3,21 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — A green measurement gate must have rejected a mutant (#67)
+
+Learned: the compiled-shell control had proven repeatability but had not run a
+negative control. A report with one invented compiled recomputation now proves
+that field participates in same-arm canonical identity; it does not detect an
+instrument consistently biased to the same wrong value. A report attributing
+the observed React text mutation to compiled execution does fail an independent
+observer-total gate. The registry evidence states that difference.
+
+Decided: the registry now carries distinct `phase0Foundation` and
+`consumerGate` states plus a class on every gate. Consumer success additionally
+requires a passed foundation. Candidate success remains a
+consumer obligation; real runnable reference replay, monitored #58 failure,
+bundle attribution, and aggregate identity freezing remain foundation work.
+
 ## 2026-08-23 — The corpus registry makes incomplete gates executable (#66)
 
 Learned: closing #50 and #60 as reference did not preserve their code. Both

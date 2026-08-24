@@ -33,3 +33,7 @@ ts	phase	decision	why	evidence	result
 2026-08-24T02:29:00Z	0R	Preserve the #60 reference arm	The initial on-demand manifest skipped convention consistency; shared mode policy passed	Consensus REVISE then APPROVE; a14d15241c635eedb2b3dbfdc2ecf815f3511a78	accepted
 2026-08-24T02:33:00Z	0E	Register the cumulative corpus and remaining Phase 0 gates	Phase 0 must not read complete while runtime-arm replay and bundle-byte attribution are absent	Child #66	in_progress
 2026-08-24T02:36:00Z	0E	Advance the partial corpus registry to Consensus	Every active path and immutable reference identity is registered; false completion is rejected	3 focused registry tests; 971 full tests; typecheck; core and Next builds; pack dry-run	consensus_pending
+2026-08-24T02:40:00Z	0E	Approve and commit the partial corpus registry	All four reviewers accepted the explicit open gates	4/4 panel responses; synthesized VERDICT APPROVE; commit eb88b13	accepted
+2026-08-24T02:42:00Z	0A	Split foundation and consumer gates	The original gate formed a cycle through #58 and Phase 6	4/4 Consensus ACCEPT SPLIT with fail-closed safeguards	accepted
+2026-08-24T02:44:00Z	0A	Falsify the compiled-shell gate	Repeatability without a rejected semantic mutant is weak evidence	Child #67; recomputation and attribution mutants	in_progress
+2026-08-24T02:50:00Z	0A	Advance split gates and mutant proof to Consensus	Both semantic mutants are rejected and false foundation/consumer success is impossible	7 focused tests; 972 full tests; typecheck; core and Next builds; pack dry-run	consensus_pending

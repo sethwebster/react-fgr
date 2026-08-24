@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 
 type CorpusKind = "runner" | "upstream" | "reference";
 type GateStatus = "passed" | "pending" | "blocked";
+type GateClass = "foundation" | "consumer";
 
 export interface CorpusEntry {
   id: string;
@@ -16,6 +17,7 @@ export interface CorpusEntry {
 
 export interface CorpusGate {
   id: string;
+  class: GateClass;
   status: GateStatus;
   evidence: string;
   blockerIssue?: number;
@@ -23,7 +25,8 @@ export interface CorpusGate {
 
 export interface CorpusRegistry {
   schemaVersion: 1;
-  phase: "partial" | "complete";
+  phase0Foundation: "partial" | "passed";
+  consumerGate: "blocked" | "pending" | "passed";
   entries: CorpusEntry[];
   requiredGates: CorpusGate[];
 }
@@ -61,7 +64,12 @@ function positiveInteger(value: unknown, label: string): number {
 function normalizeRegistry(input: unknown): CorpusRegistry {
   const registry = record(input, "corpus registry");
   if (registry.schemaVersion !== 1) throw new Error("corpus registry has an unsupported schemaVersion");
-  if (registry.phase !== "partial" && registry.phase !== "complete") throw new Error("corpus registry has an unknown phase");
+  if (registry.phase0Foundation !== "partial" && registry.phase0Foundation !== "passed") {
+    throw new Error("corpus registry has an unknown phase0Foundation state");
+  }
+  if (registry.consumerGate !== "blocked" && registry.consumerGate !== "pending" && registry.consumerGate !== "passed") {
+    throw new Error("corpus registry has an unknown consumerGate state");
+  }
   if (!Array.isArray(registry.entries)) throw new Error("corpus entries must be an array");
   if (!Array.isArray(registry.requiredGates)) throw new Error("corpus requiredGates must be an array");
 
@@ -110,6 +118,8 @@ function normalizeRegistry(input: unknown): CorpusRegistry {
     const id = nonBlank(gate.id, `requiredGates[${index}].id`);
     if (gateIds.has(id)) throw new Error(`duplicate corpus gate ${id}`);
     gateIds.add(id);
+    if (gate.class !== "foundation" && gate.class !== "consumer") throw new Error(`${id} has an unknown gate class`);
+    const gateClass = gate.class as GateClass;
     if (gate.status !== "passed" && gate.status !== "pending" && gate.status !== "blocked") {
       throw new Error(`${id} has an unknown gate status`);
     }
@@ -118,15 +128,30 @@ function normalizeRegistry(input: unknown): CorpusRegistry {
     const blockerIssue = status === "blocked"
       ? positiveInteger(gate.blockerIssue, `${id}.blockerIssue`)
       : undefined;
-    return { id, status, ...(blockerIssue ? { blockerIssue } : {}), evidence };
+    return { id, class: gateClass, status, ...(blockerIssue ? { blockerIssue } : {}), evidence };
   });
   requiredGates.sort((left, right) => byCodeUnit(left.id, right.id));
 
-  if (registry.phase === "complete") {
-    const open = requiredGates.find((gate) => gate.status !== "passed");
-    if (open) throw new Error(`Phase 0 cannot be complete while ${open.id} is ${open.status}`);
+  if (!requiredGates.some((gate) => gate.class === "foundation")) throw new Error("corpus registry has no foundation gates");
+  if (!requiredGates.some((gate) => gate.class === "consumer")) throw new Error("corpus registry has no consumer gates");
+  if (registry.phase0Foundation === "passed") {
+    const open = requiredGates.find((gate) => gate.class === "foundation" && gate.status !== "passed");
+    if (open) throw new Error(`Phase 0A cannot pass while ${open.id} is ${open.status}`);
   }
-  return { schemaVersion: 1, phase: registry.phase, entries, requiredGates };
+  if (registry.consumerGate === "passed") {
+    const open = requiredGates.find((gate) => gate.class === "consumer" && gate.status !== "passed");
+    if (open) throw new Error(`consumer gate cannot pass while ${open.id} is ${open.status}`);
+    if (registry.phase0Foundation !== "passed") {
+      throw new Error("consumer gate cannot pass while Phase 0A foundation is partial");
+    }
+  }
+  return {
+    schemaVersion: 1,
+    phase0Foundation: registry.phase0Foundation,
+    consumerGate: registry.consumerGate,
+    entries,
+    requiredGates,
+  };
 }
 
 export function validateCorpusRegistry(input: unknown, repositoryRoot: URL): CorpusRegistry {

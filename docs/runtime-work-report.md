@@ -8,7 +8,7 @@ The machine-readable contract is `test/corpus/runtime-work.ts`. Schema version 1
 
 `test/corpus/fixtures/corpus.json` is the canonical registry for Phase 0. It names the compiled-shell control, recorded chatbot inputs, RSC storefront, Next store, ecosystem browser, React differential/fuzz runners, and the immutable #50/#60 reference commits. `test/corpus/corpus-registry.test.ts` verifies every active-tree path and refuses duplicate identities, malformed references, or a false completion claim.
 
-Phase 0 is currently `partial`. The recorded chatbot inputs have reserved arm labels but are not bound to real React/candidate/reference runtime integrations; the candidate remains blocked by #58. Production bundle-byte attribution also remains pending. Neither absence is represented as zero or as completed work.
+`phase0Foundation` is currently `partial`; `consumerGate` is `blocked`. The compiled-shell harness now rejects deliberate recomputation and mutation-attribution mutants. Foundation work still lacks runnable React-control/#50/#60 replay, a canonical monitored #58 failure signature, an aggregate frozen identity, and production bundle-byte attribution. The final consumer gate remains blocked by #58. Neither state is represented as zero or as completed work.
 
 ## Run boundary
 

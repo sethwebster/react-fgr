@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
-  "phase": "partial",
+  "phase0Foundation": "partial",
+  "consumerGate": "blocked",
   "entries": [
     {
       "id": "compiled-shell-control",
@@ -76,37 +77,68 @@
   "requiredGates": [
     {
       "id": "runtime-work-contract",
+      "class": "foundation",
       "status": "passed",
       "evidence": "test/corpus/runtime-work.test.ts"
     },
     {
       "id": "compiled-shell-control",
+      "class": "foundation",
       "status": "passed",
       "evidence": "test/corpus/runtime-work-control.test.ts"
     },
     {
       "id": "recorded-chatbot-inputs",
+      "class": "foundation",
       "status": "passed",
       "evidence": "test/corpus/recorded-inputs.test.ts"
     },
     {
       "id": "canonical-current-artifacts",
+      "class": "foundation",
       "status": "passed",
       "evidence": "test/corpus/canonical-artifacts.test.ts"
     },
     {
       "id": "immutable-reference-arms",
+      "class": "foundation",
       "status": "passed",
       "evidence": "#50@124dfb5 and #60@a14d152"
     },
     {
+      "id": "compiled-shell-mutant-rejection",
+      "class": "foundation",
+      "status": "passed",
+      "evidence": "test/corpus/runtime-work-control.test.ts; attribution mutant fails independent observer reconciliation, recomputation drift fails same-arm canonical identity; consistent recomputation bias is not independently detectable"
+    },
+    {
+      "id": "runnable-reference-runtime-arms",
+      "class": "foundation",
+      "status": "pending",
+      "evidence": "recorded trace is not yet bound to real React-control/#50/#60 consumer runs"
+    },
+    {
+      "id": "active-candidate-failure-signature",
+      "class": "foundation",
+      "status": "pending",
+      "evidence": "#58 empty SSR signature is diagnosed but not yet a canonical monitored artifact"
+    },
+    {
+      "id": "frozen-foundation-identities",
+      "class": "foundation",
+      "status": "pending",
+      "evidence": "individual identities are pinned; aggregate foundation digest is not yet frozen"
+    },
+    {
       "id": "chatbot-runtime-arms",
+      "class": "consumer",
       "status": "blocked",
       "blockerIssue": 58,
       "evidence": "recording has reserved labels only; candidate server output remains empty"
     },
     {
       "id": "production-bundle-byte-attribution",
+      "class": "foundation",
       "status": "pending",
       "evidence": "schema exists; no corpus production build partitions runtime and adapter bytes yet"
     }
