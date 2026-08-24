@@ -150,7 +150,7 @@
       "id": "active-candidate-failure-signature",
       "class": "foundation",
       "status": "passed",
-      "evidence": "test/corpus/fixtures/chatbot-arm-results.json pins active candidate HTTP 200 with fgr-slot:&:/&, no input, and blocked-by-#58"
+      "evidence": "test/corpus/fixtures/chatbot-arm-results.json pins active e63c6dc candidate HTTP 200 with non-empty zero-slot server output, no input, and one uncaught attachments.files context failure"
     },
     {
       "id": "frozen-foundation-identities",
@@ -162,8 +162,8 @@
       "id": "chatbot-runtime-arms",
       "class": "consumer",
       "status": "blocked",
-      "blockerIssue": 58,
-      "evidence": "real active-candidate replay preserves HTTP 200 plus the fgr-slot:&:/& empty-SSR signature and no browser input"
+      "blockerIssue": 75,
+      "evidence": "real active-candidate replay clears #58 with non-empty zero-slot server output, then stops before input mount on one uncaught attachments.files context failure"
     },
     {
       "id": "production-bundle-byte-attribution",

@@ -26,7 +26,9 @@ Known context identities cross without module fallback. Static identities propag
 
 Module-wide static metadata is conservative: a bridge may read a known context that one sibling unit, rather than that exact export, consumes. This can schedule an unnecessary bridge render but does not change ownership or values. A later per-declaration plan projection may narrow it without changing the adapter contract.
 
-Opaque computed context identities, defaulted context props, transitions outside the tested Suspense path, and RSC transport are not claimed. The active chatbot remains blocked by #58, so PromptInput field success is B-class; the minimized mixed compiled/React fixture is the Phase 4 behavioral proof.
+Opaque computed context identities, defaulted context props, transitions outside the tested Suspense path, and RSC transport are not claimed. At Phase 4 acceptance the active chatbot was still blocked by #58, so PromptInput field success was B-class; the minimized mixed compiled/React fixture was the Phase 4 behavioral proof.
+
+Field update (2026-08-24): Phase 6 clears #58 in the active arm and exposes an uncaught PromptInput `attachments.files` context failure before input mount. That context crossing is now the live field blocker under #75; the minimized Phase 4 fixture remains the only positive proof until the real arm passes it.
 
 ## Rejected alternatives
 

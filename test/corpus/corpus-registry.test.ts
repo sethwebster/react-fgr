@@ -29,8 +29,8 @@ describe("the Phase 0 corpus registry", () => {
         id: "chatbot-runtime-arms",
         class: "consumer",
         status: "blocked",
-        blockerIssue: 58,
-        evidence: "real active-candidate replay preserves HTTP 200 plus the fgr-slot:&:/& empty-SSR signature and no browser input",
+        blockerIssue: 75,
+        evidence: "real active-candidate replay clears #58 with non-empty zero-slot server output, then stops before input mount on one uncaught attachments.files context failure",
       },
     ]);
   });

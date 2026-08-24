@@ -17,6 +17,7 @@ const fileSha256 = (path: string) => createHash("sha256").update(readFileSync(ne
 const byId = Object.fromEntries(results.arms.map((artifact) => [artifact.run.arm, artifact]));
 const inputIdentity = "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac";
 const scriptError = "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).";
+const contextError = "Cannot read properties of undefined (reading 'files')";
 const renderableError = "Objects are not valid as a React child (found: [object HTMLDivElement]). If you meant to render a collection of children, use an array instead.";
 
 describe("the real chatbot arm characterization", () => {
@@ -61,9 +62,13 @@ describe("the real chatbot arm characterization", () => {
       expect(run.server).toMatchObject({ status: 200, path: "/", chatRoute: true });
       expect(run.provenance).toMatchObject({
         consumerPackageSha256: "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
-        consumerLockSha256: "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
         versions: { ai: "7.0.15", next: "16.2.10", react: "19.2.7", "react-dom": "19.2.7" },
       });
+      expect(run.provenance.consumerLockSha256).toBe(
+        run.arm === "active-candidate"
+          ? "93c79b9bb0da05e39ae317d52551da1f13b085b3f5ce66f00aac321bedc969fc"
+          : "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+      );
       expect(run.browser.weatherInitiallyAbsent).toBe(true);
     }
   });
@@ -96,7 +101,7 @@ describe("the real chatbot arm characterization", () => {
         expected: "context-failure",
         provenance: { reactFgr: "1", packageCommit: "a14d15241c635eedb2b3dbfdc2ecf815f3511a78", packageOverlays: [] },
         server: { semanticSha256: "d0652b1b3020ed722e5a3918a7ca1e99049b7c6e1c75f82cc83fdd192e2b5d34", emptySlotSignature: [] },
-        browser: { input: false, promptSubmitted: false, promptObserved: false, weather: false, promptBeforeWeather: false, errorObserved: true, errorAfterWeather: false, contextFailure: true, errors: ["Cannot read properties of undefined (reading 'files')"], errorPage: true },
+        browser: { input: false, promptSubmitted: false, promptObserved: false, weather: false, promptBeforeWeather: false, errorObserved: true, errorAfterWeather: false, contextFailure: true, errors: [contextError], errorPage: true },
       },
     });
     expect(byId["reference-50-plus-60"]).toMatchObject({
@@ -119,15 +124,21 @@ describe("the real chatbot arm characterization", () => {
     });
   });
 
-  it("pins the active candidate's fail-closed #58 signature", () => {
+  it("pins the active candidate clearing #58 and exposing the next context failure", () => {
     expect(byId["active-candidate"]).toMatchObject({
       kind: "candidate",
       references: ["d8a5a777e2806287fe4dd21c7a0ec7fe04847b92"],
       run: {
-        expected: "empty-ssr",
-        provenance: { reactFgr: "1", packageCommit: "d8a5a777e2806287fe4dd21c7a0ec7fe04847b92", packageOverlays: [] },
-        server: { status: 200, path: "/", chatRoute: true, semanticSha256: "26b139beea75148da6a19ac80f68ec5400c8b77ebef3386b18da1e8c76e405c6", emptySlotSignature: ["fgr-slot:&:/&"], inputInServerHtml: false },
-        browser: { input: false, promptSubmitted: false, promptObserved: false, weather: false, weatherInitiallyAbsent: true, promptBeforeWeather: false, errorObserved: false, errorAfterWeather: false, contextFailure: false, errors: [scriptError], errorPage: false },
+        expected: "context-failure-uncaught",
+        provenance: {
+          reactFgr: "1",
+          packageCommit: "e63c6dc16c957be4a4337533fe5a2e1feacd9593",
+          packageOverlays: [],
+          coreArtifactsSha256: "7661d33b11515beec5ca4e50c1acb68baa97429a3a2f46407af69af8d9eeb9f9",
+          nextArtifactsSha256: "91de49d793b2f2d06f54ae3239a0dc0fef2c207deef57d3b9aa4c5204520c247",
+        },
+        server: { status: 200, path: "/", chatRoute: true, semanticSha256: "ee8deb40da13780a382ff0408c27b7967d806d3b5a91cc2b30094c2fe6689397", emptySlotSignature: [], inputInServerHtml: false },
+        browser: { input: false, promptSubmitted: false, promptObserved: false, weather: false, weatherInitiallyAbsent: true, promptBeforeWeather: false, errorObserved: false, errorAfterWeather: false, contextFailure: true, errors: [contextError], errorPage: false },
       },
     });
   });

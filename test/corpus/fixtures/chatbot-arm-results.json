@@ -60,30 +60,30 @@
       "run": {
         "schemaVersion": 1,
         "arm": "active-candidate",
-        "expected": "empty-ssr",
+        "expected": "context-failure-uncaught",
         "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
         "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
         "provenance": {
           "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
           "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
           "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
-          "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+          "consumerLockSha256": "93c79b9bb0da05e39ae317d52551da1f13b085b3f5ce66f00aac321bedc969fc",
           "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
           "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
           "reactFgr": "1",
-          "packageCommit": "d8a5a777e2806287fe4dd21c7a0ec7fe04847b92",
+          "packageCommit": "e63c6dc16c957be4a4337533fe5a2e1feacd9593",
           "packageOverlays": [],
-          "coreArtifactsSha256": "dec0b7320c6ebba073b49690c594ae64735d76c3308956f4174ef4540ed9a97e",
-          "nextArtifactsSha256": "7016bf9bb568bc7f908c139e3abd164b007182cf582c1a80c0d0ca0d2d932fb9"
+          "coreArtifactsSha256": "7661d33b11515beec5ca4e50c1acb68baa97429a3a2f46407af69af8d9eeb9f9",
+          "nextArtifactsSha256": "91de49d793b2f2d06f54ae3239a0dc0fef2c207deef57d3b9aa4c5204520c247"
         },
         "server": {
           "status": 200,
           "path": "/",
           "chatRoute": true,
-          "bytes": 49900,
-          "canonicalSha256": "a05ae19cfac62cda1afb264b2cf75f41368fecb9f9d7d50c7fb64c95690684a7",
-          "semanticSha256": "26b139beea75148da6a19ac80f68ec5400c8b77ebef3386b18da1e8c76e405c6",
-          "emptySlotSignature": ["fgr-slot:&:/&"],
+          "bytes": 80175,
+          "canonicalSha256": "9f1475ca4560e774b771c02863c35a24ab6135b85472aa756861386699944dd9",
+          "semanticSha256": "ee8deb40da13780a382ff0408c27b7967d806d3b5a91cc2b30094c2fe6689397",
+          "emptySlotSignature": [],
           "inputInServerHtml": false
         },
         "browser": {
@@ -95,8 +95,8 @@
           "promptBeforeWeather": false,
           "errorObserved": false,
           "errorAfterWeather": false,
-          "contextFailure": false,
-          "errors": ["Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template)."],
+          "contextFailure": true,
+          "errors": ["Cannot read properties of undefined (reading 'files')"],
           "errorPage": false
         }
       }

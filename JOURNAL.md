@@ -3,6 +3,24 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Clean field replay clears #58 and stops at context (#75)
+
+Learned: a fresh consumer at `c2f8235`, built from clean package commit
+`e63c6dc`, emits an 80,175-byte server response with semantic digest
+`ee8deb40…` and zero empty slots. The browser's frozen error changes from the
+inline-script warning to one uncaught `attachments.files` exception before the
+input mounts.
+
+Decided: preserve the reference arm's caught `context-failure` semantics and
+name the active shape `context-failure-uncaught`. The harness does
+not weaken the old outcome: the new state requires non-empty/zero-slot output,
+no prompt or error-page observation, and the exact context exception.
+
+Learned: the active package changes the normalized pnpm lock recipe from
+`13dc2b…` to `93c79b…` even in a fresh consumer using the manifest's exact
+`pnpm add` command. The arm records that hash independently; reference locks
+stay immutable.
+
 ## 2026-08-24 — The #58 closure was a provider chain, not one provider (#75)
 
 Learned: composing only spread-only roots exposed two more detached seams in

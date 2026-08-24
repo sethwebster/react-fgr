@@ -429,6 +429,9 @@ try {
   if (arm.expected === "context-failure" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || !errorObserved || errorAfterWeather || !contextFailure || !errorPage || emptySlots.length !== 0)) {
     throw new Error(`${arm.id}: expected only the #50 context failure after non-empty SSR`);
   }
+  if (arm.expected === "context-failure-uncaught" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || errorObserved || errorAfterWeather || !contextFailure || browserErrors.length !== 1 || errorPage || emptySlots.length !== 0)) {
+    throw new Error(`${arm.id}: expected one uncaught context failure before input mount`);
+  }
   const renderableFailure = browserErrors.some((message) => message.includes("Objects are not valid as a React child (found: [object HTMLDivElement])"));
   if (arm.expected === "renderable-failure" && (!input || !promptSubmitted || !promptObserved || !weather || !promptBeforeWeather || !errorObserved || !errorAfterWeather || !renderableFailure || !errorPage || emptySlots.length !== 0)) {
     throw new Error(`${arm.id}: expected observed prompt submission followed by the #51 renderable failure, got input=${!!input} promptSubmitted=${promptSubmitted} promptObserved=${promptObserved} weather=${weather} promptBeforeWeather=${promptBeforeWeather} renderableFailure=${renderableFailure} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);

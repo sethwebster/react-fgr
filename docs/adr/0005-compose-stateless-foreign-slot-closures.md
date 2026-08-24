@@ -28,7 +28,7 @@ Server render, hydration, and later child updates therefore use the same outer R
 
 `test/differential/bridge-server.test.ts` covers both a single foreign Provider and a compound Root → Portal → Content → Item chain. It proves nested context, server HTML, zero hydration recovery, server child identity, event liveness, and retained identity after update, with no FGR host or slot. Defaulted, overridden, multi-sibling, fragment-only, unknown-spread, conditional, explicit-prop, local, sibling-island, and mixed-DOM children pin the refusal boundary.
 
-The real chatbot arm advances from #58's empty SSR to the previously frozen PromptInput context failure: the page shell and prompt text server-render, the empty-slot signature disappears, and the Radix compound-context and inline-script errors disappear. Clean provenance-bound fixtures record that result in the following evidence commit.
+The clean, provenance-bound real chatbot arm at `e63c6dc` advances from #58's empty SSR to the previously frozen PromptInput context failure: the server response is non-empty and slot-free, and the browser's frozen error changes from the inline-script warning to one uncaught `attachments.files` exception before input mount. `test/corpus/fixtures/chatbot-arm-{manifest,results}.json` pin the package, installed artifacts, server structure, and browser outcome.
 
 ## Limits
 
