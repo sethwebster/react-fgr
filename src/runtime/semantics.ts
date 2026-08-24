@@ -588,6 +588,14 @@ const wired = new WeakSet<HTMLFormElement>();
  * an application with no forms never links any of it.
  */
 export function formAction(el: Element, key: string, action: () => unknown): void {
+  if (typeof (el as any).setReactProp === "function") {
+    effectOwned(() => {
+      const next = action();
+      (el as any).setReactProp(key, next);
+      if (typeof next === "function") reportServerFormAction();
+    });
+    return;
+  }
   const entry: { action: unknown } = { action: undefined };
   formActions.set(el, entry);
   // A reactive action prop swaps the target; the wiring below stays put. A

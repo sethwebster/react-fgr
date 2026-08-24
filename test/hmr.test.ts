@@ -238,7 +238,7 @@ describe("compiled-module HMR", () => {
       others: 1,
       sameOther: true,
       sameSlot: true,
-      hosts: 2,
+      hosts: 1,
     });
 
     await writeLeaf("version three", false);
@@ -265,7 +265,7 @@ describe("compiled-module HMR", () => {
       sameOther: true,
       sameSlot: false,
       slotText: "missing:slot=0",
-      hosts: 2,
+      hosts: 1,
     });
     await page.evaluate(() => { (window as any).__slotNode = document.querySelector("[data-slot-child]"); });
     await page.click("[data-slot-child]");
@@ -296,7 +296,7 @@ describe("compiled-module HMR", () => {
       sameOther: true,
       sameSlot: true,
       slotText: "missing:slot=1",
-      hosts: 2,
+      hosts: 1,
     });
 
     await writeHook("hook two");
@@ -321,7 +321,7 @@ describe("compiled-module HMR", () => {
       sameOther: true,
       sameSlot: true,
       slotText: "missing:slot=1",
-      hosts: 2,
+      hosts: 1,
     });
     expect(errors).toEqual([]);
   }, 15_000);

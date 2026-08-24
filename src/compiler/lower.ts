@@ -609,7 +609,7 @@ function escapeAttr(text: string): string {
 type TplOp =
   | { kind: "bind"; path: number[]; name: string; value: t.Expression }
   | { kind: "set"; path: number[]; name: string; value: t.Expression }
-  | { kind: "event"; path: number[]; event: string; capture: boolean; handler: t.Expression }
+  | { kind: "event"; path: number[]; event: string; reactName: string; capture: boolean; handler: t.Expression }
   | { kind: "ref"; path: number[]; value: t.Expression }
   | { kind: "formAction"; path: number[]; name: string; value: t.Expression }
   | { kind: "spread"; path: number[]; segments: t.Expression[]; children: boolean; explicitChildren: boolean }
@@ -786,7 +786,7 @@ function serializeElement(
     if (prop.handler) {
       const event = reactEventName(prop.name);
       if (event) {
-        plan.ops.push({ kind: "event", path, event: event.type, capture: event.capture, handler: emitHandler(prop, env, e) });
+        plan.ops.push({ kind: "event", path, event: event.type, reactName: prop.name, capture: event.capture, handler: emitHandler(prop, env, e) });
         continue;
       }
     }
@@ -1122,11 +1122,14 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
                   nodeRef(op.path),
                   t.stringLiteral(op.event),
                   op.handler,
+                  t.stringLiteral(op.reactName),
                 ])
-              : t.callExpression(t.memberExpression(nodeRef(op.path), t.identifier("addEventListener")), [
+              : t.callExpression(e.helper("listen"), [
+                  nodeRef(op.path),
                   t.stringLiteral(op.event),
                   op.handler,
-                  ...(op.capture ? [t.booleanLiteral(true)] : []),
+                  t.booleanLiteral(op.capture),
+                  t.stringLiteral(op.reactName),
                 ]),
           ),
         );
@@ -1938,14 +1941,17 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     if (component.mode === "bailout") e.bailouts.add(component.name);
   }
   for (const component of module.components) {
-    if (!component.outerComposable || component.mode === "bailout") continue;
+    if ((!component.outerComposable && !component.reactOwnedSlot) || component.mode === "bailout") continue;
+    const marker = component.outerComposable
+      ? "react-fgr.outer-composable"
+      : "react-fgr.react-owned-slot";
     program.body.push(
       t.expressionStatement(
         t.assignmentExpression(
           "=",
           t.memberExpression(
             t.identifier(component.name),
-            t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.outer-composable")]),
+            t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral(marker)]),
             true,
           ),
           t.booleanLiteral(true),

@@ -223,8 +223,9 @@ describe("the as prop dispatches at runtime", () => {
       }
     `);
     expect(report).toEqual([{ name: "Card", kind: "component", mode: "compat" }]);
-    expect(diagnostics.map((d) => d.code)).toEqual(["dynamic-tag-island"]);
+    expect(diagnostics.map((d) => d.code)).toEqual(["dynamic-tag-island", "react-owned-slot"]);
     expect(code).toContain("dynamicTag(");
+    expect(code).toContain("react-fgr.react-owned-slot");
   });
 
   it("renders a string value as the element, applying the default when absent", () => {

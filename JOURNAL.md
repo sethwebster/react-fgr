@@ -3,6 +3,45 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Mixed server slots need a committed React projection (#75)
+
+Learned: a stateful compiled `<section>` with an opaque context-reading React
+child reproduces the remaining server seam locally. The outer render enters
+`ReactiveChildren`, the compiled host reads bridge children, and the detached
+legacy renderer throws React's invalid-hook-call before it can emit the child.
+The red differential also requires exact author host topology, ambient context,
+zero hydration recovery, retained server shell/child/ref identity, and a live
+compiled counter update.
+
+Decided: the next implementation target is the accepted ADR 0002 model, not an
+extension of the client portal. The compiled graph must publish a React-owned
+host projection that the outer render can server-render and hydrate; opaque
+children cannot pass through `islandHtml`, and compiled code cannot later
+mutate the projected host nodes.
+
+Learned: the existing server object DOM is sufficient as the compiled side of
+that projection when it retains events, refs, properties, and mutation
+notifications. React converts its snapshot to the exact author element tree;
+the live graph mutates only the object tree and notifies `useSyncExternalStore`.
+Commit-phase effects remain prepared until React has attached the projected
+refs. The synthetic matrix now preserves ambient/package/compiled context,
+server and child identity, Strict Mode, controlled input, local computation,
+parent children updates, deletion, cleanup, and compatible Vite HMR.
+
+Learned: stable per-object keys fixed keyed row moves but initially regressed a
+hot revision: disposing the old object graph before React committed its
+replacement remounted the opaque child at `slot=0`. Projection stores now
+retire across accessor replacement and dispose only after the compatible
+replacement commits. The Vite fixture retains the same child at `slot=1` while
+still moving keyed projected rows by identity.
+
+Learned: two provisional dirty-package chatbot runs both produced 84,445-byte
+server responses with semantic digest `9aea41a9…`, zero empty slots, and
+`inputInServerHtml: true`. Hydration kept the prompt live and completed the
+ordered weather turn; only #80/#81 remained. This is diagnosis, not canonical
+evidence: the maintained runner correctly rejected it against the frozen
+`e51c563` artifact, and immutable replay waits for a reviewed commit.
+
 ## 2026-08-24 — Host-spread prompt mounts; body props leak bridge sources (#77/#80)
 
 Learned: Puppeteer's text for React's parameterized `key` warning preserved an

@@ -17,6 +17,14 @@ import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Ro
 import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
+  isReactProjecting,
+  prepareReactProjection,
+  projectedDOMNode,
+  projectedReactNode,
+  renderReactProjection,
+  type ReactProjectionStore,
+} from "./react-projection.js";
+import {
   type Accessor,
   batch,
   commitEffects,
@@ -26,6 +34,7 @@ import {
   getContext,
   getOwner,
   onCleanup,
+  runTrackedWithOwner,
   runWithOwner,
   readInput,
   readSource,
@@ -107,6 +116,7 @@ const REACT_HOST = Symbol("react-host");
 const BRIDGE_CONTEXTS = Symbol.for("react-fgr.bridge-contexts");
 const BRIDGE_CONTEXT_PROPS = Symbol.for("react-fgr.bridge-context-props");
 const OUTER_COMPOSABLE = Symbol.for("react-fgr.outer-composable");
+const REACT_OWNED_SLOT = Symbol.for("react-fgr.react-owned-slot");
 
 type Mounted = (() => void) & { update?: (element: React.ReactElement) => void };
 type Mount = (element: React.ReactElement) => Mounted;
@@ -360,6 +370,7 @@ function toReactNode(value: unknown, owner: unknown): React.ReactNode {
     // change re-renders the island through React rather than swapping DOM
     // underneath it.
     if ((value as any)[FOREIGN_VIEW]) return toReactNode(value(), owner);
+    if (isReactProjecting()) return toReactNode(runTrackedWithOwner(owner, value as () => unknown), owner);
     // A thunk: compiled children or a compiled component call. It is never
     // evaluated here — the compiler already emitted all-foreign children as a
     // plain array of descriptors. A thunk means real compiled content, which
@@ -370,6 +381,7 @@ function toReactNode(value: unknown, owner: unknown): React.ReactNode {
     return React.createElement(ReactiveChildren, { accessor: value as () => unknown, owner });
   }
   if (typeof value === "object" && (value as Node).nodeType) {
+    if (isReactProjecting()) return projectedDOMNode(value);
     return React.createElement(ReactiveChildren, { accessor: () => value, owner });
   }
   return value as React.ReactNode;
@@ -536,6 +548,12 @@ function serverIsland(descriptor: IslandDescriptor, element: () => React.ReactNo
 // nearest React host. Only at the true top does it mount its own root.
 registerIslandMount((value) => {
   if (!isIslandDescriptor(value)) return null;
+  if (isReactProjecting()) {
+    const owner = value.owner;
+    return projectedReactNode(
+      withContexts(toReactElement(value, owner), compiledContexts(owner)),
+    ) as HTMLElement;
+  }
   const hostApi = getContext(REACT_HOST) as ReactHost | undefined;
   if (!hostApi) return mountIsland(value);
   // During a bridge's hydration this mount happens where the server wrote the
@@ -695,10 +713,12 @@ function ReactiveChildren({
   accessor,
   owner,
   contextSeeds = [],
+  serverAccessor,
 }: {
   accessor: () => unknown;
   owner: unknown;
   contextSeeds?: Array<readonly [Context<unknown>, unknown]>;
+  serverAccessor?: () => unknown;
 }) {
   const ref = React.useRef<HTMLElement | null>(null);
   const retainedContainer = React.useRef<HTMLElement | null>(null);
@@ -714,6 +734,24 @@ function ReactiveChildren({
   }, []);
   const [nested, setNested] = React.useState<Nested[]>([]);
   const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
+  const [projection, setProjection] = React.useState<ReactProjectionStore | null>(null);
+  const latestServerAccessor = React.useRef(serverAccessor);
+  latestServerAccessor.current = serverAccessor;
+  const retiredProjections = React.useRef<ReactProjectionStore[]>([]);
+  const subscribeProjection = React.useCallback(
+    (listener: () => void) => projection?.subscribe(listener) ?? (() => {}),
+    [projection],
+  );
+  const projectionSnapshot = React.useCallback(() => projection?.getSnapshot() ?? 0, [projection]);
+  React.useSyncExternalStore(subscribeProjection, projectionSnapshot, projectionSnapshot);
+  React.useLayoutEffect(() => {
+    projection?.commit();
+    if (projection && retiredProjections.current.length) {
+      const retired = retiredProjections.current;
+      retiredProjections.current = [];
+      for (const store of retired) if (store !== projection) store.dispose();
+    }
+  }, [projection]);
   const nextKey = React.useRef(0);
   // Cleanup needs to know whether this committed host is being replaced. A
   // speculative render can only cause one deferred cleanup; afterScheduledMounts
@@ -774,8 +812,44 @@ function ReactiveChildren({
   // `use` is the one hook that may be called in a loop, which is what resolves
   // a chain of thenables rather than one wave.
   let markup = "";
+  let projected: React.ReactNode;
   const render = bridgeServerHtml();
-  if (render) {
+  const projectionView = () => scope(() => {
+    setContext(REACT_CONTEXT_SEAM, seam.current!.seam);
+    return serverAccessor!();
+  });
+  if (serverAccessor) {
+    if (!render) {
+      seam.current.capture();
+      for (const [context, value] of contextSeeds) seam.current.seed(context, value);
+    }
+    if (projection) {
+      projected = projection.value();
+    } else {
+      let seen = 0;
+      let rendered;
+      for (let guard = 0; ; guard++) {
+        if (guard > 100) throw new Error("react-fgr: React context discovery did not converge");
+        rendered = renderReactProjection(projectionView);
+        const contexts = seam.current.unseededTaps();
+        let changed = false;
+        for (const context of contexts) {
+          if (typeof React.use !== "function") {
+            throw new Error(
+              "react-fgr: composing a dynamically discovered React context requires React 19 `use(Context)`. " +
+                "Use a statically named context or pass it directly as a component prop so the compiler can seed the bridge.",
+            );
+          }
+          const value = React.use(context as unknown as React.Context<unknown>);
+          changed = seam.current.publish(context, value) || changed;
+        }
+        if (rendered.pending.length) React.use(Promise.all(rendered.pending) as unknown as Promise<unknown>);
+        if (!changed && contexts.length === seen) break;
+        seen = contexts.length;
+      }
+      projected = rendered.value;
+    }
+  } else if (render) {
     // A compiled server pass discovers context reads while it runs. React 19's
     // public `use(Context)` may be called in a loop, so the outer React render
     // reads each discovered identity and republishes it into the compiled seam.
@@ -818,7 +892,7 @@ function ReactiveChildren({
   // Server context values were already read through public `React.use` above.
   // `_currentValue` is the client renderer's slot; reading it on the server
   // would silently capture defaults because React DOM Server uses another slot.
-  if (!render) {
+  if (!render && !serverAccessor) {
     seam.current.capture();
     // Capture replaces the fallback map wholesale; reapply public bridge
     // seeds so known identities win while unrelated adopted contexts remain
@@ -827,6 +901,34 @@ function ReactiveChildren({
   }
 
   React.useLayoutEffect(() => {
+    if (serverAccessor) {
+      let mounted: ReactProjectionStore | null = null;
+      let cancelled = false;
+      scheduleMount(() => {
+        if (cancelled) return;
+        runWithOwner(owner, () => {
+          mounted = prepareReactProjection(projectionView);
+          setProjection(mounted);
+        });
+      });
+      return () => {
+        cancelled = true;
+        if (!mounted) {
+          if (latestServerAccessor.current === serverAccessor) {
+            for (const store of retiredProjections.current) store.dispose();
+            retiredProjections.current = [];
+          }
+          return;
+        }
+        if (latestServerAccessor.current !== serverAccessor) {
+          retiredProjections.current.push(mounted);
+        } else {
+          mounted.dispose();
+          for (const store of retiredProjections.current) store.dispose();
+          retiredProjections.current = [];
+        }
+      };
+    }
     const container = ref.current ?? retainedContainer.current;
     if (!container) return;
     retainedContainer.current = container;
@@ -889,12 +991,12 @@ function ReactiveChildren({
       });
       queueMicrotask(release);
     };
-  }, [accessor, hostApi, owner]);
+  }, [accessor, hostApi, owner, serverAccessor]);
 
   return React.createElement(
     React.Fragment,
     null,
-    composed ?? host,
+    projected ?? composed ?? host,
     ...seam.current.taps().map((context, i) =>
       React.createElement(ContextTap, { key: `ctx${i}`, context, publish: seam.current!.publish }),
     ),
@@ -988,6 +1090,13 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       },
       [generation, hotRevision],
     );
+    const serverAccessor = React.useMemo(
+      () => () => {
+        setHotRoot(Compiled);
+        return untrack(() => Compiled(current.projected));
+      },
+      [generation, hotRevision],
+    );
 
     if ((Compiled as typeof Compiled & { [OUTER_COMPOSABLE]?: boolean })[OUTER_COMPOSABLE]) {
       const composedProps: Record<string, unknown> = {};
@@ -1012,9 +1121,18 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     // placement reads childHost. React's hydration walker has finished by then,
     // so the portal cannot claim the parent's next DOM cursor. On the server no
     // portal mounts; the childHost read still uses the legacy child renderer.
-    current.serverChildren = props.children !== undefined && bridgeServerHtml() ? props.children : undefined;
+    const projectsReactSlot =
+      props.children !== undefined &&
+      !!(Compiled as typeof Compiled & { [REACT_OWNED_SLOT]?: boolean })[REACT_OWNED_SLOT];
+    const serverRender = bridgeServerHtml();
+    current.serverChildren = !projectsReactSlot && props.children !== undefined && serverRender ? props.children : undefined;
 
-    return React.createElement(ReactiveChildren, { accessor, owner, contextSeeds });
+    return React.createElement(ReactiveChildren, {
+      accessor,
+      owner,
+      contextSeeds,
+      ...(projectsReactSlot ? { serverAccessor } : {}),
+    });
   };
 }
 
@@ -1071,6 +1189,14 @@ function HostedSlot({
   );
 }
 
+function ProjectedBridgeChildren({ state }: { state: BridgeSlotState }) {
+  return React.useSyncExternalStore(
+    state.subscribeChildren,
+    state.childrenSnapshot,
+    state.childrenSnapshot,
+  ) as React.ReactElement;
+}
+
 interface BridgeState<P> extends BridgeSlotState {
   latest: P;
   /** One source per prop the compiled child has read; created on first read. */
@@ -1097,6 +1223,8 @@ interface BridgeState<P> extends BridgeSlotState {
   childrenSnapshot: () => React.ReactNode;
   /** The props object handed to the compiled component. */
   bridged: Record<string, any>;
+  /** Props used only by the outer server projection; children stay a React value. */
+  projected: Record<string, any>;
   /**
    * Set only during a server render: the React children the compiled child's
    * `childHost` read must render into the slot, since no portal runs there.
@@ -1181,6 +1309,7 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
       return childHost;
     },
     bridged: {},
+    projected: {},
     keys: null,
     lastKeys: null,
     slotUnmount: null,
@@ -1238,6 +1367,13 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
       touchKeys();
       if (!Object.hasOwn(state.latest as object, key)) return undefined;
       return { configurable: true, enumerable: true, value: undefined };
+    },
+  });
+  const projectedChildren = () => island(ProjectedBridgeChildren, { state });
+  state.projected = new Proxy(state.bridged, {
+    get(target, key, receiver) {
+      if (key === "children") return projectedChildren;
+      return Reflect.get(target, key, receiver);
     },
   });
   return state;

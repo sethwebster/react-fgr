@@ -4589,10 +4589,28 @@ function analyzeComponent(
     outerView.carriesChildren &&
     result.bindings.length === 0 &&
     result.effects.length === 0;
+  const reactOwnedSlot = !!view && !outerComposable && viewCarriesIncomingChildren(view, {
+    childLocals: new Set(
+      (destructured ?? [])
+        .filter((entry) => entry.key === "children" && defaults[entry.local] === undefined)
+        .map((entry) => entry.local),
+    ),
+    childSpreads: new Set([
+      ...(destructured === null ? [env.propsName] : []),
+      ...(rest && !rest.excluded.includes("children") ? [rest.local] : []),
+    ]),
+    propsName: destructured === null || !!normalized ? env.propsName : null,
+  });
   if (outerComposable) {
     ctx.warn(
       "react-owned-slot",
       "This stateless component is an all-React slot closure; React owns its host topology while compiled callers keep the raw descriptor path.",
+      fn,
+    );
+  } else if (reactOwnedSlot) {
+    ctx.note(
+      "react-owned-slot",
+      "Opaque bridge children reach mixed host topology; the outer React render owns that host projection while component setup and computation stay compiled.",
       fn,
     );
   }
@@ -4629,6 +4647,7 @@ function analyzeComponent(
     view,
     mode,
     ...(outerComposable ? { outerComposable: true } : {}),
+    ...(reactOwnedSlot ? { reactOwnedSlot: true } : {}),
     diagnostics,
     contextReferences: contextDependencies.contexts,
     importedContextHooks: contextDependencies.importedHooks,
@@ -4636,6 +4655,58 @@ function analyzeComponent(
     contextPropKeys: contextDependencies.propKeys,
     node: fn,
   };
+}
+
+function viewCarriesIncomingChildren(
+  view: View,
+  forwarded: {
+    childLocals: Set<string>;
+    childSpreads: Set<string>;
+    propsName: string | null;
+  },
+): boolean {
+  const expressionCarries = (value: t.Expression): boolean =>
+    (value.type === "Identifier" && forwarded.childLocals.has(value.name)) ||
+    (!!forwarded.propsName &&
+      (value.type === "MemberExpression" || value.type === "OptionalMemberExpression") &&
+      value.object.type === "Identifier" &&
+      value.object.name === forwarded.propsName &&
+      ((!value.computed && value.property.type === "Identifier" && value.property.name === "children") ||
+        (value.computed && value.property.type === "StringLiteral" && value.property.value === "children")));
+  const propsCarry = (props: PropIR[], allowSpreadChildren: boolean): boolean => props.some((prop) =>
+    expressionCarries(prop.value) ||
+    (allowSpreadChildren && prop.spread !== undefined && prop.value.type === "Identifier" && forwarded.childSpreads.has(prop.value.name)) ||
+    (!!prop.jsxView && viewCarriesIncomingChildren(prop.jsxView, forwarded)) ||
+    (!!prop.renderProp && viewCarriesIncomingChildren(prop.renderProp.view, forwarded)),
+  );
+  const childrenCarry = (children: View[]): boolean =>
+    children.some((child) => viewCarriesIncomingChildren(child, forwarded));
+
+  switch (view.kind) {
+    case "dynamic":
+      return expressionCarries(view.expr);
+    case "element":
+    case "component":
+    case "dispatch":
+      return propsCarry(view.props, view.children.length === 0) || childrenCarry(view.children);
+    case "provider":
+    case "fragment":
+      return childrenCarry(view.children);
+    case "when":
+      return viewCarriesIncomingChildren(view.consequent, forwarded) ||
+        (!!view.alternate && viewCarriesIncomingChildren(view.alternate, forwarded));
+    case "match":
+      return view.cases.some((entry) => viewCarriesIncomingChildren(entry.body, forwarded)) ||
+        (!!view.fallback && viewCarriesIncomingChildren(view.fallback.body, forwarded));
+    case "each":
+      return viewCarriesIncomingChildren(view.body, forwarded);
+    case "scope":
+      return viewCarriesIncomingChildren(view.body, forwarded);
+    case "callback":
+      return viewCarriesIncomingChildren(view.callback.view, forwarded);
+    case "text":
+      return false;
+  }
 }
 
 function analyzeOuterComposableView(

@@ -192,6 +192,111 @@ describe("React parent, fine-grained child", () => {
     expect(container.querySelectorAll("#strict-leaf")).toHaveLength(0);
     container.remove();
   });
+
+  it("keeps a mixed React-owned host projection live without the server adapter", async () => {
+    let setups = 0;
+    const layouts: Array<string | null> = [];
+    const cleanups: Array<string | null> = [];
+    (globalThis as any).recordProjectionSetup = () => { setups++; };
+    (globalThis as any).recordProjectionLayout = (node: HTMLElement | null) => {
+      layouts.push(node?.id ?? null);
+      return () => cleanups.push(node?.id ?? null);
+    };
+    const { exports, report } = build(`
+      function Shell({ children }) {
+        recordProjectionSetup();
+        const [count, setCount] = useState(0);
+        const [text, setText] = useState("a");
+        const [items, setItems] = useState([{ id: "a" }, { id: "b" }]);
+        const shell = useRef(null);
+        useLayoutEffect(() => recordProjectionLayout(shell.current), []);
+        return (
+          <section id="mixed-client-shell" ref={shell}>
+            <button id="mixed-client-bump" onClick={() => setCount(count + 1)}>{count}</button>
+            <input id="mixed-client-input" readOnly tabIndex={0} value={text} onChange={(event) => setText(event.currentTarget.value)} />
+            <output id="mixed-client-text">{text}</output>
+            <button id="mixed-client-swap" onClick={() => setItems([items[1], items[0]])}>swap</button>
+            <ul>{items.map((item) => <li key={item.id} data-row={item.id}>{item.id}</li>)}</ul>
+            <div id="mixed-client-slot">{children}</div>
+          </section>
+        );
+      }
+    `);
+    expect(report).toEqual([{ name: "Shell", kind: "component", mode: "native" }]);
+    const Bridged = bridge(exports.Shell);
+    function Child() {
+      const [label, setLabel] = React.useState("child0");
+      return React.createElement(
+        "button",
+        { id: "mixed-client-child", onClick: () => setLabel("child1") },
+        label,
+      );
+    }
+
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(
+      React.createElement(
+        React.StrictMode,
+        null,
+        React.createElement(Bridged, null, React.createElement(Child, { key: "child" })),
+      ),
+    );
+    await tick(5);
+
+    const shell = container.querySelector("#mixed-client-shell");
+    const child = container.querySelector("#mixed-client-child");
+    const committedSetups = setups;
+    expect(container.querySelectorAll("#mixed-client-shell")).toHaveLength(1);
+    expect(container.querySelector("fgr-children")).toBeNull();
+    expect(layouts).toEqual(["mixed-client-shell"]);
+
+    await React.act(async () => {
+      (container.querySelector("#mixed-client-bump") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(container.querySelector("#mixed-client-bump")?.textContent).toBe("1");
+    expect(container.querySelector("#mixed-client-shell")).toBe(shell);
+    expect(container.querySelector("#mixed-client-child")).toBe(child);
+    expect(setups).toBe(committedSetups);
+
+    const input = container.querySelector("#mixed-client-input") as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    expect(input.tabIndex).toBe(0);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "next");
+    await React.act(async () => {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+    });
+    expect(input.value).toBe("next");
+    expect(container.querySelector("#mixed-client-text")?.textContent).toBe("next");
+    expect(container.querySelector("#mixed-client-input")).toBe(input);
+    expect(setups).toBe(committedSetups);
+
+    const rowA = container.querySelector('[data-row="a"]');
+    await React.act(async () => {
+      (container.querySelector("#mixed-client-swap") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect([...container.querySelectorAll("[data-row]")].map((row) => row.textContent)).toEqual(["b", "a"]);
+    expect(container.querySelector('[data-row="a"]')).toBe(rowA);
+    expect(setups).toBe(committedSetups);
+
+    await React.act(async () => {
+      (child as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(child?.textContent).toBe("child1");
+    expect(container.querySelector("#mixed-client-child")).toBe(child);
+    expect(setups).toBe(committedSetups);
+
+    await React.act(async () => root.unmount());
+    await tick();
+    expect(cleanups).toEqual(["mixed-client-shell"]);
+    container.remove();
+  });
 });
 
 describe("the full sandwich", () => {

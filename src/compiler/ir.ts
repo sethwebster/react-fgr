@@ -437,6 +437,8 @@ export interface ComponentIR {
   mode: Mode;
   /** Stateless all-foreign view: its bridge may compose directly in the outer React tree. */
   outerComposable?: boolean;
+  /** A bridged opaque child reaches mixed compiled host topology that needs an outer React projection. */
+  reactOwnedSlot?: boolean;
   diagnostics: Diagnostic[];
   /** Statically named module context identities consumed by this unit. */
   contextReferences?: t.Expression[];

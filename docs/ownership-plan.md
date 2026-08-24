@@ -205,9 +205,21 @@ project its opaque children directly into the outer React tree. Its bridge
 consumes `react-owned-slot`; React owns the closure on server, hydration, and
 later updates, while compiled callers retain the raw descriptor convention.
 The projection is ineligible when the component has bindings, effects, or
-compiled host DOM. This closes only the provider-wrapper vertical slice; mixed
-DOM closures, streaming/later Flight payloads, and general ownership handoff
-remain Phase 6B–6D. See ADR 0005.
+compiled host DOM. This closes the provider-wrapper vertical slice. See ADR
+0005.
+
+## Phase 6B/6C mixed host projection
+
+A native component whose incoming bridge children reach mixed host topology
+publishes `react-fgr.react-owned-slot` as an informational capability. Its
+compiled graph targets an object DOM; the outer React tree renders that graph's
+exact element projection on the server, adopts it during hydration, and owns
+later real-DOM commits. The compiled graph retains state, computation, context,
+handlers, and effects, but mutates only the object graph. Object mutations and
+later opaque children publish through separate committed external stores.
+Prepared commit-phase work becomes visible only after React attaches projected
+refs. Unrelated declarations and ordinary compiled callers retain their modes.
+Streaming and later Flight payload identity remain Phase 6D. See ADR 0002.
 
 ## Phase 3 feasibility decision
 

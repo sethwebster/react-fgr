@@ -1153,11 +1153,16 @@ island re-renders exactly when a value it was given changes — which is what a
 React component expects. `bridge()` goes the other way: each prop becomes a
 signal written on every React render, and handlers get a stable identity, so a
 compiled subtree keeps updating fine-grained even though its React parent
-re-renders wholesale. Children cross in both directions, via a portal on the way
-down. For a mixed compiled host, the bridge waits until compiled placement finds
-the slot's nearest React host. That host creates the portal, which keeps package
-providers above the child. A committed external-store frame supplies compiled
-provider values, and another committed store supplies later React children.
+re-renders wholesale. When analysis proves that incoming bridge children reach
+mixed compiled host topology, lowering marks the raw component with
+`react-fgr.react-owned-slot` without changing its native execution mode. The
+bridge runs the compiled graph against an object DOM and projects that snapshot
+as ordinary React elements. React therefore owns the exact host closure in the
+outer server render, during hydration, and on later commits; compiled state and
+effects stay active but mutate only the object graph. A committed external store
+publishes those mutations, another publishes later React children, and commit-
+phase effects wait until React has attached projected refs. The older hosted
+portal remains only for child positions that lack this proven mixed projection.
 
 Context crosses too, in both directions and live. A context created here is also
 a React context, so a bailed-out component reads it with `useContext` and

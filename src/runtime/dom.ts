@@ -16,6 +16,7 @@ import {
   commitRef,
   createRoot,
   effectOwned,
+  getContext,
   getOwner,
   insertionEffect,
   onCleanup,
@@ -26,6 +27,8 @@ import {
   readInput,
   readSource,
   runTrackedWithOwner,
+  scope,
+  setContext,
   writeSourceValue,
   untrack,
   isServerRendering,
@@ -41,6 +44,11 @@ export type Child = Node | string | number | boolean | null | undefined | Child[
  * difference.
  */
 let doc: any = globalThis.document;
+const RUNTIME_DOCUMENT = Symbol("runtime-document");
+
+function activeDocument(): any {
+  return getContext(RUNTIME_DOCUMENT) ?? doc;
+}
 
 export function setDocument(next: unknown): void {
   doc = next;
@@ -54,7 +62,15 @@ export function setDocument(next: unknown): void {
  * building.
  */
 export function currentDocument(): unknown {
-  return doc;
+  return activeDocument();
+}
+
+/** Binds node creation in this owner subtree to a document-like backend. */
+export function withDocument<T>(next: unknown, run: () => T): T {
+  return scope(() => {
+    setContext(RUNTIME_DOCUMENT, next);
+    return run();
+  });
 }
 
 /**
@@ -63,7 +79,7 @@ export function currentDocument(): unknown {
  * there is none and the runtime is building into an object tree instead.
  */
 export function hostElement(tag: string): HTMLElement {
-  const element = doc.createElement(tag);
+  const element = activeDocument().createElement(tag);
   element.style.setProperty("display", "contents");
   return element;
 }
@@ -77,7 +93,7 @@ export function hostElement(tag: string): HTMLElement {
  * that invents its own is describing a different document.
  */
 export function comment(): Comment {
-  return claims?.active() ? claims.marker() : doc.createComment("");
+  return claims?.active() ? claims.marker() : activeDocument().createComment("");
 }
 
 const UNSET = Symbol("unset");
@@ -87,11 +103,11 @@ const UNSET = Symbol("unset");
 /* ------------------------------------------------------------------ */
 
 export function h(tag: string, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
-  return build(doc.createElement(tag), props, children, trackChildren);
+  return build(activeDocument().createElement(tag), props, children, trackChildren);
 }
 
 export function svg(tag: string, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
-  return build(doc.createElementNS("http://www.w3.org/2000/svg", tag), props, children, trackChildren);
+  return build(activeDocument().createElementNS("http://www.w3.org/2000/svg", tag), props, children, trackChildren);
 }
 
 function build(el: Element, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
@@ -121,7 +137,8 @@ function applyProps(el: Element, props: Record<string, any>) {
     }
     const event = reactEventName(key);
     if (event) {
-      el.addEventListener(event.type, value, event.capture);
+      if (!event.capture && DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, value, key);
+      else listen(el, event.type, value, event.capture, key);
       continue;
     }
     if (typeof value === "function") bindProp(el, key, value);
@@ -267,20 +284,31 @@ function changed(node: any, property: string): boolean {
   return true;
 }
 
-export function delegate(el: Element, event: string, handler: unknown): void {
+export function delegate(el: Element, event: string, handler: unknown, reactName?: string): void {
   // `onChange` is stored under its own key, never `$$change`: it is reached
   // only through the target rules below, so a DOM `change` event cannot find it
   // directly and fire a text input a second time after `input` already did.
-  (el as any)[event === "change" ? "$$onChange" : `$$${event}`] = handler;
+  if (typeof (el as any).setReactEvent === "function") (el as any).setReactEvent(event, false, handler, reactName);
+  else (el as any)[event === "change" ? "$$onChange" : `$$${event}`] = handler;
   if (event === "change") trackValue(el);
-  let installed = DELEGATED.get(doc);
-  if (!installed) DELEGATED.set(doc, (installed = new Set()));
+  const document = activeDocument();
+  let installed = DELEGATED.get(document);
+  if (!installed) DELEGATED.set(document, (installed = new Set()));
   // `onChange` is not the DOM `change` event; it listens on three of them and
   // decides per target. Everything else is one listener for one type.
   for (const type of event === "change" ? CHANGE_SOURCES : [event]) {
     if (installed.has(type)) continue;
     installed.add(type);
-    doc.addEventListener(type, (e: Event) => walk(e));
+    document.addEventListener(type, (e: Event) => walk(e));
+  }
+}
+
+/** Direct event binding, preserving the source React prop for projected hosts. */
+export function listen(el: Element, event: string, handler: unknown, capture = false, reactName?: string): void {
+  if (typeof (el as any).setReactEvent === "function") {
+    (el as any).setReactEvent(event, capture, handler, reactName);
+  } else {
+    el.addEventListener(event, handler as EventListener, capture);
   }
 }
 
@@ -384,6 +412,10 @@ export function applyProp(el: Element, key: string, value: unknown): void {
 
 /** Ref attachment: callback refs and box refs both work. */
 export function applyRef(el: Element, ref: unknown): void {
+  if (typeof (el as any).setReactRef === "function") {
+    (el as any).setReactRef(ref);
+    return;
+  }
   if (typeof ref === "function") {
     commitRef(() => {
       const cleanup = ref(el);
@@ -412,11 +444,12 @@ export function template(html: string): () => Element {
   // belonging to the other one would be cloned — or compared — across DOMs.
   let parsedBy: unknown;
   return () => {
-    if (!proto || parsedBy !== doc) {
-      const host = doc.createElement("template");
+    const document = activeDocument();
+    if (!proto || parsedBy !== document) {
+      const host = document.createElement("template");
       host.innerHTML = html;
       proto = host.content.firstChild as Element;
-      parsedBy = doc;
+      parsedBy = document;
       recordSuppressed(proto);
     }
     // Hydrating, the server already built this instance: take its node and
@@ -978,8 +1011,8 @@ export function spreadProps(
             const handler = handlers.get(key);
             return typeof handler === "function" ? (handler as (...a: unknown[]) => unknown)(...args) : undefined;
           };
-          if (!event.capture && DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, forwarder);
-          else el.addEventListener(event.type, forwarder as EventListener, event.capture);
+          if (!event.capture && DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, forwarder, key);
+          else listen(el, event.type, forwarder, event.capture, key);
         }
         continue;
       }
@@ -1279,8 +1312,9 @@ export function claimHost(tagName: string): Element | null {
  * that follows, exactly as a spread element's bare-tag template does.
  */
 export function claimedElement(tag: string, svg = false): Element {
+  const document = activeDocument();
   const el =
-    svg || tag === "svg" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag);
+    svg || tag === "svg" ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
   return claims?.active() ? claims.template(el) : el;
 }
 
@@ -1332,7 +1366,7 @@ function materialize(value: Child, out: Node[] = []): Node[] {
     // every one after it by one. Position with a fresh comment instead and
     // consume the server's after the mount, in the order the server wrote them.
     const hostAnchor = (claims?.active() ?? false) && (value as { [HOST_SLOT]?: HostMount })[HOST_SLOT] !== undefined;
-    const marker = claims?.active() && !hostAnchor ? claims.marker() : doc.createComment("");
+    const marker = claims?.active() && !hostAnchor ? claims.marker() : activeDocument().createComment("");
     out.push(marker);
     const tagged = (value as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
     pendingSlots.push({
@@ -1347,7 +1381,7 @@ function materialize(value: Child, out: Node[] = []): Node[] {
     out.push(value as Node);
     return out;
   }
-  out.push(claims?.active() ? claims.text(textOf(value)) : doc.createTextNode(textOf(value)));
+  out.push(claims?.active() ? claims.text(textOf(value)) : activeDocument().createTextNode(textOf(value)));
   return out;
 }
 
@@ -1548,7 +1582,7 @@ export function updateChild(
       if ((current as Text).data !== text) (current as Text).data = text;
       return current;
     }
-    const textNode = claims?.active() ? claims.text(text) : doc.createTextNode(text);
+    const textNode = claims?.active() ? claims.text(text) : activeDocument().createTextNode(text);
     reconcile(parent, current ? (Array.isArray(current) ? current : [current]) : [], [textNode], marker);
     return textNode;
   }
@@ -1564,7 +1598,7 @@ function reconcile(parent: Element, current: Node[], next: Node[], marker?: Comm
 
   // First fill of a slot: one fragment insertion instead of n insertBefore calls.
   if (!current.length && next.length > 1) {
-    const fragment = doc.createDocumentFragment();
+    const fragment = activeDocument().createDocumentFragment();
     for (const node of next) fragment.appendChild(node);
     parent.insertBefore(fragment, endRef);
     return next;
@@ -1732,7 +1766,7 @@ function forEachRowNode(nodes: RowNodes, visit: (node: Node) => void): void {
 function packRowNodes(nodes: Node[]): RowNodes {
   if (nodes.length === 0) return null;
   if (nodes.length === 1) return nodes[0];
-  const fragment = doc.createDocumentFragment();
+  const fragment = activeDocument().createDocumentFragment();
   for (const node of nodes) fragment.appendChild(node);
   return { first: nodes[0], last: nodes[nodes.length - 1] };
 }

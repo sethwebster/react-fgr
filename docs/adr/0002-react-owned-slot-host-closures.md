@@ -1,6 +1,6 @@
 # Keep slot-bearing host closures React-owned
 
-Status: Accepted. Phase 6C implements the mixed-slot client path. Mixed server composition and streaming remain open.
+Status: Accepted. Phase 6B/6C implement mixed outer composition and hydration. Streaming and later payloads remain open.
 
 ## Context
 
@@ -12,13 +12,19 @@ The crossing must preserve author DOM structure, context, keys, refs, hydration 
 
 The smallest slot-bearing host closure is React-owned. Compiled execution may retain the closure's state and computation, but it publishes only committed snapshots through a public external-store contract. React renders the exact author host topology and opaque child in the outer tree on the server, during hydration, and on later updates.
 
-For the Phase 6C client path, `bridge()` does not create the child portal from the bridge fiber before compiled placement. The child host first resolves under its actual compiled owner and nearest React host. That React host mounts the portal, so package providers in the surrounding React tree remain above the child. A committed external-store frame re-provides compiled contexts at the same position. Another committed store carries later React child values without rerunning compiled setup.
+Analysis records `reactOwnedSlot` when exact incoming bridge children reach mixed host topology. Lowering publishes `Symbol.for("react-fgr.react-owned-slot")` on the raw component as an informational execution decision, so ordinary compiled callers remain native. A bridge selects the projection only when it actually receives children.
+
+The compiled graph builds the closure against an object DOM. On the server and the client's hydration render, React converts that graph to ordinary public elements in the outer tree. After commit, one live graph mutates only the object DOM; mutation notifications publish a new snapshot through `useSyncExternalStore`, and React alone reconciles the real host nodes. Opaque children publish through their own committed external store. Compiled and package providers are represented at the same projected position, so context follows the outer fiber tree rather than a detached renderer or sibling portal.
+
+Projection setup prepares insertion, ref, layout, and passive work without exposing it. React first commits the matching host projection and attaches refs, then the prepared effects enter the normal phase queues. A local compiled update does not rerun component setup. Compatible host topology retains the projected shell and opaque child's DOM identity.
+
+The earlier Phase 6C client portal remains the fallback for an unmarked child position. It still resolves from actual compiled placement under the nearest `REACT_HOST`, publishes compiled provider frames, and retains compatible HMR slots. It is no longer the mixed carrier's server/hydration representation.
 
 `ReactiveChildren` stays mounted across a compiled hot revision. Its React host updates the existing portal entry with the rebuilt provider frame. The mount scheduler releases a replaced slot only after pending compiled mounts can retain it, so ordinary deletion stays immediate. A stable host ref carries rebuilt native nodes back from the retained compiler container when an edit removes a composed provider. The React child keeps its fiber, state, and DOM node while topology stays compatible; removing its provider remounts the child with the new context, as React does.
 
 Compiled placement must resolve under a `REACT_HOST`. If code asks for a bridge child slot outside that owner, the runtime throws `react-fgr: a bridge child slot was placed outside its React host`. It does not create a detached root or silently drop provider scope.
 
-Field update (2026-08-24): the audit records a clean `b17b4be` replay clearing the PromptInput and AlertDialog provider-context errors while the host-spread prompt child remained absent. The committed `e51c563` corpus artifact materializes that child on the client and completes the ordered weather turn. The input remains absent from server HTML because the bridge still uses the detached mixed-child renderer; #75 continues to own that server representation and hydration handoff.
+Field update (2026-08-24): the audit records a clean `b17b4be` replay clearing the PromptInput and AlertDialog provider-context errors, and committed `e51c563` evidence materializes the prompt on the client. Two later provisional dirty-package runs of the mixed projection include the input in server HTML, hydrate it live, and complete the ordered weather turn with only #80/#81 remaining. Those runs are diagnostic rather than canonical; immutable post-commit replay is still required.
 
 The ownership-plan edge strategy is `react-owned-slot`. It does not imply React ownership for the enclosing component or unrelated declarations. Inside the closure:
 
@@ -34,7 +40,7 @@ The ownership-plan edge strategy is `react-owned-slot`. It does not imply React 
 
 React performs DOM work inside the narrow closure, so that region does not receive fine-grained DOM mutation. Computation outside and behind the published snapshot remains compiled. This is a localized ownership transfer, not a component or module bailout.
 
-Phase 4 uses the closure to expose a real React context provider at a compiled-provider to React-consumer edge. Phase 6C now preserves compiled and package provider scope for client portals. Client tests cover Strict Mode replay, provider updates, child updates, and retained child identity. The client change does not solve mixed server representation: the current ordinary bridge still invokes the detached child renderer during a server pass. Server composition, hydration adoption from that representation, streaming, and later Flight payloads remain open under #75.
+Phase 4 uses the closure to expose a real React context provider at a compiled-provider to React-consumer edge. Phase 6B/6C now preserve compiled and package provider scope through outer server composition and hydration, with no FGR host or slot inside the projected closure. Tests cover exact server topology, zero hydration recovery, Strict Mode, provider and child updates, controlled input, refs/effects/cleanup, raw HTML, deletion, retained identity, and compatible HMR. Streaming/reveal/error order and later Flight payloads remain open under #75.
 
 ## Rejected alternatives
 

@@ -143,6 +143,7 @@ const pendingInsertionEffects: EffectNode[] = [];
 /** Refs and layout Effects share one commit traversal, as in React. */
 const pendingLayoutEffects: EffectNode[] = [];
 const pendingPassiveEffects: EffectNode[] = [];
+let deferredCommitEffects: EffectNode[] | null = null;
 const pendingPassiveDisposals: EffectNode[] = [];
 const pendingAfterFlush: Array<() => void> = [];
 
@@ -675,11 +676,35 @@ export function isServerRendering(): boolean {
 }
 
 function commitEffect(fn: () => unknown, phase: EffectPhase, tracked: boolean): void {
-  if (serverRendering) return;
+  if (serverRendering && deferredCommitEffects === null) return;
   const node = makeEffect(tracked ? fn : () => untrack(fn), phase);
   adopt(node);
   // Created inside a hidden subtree: connects when the boundary reveals.
-  enqueueEffect(node);
+  if (deferredCommitEffects) deferredCommitEffects.push(node);
+  else enqueueEffect(node);
+}
+
+/** Prepares commit-phase Effects without exposing them before their host tree commits. */
+export function prepareCommitEffects<T>(run: () => T): { result: T; commit: () => void } {
+  const outer = deferredCommitEffects;
+  const prepared: EffectNode[] = [];
+  deferredCommitEffects = prepared;
+  let result: T;
+  try {
+    result = run();
+  } finally {
+    deferredCommitEffects = outer;
+  }
+  let committed = false;
+  return {
+    result,
+    commit() {
+      if (committed) return;
+      committed = true;
+      for (const node of prepared) if (node.state !== DISPOSED) enqueueEffect(node);
+      commitEffects();
+    },
+  };
 }
 
 /** React commit-phase Effects emitted by the compiler. */

@@ -1,6 +1,6 @@
 # Compose stateless foreign slot closures in the outer React tree
 
-Status: Accepted for the Phase 6A/6B all-foreign closure. Mixed compiled-DOM slot closures, later Flight payloads, and the cumulative Phase 0B gate remain open in #75.
+Status: Accepted for the Phase 6A all-foreign closure. ADR 0002 now owns mixed compiled-DOM projection; later Flight payloads and the cumulative Phase 0B gate remain open in #75.
 
 ## Context
 
@@ -32,8 +32,8 @@ At the `f3cd8ea` evidence checkpoint, the clean, provenance-bound real chatbot a
 
 At the `3d41cd2` checkpoint, the direct-hook role failure was gone and the all-foreign chain remained correct. Mixed compiled bridges still portaled React children from outside provider closures, so the corpus then froze the exact PromptInput and AlertDialog context errors.
 
-Field update (2026-08-24): the audit records `b17b4be` clearing both mixed client provider-context errors. The committed `e51c563` corpus artifact materializes the host-spread prompt child after hydration and completes the ordered weather turn without either error. The all-foreign chain and client handoff remain live. The prompt is still absent from server HTML, so mixed server composition remains open under #75; the next client diagnostics are separately tracked by #80 and #81.
+Field update (2026-08-24): the audit records `b17b4be` clearing both mixed client provider-context errors. The committed `e51c563` corpus artifact materializes the host-spread prompt child after hydration and completes the ordered weather turn without either error. The later ADR 0002 mixed projection has provisionally included that prompt in server HTML while preserving the turn; immutable evidence waits for its reviewed commit. The next client diagnostics remain #80 and #81.
 
 ## Limits
 
-This is not the general mixed-DOM slot solution. A component with compiled host elements, sibling child topology, conditional/match topology, state, effects, other bindings, or a transformed child keeps the existing bridge path. A bare props-object parameter without an actual JSX spread is not a child carrier, and a spread whose `children` may be overridden does not count. Phase 6C/6D still need the host-closure split, streaming/reveal/error proof, and later Flight-payload identity rather than broadening this marker or falling back the component.
+This marker remains limited to a stable all-foreign chain. Mixed host elements, sibling and conditional topology, state, effects, and other bindings use ADR 0002's separate object-DOM projection marker rather than broadening `outerComposable`. A bare props-object parameter without an actual child flow is not a carrier. Phase 6D still needs streaming/reveal/error proof and later Flight-payload identity.

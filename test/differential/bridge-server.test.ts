@@ -191,7 +191,7 @@ describe("a bridge given React children, on the server", () => {
     return (factory(injected) as Record<string, any>).Shell;
   };
 
-  it("renders the children into the slot, matching what mainline React would emit", () => {
+  it("renders mixed children in the outer tree, matching what mainline React would emit", () => {
     const Bridged = reactCompat.bridge(buildShell());
     // The shape that crashed the first real Next app, then hydration-mismatched
     // the second time around: a Server Component passing children into a
@@ -203,7 +203,85 @@ describe("a bridge given React children, on the server", () => {
       ),
     );
     expect(html).toContain("<h2>t</h2>");
-    expect(html).toMatch(/<fgr-slot[^>]*><em id="kid">kid<\/em><\/fgr-slot>/);
+    expect(html).toContain('<div id="kids"><em id="kid">kid</em></div>');
+    expect(html).not.toContain("fgr-slot");
+  });
+
+  it("composes a stateful mixed host closure in the outer render and hydrates it by identity", async () => {
+    const Ambient = React.createContext("missing");
+    const compiled = build(`
+      function Shell({ children }) {
+        const [count, setCount] = useState(0);
+        const [raw, setRaw] = useState('<b id="mixed-raw-value">raw0</b>');
+        return (
+          <section id="mixed-outer-shell">
+            <button id="mixed-outer-bump" onClick={() => setCount(count + 1)}>{count}</button>
+            <button id="mixed-raw-bump" onClick={() => setRaw('<b id="mixed-raw-value">raw1</b>')}>raw</button>
+            <div id="mixed-raw-host" dangerouslySetInnerHTML={{ __html: raw }} />
+            <div id="mixed-outer-slot">{children}</div>
+          </section>
+        );
+      }
+    `);
+    const ShellBridge = reactCompat.bridge(compiled.Shell);
+    const childRef = React.createRef<HTMLElement>();
+    function OpaqueChild() {
+      const value = React.useContext(Ambient);
+      const [state] = React.useState("retained");
+      return React.createElement("strong", { id: "mixed-outer-child", ref: childRef }, `${value}:${state}`);
+    }
+    const tree = React.createElement(
+      Ambient.Provider,
+      { value: "ambient" },
+      React.createElement(ShellBridge, null, React.createElement(OpaqueChild, { key: "opaque" })),
+    );
+
+    const html = renderBridged(() => reactRenderToString(tree));
+    expect(html).toContain('<section id="mixed-outer-shell"><button id="mixed-outer-bump">0</button>');
+    expect(html).toContain('<div id="mixed-raw-host"><b id="mixed-raw-value">raw0</b></div>');
+    expect(html).toContain('<div id="mixed-outer-slot"><strong id="mixed-outer-child">ambient:retained</strong></div>');
+    expect(html).not.toContain("<fgr-slot");
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const serverShell = container.querySelector("#mixed-outer-shell");
+    const serverChild = container.querySelector("#mixed-outer-child");
+    const complaints: string[] = [];
+    const root = await React.act(async () =>
+      hydrateRoot(container, tree, {
+        onRecoverableError: (error) => complaints.push(String(error)),
+      }),
+    );
+    await React.act(async () => {
+      await tick(3);
+    });
+
+    expect(complaints).toEqual([]);
+    expect(container.querySelector("#mixed-outer-shell")).toBe(serverShell);
+    expect(container.querySelector("#mixed-outer-child")).toBe(serverChild);
+    expect(childRef.current).toBe(serverChild);
+
+    await React.act(async () => {
+      (container.querySelector("#mixed-outer-bump") as HTMLElement).dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+      await tick();
+    });
+    expect(container.querySelector("#mixed-outer-bump")?.textContent).toBe("1");
+    expect(container.querySelector("#mixed-outer-child")).toBe(serverChild);
+
+    await React.act(async () => {
+      (container.querySelector("#mixed-raw-bump") as HTMLElement).dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+      await tick();
+    });
+    expect(container.querySelector("#mixed-raw-value")?.textContent).toBe("raw1");
+    expect(container.querySelector("#mixed-outer-child")).toBe(serverChild);
+
+    await React.act(async () => root.unmount());
+    container.remove();
   });
 
   it("composes a stateless foreign provider wrapper in the outer render and hydrates its child by identity", async () => {
@@ -344,7 +422,7 @@ describe("a bridge given React children, on the server", () => {
     container.remove();
   });
 
-  it("does not mark no-child or mixed-DOM foreign wrappers outer-composable", async () => {
+  it("distinguishes no-child wrappers, linear outer composition, and mixed host projections", async () => {
     function Provider({ children }: { children?: React.ReactNode }) {
       return React.createElement(React.Fragment, null, children);
     }
@@ -364,7 +442,8 @@ describe("a bridge given React children, on the server", () => {
       function Wrapper(props) { return <Provider {...props} children={props.children} />; }
     `);
     expect(explicitChildren.result.code).not.toContain("react-fgr.outer-composable");
-    expect(explicitChildren.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(explicitChildren.result.code).toContain("react-fgr.react-owned-slot");
+    expect(explicitChildren.result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
 
     const defaultChildren = buildWrapper(`
       function Wrapper({ children = "fallback", ...props }) { return <Provider {...props}>{children}</Provider>; }
@@ -384,19 +463,22 @@ describe("a bridge given React children, on the server", () => {
       }
     `);
     expect(siblingChild.result.code).not.toContain("react-fgr.outer-composable");
-    expect(siblingChild.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(siblingChild.result.code).toContain("react-fgr.react-owned-slot");
+    expect(siblingChild.result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
 
     const fragmentChild = buildWrapper(`
       function Wrapper({ children, ...props }) { return <>{children}</>; }
     `);
     expect(fragmentChild.result.code).not.toContain("react-fgr.outer-composable");
-    expect(fragmentChild.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(fragmentChild.result.code).toContain("react-fgr.react-owned-slot");
+    expect(fragmentChild.result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
 
     const unknownOverride = buildWrapper(`
       function Wrapper({ override, ...props }) { return <Provider {...props} {...override} />; }
     `);
     expect(unknownOverride.result.code).not.toContain("react-fgr.outer-composable");
-    expect(unknownOverride.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(unknownOverride.result.code).toContain("react-fgr.react-owned-slot");
+    expect(unknownOverride.result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
 
     const conditional = buildWrapper(`
       function Wrapper({ flag, ...props }) {
@@ -404,7 +486,8 @@ describe("a bridge given React children, on the server", () => {
       }
     `);
     expect(conditional.result.code).not.toContain("react-fgr.outer-composable");
-    expect(conditional.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(conditional.result.code).toContain("react-fgr.react-owned-slot");
+    expect(conditional.result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
 
     const sibling = compile(
       `import { Provider } from "./provider";
@@ -412,7 +495,8 @@ describe("a bridge given React children, on the server", () => {
       { inject: true, resolveLocalComponent: () => "bailout" },
     );
     expect(sibling.code).not.toContain("react-fgr.outer-composable");
-    expect(sibling.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(sibling.code).toContain("react-fgr.react-owned-slot");
+    expect(sibling.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
 
     const localClass = compile(`
       class Legacy extends React.Component {
@@ -421,7 +505,8 @@ describe("a bridge given React children, on the server", () => {
       function Wrapper(props) { return <Legacy {...props} />; }
     `, { inject: true });
     expect(localClass.code).not.toContain("react-fgr.outer-composable");
-    expect(localClass.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(localClass.code).toContain("react-fgr.react-owned-slot");
+    expect(localClass.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
 
     const mixed = buildWrapper(`
       function Wrapper({ value, ...props }) {
@@ -429,14 +514,22 @@ describe("a bridge given React children, on the server", () => {
       }
     `);
     expect(mixed.result.code).not.toContain("react-fgr.outer-composable");
-    expect(mixed.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    expect(mixed.result.code).toContain("react-fgr.react-owned-slot");
+    expect(mixed.result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("react-owned-slot");
     const Bridged = reactCompat.bridge(mixed.Wrapper);
+    let childClicks = 0;
     function App() {
       const [label, setLabel] = React.useState("kid0");
       return React.createElement(
         Bridged,
         { value: "v" },
-        React.createElement("em", { id: "mixed-slot-child", onClick: () => setLabel("kid1") }, label),
+        React.createElement("em", {
+          id: "mixed-slot-child",
+          onClick: () => {
+            childClicks++;
+            setLabel("kid1");
+          },
+        }, label),
       );
     }
     const container = document.createElement("div");
@@ -446,9 +539,12 @@ describe("a bridge given React children, on the server", () => {
     await tick(4);
     const child = container.querySelector("#mixed-slot-child");
     expect(container.querySelector(".chrome #mixed-slot-child")?.textContent).toBe("kid0");
-    expect(container.querySelector("fgr-slot")).not.toBeNull();
-    (child as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await tick(3);
+    expect(container.querySelector("fgr-slot")).toBeNull();
+    await React.act(async () => {
+      (child as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick(3);
+    });
+    expect(childClicks).toBe(1);
     expect(container.querySelector("#mixed-slot-child")).toBe(child);
     expect(child?.textContent).toBe("kid1");
     root.unmount();

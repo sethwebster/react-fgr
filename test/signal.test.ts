@@ -9,6 +9,7 @@ import {
   layoutEffect,
   onCleanup,
   passiveEffect,
+  prepareCommitEffects,
   scope,
   setCatcher,
   signal,
@@ -377,6 +378,32 @@ describe("flush failure safety", () => {
       "passive-a:1",
       "passive-b:1",
     ]);
+  });
+
+  it("keeps prepared commit effects inert until their host commits", () => {
+    const log: string[] = [];
+    let dispose!: () => void;
+    const prepared = prepareCommitEffects(() =>
+      createRoot((rootDispose) => {
+        dispose = rootDispose;
+        layoutEffect(() => {
+          log.push("layout");
+          return () => log.push("layout-cleanup");
+        });
+        passiveEffect(() => {
+          log.push("passive");
+          return () => log.push("passive-cleanup");
+        });
+      }),
+    );
+
+    expect(log).toEqual([]);
+    prepared.commit();
+    expect(log).toEqual(["layout", "passive"]);
+    prepared.commit();
+    expect(log).toEqual(["layout", "passive"]);
+    dispose();
+    expect(log).toEqual(["layout", "passive", "layout-cleanup", "passive-cleanup"]);
   });
 
   it("attaches remaining refs and runs later phases when a ref callback throws", () => {

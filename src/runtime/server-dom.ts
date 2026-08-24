@@ -25,7 +25,18 @@ export class ServerNode {
   nodeType = TEXT;
   parentNode: ServerNode | null = null;
   children: ServerNode[] = [];
-  data = "";
+  private _data = "";
+
+  constructor(readonly notify: () => void = () => {}) {}
+
+  get data(): string {
+    return this._data;
+  }
+
+  set data(value: string) {
+    this._data = value;
+    this.notify();
+  }
 
   get childNodes(): ServerNode[] {
     return this.children;
@@ -55,16 +66,19 @@ export class ServerNode {
 
   set textContent(value: string) {
     this.children = [];
-    if (value) this.appendChild(new ServerText(value));
+    if (value) this.appendChild(new ServerText(value, this.notify));
+    this.notify();
   }
 
   insertBefore<T extends ServerNode>(node: T, marker: ServerNode | null): T {
+    if (this instanceof ServerElement) this.rawHTML = null;
     const incoming = node.nodeType === FRAGMENT ? node.children.slice() : [node];
     if (node.nodeType === FRAGMENT) node.children = [];
     for (const child of incoming) child.parentNode?.remove(child);
     const at = marker ? this.children.indexOf(marker) : -1;
     this.children.splice(at === -1 ? this.children.length : at, 0, ...incoming);
     for (const child of incoming) child.parentNode = this;
+    this.notify();
     return node;
   }
 
@@ -81,10 +95,11 @@ export class ServerNode {
     for (const child of this.children) child.parentNode = null;
     this.children = [];
     for (const node of nodes) this.appendChild(node);
+    this.notify();
   }
 
   cloneNode(deep = false): ServerNode {
-    const copy = new ServerNode();
+    const copy = new ServerNode(this.notify);
     copy.nodeType = this.nodeType;
     copy.data = this.data;
     if (deep) for (const child of this.children) copy.appendChild(child.cloneNode(true));
@@ -96,28 +111,29 @@ export class ServerNode {
     if (at === -1) return;
     this.children.splice(at, 1);
     child.parentNode = null;
+    this.notify();
   }
 }
 
 export class ServerText extends ServerNode {
-  constructor(data: string) {
-    super();
+  constructor(data: string, notify?: () => void) {
+    super(notify);
     this.nodeType = TEXT;
     this.data = data;
   }
   cloneNode(): ServerNode {
-    return new ServerText(this.data);
+    return new ServerText(this.data, this.notify);
   }
 }
 
 export class ServerComment extends ServerNode {
-  constructor(data: string) {
-    super();
+  constructor(data: string, notify?: () => void) {
+    super(notify);
     this.nodeType = COMMENT;
     this.data = data;
   }
   cloneNode(): ServerNode {
-    return new ServerComment(this.data);
+    return new ServerComment(this.data, this.notify);
   }
 }
 
@@ -129,20 +145,20 @@ export class ServerComment extends ServerNode {
  * because React owns everything in there.
  */
 export class ServerRaw extends ServerNode {
-  constructor(public html: string) {
-    super();
+  constructor(public html: string, notify?: () => void) {
+    super(notify);
     this.nodeType = RAW;
   }
   cloneNode(): ServerNode {
-    return new ServerRaw(this.html);
+    return new ServerRaw(this.html, this.notify);
   }
 }
 
 class ServerFragment extends ServerNode {
   /** True for the fragment a render owns, so nodes inside it report as connected. */
   root = false;
-  constructor() {
-    super();
+  constructor(notify?: () => void) {
+    super(notify);
     this.nodeType = FRAGMENT;
   }
 }
@@ -150,11 +166,14 @@ class ServerFragment extends ServerNode {
 /** The subset of CSSStyleDeclaration the runtime's style binding uses. */
 class ServerStyle {
   properties = new Map<string, string>();
+  constructor(private notify: () => void) {}
   setProperty(name: string, value: string): void {
     this.properties.set(name, value);
+    this.notify();
   }
   removeProperty(name: string): void {
     this.properties.delete(name);
+    this.notify();
   }
   get cssText(): string {
     return [...this.properties].map(([name, value]) => `${name}:${value}`).join(";");
@@ -163,22 +182,42 @@ class ServerStyle {
 
 export class ServerElement extends ServerNode {
   attributes = new Map<string, string>();
-  style = new ServerStyle();
+  style: ServerStyle;
+  properties = new Map<string, unknown>();
+  eventListeners = new Map<string, { type: string; capture: boolean; handler: unknown; reactName?: string }>();
+  reactProps = new Map<string, unknown>();
+  reactRef: unknown;
+  rawHTML: string | null = null;
 
   constructor(
     readonly tagName: string,
     readonly namespace: string | null = null,
+    notify?: () => void,
   ) {
-    super();
+    super(notify);
     this.nodeType = ELEMENT;
+    this.style = new ServerStyle(this.notify);
+    for (const property of PROPERTY_PROPS) {
+      Object.defineProperty(this, property, {
+        configurable: true,
+        enumerable: true,
+        get: () => this.properties.get(property),
+        set: (value: unknown) => {
+          this.properties.set(property, value);
+          this.notify();
+        },
+      });
+    }
   }
 
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
+    this.notify();
   }
 
   removeAttribute(name: string): void {
     this.attributes.delete(name);
+    this.notify();
   }
 
   /**
@@ -222,14 +261,35 @@ export class ServerElement extends ServerNode {
     return this.attributes.get(name) ?? null;
   }
 
-  addEventListener(): void {
-    // Server output has no event loop; delegation is the client's business.
+  addEventListener(type: string, handler: unknown, options?: boolean | { capture?: boolean }): void {
+    const capture = typeof options === "boolean" ? options : !!options?.capture;
+    this.setReactEvent(type, capture, handler);
   }
 
-  removeEventListener(): void {}
+  removeEventListener(type: string, _handler: unknown, options?: boolean | { capture?: boolean }): void {
+    const capture = typeof options === "boolean" ? options : !!options?.capture;
+    this.eventListeners.delete(`${type}:${capture ? 1 : 0}`);
+    this.notify();
+  }
+
+  setReactEvent(type: string, capture: boolean, handler: unknown, reactName?: string): void {
+    this.eventListeners.set(`${type}:${capture ? 1 : 0}`, { type, capture, handler, ...(reactName ? { reactName } : {}) });
+    this.notify();
+  }
+
+  setReactRef(ref: unknown): void {
+    this.reactRef = ref;
+    this.notify();
+  }
+
+  setReactProp(name: string, value: unknown): void {
+    this.reactProps.set(name, value);
+    this.notify();
+  }
 
   set innerHTML(html: string) {
-    this.replaceChildren(...parseHtml(html));
+    this.replaceChildren(...parseHtml(html, this.notify));
+    this.rawHTML = html;
   }
 
   get content(): ServerNode {
@@ -238,9 +298,13 @@ export class ServerElement extends ServerNode {
   }
 
   cloneNode(deep = false): ServerNode {
-    const copy = new ServerElement(this.tagName, this.namespace);
+    const copy = new ServerElement(this.tagName, this.namespace, this.notify);
     copy.attributes = new Map(this.attributes);
-    for (const name of PROPERTY_PROPS) if (name in this) (copy as any)[name] = (this as any)[name];
+    copy.properties = new Map(this.properties);
+    copy.eventListeners = new Map(this.eventListeners);
+    copy.reactProps = new Map(this.reactProps);
+    copy.reactRef = this.reactRef;
+    copy.rawHTML = this.rawHTML;
     for (const [name, value] of this.style.properties) copy.style.setProperty(name, value);
     if (deep) for (const child of this.children) copy.appendChild(child.cloneNode(true));
     return copy;
@@ -260,9 +324,24 @@ export const serverDocument = {
   },
 };
 
+/** A persistent object-tree backend whose mutations publish a React snapshot. */
+export function projectionDocument(notify: () => void) {
+  return {
+    createElement: (tag: string) => new ServerElement(tag, null, notify),
+    createElementNS: (namespace: string, tag: string) => new ServerElement(tag, namespace, notify),
+    createTextNode: (data: string) => new ServerText(data, notify),
+    createComment: (data: string) => new ServerComment(data, notify),
+    createDocumentFragment: () => new ServerFragment(notify),
+    addEventListener: () => {},
+    get body(): ServerElement {
+      throw new Error("react-fgr: a projected graph has no document.body; give <Portal> an explicit target");
+    },
+  };
+}
+
 /** A fragment a render owns: nodes inside it report `isConnected`. */
-export function serverRoot(): ServerNode {
-  const fragment = new ServerFragment();
+export function serverRoot(notify?: () => void): ServerNode {
+  const fragment = new ServerFragment(notify);
   fragment.root = true;
   return fragment;
 }
@@ -275,7 +354,7 @@ const TAG = /<(\/?)([a-zA-Z][-a-zA-Z0-9:]*)((?:\s+[^\s/>"'=]+(?:\s*=\s*(?:"[^"]*
 const ATTRIBUTE = /([^\s/>"'=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
 /** Parses the compiler's own template HTML into server nodes. */
-export function parseHtml(html: string): ServerNode[] {
+export function parseHtml(html: string, notify?: () => void): ServerNode[] {
   const roots: ServerNode[] = [];
   const stack: ServerElement[] = [];
   let index = 0;
@@ -285,7 +364,7 @@ export function parseHtml(html: string): ServerNode[] {
     else roots.push(node);
   };
   const text = (value: string) => {
-    if (value) push(new ServerText(unescapeHtml(value)));
+    if (value) push(new ServerText(unescapeHtml(value), notify));
   };
 
   while (index < html.length) {
@@ -299,7 +378,7 @@ export function parseHtml(html: string): ServerNode[] {
     if (html.startsWith("<!--", index)) {
       const end = html.indexOf("-->", index);
       const stop = end === -1 ? html.length : end;
-      push(new ServerComment(html.slice(index + 4, stop)));
+      push(new ServerComment(html.slice(index + 4, stop), notify));
       index = stop + 3;
       continue;
     }
@@ -319,7 +398,7 @@ export function parseHtml(html: string): ServerNode[] {
       if (at !== -1) stack.length = at;
       continue;
     }
-    const element = new ServerElement(tag.toLowerCase());
+    const element = new ServerElement(tag.toLowerCase(), null, notify);
     ATTRIBUTE.lastIndex = 0;
     for (let attribute = ATTRIBUTE.exec(attributes); attribute; attribute = ATTRIBUTE.exec(attributes)) {
       element.setAttribute(attribute[1], unescapeHtml(attribute[2] ?? attribute[3] ?? attribute[4] ?? ""));

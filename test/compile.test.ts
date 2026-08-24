@@ -362,9 +362,9 @@ describe("attributes and events", () => {
         );
       }
     `);
-    expect(code).toContain('addEventListener("click", a, true)');
-    expect(code).toContain('delegate(_$n0, "dblclick", a)');
-    expect(code).toContain('delegate(_$n0, "click", (..._$args) => (readSource(flip) ? b : a)?.(..._$args))');
+    expect(code).toContain('listen(_$r, "click", a, true, "onClickCapture")');
+    expect(code).toContain('delegate(_$n0, "dblclick", a, "onDoubleClick")');
+    expect(code).toContain('delegate(_$n0, "click", (..._$args) => (readSource(flip) ? b : a)?.(..._$args), "onClick")');
   });
 });
 
