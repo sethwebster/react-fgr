@@ -3,6 +3,32 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — The first chatbot trace records inputs, not a lucky live turn (#64)
+
+Learned: the surviving clean `vercel/chatbot` clone is pinned at `c2f8235`, and
+its own `lib/ai/models.mock.ts` supplies a better first replay source than the
+earlier gateway run: weather text, token usage, stream IDs, word boundaries,
+trailing spaces, and one 10 ms delay after each of nine deltas are all in one
+Git blob (`efcc7a1`). No network request occurs in that flow, so the artifact
+records `network: none` instead of silently omitting network evidence.
+
+Decided: replay is a strict cursor over unstable inputs. A cursor under each
+reserved arm label must ask for
+the same channel, operation, and canonical request at the next sequence; every
+event must be consumed exactly once. Clock advances are returned as data and
+never slept, so the 90 ms upstream schedule is verified without introducing
+90 ms of test timing or scheduler variance.
+
+Deferred: these are three independent cursors through one shared consumer, not
+three runtime integrations. The labels reserve the eventual React-control,
+candidate, and reference roles and make failures attributable; binding the
+recording to those real arms belongs to the later full-app corpus child.
+
+Decided: the artifact identity is SHA-256 over validated canonical bytes, while
+upstream provenance carries repository, commit, path, and Git blob. The content
+identity answers whether arms used the same recording; the blob answers whether
+the recording still names the source it claims.
+
 ## 2026-08-23 — The compiled-shell control measures the owner that worked (#63)
 
 Learned: the real `compiled-shell-react-app` control needs no artificial

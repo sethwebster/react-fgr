@@ -65,9 +65,11 @@ All persisted text uses UTF-8 and one trailing newline. Re-normalizing a canonic
 
 `compareRuntimeWorkReports` supplies the checks that one report cannot perform. The caller names required observed fields. Requiring `domMutations` also requires `domMutationObserverTotal`. The validator requires one fixture, trace, and recorded-input identity; checks attributed mutations against the observer total; and requires repeated reports for the same arm to be byte-identical. Different arms may have different work counts.
 
-### Later Phase 0 child: recorded inputs and traces
+### Recorded inputs and traces
 
 Record network responses, model tokens, clock reads, random values, and external-store emissions at the boundary where the application observes them. Each record carries a fixture-local sequence number. Replay uses that sequence, not wall time. Object keys are sorted; event and token arrays retain recorded order. Secrets and transport-only headers are excluded before persistence.
+
+`test/corpus/fixtures/chatbot-weather.json` records the weather response and 10 ms word-stream clock advances from `vercel/chatbot` commit `c2f8235`, Git blob `efcc7a1`. Its network channel is explicitly `none`. `test/corpus/recorded-inputs.test.ts` drives three independent replay cursors through one shared consumer under the reserved labels `react-control`, `candidate`, and `reference`; no React render, compiled candidate, or reference implementation consumes the fixture yet. Every cursor sees the same canonical artifact without sleeping, and wrong, missing, extra, or out-of-order reads fail by label and sequence. Identity is computed over validated canonical bytes, not the source formatting of the JSON file.
 
 ### Later Phase 0 child: server HTML and Suspense markers
 

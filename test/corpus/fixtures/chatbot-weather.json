@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "fixture": "vercel-chatbot-weather-mock",
+  "provenance": {
+    "repo": "vercel/chatbot",
+    "commit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+    "path": "lib/ai/models.mock.ts",
+    "blob": "efcc7a1c9ba834acda0f9f6e5b0ccb9c41328e53"
+  },
+  "channels": {
+    "network": "none",
+    "model": "recorded",
+    "clock": "recorded"
+  },
+  "events": [
+    {
+      "sequence": 0,
+      "channel": "model",
+      "operation": "stream.start",
+      "request": { "prompt": "What is the weather?" },
+      "response": { "id": "t1", "type": "text-start" }
+    },
+    {
+      "sequence": 1,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 0 },
+      "response": { "delta": "The ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 2,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 0 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 3,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 1 },
+      "response": { "delta": "weather ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 4,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 1 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 5,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 2 },
+      "response": { "delta": "in ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 6,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 2 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 7,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 3 },
+      "response": { "delta": "San ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 8,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 3 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 9,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 4 },
+      "response": { "delta": "Francisco ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 10,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 4 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 11,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 5 },
+      "response": { "delta": "is ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 12,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 5 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 13,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 6 },
+      "response": { "delta": "sunny ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 14,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 6 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 15,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 7 },
+      "response": { "delta": "and ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 16,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 7 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 17,
+      "channel": "model",
+      "operation": "stream.delta",
+      "request": { "index": 8 },
+      "response": { "delta": "72°F. ", "id": "t1", "type": "text-delta" }
+    },
+    {
+      "sequence": 18,
+      "channel": "clock",
+      "operation": "advance",
+      "request": { "afterDelta": 8 },
+      "response": { "milliseconds": 10 }
+    },
+    {
+      "sequence": 19,
+      "channel": "model",
+      "operation": "stream.end",
+      "request": { "id": "t1" },
+      "response": { "id": "t1", "type": "text-end" }
+    },
+    {
+      "sequence": 20,
+      "channel": "model",
+      "operation": "stream.finish",
+      "request": { "modelId": "mock-model" },
+      "response": {
+        "finishReason": "stop",
+        "type": "finish",
+        "usage": {
+          "inputTokens": { "cacheRead": 0, "cacheWrite": 0, "noCache": 10, "total": 10 },
+          "outputTokens": { "reasoning": 0, "text": 20, "total": 20 }
+        }
+      }
+    }
+  ]
+}
