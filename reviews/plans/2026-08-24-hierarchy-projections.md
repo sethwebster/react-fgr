@@ -151,25 +151,47 @@ This should be a compiler-only change:
 provides lazy evaluation, equality cutoff, ownership, disposal, errors,
 transitions, and dynamic dependency tracking for getter calls.
 
+## Performance impact
+
+The gain comes from moving the equality cutoff ahead of expensive downstream
+work. A root replacement still runs each projection's cheap property read and
+equality check, but only a projection whose selected leaf changed wakes its
+consumer. For a sparse update among `P` projected leaves and `C` changed leaves,
+selector work remains `O(P)` while downstream work falls from `O(P)` to `O(C)`.
+
+The focused workload updates one leaf among 128 and gives every leaf an
+expensive downstream computation. It measured:
+
+| Measurement | Root-dependent | Compiler projection | Improvement |
+| --- | ---: | ---: | ---: |
+| Expensive leaf calls | 128 | 1 | 99.2% fewer |
+| Synchronous update and flush | 5.12 ms | 0.26 ms | 94.9% lower; 19.7x faster |
+| Complete browser operation | 38.27 ms | 32.32 ms | 15.5% lower; 1.18x faster |
+
+The synchronous result isolates graph execution and downstream computation.
+It does not eliminate selector fan-out: the projection arm performed 129 cheap
+graph computations for the 128 leaves, compared with 128 expensive
+root-dependent computations. The complete-operation result also includes
+browser event and paint overhead, so its wall-clock improvement is smaller.
+
+This optimization is therefore strongest for sparse changes with meaningful
+work after a deep read. It should be close to neutral for direct scalar sinks,
+which retain their existing equality and fusion path, and for whole-root
+replacement, where every selected leaf changes. The whole-root control kept
+128 expensive calls in both arms and measured 38.16 ms versus 38.94 ms, a
+non-significant difference (`p = 0.85`).
+
+The compiler recovery added 768 bytes to the benchmark fixture's production
+JavaScript bundle (35,695 to 36,463 bytes before compression), about 2.2% for
+that deliberately small fixture. It adds no runtime primitive or application
+API.
+
 ## Evidence
 
-The focused browser workload updates one leaf among 128 and makes every leaf's
-downstream work deliberately expensive. Target order rotates within the run,
-DOM output and call counts are correctness gates, and whole-root replacement is
-the adversarial control.
-
-- Sparse expensive calls fell from 128 to 1.
-- Sparse synchronous update and flush fell from 5.12 ms to 0.26 ms with
-  equality projections.
-- The inline compiler-recovery run improved the complete measured operation
-  from 38.27 ms to 32.32 ms, with a 95% difference interval of
-  `[-10.96, -1.38] ms` and Holm-adjusted `p = 0.0003`.
-- Whole-root replacement kept 128 calls in both arms and found no significant
-  loss: 38.16 ms versus 38.94 ms, `p = 0.85`.
-- The inline-recovery fixture added 768 bytes to its production JavaScript
-  bundle (35,695 to 36,463 bytes before compression).
-
-Evidence:
+Target order rotates within each browser run. Identical DOM and expected call
+counts are correctness gates, and whole-root replacement is the adversarial
+control. The complete-operation improvement had a 95% difference interval of
+`[-10.96, -1.38] ms` and Holm-adjusted `p = 0.0003`.
 
 - [Inline recovery browser run](https://github.com/sethwebster/react-fgr/blob/8208fb9/bench/results/2026-08-23T10-15-56-962Z-hierarchy/REPORT.md)
 - [Equality projection comparison](https://github.com/sethwebster/react-fgr/blob/8208fb9/bench/results/2026-08-23T11-35-18-201Z-hierarchy/REPORT.md)

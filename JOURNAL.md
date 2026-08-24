@@ -17,6 +17,13 @@ derivations and inline members feeding user computation become ordinary
 IR, lowering, runtime, write, or public API changes are needed. The complete
 path-write and mutable-state work remains on `codex/hierarchy-experiments`.
 
+Learned: after rebasing this work onto v0.2.23, `test/next-loader.test.ts`
+initially exercised stale generated output in `packages/next/dist` and failed
+the new React-fallback sibling cases. `npm run build` regenerated the adapter;
+the focused file and the subsequent 949-test full run passed. When upstream
+changes the Next loader, build before treating its generated-output tests as a
+compiler regression.
+
 ## 2026-09-07 — `lazy` dispatches on what it loaded (#107)
 
 Learned: #105's fix covered suspension only. The runtime's `lazy` always
@@ -2432,6 +2439,7 @@ entry islands it correctly at call sites. The convention-consistency fixtures
 were rebuilt on spread/rest-prop bailouts, since their old no-JSX trigger now
 compiles; the demotion rule's remaining honest trigger is a claimed unit that
 bails.
+
 ## 2026-08-22 — Wrapped and aliased exports resolve; memo(X) bridges at the seam (#38, v0.2.20)
 
 Learned: the manifest gap had a worse sibling on the seam side — `export
