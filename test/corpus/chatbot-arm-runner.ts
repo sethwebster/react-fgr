@@ -45,10 +45,20 @@ const weatherText = modelResponses
   .map((response) => response.delta)
   .join("")
   .trimEnd();
-const slotContextErrors = [
-  "usePromptInputAttachments must be used within a PromptInput or PromptInputProvider",
-  "`AlertDialogCancel` must be used within `AlertDialogContent`",
+const keyWarning = "react-warning:key-special-prop:Bridged";
+const propSourceErrors = [
+  keyWarning,
+  "react-fgr: an internal signal source reached the `data-type` prop; a value crossed a compiled seam without being read. This is a react-fgr bug — please report it.",
 ];
+
+function assertNeverOutcome(outcome: never): never {
+  throw new Error(`chatbot runner has no gate for outcome ${String(outcome)}`);
+}
+
+function canonicalBrowserError(message: string): string {
+  if (message.includes("`key` is not a prop") && message.includes("Bridged")) return keyWarning;
+  return message;
+}
 
 function digest(value: string | Buffer): string {
   return createHash("sha256").update(value).digest("hex");
@@ -329,15 +339,16 @@ try {
       emptySlots.push("fgr-slot:&:/&");
     }
   }
+  const inputInServerHtml = serverHtml.includes("multimodal-input");
 
   browser = await puppeteer.launch({ headless: true });
   const page = await browser.newPage();
   const browserErrors: string[] = [];
   let promptSubmitted = false;
   page.on("console", (message) => {
-    if (message.type() === "error") browserErrors.push(message.text());
+    if (message.type() === "error") browserErrors.push(canonicalBrowserError(message.text()));
   });
-  page.on("pageerror", (error) => browserErrors.push(error instanceof Error ? error.message : String(error)));
+  page.on("pageerror", (error) => browserErrors.push(canonicalBrowserError(error instanceof Error ? error.message : String(error))));
   await page.setCookie({ name: "authjs.session-token", value: token, url: origin, httpOnly: true, sameSite: "Lax" });
   await page.setRequestInterception(true);
   const localHost = new URL(origin).host;
@@ -385,13 +396,17 @@ try {
     new MutationObserver(sample).observe(document.body, { childList: true, characterData: true, subtree: true });
     window.__fgrTrace = trace;
   })()`);
-  const input = await page.$('[data-testid="multimodal-input"]');
+  let input = await page.$('[data-testid="multimodal-input"]');
+  const inputWait = arm.expected === "prop-source-failure" ? 30_000 : 0;
+  if (!input && inputWait) {
+    input = await page.waitForSelector('[data-testid="multimodal-input"]', { timeout: inputWait }).catch(() => null);
+  }
   let weather = false;
   let promptBeforeWeather = false;
   if (input) {
     await input.type(prompt);
     await page.click('[data-testid="send-button"]');
-    if (arm.expected === "pass") {
+    if (arm.expected === "pass" || arm.expected === "prop-source-failure") {
       await page.waitForFunction(
         (expectedPrompt, expectedWeather) => {
           const text = document.body.innerText;
@@ -424,25 +439,41 @@ try {
   const errorPage = bodyText.includes("This page couldn’t load");
 
   if (!weatherInitiallyAbsent) throw new Error(`${arm.id}: weather text existed before the submitted trace`);
-  if (arm.expected === "pass" && (!input || !promptSubmitted || !promptObserved || !weather || !promptBeforeWeather || errorObserved || errorAfterWeather || browserErrors.length || errorPage || emptySlots.length !== 0)) {
-    throw new Error(`${arm.id}: expected passing ordered weather trace, got input=${!!input} weather=${weather} promptBeforeWeather=${promptBeforeWeather} emptySlots=${emptySlots.length} errorPage=${errorPage} body=${JSON.stringify(bodyText.slice(0, 500))} errors=${browserErrors.join(" | ")} server=${JSON.stringify(logs.slice(-2_000))}`);
-  }
-  if (arm.expected === "empty-ssr" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || errorObserved || errorAfterWeather || contextFailure || errorPage || emptySlots.length !== 1)) {
-    throw new Error(`${arm.id}: expected only the empty SSR signature, got input=${!!input} weather=${weather} emptySlots=${emptySlots.length} contextFailure=${contextFailure} errorPage=${errorPage}`);
-  }
-  if (arm.expected === "context-failure" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || !errorObserved || errorAfterWeather || !contextFailure || !errorPage || emptySlots.length !== 0)) {
-    throw new Error(`${arm.id}: expected only the #50 context failure after non-empty SSR`);
-  }
-  if (arm.expected === "context-failure-uncaught" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || errorObserved || errorAfterWeather || !contextFailure || browserErrors.length !== 1 || errorPage || emptySlots.length !== 0)) {
-    throw new Error(`${arm.id}: expected one uncaught context failure before input mount`);
-  }
-  const exactSlotContextErrors = JSON.stringify(browserErrors) === JSON.stringify(slotContextErrors);
-  if (arm.expected === "slot-context-failure" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || !errorObserved || errorAfterWeather || contextFailure || !exactSlotContextErrors || !errorPage || emptySlots.length !== 0)) {
-    throw new Error(`${arm.id}: expected only the two mixed-slot context failures before input mount, got input=${!!input} errorObserved=${errorObserved} contextFailure=${contextFailure} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);
-  }
+  const exactPropSourceErrors = JSON.stringify(browserErrors) === JSON.stringify(propSourceErrors);
   const renderableFailure = browserErrors.some((message) => message.includes("Objects are not valid as a React child (found: [object HTMLDivElement])"));
-  if (arm.expected === "renderable-failure" && (!input || !promptSubmitted || !promptObserved || !weather || !promptBeforeWeather || !errorObserved || !errorAfterWeather || !renderableFailure || !errorPage || emptySlots.length !== 0)) {
-    throw new Error(`${arm.id}: expected observed prompt submission followed by the #51 renderable failure, got input=${!!input} promptSubmitted=${promptSubmitted} promptObserved=${promptObserved} weather=${weather} promptBeforeWeather=${promptBeforeWeather} renderableFailure=${renderableFailure} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);
+  switch (arm.expected) {
+    case "pass":
+      if (!input || !promptSubmitted || !promptObserved || !weather || !promptBeforeWeather || errorObserved || errorAfterWeather || browserErrors.length || errorPage || emptySlots.length !== 0) {
+        throw new Error(`${arm.id}: expected passing ordered weather trace, got input=${!!input} weather=${weather} promptBeforeWeather=${promptBeforeWeather} emptySlots=${emptySlots.length} errorPage=${errorPage} body=${JSON.stringify(bodyText.slice(0, 500))} errors=${browserErrors.join(" | ")} server=${JSON.stringify(logs.slice(-2_000))}`);
+      }
+      break;
+    case "empty-ssr":
+      if (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || errorObserved || errorAfterWeather || contextFailure || errorPage || emptySlots.length !== 1) {
+        throw new Error(`${arm.id}: expected only the empty SSR signature, got input=${!!input} weather=${weather} emptySlots=${emptySlots.length} contextFailure=${contextFailure} errorPage=${errorPage}`);
+      }
+      break;
+    case "context-failure":
+      if (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || !errorObserved || errorAfterWeather || !contextFailure || !errorPage || emptySlots.length !== 0) {
+        throw new Error(`${arm.id}: expected only the #50 context failure after non-empty SSR`);
+      }
+      break;
+    case "context-failure-uncaught":
+      if (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || errorObserved || errorAfterWeather || !contextFailure || browserErrors.length !== 1 || errorPage || emptySlots.length !== 0) {
+        throw new Error(`${arm.id}: expected one uncaught context failure before input mount`);
+      }
+      break;
+    case "prop-source-failure":
+      if (inputInServerHtml || !input || !promptSubmitted || !promptObserved || !weather || !weatherInitiallyAbsent || !promptBeforeWeather || errorObserved || errorAfterWeather || contextFailure || !exactPropSourceErrors || errorPage || emptySlots.length !== 0) {
+        throw new Error(`${arm.id}: expected the ordered client-only weather trace plus only the body-props source failure and key warning, got serverInput=${inputInServerHtml} input=${!!input} promptSubmitted=${promptSubmitted} promptObserved=${promptObserved} weather=${weather} weatherInitiallyAbsent=${weatherInitiallyAbsent} promptBeforeWeather=${promptBeforeWeather} errorObserved=${errorObserved} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);
+      }
+      break;
+    case "renderable-failure":
+      if (!input || !promptSubmitted || !promptObserved || !weather || !promptBeforeWeather || !errorObserved || !errorAfterWeather || !renderableFailure || !errorPage || emptySlots.length !== 0) {
+        throw new Error(`${arm.id}: expected observed prompt submission followed by the #51 renderable failure, got input=${!!input} promptSubmitted=${promptSubmitted} promptObserved=${promptObserved} weather=${weather} promptBeforeWeather=${promptBeforeWeather} renderableFailure=${renderableFailure} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);
+      }
+      break;
+    default:
+      assertNeverOutcome(arm.expected);
   }
 
   const runResult: ChatbotRunResult = {
@@ -460,7 +491,7 @@ try {
       canonicalSha256: digest(canonicalHtml),
       semanticSha256: digest(semanticHtml),
       emptySlotSignature: emptySlots,
-      inputInServerHtml: serverHtml.includes("multimodal-input"),
+      inputInServerHtml,
     },
     browser: {
       input: !!input,

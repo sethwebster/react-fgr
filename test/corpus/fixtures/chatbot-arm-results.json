@@ -60,7 +60,7 @@
       "run": {
         "schemaVersion": 1,
         "arm": "active-candidate",
-        "expected": "slot-context-failure",
+        "expected": "prop-source-failure",
         "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
         "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
         "provenance": {
@@ -71,36 +71,36 @@
           "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
           "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
           "reactFgr": "1",
-          "packageCommit": "3d41cd2c3ee4d3a744705a24cb8c11d8d72178ac",
+          "packageCommit": "e51c5634d4f2d6315cbcdbe0e72657435018aaa5",
           "packageOverlays": [],
-          "coreArtifactsSha256": "9b287c598c3db94d86e4d943aed1c14a94d2e9fca37f048cdb13357b1c85ea74",
+          "coreArtifactsSha256": "2c5a2b3165c6e9bc87b52a96d44610b63574337e0121b3b57d07084ce928954d",
           "nextArtifactsSha256": "91de49d793b2f2d06f54ae3239a0dc0fef2c207deef57d3b9aa4c5204520c247"
         },
         "server": {
           "status": 200,
           "path": "/",
           "chatRoute": true,
-          "bytes": 74658,
-          "canonicalSha256": "6c235ff0aa63638f73b4e7b01d37b3dea7021962e46c2be078439aa31173df5a",
-          "semanticSha256": "5f3860d345de540da66550f477c8cef3eb69abea6625743842a8740b490eacd8",
+          "bytes": 79481,
+          "canonicalSha256": "f7616697d2998415508d14283e994c4bf3ca784dd09d3a11aadf5951e01551c4",
+          "semanticSha256": "ee8deb40da13780a382ff0408c27b7967d806d3b5a91cc2b30094c2fe6689397",
           "emptySlotSignature": [],
           "inputInServerHtml": false
         },
         "browser": {
-          "input": false,
-          "promptSubmitted": false,
-          "promptObserved": false,
-          "weather": false,
+          "input": true,
+          "promptSubmitted": true,
+          "promptObserved": true,
+          "weather": true,
           "weatherInitiallyAbsent": true,
-          "promptBeforeWeather": false,
-          "errorObserved": true,
+          "promptBeforeWeather": true,
+          "errorObserved": false,
           "errorAfterWeather": false,
           "contextFailure": false,
           "errors": [
-            "usePromptInputAttachments must be used within a PromptInput or PromptInputProvider",
-            "`AlertDialogCancel` must be used within `AlertDialogContent`"
+            "react-warning:key-special-prop:Bridged",
+            "react-fgr: an internal signal source reached the `data-type` prop; a value crossed a compiled seam without being read. This is a react-fgr bug — please report it."
           ],
-          "errorPage": true
+          "errorPage": false
         }
       }
     },

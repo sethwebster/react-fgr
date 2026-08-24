@@ -3,6 +3,39 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Host-spread prompt mounts; body props leak bridge sources (#77/#80)
+
+Learned: Puppeteer's text for React's parameterized `key` warning preserved an
+unsubstituted `%s` while appending `Bridged`, so freezing it confused capture
+format with semantics. The field runner now canonicalizes only that recognized
+React warning to `react-warning:key-special-prop:Bridged`; unexpected console
+text remains raw and therefore still fails the exact ordered gate.
+
+Learned: matching a runner's hand-written outcome-name set to the manifest
+vocabulary did not prove that each outcome had a behavioral assertion. The
+final #77 evidence review caught that false exhaustiveness claim. Outcome
+validation now dispatches through an exhaustive switch whose `never` arm makes
+a newly admitted outcome fail typecheck until its field gate exists.
+
+Learned: a fresh `c2f8235` consumer built from clean package commit `e51c563`
+advances through the full ordered weather turn. The server response has semantic
+digest `ee8deb40…` and zero empty slots; Chromium mounts the prompt, submits it,
+observes the prompt before the complete weather text, and keeps the page live.
+Two maintained reruns reproduce the same stable fields. #77 is no longer the
+field blocker.
+
+Learned: `Toast(props)` then executes `const { type } = props` inside its body.
+The compiler leaves that declaration plain, so a React bridge's compact source
+reaches `data-type`; #80 records the general body-destructuring role gap. A
+separate rest-props bridge enumerates React's reserved `key` and triggers its
+special-prop warning; #81 records that boundary. `rfx --graph` keeps `Toast`
+native and labels `data-type` static, matching the emitted source leak.
+
+Deferred: the prompt is still absent from server HTML even though it mounts on
+the client, so #75's mixed server representation and hydration handoff remain
+open. #79 keeps the pre-existing non-spread raw-HTML/explicit-child invariant
+separate. #50/#60 reference arms remain byte-for-byte unchanged.
+
 ## 2026-08-24 — Whole-props host spreads must materialize structural children (#77)
 
 Learned: the `b17b4be` client slot existed, but compiled `InputGroup` never put

@@ -25,7 +25,9 @@ TypeScript's transparent `as`, non-null, `satisfies`, and parenthesized wrappers
 
 `test/direct-hook-forward.test.ts` covers state, reducer, memo, compiled object results with accessor arguments, effect refusal, and JSX refusal. `test/external-hooks.test.ts` forwards an unknown foreign hook through one island. `test/foreign-context.test.ts` pins the chatbot shape: a direct `useContext` wrapper, a local/provider nullish choice, property reads, and a live provider update.
 
-The clean `3d41cd2` chatbot replay removes the old `Cannot read properties of undefined (reading 'files')` error. Both attachment hooks remain native and publish accessor roles. The arm advances to two exact provider-scope errors in separately bridged React children, which #75 Phase 6C owns.
+At the `3d41cd2` checkpoint, the clean chatbot replay removed the old `Cannot read properties of undefined (reading 'files')` error. Both attachment hooks remained native and published accessor roles. The arm then advanced to two exact provider-scope errors in separately bridged React children, which #75 Phase 6C owned.
+
+The audit records clean `b17b4be` replay also clearing those two provider-scope errors. The committed `e51c563` corpus artifact then mounts the prompt child and completes the ordered weather turn; neither attachment hook nor either provider error regresses. The next failure is #80's body-destructured prop source, while #75 still owns the missing server-side input representation.
 
 ## Limits
 

@@ -18,6 +18,8 @@ For the Phase 6C client path, `bridge()` does not create the child portal from t
 
 Compiled placement must resolve under a `REACT_HOST`. If code asks for a bridge child slot outside that owner, the runtime throws `react-fgr: a bridge child slot was placed outside its React host`. It does not create a detached root or silently drop provider scope.
 
+Field update (2026-08-24): the audit records a clean `b17b4be` replay clearing the PromptInput and AlertDialog provider-context errors while the host-spread prompt child remained absent. The committed `e51c563` corpus artifact materializes that child on the client and completes the ordered weather turn. The input remains absent from server HTML because the bridge still uses the detached mixed-child renderer; #75 continues to own that server representation and hydration handoff.
+
 The ownership-plan edge strategy is `react-owned-slot`. It does not imply React ownership for the enclosing component or unrelated declarations. Inside the closure:
 
 - React alone creates, moves, updates, and removes host nodes.

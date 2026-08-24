@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { validateChatbotArmManifest, validateChatbotArmResults } from "./chatbot-arm-contract.js";
+// Typecheck the executable runner so its outcome dispatch must stay exhaustive.
+import type {} from "./chatbot-arm-runner.js";
 import { canonicalCorpusRegistry } from "./corpus-registry.js";
 import { recordedInputsIdentity } from "./recorded-inputs.js";
 
@@ -18,8 +20,8 @@ const byId = Object.fromEntries(results.arms.map((artifact) => [artifact.run.arm
 const inputIdentity = "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac";
 const scriptError = "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).";
 const contextError = "Cannot read properties of undefined (reading 'files')";
-const promptSlotContextError = "usePromptInputAttachments must be used within a PromptInput or PromptInputProvider";
-const alertDialogSlotContextError = "`AlertDialogCancel` must be used within `AlertDialogContent`";
+const keyWarning = "react-warning:key-special-prop:Bridged";
+const propSourceError = "react-fgr: an internal signal source reached the `data-type` prop; a value crossed a compiled seam without being read. This is a react-fgr bug — please report it.";
 const renderableError = "Objects are not valid as a React child (found: [object HTMLDivElement]). If you meant to render a collection of children, use an array instead.";
 
 describe("the real chatbot arm characterization", () => {
@@ -124,21 +126,21 @@ describe("the real chatbot arm characterization", () => {
     });
   });
 
-  it("pins the active candidate clearing direct-hook role loss and exposing mixed-slot context loss", () => {
+  it("pins the active candidate completing a turn before the body-props source failure", () => {
     expect(byId["active-candidate"]).toMatchObject({
       kind: "candidate",
       references: ["d8a5a777e2806287fe4dd21c7a0ec7fe04847b92"],
       run: {
-        expected: "slot-context-failure",
+        expected: "prop-source-failure",
         provenance: {
           reactFgr: "1",
-          packageCommit: "3d41cd2c3ee4d3a744705a24cb8c11d8d72178ac",
+          packageCommit: "e51c5634d4f2d6315cbcdbe0e72657435018aaa5",
           packageOverlays: [],
-          coreArtifactsSha256: "9b287c598c3db94d86e4d943aed1c14a94d2e9fca37f048cdb13357b1c85ea74",
+          coreArtifactsSha256: "2c5a2b3165c6e9bc87b52a96d44610b63574337e0121b3b57d07084ce928954d",
           nextArtifactsSha256: "91de49d793b2f2d06f54ae3239a0dc0fef2c207deef57d3b9aa4c5204520c247",
         },
-        server: { status: 200, path: "/", chatRoute: true, semanticSha256: "5f3860d345de540da66550f477c8cef3eb69abea6625743842a8740b490eacd8", emptySlotSignature: [], inputInServerHtml: false },
-        browser: { input: false, promptSubmitted: false, promptObserved: false, weather: false, weatherInitiallyAbsent: true, promptBeforeWeather: false, errorObserved: true, errorAfterWeather: false, contextFailure: false, errors: [promptSlotContextError, alertDialogSlotContextError], errorPage: true },
+        server: { status: 200, path: "/", chatRoute: true, semanticSha256: "ee8deb40da13780a382ff0408c27b7967d806d3b5a91cc2b30094c2fe6689397", emptySlotSignature: [], inputInServerHtml: false },
+        browser: { input: true, promptSubmitted: true, promptObserved: true, weather: true, weatherInitiallyAbsent: true, promptBeforeWeather: true, errorObserved: false, errorAfterWeather: false, contextFailure: false, errors: [keyWarning, propSourceError], errorPage: false },
       },
     });
   });

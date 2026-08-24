@@ -32,4 +32,4 @@ The supported phase is a synchronous foreign render-callback invocation whose re
 
 At Phase 5 acceptance the active chatbot could not reach the real weather-toast turn because of #58, so that field outcome was B-class. The composed #50+#60 reference remained evidence that the recorded trace reached #51, not active policy.
 
-Field update (2026-08-24): Phase 6 and #76 clear #58 and direct-hook role loss, but the active arm still stops before input mount because mixed bridged children lose provider scope. The weather-toast turn remains unverified behind #75 Phase 6C; the composed #50+#60 arm stays comparison evidence only.
+Field update (2026-08-24): `e51c563` reaches the real weather-toast turn: the prompt submits before the complete weather text and no error page replaces it. The callback-edge adaptation is therefore exercised in the active arm. The remaining toast diagnostic is #80's body-destructured prop source at `data-type`, not the Phase 5 renderable-value failure; #81 independently records the bridged `key` warning. The composed #50+#60 arm stays comparison evidence only.

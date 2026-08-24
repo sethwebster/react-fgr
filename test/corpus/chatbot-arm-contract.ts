@@ -1,11 +1,14 @@
 type ArmKind = "control" | "candidate" | "reference" | "composed-reference";
-type ExpectedOutcome =
-  | "pass"
-  | "empty-ssr"
-  | "context-failure"
-  | "context-failure-uncaught"
-  | "slot-context-failure"
-  | "renderable-failure";
+export const EXPECTED_OUTCOMES = [
+  "pass",
+  "empty-ssr",
+  "context-failure",
+  "context-failure-uncaught",
+  "prop-source-failure", // Active e51c563 field outcome.
+  "renderable-failure",
+] as const;
+
+type ExpectedOutcome = (typeof EXPECTED_OUTCOMES)[number];
 
 export interface PackageOverlay {
   path: string;
@@ -171,7 +174,7 @@ export function validateChatbotArmManifest(value: unknown): ChatbotArmManifest {
     if (ids.has(id)) throw new Error(`duplicate arm ${id}`);
     ids.add(id);
     if (!(["control", "candidate", "reference", "composed-reference"] as unknown[]).includes(item.kind)) throw new Error(`${id} has unknown kind`);
-    if (!(["pass", "empty-ssr", "context-failure", "context-failure-uncaught", "slot-context-failure", "renderable-failure"] as unknown[]).includes(item.expected)) throw new Error(`${id} has unknown expected outcome`);
+    if (!(EXPECTED_OUTCOMES as readonly unknown[]).includes(item.expected)) throw new Error(`${id} has unknown expected outcome`);
     if (item.reactFgr !== "0" && item.reactFgr !== "1") throw new Error(`${id} has unknown REACT_FGR mode`);
     return {
       id,

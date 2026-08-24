@@ -30,7 +30,9 @@ Server render, hydration, and later child updates therefore use the same outer R
 
 At the `f3cd8ea` evidence checkpoint, the clean, provenance-bound real chatbot arm at `e63c6dc` advanced from #58's empty SSR to the previously frozen PromptInput context failure: the server response was non-empty and slot-free, and the browser's frozen error changed from the inline-script warning to one uncaught `attachments.files` exception before input mount. Git history preserves that package, installed-artifact, server-structure, and browser record; the current corpus supersedes its active-candidate slot.
 
-Field update (2026-08-24): `3d41cd2` removes that direct-hook role failure and exposes the next #75 boundary. The all-foreign chain remains correct; mixed compiled bridges still portal React children from outside provider closures, causing the exact PromptInput and AlertDialog context errors now frozen by the corpus.
+At the `3d41cd2` checkpoint, the direct-hook role failure was gone and the all-foreign chain remained correct. Mixed compiled bridges still portaled React children from outside provider closures, so the corpus then froze the exact PromptInput and AlertDialog context errors.
+
+Field update (2026-08-24): the audit records `b17b4be` clearing both mixed client provider-context errors. The committed `e51c563` corpus artifact materializes the host-spread prompt child after hydration and completes the ordered weather turn without either error. The all-foreign chain and client handoff remain live. The prompt is still absent from server HTML, so mixed server composition remains open under #75; the next client diagnostics are separately tracked by #80 and #81.
 
 ## Limits
 

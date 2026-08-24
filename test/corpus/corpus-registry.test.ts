@@ -30,7 +30,7 @@ describe("the Phase 0 corpus registry", () => {
         class: "consumer",
         status: "blocked",
         blockerIssue: 75,
-        evidence: "real active-candidate replay clears #58 and #76's attachments.files role failure, then stops before input mount because two React child bridges lose their compiled provider closures under #75",
+        evidence: "real active-candidate replay mounts the prompt child and completes the ordered weather turn, then exposes #80's body-destructured prop source and #81's reserved-key warning; the server representation still lacks the input under #75",
       },
     ]);
   });
