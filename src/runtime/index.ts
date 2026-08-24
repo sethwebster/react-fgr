@@ -2,8 +2,12 @@ export {
   signal,
   source,
   readSource,
+  readMutableSource,
+  projectSource,
   readInput,
   writeSource,
+  writeSourcePaths,
+  writeSourcePath,
   writeSourceValue,
   computed,
   effect,
@@ -39,6 +43,7 @@ export {
   type Accessor,
   type Signal,
   type Source,
+  type ProjectionPath,
   type Input,
 } from "./signal.js";
 

@@ -125,6 +125,338 @@ describe("independent bindings", () => {
   });
 });
 
+describe("hierarchical projections", () => {
+  const source = `
+    function DeepState() {
+      const [state, setState] = useState({
+        deep: {
+          left: { value: 1 },
+          right: { value: 2 },
+        },
+      });
+      const left = state.deep.left.value;
+      const right = state.deep.right.value;
+      const leftLabel = expensive(left);
+      const rightLabel = expensive(right);
+      return <div>
+        <button onClick={() => setState({
+          ...state,
+          deep: {
+            ...state.deep,
+            right: { value: state.deep.right.value + 1 },
+          },
+        })}>update right</button>
+        <span id="left">{leftLabel}</span>
+        <span id="right">{rightLabel}</span>
+      </div>;
+    }
+  `;
+
+  it("materializes one-use member projections as targeted source paths", () => {
+    const { code, graph } = build(source);
+
+    expect(code).toContain('const left = projectSource(state, ["deep", "left", "value"]');
+    expect(code).toContain('const right = projectSource(state, ["deep", "right", "value"]');
+    expect(graph).toContain("memo        left <- state");
+    expect(graph).toContain("memo        right <- state");
+  });
+
+  it("stops an unchanged deep child before expensive downstream work", () => {
+    const calls: number[] = [];
+    (globalThis as any).expensive = (value: number) => {
+      calls.push(value);
+      return `value:${value}`;
+    };
+    const { exports } = build(source);
+    const view = mount(exports.DeepState);
+    expect(calls).toEqual([1, 2]);
+    calls.length = 0;
+
+    const work = measure(() => view.click("button"));
+
+    expect(calls).toEqual([3]);
+    expect(view.find("#left").textContent).toBe("value:1");
+    expect(view.find("#right").textContent).toBe("value:3");
+    expect(work.effects).toBe(1);
+    view.dispose();
+  });
+
+  it("recovers equality cutoffs from paths used directly inside JSX", () => {
+    const calls: number[] = [];
+    (globalThis as any).expensive = (value: number) => {
+      calls.push(value);
+      return `value:${value}`;
+    };
+    const { code, exports } = build(`
+      function InlineDeepState() {
+        const [state, setState] = useState({
+          deep: {
+            left: { value: 1 },
+            right: { value: 2 },
+          },
+        });
+        return <div>
+          <button onClick={() => setState({
+            ...state,
+            deep: {
+              ...state.deep,
+              right: { value: state.deep.right.value + 1 },
+            },
+          })}>update right</button>
+          <span id="left">{expensive(state.deep.left.value)}</span>
+          <span id="right">{expensive(state.deep.right.value)}</span>
+        </div>;
+      }
+    `);
+
+    expect(code).toMatch(/const _\$path(?:_\d+)? = projectSource\(state, \["deep", "left", "value"\]/);
+    expect(code).toMatch(/const _\$path(?:_\d+)? = projectSource\(state, \["deep", "right", "value"\]/);
+    expect(code).toContain('[["deep", "right"]]');
+
+    const view = mount(exports.InlineDeepState);
+    calls.length = 0;
+    view.click("button");
+    expect(calls).toEqual([3]);
+    expect(view.find("#left").textContent).toBe("value:1");
+    expect(view.find("#right").textContent).toBe("value:3");
+    view.dispose();
+  });
+
+  it("falls back to whole-source invalidation for ambiguous writes", () => {
+    const { code } = build(`
+      function AmbiguousWrite({ replacement }) {
+        const [state, setState] = useState({ deep: { value: 1 } });
+        return <button onClick={() => setState({ ...replacement })}>{state.deep.value}</button>;
+      }
+    `);
+
+    expect(code).toContain('projectSource(state, ["deep", "value"]');
+    expect(code).toContain("return writeSource(state, {");
+    expect(code).not.toContain("writeSourcePaths(state");
+  });
+
+  it("preserves repeated property reads and leaves row-local paths in the row graph", () => {
+    const shared = build(`
+      function SharedPath() {
+        const [state] = useState({ deep: { value: 1 } });
+        return <p>{state.deep.value}:{state.deep.value}</p>;
+      }
+    `);
+    expect(shared.code.match(/projectSource\(state, \["deep", "value"\]/g)).toHaveLength(2);
+
+    let getterReads = 0;
+    (globalThis as any).nextGetterValue = () => ++getterReads;
+    const getters = build(`
+      function RepeatedGetter() {
+        const [state] = useState({ deep: { get value() { return nextGetterValue(); } } });
+        return <p>{state.deep.value}:{state.deep.value}</p>;
+      }
+    `);
+    const getterView = mount(getters.exports.RepeatedGetter);
+    expect(getterView.text).toBe("1:2");
+    getterView.dispose();
+
+    const rowScoped = build(`
+      function Rows() {
+        const [item] = useState({ name: "outer" });
+        const [rows] = useState([{ id: 1, name: "inner" }]);
+        return <ul>{rows.map((item) => <li key={item.id}>{item.name}</li>)}</ul>;
+      }
+    `);
+    const view = mount(rowScoped.exports.Rows);
+    expect(view.text).toBe("inner");
+    expect(rowScoped.code).not.toContain("computed(() => readSource(item).name)");
+    view.dispose();
+  });
+
+  it("prototype benchmark: inline hierarchy matches explicit projections", () => {
+    const width = 64;
+    const fields = Array.from({ length: width }, (_, index) => `branch${index}: { value: ${index} }`).join(",");
+    const inline = Array.from(
+      { length: width },
+      (_, index) => `const label${index} = expensive(state.deep.branch${index}.value);`,
+    ).join("\n");
+    const projected = Array.from(
+      { length: width },
+      (_, index) => `const value${index} = useMemo(() => state.deep.branch${index}.value, [state]);\nconst label${index} = expensive(value${index});`,
+    ).join("\n");
+    const output = Array.from(
+      { length: width },
+      (_, index) => `<span data-branch="${index}">{label${index}}</span>`,
+    ).join("\n");
+    const inlineOutput = Array.from(
+      { length: width },
+      (_, index) => `<span data-branch="${index}">{expensive(state.deep.branch${index}.value)}</span>`,
+    ).join("\n");
+    const component = (name: string, bindings: string, children = output) => `
+      function ${name}() {
+        const [state, setState] = useState({ deep: { ${fields} } });
+        ${bindings}
+        return <div>
+          <button onClick={() => setState({
+            ...state,
+            deep: {
+              ...state.deep,
+              branch32: { value: state.deep.branch32.value + 1 },
+            },
+          })}>update</button>
+          ${children}
+        </div>;
+      }
+    `;
+
+    let calls = 0;
+    (globalThis as any).expensive = (value: number) => {
+      calls++;
+      return value;
+    };
+
+    const baseline = build(component("Baseline", inline));
+    const baselineView = mount(baseline.exports.Baseline);
+    calls = 0;
+    const baselineWork = measure(() => baselineView.click("button"));
+    const baselineCalls = calls;
+    baselineView.dispose();
+
+    const candidate = build(component("Candidate", projected));
+    const candidateView = mount(candidate.exports.Candidate);
+    calls = 0;
+    const candidateWork = measure(() => candidateView.click("button"));
+    const candidateCalls = calls;
+    candidateView.dispose();
+
+    const inlineCandidate = build(component("InlineCandidate", "", inlineOutput));
+    const inlineView = mount(inlineCandidate.exports.InlineCandidate);
+    calls = 0;
+    const inlineWork = measure(() => inlineView.click("button"));
+    const inlineCalls = calls;
+    inlineView.dispose();
+
+    expect(baselineCalls).toBe(width);
+    expect(candidateCalls).toBe(1);
+    expect(inlineCalls).toBe(1);
+    expect(baselineWork.computations).toBe(width);
+    expect(candidateWork.computations).toBeGreaterThanOrEqual(width);
+    expect(inlineWork.computations).toBe(1);
+  });
+});
+
+describe("useMutableState", () => {
+  const source = `
+    import { useMutableState } from "react-fgr/state";
+
+    function MutableDeepState() {
+      const [state, setState] = useMutableState({
+        deep: {
+          left: { value: 1 },
+          right: { value: 2 },
+        },
+        commits: 0,
+      });
+      trackSetup();
+      return <div>
+        <button id="path" onClick={() => {
+          state.deep.right.value = state.deep.right.value + 1;
+          recordPending(state.deep.right.value);
+        }}>path</button>
+        <button id="mixed" onClick={() => {
+          state.deep.right.value = 10;
+          setState(previous => ({ ...previous, commits: previous.commits + 1 }));
+          recordPending(state.deep.right.value + ":" + state.commits);
+        }}>mixed</button>
+        <span id="left">{expensive(state.deep.left.value)}</span>
+        <span id="right">{expensive(state.deep.right.value)}</span>
+        <span id="commits">{state.commits}</span>
+      </div>;
+    }
+  `;
+
+  it("lowers static assignments into authoritative path writes", () => {
+    const { code, diagnostics, report } = build(source);
+
+    expect(code).not.toContain("useMutableState");
+    expect(code).toContain('writeSourcePath(state, ["deep", "right", "value"]');
+    expect(code).toContain("readMutableSource(state)");
+    expect(code).toContain('projectSource(state, ["deep", "left", "value"]');
+    expect(report).toEqual([{ name: "MutableDeepState", kind: "component", mode: "native" }]);
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("updates one leaf without rerunning setup or an unrelated projection", () => {
+    let setups = 0;
+    const pending: string[] = [];
+    const expensiveCalls: number[] = [];
+    (globalThis as any).trackSetup = () => setups++;
+    (globalThis as any).recordPending = (value: unknown) => pending.push(String(value));
+    (globalThis as any).expensive = (value: number) => {
+      expensiveCalls.push(value);
+      return value;
+    };
+
+    const { exports } = build(source);
+    const view = mount(exports.MutableDeepState);
+    expensiveCalls.length = 0;
+    view.click("#path");
+
+    expect(setups).toBe(1);
+    expect(pending).toEqual(["3"]);
+    expect(expensiveCalls).toEqual([3]);
+    expect(view.find("#left").textContent).toBe("1");
+    expect(view.find("#right").textContent).toBe("3");
+    view.dispose();
+  });
+
+  it("composes the retained setter with path writes in one transaction", () => {
+    const pending: string[] = [];
+    (globalThis as any).trackSetup = () => {};
+    (globalThis as any).recordPending = (value: unknown) => pending.push(String(value));
+    (globalThis as any).expensive = (value: number) => value;
+
+    const { exports } = build(source);
+    const view = mount(exports.MutableDeepState);
+    view.click("#mixed");
+
+    expect(pending).toEqual(["10:1"]);
+    expect(view.find("#right").textContent).toBe("10");
+    expect(view.find("#commits").textContent).toBe("1");
+    view.dispose();
+  });
+
+  it.each([
+    ["mutable-render-write", "state.deep.value = 2; return <p>{state.deep.value}</p>;"],
+    ["mutable-write-operator", "return <button onClick={() => state.deep.value++}>{state.deep.value}</button>;"],
+    ["mutable-dynamic-path", "const key = 'value'; return <button onClick={() => state.deep[key] = 2}>{state.deep.value}</button>;"],
+    ["mutable-method-write", "return <button onClick={() => state.items.push(2)}>{state.items.length}</button>;"],
+    ["mutable-alias-write", "const deep = state.deep; return <button onClick={() => deep.value = 2}>{deep.value}</button>;"],
+    ["mutable-alias-write", "return <button onClick={() => { const deep = state.deep; deep.value = 2; }}>{state.deep.value}</button>;"],
+  ])("reports %s instead of emitting an unsafe fallback", (code, body) => {
+    const result = build(`
+      import { useMutableState } from "react-fgr/state";
+      function UnsupportedMutableWrite() {
+        const [state] = useMutableState({ deep: { value: 1 }, items: [1] });
+        ${body}
+      }
+    `);
+
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain(code);
+    expect(result.report).toEqual([{ name: "UnsupportedMutableWrite", kind: "component", mode: "bailout" }]);
+  });
+
+  it("does not mistake a shadowed function parameter for mutable state", () => {
+    const result = build(`
+      import { useMutableState } from "react-fgr/state";
+      function ShadowedMutableName() {
+        const [state] = useMutableState({ deep: { value: 1 } });
+        function mutatePlainObject(state) { state.deep.value = 2; }
+        return <button onClick={() => mutatePlainObject({ deep: { value: 1 } })}>{state.deep.value}</button>;
+      }
+    `);
+
+    expect(result.diagnostics).toEqual([]);
+    expect(result.report).toEqual([{ name: "ShadowedMutableName", kind: "component", mode: "native" }]);
+  });
+});
+
 describe("props", () => {
   it("passes props as accessors so a child updates without the parent rebuilding", () => {
     let childSetups = 0;
@@ -1042,10 +1374,10 @@ describe("performance machinery", () => {
   it("fuses scalar child sinks with the same dependency vector", () => {
     const { code, exports } = build(`
       function App() {
-        const [item, setItem] = useState({ id: 1, label: "one" });
+        const [count, setCount] = useState(1);
         return <div>
-          <button onClick={() => setItem({ id: 2, label: "two" })}>update</button>
-          <p>{item.id}</p><span>{item.label}</span>
+          <button onClick={() => setCount(count + 1)}>update</button>
+          <p>{count}</p><span>{count + 1}</span>
         </div>;
       }
     `);
@@ -1056,10 +1388,10 @@ describe("performance machinery", () => {
 
     const view = mount(exports.App);
     expect(view.find("p").textContent).toBe("1");
-    expect(view.find("span").textContent).toBe("one");
+    expect(view.find("span").textContent).toBe("2");
     view.click("button");
     expect(view.find("p").textContent).toBe("2");
-    expect(view.find("span").textContent).toBe("two");
+    expect(view.find("span").textContent).toBe("3");
     view.dispose();
   });
 

@@ -59,6 +59,9 @@ export const REACT_API: Readonly<Record<string, ReactApiEntry>> = {
   useActionState: hook("runtime"),
   // Explicit hook island: `useReactHook(useThing, a, b)`.
   useReactHook: hook("compat", true),
+  // Compiler-only mutable state. The source import is removed after lowering;
+  // its uncompiled implementation throws instead of silently losing writes.
+  useMutableState: hook("lowered", true),
 
   // React's own would compile cleanly and do nothing: it marks an update by
   // setting a flag React's scheduler reads, and a compiled write never reaches

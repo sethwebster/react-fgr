@@ -110,6 +110,14 @@ type Cleanup = () => void;
 interface EventFrame {
   reads: Map<ReactiveSource, unknown>;
   writes: Map<SourceNode<any>, unknown>;
+  projectionPaths: Map<SourceNode<any>, ProjectionPath[] | null>;
+}
+
+export type ProjectionPath = readonly string[];
+
+interface ProjectionBranch {
+  entries: Set<ComputedNode> | null;
+  children: Map<string, ProjectionBranch> | null;
 }
 
 /**
@@ -130,6 +138,7 @@ let owner: OwnerNode | null = null;
 let batchDepth = 0;
 let stagedWrites: Map<SourceNode<any>, unknown> | null = null;
 let stagedBases: Map<SourceNode<any>, unknown> | null = null;
+let stagedProjectionPaths: Map<SourceNode<any>, ProjectionPath[] | null> | null = null;
 /**
  * The event frame currently executing. Reads inside a frame resolve once and
  * stay fixed; writes stage until the frame ends, so a handler and every local
@@ -145,6 +154,8 @@ const pendingLayoutEffects: EffectNode[] = [];
 const pendingPassiveEffects: EffectNode[] = [];
 const pendingPassiveDisposals: EffectNode[] = [];
 const pendingAfterFlush: Array<() => void> = [];
+/** Allocated only for object sources whose static paths the compiler recovers. */
+const projectionRoots = new WeakMap<SourceNode, ProjectionBranch>();
 
 /** Execution counts and deterministic live-graph census used by tests/benchmarks. */
 export const stats = {
@@ -396,6 +407,59 @@ export function readSource<T>(node: Source<T>): T {
   return readNode(node);
 }
 
+/** Reads compiler-owned mutable state, including writes pending in this transaction. */
+export function readMutableSource<T>(node: Source<T>): T {
+  if (listener) trackSource(listener, node);
+  return pendingValue(node);
+}
+
+function ensureProjectionBranch(root: ProjectionBranch, path: ProjectionPath): ProjectionBranch {
+  let branch = root;
+  for (const key of path) {
+    let next = branch.children?.get(key);
+    if (!next) {
+      next = { entries: null, children: null };
+      (branch.children ||= new Map()).set(key, next);
+    }
+    branch = next;
+  }
+  return branch;
+}
+
+/**
+ * A computed projection that is invalidated by path rather than by subscribing
+ * to the whole source. The reader preserves ordinary member/optional-member
+ * semantics; the path only indexes the invalidation trie.
+ */
+export function projectSource<T, R>(node: Source<T>, path: ProjectionPath, read: (root: T) => R): Accessor<R> {
+  const projected = makeComputed(() => read(node.value));
+  adopt(projected);
+  const root = projectionRoots.get(node) ?? { entries: null, children: null };
+  if (!projectionRoots.has(node)) projectionRoots.set(node, root);
+  const branch = ensureProjectionBranch(root, path);
+  (branch.entries ||= new Set()).add(projected);
+  onCleanup(() => {
+    branch.entries!.delete(projected);
+    if (branch.entries!.size === 0) branch.entries = null;
+    if (branch.entries || branch.children) return;
+    const lineage: Array<[ProjectionBranch, string]> = [];
+    let current = root;
+    for (const key of path) {
+      lineage.push([current, key]);
+      current = current.children!.get(key)!;
+    }
+    for (let index = lineage.length - 1; index >= 0; index--) {
+      const [parent, key] = lineage[index];
+      const child = parent.children!.get(key)!;
+      if (child.entries || child.children) break;
+      parent.children!.delete(key);
+      if (parent.children!.size === 0) parent.children = null;
+    }
+    if (!root.entries && !root.children) projectionRoots.delete(node);
+  });
+  return () => readNode(projected);
+}
+
 /**
  * Reads a prop at a component seam: a public accessor, a compact source, or —
  * at a root or a foreign caller — a plain value.
@@ -426,7 +490,81 @@ export function isCompactSource(value: unknown): boolean {
 /** React useState-compatible write, including functional updates. */
 export function writeSource<T>(node: Source<T>, next: T | ((previous: T) => T)): void {
   const value = typeof next === "function" ? (next as (previous: T) => T)(pendingValue(node)) : next;
-  writeNode(node, value);
+  writeNode(node, value, null);
+}
+
+/** Writes a complete React state snapshot while precisely invalidating known changed paths. */
+export function writeSourcePaths<T>(
+  node: Source<T>,
+  next: T | ((previous: T) => T),
+  paths: ProjectionPath[],
+): void {
+  const value = typeof next === "function" ? (next as (previous: T) => T)(pendingValue(node)) : next;
+  writeNode(node, value, paths);
+}
+
+function mutableRecord(value: unknown, path: readonly string[], index: number): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError(
+      `react-fgr: useMutableState path ${path.slice(0, index).join(".") || "<root>"} must be a plain object`,
+    );
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(
+      `react-fgr: useMutableState path ${path.slice(0, index).join(".") || "<root>"} must be a plain object`,
+    );
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Copies one plain-object path without evaluating unrelated getters. */
+function copyMutablePath(value: unknown, path: readonly string[], index: number, next: unknown): unknown {
+  const record = mutableRecord(value, path, index);
+  const key = path[index];
+  if (key === "__proto__") throw new TypeError("react-fgr: useMutableState does not support __proto__ writes");
+  const descriptors = Object.getOwnPropertyDescriptors(record);
+  const descriptor = descriptors[key];
+
+  if (index === path.length - 1) {
+    if (descriptor) {
+      if (!("value" in descriptor)) {
+        throw new TypeError(`react-fgr: useMutableState path ${path.join(".")} cannot write an accessor property`);
+      }
+      if (!descriptor.writable) {
+        throw new TypeError(`react-fgr: useMutableState path ${path.join(".")} cannot write a readonly property`);
+      }
+      if (Object.is(descriptor.value, next)) return value;
+      descriptors[key] = { ...descriptor, value: next };
+    } else {
+      if (!Object.isExtensible(record)) {
+        throw new TypeError(`react-fgr: useMutableState path ${path.join(".")} cannot add a property to a sealed object`);
+      }
+      descriptors[key] = { value: next, writable: true, enumerable: true, configurable: true };
+    }
+  } else {
+    if (!descriptor || !("value" in descriptor)) {
+      throw new TypeError(`react-fgr: useMutableState path ${path.slice(0, index + 1).join(".")} must be an own data property`);
+    }
+    const child = copyMutablePath(descriptor.value, path, index + 1, next);
+    if (Object.is(child, descriptor.value)) return value;
+    if (!descriptor.writable) {
+      throw new TypeError(`react-fgr: useMutableState path ${path.slice(0, index + 1).join(".")} is readonly`);
+    }
+    descriptors[key] = { ...descriptor, value: child };
+  }
+
+  const copy = Object.create(Object.getPrototypeOf(record), descriptors);
+  if (!Object.isExtensible(record)) Object.preventExtensions(copy);
+  return copy;
+}
+
+/** Immutable path assignment emitted for `state.child.value = next`. */
+export function writeSourcePath<T>(node: Source<T>, path: ProjectionPath, next: unknown): unknown {
+  if (path.length === 0) throw new TypeError("react-fgr: useMutableState requires a non-empty write path");
+  const value = copyMutablePath(pendingValue(node), path, 0, next) as T;
+  writeNode(node, value, [path]);
+  return next;
 }
 
 /** The value a functional setter composes against: staged writes first, then the committed value. */
@@ -438,7 +576,7 @@ function pendingValue<T>(node: SourceNode<T>): T {
 
 /** Raw write for function-valued internal items where updater syntax is not intended. */
 export function writeSourceValue<T>(node: Source<T>, value: T): void {
-  writeNode(node, value);
+  writeNode(node, value, null);
 }
 
 /**
@@ -451,18 +589,21 @@ export function stageWrites<T>(
 ): { result: T; commit: (trackThenable?: TransitionThenableTracker) => boolean } {
   if (stagedWrites) return { result: fn(), commit: () => true };
   const writes = new Map<SourceNode<any>, unknown>();
+  const projectionPaths = new Map<SourceNode<any>, ProjectionPath[] | null>();
   // Committed values at staging time: a source written by later, more urgent
   // work before this commit keeps that newer value (React applies queued
   // updates in order; the staged one is older).
   const bases = new Map<SourceNode<any>, unknown>();
   stagedWrites = writes;
   stagedBases = bases;
+  stagedProjectionPaths = projectionPaths;
   let result: T;
   try {
     result = fn();
   } finally {
     stagedWrites = null;
     stagedBases = null;
+    stagedProjectionPaths = null;
   }
   let committed = false;
   return {
@@ -476,7 +617,7 @@ export function stageWrites<T>(
       try {
         batch(() => {
           for (const [node, value] of writes) {
-            if (isEqual(node, node.value, bases.get(node))) writeNode(node, value);
+            if (isEqual(node, node.value, bases.get(node))) writeNode(node, value, projectionPaths.get(node) ?? null);
           }
         });
       } finally {
@@ -518,14 +659,15 @@ export function bindFrame<T>(fn: T): T {
 
 function openFrame<T>(reads: Map<ReactiveSource, unknown>, fn: () => T): T {
   const writes = new Map<SourceNode<any>, unknown>();
-  frame = { reads, writes };
+  const projectionPaths = new Map<SourceNode<any>, ProjectionPath[] | null>();
+  frame = { reads, writes, projectionPaths };
   try {
     return fn();
   } finally {
     frame = null;
     if (writes.size) {
       batch(() => {
-        for (const [node, value] of writes) writeNode(node, value);
+        for (const [node, value] of writes) writeNode(node, value, projectionPaths.get(node) ?? null);
       });
     }
   }
@@ -1251,22 +1393,67 @@ function readFramed<T>(node: ReactiveSource<T>): T {
   return value;
 }
 
-function writeNode<T>(node: ReactiveSource<T>, value: T): void {
+function mergeProjectionPaths(
+  target: Map<SourceNode<any>, ProjectionPath[] | null>,
+  node: SourceNode,
+  paths: ProjectionPath[] | null,
+): void {
+  if (paths === null || (target.get(node) === null && target.has(node))) {
+    target.set(node, null);
+    return;
+  }
+  const current = target.get(node);
+  if (current) current.push(...paths);
+  else target.set(node, paths);
+}
+
+function markProjectionEntries(branch: ProjectionBranch): void {
+  if (branch.entries) for (const node of branch.entries) markStale(node, DIRTY);
+}
+
+function markProjectionSubtree(branch: ProjectionBranch): void {
+  markProjectionEntries(branch);
+  if (branch.children) for (const child of branch.children.values()) markProjectionSubtree(child);
+}
+
+/** Marks projections whose paths contain or are contained by a changed path. */
+function markProjectionPath(root: ProjectionBranch, path: ProjectionPath): void {
+  let branch: ProjectionBranch | undefined = root;
+  for (const key of path) {
+    markProjectionEntries(branch);
+    branch = branch.children?.get(key);
+    if (!branch) return;
+  }
+  markProjectionSubtree(branch);
+}
+
+function markSourceProjections(node: SourceNode, paths: ProjectionPath[] | null): void {
+  const root = projectionRoots.get(node);
+  if (!root) return;
+  if (paths === null) markProjectionSubtree(root);
+  else for (const path of paths) markProjectionPath(root, path);
+}
+
+function writeNode<T>(node: ReactiveSource<T>, value: T, paths: ProjectionPath[] | null = null): void {
   if (node.kind === SOURCE) {
     const staged = stagedWrites !== null ? stagedWrites : frame !== null ? frame.writes : null;
     if (staged !== null) {
       if (stagedBases !== null && staged === stagedWrites && !stagedBases.has(node)) stagedBases.set(node, node.value);
-      if (!isEqual(node, pendingValue(node), value)) staged.set(node, value);
+      if (!isEqual(node, pendingValue(node), value)) {
+        staged.set(node, value);
+        mergeProjectionPaths(staged === stagedWrites ? stagedProjectionPaths! : frame!.projectionPaths, node, paths);
+      }
       return;
     }
   }
   if (isEqual(node, node.value, value)) return;
   stats.writes++;
   node.value = value;
-  if (node.observer || node.observers) {
+  if (node.observer || node.observers || (node.kind === SOURCE && projectionRoots.has(node))) {
     batchDepth++;
     try {
       forEachObserver(node, (observer) => markStale(observer, DIRTY));
+      if (node.kind === SOURCE) markSourceProjections(node, paths);
     } finally {
       batchDepth--;
     }

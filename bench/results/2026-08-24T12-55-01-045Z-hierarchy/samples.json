@@ -1,0 +1,336 @@
+{
+  "correctness": {
+    "ok": true,
+    "results": {
+      "current": {
+        "before": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">8:1565896456</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterLeaf": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">9:1299377801</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterFull": "<span id=\"leaf-0\">1:2177904257</span><span id=\"leaf-1\">2:4062396034</span><span id=\"leaf-2\">3:642450947</span><span id=\"leaf-3\">4:945096196</span><span id=\"leaf-4\">5:3913780613</span><span id=\"leaf-5\">6:2331575686</span><span id=\"leaf-6\">7:3514950919</span><span id=\"leaf-7\">8:1565896456</span><span id=\"leaf-8\">10:1226903178</span><span id=\"leaf-9\">10:1226903178</span><span id=\"leaf-10\">11:2266517003</span><span id=\"leaf-11\">12:3915453964</span><span id=\"leaf-12\">13:1518351757</span><span id=\"leaf-13\">14:3378228622</span><span id=\"leaf-14\">15:2481388815</span><span id=\"leaf-15\">16:1877851792</span>",
+        "leafCalls": 16,
+        "fullCalls": 16,
+        "leafGraph": {
+          "computations": 16,
+          "effects": 1
+        },
+        "fullGraph": {
+          "computations": 16,
+          "effects": 16
+        }
+      },
+      "projection": {
+        "before": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">8:1565896456</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterLeaf": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">9:1299377801</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterFull": "<span id=\"leaf-0\">1:2177904257</span><span id=\"leaf-1\">2:4062396034</span><span id=\"leaf-2\">3:642450947</span><span id=\"leaf-3\">4:945096196</span><span id=\"leaf-4\">5:3913780613</span><span id=\"leaf-5\">6:2331575686</span><span id=\"leaf-6\">7:3514950919</span><span id=\"leaf-7\">8:1565896456</span><span id=\"leaf-8\">10:1226903178</span><span id=\"leaf-9\">10:1226903178</span><span id=\"leaf-10\">11:2266517003</span><span id=\"leaf-11\">12:3915453964</span><span id=\"leaf-12\">13:1518351757</span><span id=\"leaf-13\">14:3378228622</span><span id=\"leaf-14\">15:2481388815</span><span id=\"leaf-15\">16:1877851792</span>",
+        "leafCalls": 1,
+        "fullCalls": 16,
+        "leafGraph": {
+          "computations": 17,
+          "effects": 1
+        },
+        "fullGraph": {
+          "computations": 32,
+          "effects": 16
+        }
+      },
+      "hierarchy": {
+        "before": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">8:1565896456</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterLeaf": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">9:1299377801</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterFull": "<span id=\"leaf-0\">1:2177904257</span><span id=\"leaf-1\">2:4062396034</span><span id=\"leaf-2\">3:642450947</span><span id=\"leaf-3\">4:945096196</span><span id=\"leaf-4\">5:3913780613</span><span id=\"leaf-5\">6:2331575686</span><span id=\"leaf-6\">7:3514950919</span><span id=\"leaf-7\">8:1565896456</span><span id=\"leaf-8\">10:1226903178</span><span id=\"leaf-9\">10:1226903178</span><span id=\"leaf-10\">11:2266517003</span><span id=\"leaf-11\">12:3915453964</span><span id=\"leaf-12\">13:1518351757</span><span id=\"leaf-13\">14:3378228622</span><span id=\"leaf-14\">15:2481388815</span><span id=\"leaf-15\">16:1877851792</span>",
+        "leafCalls": 1,
+        "fullCalls": 16,
+        "leafGraph": {
+          "computations": 1,
+          "effects": 1
+        },
+        "fullGraph": {
+          "computations": 16,
+          "effects": 16
+        }
+      },
+      "mutable": {
+        "before": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">8:1565896456</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterLeaf": "<span id=\"leaf-0\">0:3198187264</span><span id=\"leaf-1\">1:2177904257</span><span id=\"leaf-2\">2:4062396034</span><span id=\"leaf-3\">3:642450947</span><span id=\"leaf-4\">4:945096196</span><span id=\"leaf-5\">5:3913780613</span><span id=\"leaf-6\">6:2331575686</span><span id=\"leaf-7\">7:3514950919</span><span id=\"leaf-8\">9:1299377801</span><span id=\"leaf-9\">9:1299377801</span><span id=\"leaf-10\">10:1226903178</span><span id=\"leaf-11\">11:2266517003</span><span id=\"leaf-12\">12:3915453964</span><span id=\"leaf-13\">13:1518351757</span><span id=\"leaf-14\">14:3378228622</span><span id=\"leaf-15\">15:2481388815</span>",
+        "afterFull": "<span id=\"leaf-0\">1:2177904257</span><span id=\"leaf-1\">2:4062396034</span><span id=\"leaf-2\">3:642450947</span><span id=\"leaf-3\">4:945096196</span><span id=\"leaf-4\">5:3913780613</span><span id=\"leaf-5\">6:2331575686</span><span id=\"leaf-6\">7:3514950919</span><span id=\"leaf-7\">8:1565896456</span><span id=\"leaf-8\">10:1226903178</span><span id=\"leaf-9\">10:1226903178</span><span id=\"leaf-10\">11:2266517003</span><span id=\"leaf-11\">12:3915453964</span><span id=\"leaf-12\">13:1518351757</span><span id=\"leaf-13\">14:3378228622</span><span id=\"leaf-14\">15:2481388815</span><span id=\"leaf-15\">16:1877851792</span>",
+        "leafCalls": 1,
+        "fullCalls": 16,
+        "leafGraph": {
+          "computations": 1,
+          "effects": 1
+        },
+        "fullGraph": {
+          "computations": 16,
+          "effects": 16
+        }
+      }
+    }
+  },
+  "measurements": {
+    "deep-leaf-update": {
+      "current": [
+        {
+          "ms": 28.744,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.717,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "projection": [
+        {
+          "ms": 29.325,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.543,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "hierarchy": [
+        {
+          "ms": 26.504,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 28.085,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 28.784,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 30.707,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "full-replace": {
+      "current": [
+        {
+          "ms": 29.438,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.725,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "projection": [
+        {
+          "ms": 26.06,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 29.843,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "hierarchy": [
+        {
+          "ms": 29.732,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 31.05,
+          "method": "paint",
+          "bounded": true
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 29.264,
+          "method": "paint",
+          "bounded": true
+        },
+        {
+          "ms": 30.291,
+          "method": "paint",
+          "bounded": true
+        }
+      ]
+    },
+    "synchronous-deep-leaf-update": {
+      "current": [
+        {
+          "ms": 0.10000000397364299,
+          "method": "in-page"
+        },
+        {
+          "ms": 0.10000000397364299,
+          "method": "in-page"
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.0666666825612386,
+          "method": "in-page"
+        },
+        {
+          "ms": 0.10000000397364299,
+          "method": "in-page"
+        }
+      ],
+      "hierarchy": [
+        {
+          "ms": 0.0333333412806193,
+          "method": "in-page"
+        },
+        {
+          "ms": 0.06666666269302368,
+          "method": "in-page"
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.0333333412806193,
+          "method": "in-page"
+        },
+        {
+          "ms": 0.06666666269302368,
+          "method": "in-page"
+        }
+      ]
+    }
+  },
+  "comparisons": {
+    "current": [
+      {
+        "op": "deep-leaf-update",
+        "baselineMedian": 29.2305,
+        "candidateMedian": 29.7455,
+        "ratio": 1.017618583329057,
+        "diffCI": {
+          "lo": -0.9329999999999998,
+          "hi": 1.963000000000001
+        },
+        "p": 0.6680165991700415,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "full-replace",
+        "baselineMedian": 29.5815,
+        "candidateMedian": 29.7775,
+        "ratio": 1.0066257627233237,
+        "diffCI": {
+          "lo": -0.4610000000000021,
+          "hi": 0.8530000000000015
+        },
+        "p": 1,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "synchronous-deep-leaf-update",
+        "baselineMedian": 0.10000000397364299,
+        "candidateMedian": 0.05000000198682149,
+        "ratio": 0.49999999999999994,
+        "diffCI": {
+          "lo": -0.06666666269302368,
+          "hi": -0.03333334128061931
+        },
+        "p": 0.3306334683265837,
+        "pAdj": 0.9919004049797511,
+        "significant": false
+      }
+    ],
+    "projection": [
+      {
+        "op": "deep-leaf-update",
+        "baselineMedian": 29.433999999999997,
+        "candidateMedian": 29.7455,
+        "ratio": 1.0105829992525652,
+        "diffCI": {
+          "lo": -0.7590000000000003,
+          "hi": 1.3820000000000014
+        },
+        "p": 1,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "full-replace",
+        "baselineMedian": 27.9515,
+        "candidateMedian": 29.7775,
+        "ratio": 1.0653274421766274,
+        "diffCI": {
+          "lo": -0.5790000000000006,
+          "hi": 4.231000000000002
+        },
+        "p": 0.6680165991700415,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "synchronous-deep-leaf-update",
+        "baselineMedian": 0.0833333432674408,
+        "candidateMedian": 0.05000000198682149,
+        "ratio": 0.5999999523162898,
+        "diffCI": {
+          "lo": -0.06666666269302368,
+          "hi": -1.986821492050428e-8
+        },
+        "p": 0.3306334683265837,
+        "pAdj": 0.9919004049797511,
+        "significant": false
+      }
+    ],
+    "hierarchy": [
+      {
+        "op": "deep-leaf-update",
+        "baselineMedian": 27.2945,
+        "candidateMedian": 29.7455,
+        "ratio": 1.0897983110150398,
+        "diffCI": {
+          "lo": 0.6989999999999981,
+          "hi": 4.202999999999999
+        },
+        "p": 0.3306334683265837,
+        "pAdj": 0.9919004049797511,
+        "significant": false
+      },
+      {
+        "op": "full-replace",
+        "baselineMedian": 30.391,
+        "candidateMedian": 29.7775,
+        "ratio": 0.9798131025632589,
+        "diffCI": {
+          "lo": -1.7860000000000014,
+          "hi": 0.559000000000001
+        },
+        "p": 0.6680165991700415,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "synchronous-deep-leaf-update",
+        "baselineMedian": 0.05000000198682149,
+        "candidateMedian": 0.05000000198682149,
+        "ratio": 1,
+        "diffCI": {
+          "lo": -0.03333332141240438,
+          "hi": 0.03333332141240438
+        },
+        "p": 1,
+        "pAdj": 1,
+        "significant": false
+      }
+    ]
+  }
+}

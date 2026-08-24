@@ -1,0 +1,19 @@
+{
+  "timestamp": "2026-08-23T10:08:50.780Z",
+  "mode": "hierarchy",
+  "samples": 5,
+  "width": 128,
+  "commit": "b6c40e498bf9af8331054b4e8c1bdf2140d74bae",
+  "dirty": true,
+  "browser": "Chrome/152.0.7977.42",
+  "bundles": {
+    "current": {
+      "bytes": 30281,
+      "sha256": "ebf4309fb3c72cfc8f6817e215780ae159a2633302581c2e7b1754c583935b80"
+    },
+    "hierarchy": {
+      "bytes": 31049,
+      "sha256": "4c37a771595637435ffecb34a12dac8b2ac4fb7fd7c163e7912ca2b5b8842c47"
+    }
+  }
+}

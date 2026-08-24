@@ -45,6 +45,8 @@ export default defineConfig({
   plugins,
   resolve: {
     alias: [
+      ...(process.env.BENCH_APP_ENTRY ? [{ find: "#bench-app", replacement: process.env.BENCH_APP_ENTRY }] : []),
+      { find: "react-fgr/state", replacement: dir("../../dist/state.js") },
       { find: "react-fgr/runtime/react", replacement: dir("../../dist/runtime/react.js") },
       { find: "react-fgr/runtime", replacement: dir("../../dist/runtime/index.js") },
     ],

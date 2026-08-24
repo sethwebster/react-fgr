@@ -15,6 +15,12 @@ const BAILOUT = `import { useState } from "react";
 export function App() { const [n] = useState(0); while (n) {} return <div>{n}</div>; }`;
 const NATIVE = `import { useState } from "react";
 export function App() { const [n] = useState(0); return <div>{n}</div>; }`;
+const UNSAFE_MUTABLE = `import { useMutableState } from "react-fgr/state";
+export function App() {
+  const [state] = useMutableState({ value: 0 });
+  const key = "value";
+  return <button onClick={() => state[key] = 1}>{state.value}</button>;
+}`;
 
 interface FakeContext {
   warnings: string[];
@@ -55,14 +61,25 @@ const silence = () => {
 };
 
 describe("diagnostic policy", () => {
-  it("treats only diagnostics whose output cannot execute as fatal", () => {
-    expect([...FATAL_CODES]).toEqual(["unknown-component", "manifest-abi"]);
+  it("treats unexecutable output and unsafe mutable fallbacks as fatal", () => {
+    expect([...FATAL_CODES]).toEqual([
+      "unknown-component",
+      "manifest-abi",
+      "mutable-alias-write",
+      "mutable-render-write",
+      "mutable-write-operator",
+      "mutable-dynamic-path",
+      "mutable-proto-write",
+      "mutable-method-write",
+    ]);
     expect(isFatal({ severity: "error", code: "unknown-component", message: "" })).toBe(true);
+    expect(isFatal({ severity: "error", code: "mutable-dynamic-path", message: "" })).toBe(true);
     expect(isFatal({ severity: "error", code: "unsupported-statement", message: "" })).toBe(false);
   });
 
   it("vite: fatal diagnostics go through the error channel, bailouts stay warnings", () => {
     expect(() => transform(UNRESOLVED)).toThrow(/\[unknown-component\] \/app\/App\.jsx:1:\d+ \(App\)/);
+    expect(() => transform(UNSAFE_MUTABLE)).toThrow(/\[mutable-dynamic-path\]/);
 
     const bailout = transform(BAILOUT);
     expect(bailout.result).toMatchObject({ code: expect.stringContaining("App") });

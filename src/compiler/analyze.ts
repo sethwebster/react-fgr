@@ -107,7 +107,7 @@ const REACT_SOURCES = new Set(["react", "react-dom", "react-dom/client"]);
  * the runtime already provides (`Suspense`, `Portal`, `useReducer`), so it
  * resolves exactly as the React spelling does instead of looking foreign.
  */
-export const RUNTIME_SOURCES = new Set(["react-fgr/runtime", "react-fgr/runtime/react"]);
+export const RUNTIME_SOURCES = new Set(["react-fgr/runtime", "react-fgr/runtime/react", "react-fgr/state"]);
 
 export function reactScopeOf(program: t.Program): ReactScope {
   const reactBindings = new Map<string, string>();
@@ -263,6 +263,8 @@ export function isHandlerProp(name: string): boolean {
 /** Bookkeeping for one function body being analyzed. */
 class Env {
   accessors = new Set<string>();
+  /** State roots declared by useMutableState. */
+  mutableSources = new Set<string>();
   /** Setter name -> the signal it writes. */
   setters = new Map<string, string>();
   /** Local functions whose bodies read reactive values (so calling them is reactive), with the reads each performs. */
@@ -280,6 +282,7 @@ class Env {
   fork(extraAccessors: string[]): Env {
     const next = new Env();
     next.accessors = new Set([...this.accessors, ...extraAccessors]);
+    next.mutableSources = new Set(this.mutableSources);
     next.setters = new Map(this.setters);
     next.reactiveFunctions = new Map(this.reactiveFunctions);
     next.refs = new Set(this.refs);
@@ -336,6 +339,8 @@ interface Ctx {
   hooks: Map<string, HookSignature>;
   module: ModuleScope;
   unit: string;
+  /** Equality cutoffs recovered from member paths used directly by the view. */
+  projections: Binding[];
   bail: (code: string, message: string, node?: t.Node) => void;
   warn: (code: string, message: string, node?: t.Node) => void;
   note: (code: string, message: string, node?: t.Node) => void;
@@ -365,6 +370,7 @@ function makeCtx(
     hooks,
     module,
     unit,
+    projections: [],
     bail: emit("error"),
     warn: emit("warning"),
     note: emit("info"),
@@ -404,7 +410,7 @@ function snapshotTargets(node: t.Node, env: Env): SnapshotTargets {
   const snapshots = new Set<string>();
   const propSnapshots = new Set<string>();
   for (const name of free.names) {
-    if (env.accessors.has(name)) snapshots.add(name);
+    if (env.accessors.has(name) && !env.mutableSources.has(name)) snapshots.add(name);
     const callee = env.reactiveFunctions.get(name);
     if (!callee) continue;
     for (const snapshot of callee.snapshots) snapshots.add(snapshot);
@@ -449,6 +455,97 @@ function shouldMemoize(expr: t.Node, useCount: number): boolean {
   };
   visit(expr);
   return expensive;
+}
+
+/* ------------------------------------------------------------------ */
+/* Inline path recovery                                                */
+/* ------------------------------------------------------------------ */
+
+/** The root and keys of a static member chain, or null for a dynamic path. */
+function projectionKey(
+  node: t.MemberExpression | t.OptionalMemberExpression,
+): { root: string; path: string[] } | null {
+  const path: string[] = [];
+  let current: t.Expression | t.Super = node;
+  while (current.type === "MemberExpression" || current.type === "OptionalMemberExpression") {
+    const property = current.property;
+    let value: string;
+    if (!current.computed && property.type === "Identifier") {
+      value = property.name;
+    } else if (current.computed && property.type === "StringLiteral") {
+      value = property.value;
+    } else if (current.computed && property.type === "NumericLiteral") {
+      value = String(property.value);
+    }
+    else return null;
+    path.unshift(value);
+    current = current.object;
+  }
+  if (current.type !== "Identifier") return null;
+  return { root: current.name, path };
+}
+
+/**
+ * Turns static member paths at reactive view sinks into cached projections.
+ *
+ *     {expensive(state.deep.left.value)}
+ *       -> const _$path = computed(() => state.deep.left.value)
+ *          {expensive(_$path)}
+ *
+ * The projection is deliberately recovered only from view expressions. Event
+ * bodies keep React's render-snapshot semantics, and row-local paths stay in
+ * the row graph rather than being hoisted outside their scope.
+ */
+function recoverInlinePaths(expression: t.Expression, ctx: Ctx, env: Env): t.Expression {
+  // A forked environment belongs to a row-local graph; its paths cannot be
+  // hoisted into component-level bindings.
+  if (env !== ctx.env) return expression;
+  let result = t.cloneNode(expression, true);
+  walk(
+    result,
+    {
+      enter(current, parent, key, replace, scope) {
+        if (current.type !== "MemberExpression" && current.type !== "OptionalMemberExpression") return;
+        if (
+          ((parent?.type === "CallExpression" || parent?.type === "OptionalCallExpression" || parent?.type === "NewExpression") &&
+            key === "callee") ||
+          (parent?.type === "TaggedTemplateExpression" && key === "tag") ||
+          (parent?.type === "AssignmentExpression" && key === "left") ||
+          parent?.type === "UpdateExpression" ||
+          (parent?.type === "UnaryExpression" && parent.operator === "delete")
+        ) {
+          return;
+        }
+
+        const path = projectionKey(current);
+        if (!path || scope.has(path.root)) return;
+        const unitRoot = ctx.env.accessors.has(path.root);
+        const propsRoot = ctx.env.usesPropsObject && path.root === ctx.env.propsName;
+        if (!unitRoot && !propsRoot) return;
+
+        const deps = reactiveDeps(current, env);
+        if (!deps.length) return;
+        const name = ctx.module.fresh("_$path");
+        ctx.projections.push({
+          kind: "derived",
+          name,
+          expr: t.cloneNode(current, true),
+          block: null,
+          deps,
+          memoized: true,
+          explicit: false,
+          projection: { root: path.root, path: path.path },
+        });
+        ctx.env.accessors.add(name);
+        replace(t.identifier(name));
+        return false;
+      },
+    },
+    (next) => {
+      result = next as t.Expression;
+    },
+  );
+  return result;
 }
 
 /* ------------------------------------------------------------------ */
@@ -545,9 +642,10 @@ function analyzeProps(
     }
 
     const handler = isHandlerProp(name);
-    const deps = reactiveDeps(value, env);
     const isFunctionValue =
       value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression";
+    if (!handler && !isFunctionValue) value = recoverInlinePaths(value, ctx, env);
+    const deps = reactiveDeps(value, env);
     // Components take every non-handler prop as an accessor so the child can
     // depend on it without the parent re-running. A function literal under a
     // non-handler name is imperative code the child calls itself (`format`);
@@ -630,21 +728,23 @@ function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env): View[] {
 
 function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): View {
   if (expression.type === "ConditionalExpression") {
+    const test = recoverInlinePaths(expression.test, ctx, env);
     return {
       kind: "when",
-      test: expression.test,
-      deps: reactiveDeps(expression.test, env),
+      test,
+      deps: reactiveDeps(test, env),
       consequent: analyzeChildExpression(expression.consequent, ctx, env),
       alternate: analyzeChildExpression(expression.alternate, ctx, env),
     };
   }
 
   if (expression.type === "LogicalExpression" && expression.operator === "&&") {
+    const test = recoverInlinePaths(expression.left, ctx, env);
     // React renders the left operand when it is falsy: `0 && <ul />` shows "0".
     return {
       kind: "when",
-      test: expression.left,
-      deps: reactiveDeps(expression.left, env),
+      test,
+      deps: reactiveDeps(test, env),
       consequent: analyzeChildExpression(expression.right, ctx, env),
       alternate: null,
       logical: true,
@@ -666,8 +766,9 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     );
   }
   warnRefReads(expression, ctx);
-  const deps = reactiveDeps(expression, env);
-  return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0 };
+  const projected = recoverInlinePaths(expression, ctx, env);
+  const deps = reactiveDeps(projected, env);
+  return { kind: "dynamic", expr: projected, deps, reactive: deps.length > 0 };
 }
 
 /**
@@ -802,10 +903,11 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
   const body = analyzeJSX(returned, ctx, rowEnv);
   const key = extractKey(returned, ctx, rowEnv);
 
+  const list = recoverInlinePaths(callee.object as t.Expression, ctx, env);
   return {
     kind: "each",
-    list: callee.object as t.Expression,
-    deps: reactiveDeps(callee.object, env),
+    list,
+    deps: reactiveDeps(list, env),
     item: itemParam,
     index: (indexParam as t.Identifier) ?? null,
     key,
@@ -1333,6 +1435,141 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
   return { bindings, effects, returned, tail };
 }
 
+const MUTATING_METHODS = new Set([
+  "copyWithin",
+  "fill",
+  "pop",
+  "push",
+  "reverse",
+  "shift",
+  "sort",
+  "splice",
+  "unshift",
+]);
+
+function memberRoot(node: t.Node): string | null {
+  let current = node;
+  while (current.type === "MemberExpression" || current.type === "OptionalMemberExpression") current = current.object;
+  return current.type === "Identifier" ? current.name : null;
+}
+
+/** Refuses mutation shapes the compiler recognizes but does not yet lower. */
+function validateMutableWrites(body: t.BlockStatement, ctx: Ctx): void {
+  const env = ctx.env;
+  type MutableRoot = "source" | "alias";
+  const initial = new Map<string, MutableRoot>();
+  for (const name of env.mutableSources) initial.set(name, "source");
+
+  const declaredNames = (statements: t.Statement[]): Set<string> => {
+    const names = new Set<string>();
+    for (const statement of statements) {
+      if (statement.type === "VariableDeclaration") {
+        for (const declarator of statement.declarations) for (const name of patternNames(declarator.id)) names.add(name);
+      } else if (
+        (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") &&
+        statement.id
+      ) {
+        names.add(statement.id.name);
+      }
+    }
+    return names;
+  };
+
+  const visitBlock = (
+    block: t.BlockStatement,
+    functionDepth: number,
+    inherited: ReadonlyMap<string, MutableRoot>,
+    componentBody = false,
+  ) => {
+    const roots = new Map(inherited);
+    for (const name of declaredNames(block.body)) {
+      // The component's own useMutableState declaration establishes this root;
+      // a nested declaration with the same name shadows it normally.
+      if (!componentBody || !env.mutableSources.has(name)) roots.delete(name);
+    }
+    for (const statement of block.body) visit(statement, functionDepth, roots);
+  };
+
+  const visit = (node: t.Node | null | undefined, functionDepth: number, roots: Map<string, MutableRoot>) => {
+    if (!node) return;
+    if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") {
+      const inner = new Map(roots);
+      for (const param of node.params) for (const name of patternNames(param)) inner.delete(name);
+      if (node.type !== "ArrowFunctionExpression" && node.id) inner.delete(node.id.name);
+      if (node.body.type === "BlockStatement") visitBlock(node.body, functionDepth + 1, inner);
+      else visit(node.body, functionDepth + 1, inner);
+      return;
+    }
+    if (node.type === "BlockStatement") {
+      visitBlock(node, functionDepth, roots);
+      return;
+    }
+    if (node.type === "VariableDeclaration") {
+      for (const declarator of node.declarations) {
+        visit(declarator.init, functionDepth, roots);
+        if (declarator.id.type !== "Identifier" || !declarator.init) continue;
+        const path =
+          declarator.init.type === "MemberExpression" || declarator.init.type === "OptionalMemberExpression"
+            ? projectionKey(declarator.init)
+            : null;
+        if (path && roots.has(path.root)) roots.set(declarator.id.name, "alias");
+      }
+      return;
+    }
+
+    const target =
+      node.type === "AssignmentExpression"
+        ? node.left
+        : node.type === "UpdateExpression"
+          ? node.argument
+          : node.type === "UnaryExpression" && node.operator === "delete"
+            ? node.argument
+            : null;
+    if (target && target.type === "MemberExpression") {
+      const root = memberRoot(target);
+      const kind = root ? roots.get(root) : undefined;
+      const path = projectionKey(target);
+      if (root && kind) {
+        if (kind === "alias") {
+          ctx.bail("mutable-alias-write", "Writing through an alias of useMutableState is not supported yet; write through the state root.", node);
+        } else if (functionDepth === 0) {
+          ctx.bail("mutable-render-write", "useMutableState assignments must run inside an event, callback, or Effect.", node);
+        } else if (node.type !== "AssignmentExpression" || node.operator !== "=") {
+          ctx.bail("mutable-write-operator", "The first useMutableState prototype supports only direct `=` assignments.", node);
+        } else if (!path) {
+          ctx.bail("mutable-dynamic-path", "The first useMutableState prototype supports only static property paths.", node);
+        } else if (path.path.some((part) => part === "__proto__")) {
+          ctx.bail("mutable-proto-write", "useMutableState does not support `__proto__` writes.", node);
+        }
+      }
+    }
+
+    if (
+      node.type === "CallExpression" &&
+      node.callee.type === "MemberExpression" &&
+      !node.callee.computed &&
+      node.callee.property.type === "Identifier" &&
+      MUTATING_METHODS.has(node.callee.property.name)
+    ) {
+      const root = memberRoot(node.callee.object);
+      if (root && roots.has(root)) {
+        ctx.bail(
+          "mutable-method-write",
+          `Mutating method \`${node.callee.property.name}()\` is not supported yet; use a static property assignment.`,
+          node,
+        );
+      }
+    }
+
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || []) {
+      const child = (node as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(child)) child.forEach((entry) => visit(entry as t.Node, functionDepth, roots));
+      else visit(child as t.Node, functionDepth, roots);
+    }
+  };
+  visitBlock(body, 0, initial, true);
+}
+
 function earlyReturn(statement: t.IfStatement): t.Expression | null {
   if (statement.alternate) return null;
   const consequent = statement.consequent;
@@ -1411,6 +1648,11 @@ function analyzeDeclarator(
 
     if (hook === "useState") {
       declareState(declarator, init, bindings, ctx);
+      return;
+    }
+
+    if (hook === "useMutableState") {
+      declareState(declarator, init, bindings, ctx, true);
       return;
     }
 
@@ -1497,6 +1739,10 @@ function analyzeDeclarator(
 
   if (declarator.id.type === "Identifier") {
     const name = declarator.id.name;
+    const path =
+      init.type === "MemberExpression" || init.type === "OptionalMemberExpression"
+        ? projectionKey(init)
+        : null;
     bindings.push({
       kind: "derived",
       name,
@@ -1505,6 +1751,7 @@ function analyzeDeclarator(
       deps,
       memoized: shouldMemoize(init, consumersOf(name, useCounts)),
       explicit: false,
+      projection: path ? { root: path.root, path: path.path } : undefined,
     });
     env.accessors.add(name);
     return;
@@ -1607,7 +1854,13 @@ function isStaticInitial(node: t.Expression): boolean {
   return false;
 }
 
-function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, bindings: Binding[], ctx: Ctx) {
+function declareState(
+  declarator: t.VariableDeclarator,
+  init: t.CallExpression,
+  bindings: Binding[],
+  ctx: Ctx,
+  mutable = false,
+) {
   const env = ctx.env;
   const pattern = declarator.id;
   let name: string;
@@ -1654,8 +1907,9 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
     initial = t.callExpression(initial, []);
   }
 
-  bindings.push({ kind: "signal", name, setter, init: initial, resolve: !isStaticInitial(initial) });
+  bindings.push({ kind: "signal", name, setter, init: initial, resolve: !isStaticInitial(initial), mutable });
   env.accessors.add(name);
+  if (mutable) env.mutableSources.add(name);
   if (setter) env.setters.set(setter, name);
 
   if (!fields) return;
@@ -1673,6 +1927,7 @@ function declareState(declarator: t.VariableDeclarator, init: t.CallExpression, 
       deps: [name],
       memoized: false,
       explicit: false,
+      projection: { root: name, path: [key] },
     });
     env.accessors.add(property.value.name);
   }
@@ -2253,7 +2508,9 @@ function analyzeComponent(
   const result = body
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"] };
+  if (body) validateMutableWrites(body, ctx);
   const view = buildView(result, ctx);
+  result.bindings.push(...ctx.projections);
 
   if (!view && !diagnostics.some((d) => d.severity === "error")) {
     ctx.bail("no-view", "A component must return markup.", fn);
@@ -2362,6 +2619,7 @@ function analyzeHook(
   const result = body
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"] };
+  if (body) validateMutableWrites(body, ctx);
 
   const signature = hookSignature(name, result.returned, env, ctx);
 
@@ -2869,7 +3127,12 @@ export function analyzeModule(
     // about to emit; its import is dead once lowering binds the same name.
     const fromRuntime = RUNTIME_SOURCES.has(scope.imports.get(local) ?? "");
     const provided = REACT_API[exported]?.provider;
-    if (REPLACED_REACT_EXPORTS.has(exported) || (fromRuntime && (provided === "runtime" || provided === "compat"))) dead.add(local);
+    if (
+      REPLACED_REACT_EXPORTS.has(exported) ||
+      (fromRuntime && (provided === "runtime" || provided === "compat" || provided === "lowered"))
+    ) {
+      dead.add(local);
+    }
   }
   const names = identifierNames(program, dead);
 

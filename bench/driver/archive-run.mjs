@@ -14,9 +14,9 @@ export function archiveRun(runDirectory) {
   const resultsDir = dirname(runDir);
   const manifest = JSON.parse(readFileSync(join(runDir, "manifest.json"), "utf8"));
 
-  // The `aa` and `ab` controls have two arms and no gate/memory/allocation
-  // passes, so the four-target dashboard does not apply; `ab` writes its own.
-  if (manifest.mode !== "aa" && manifest.mode !== "ab") {
+  // Two-arm controls have their own report shape, so the four-target dashboard
+  // does not apply. The modes with an HTML view write it before archiving.
+  if (!["aa", "ab", "hierarchy"].includes(manifest.mode)) {
     execFileSync(process.execPath, [join(driverDir, "report-html.mjs"), runDir], {
       stdio: "inherit",
     });

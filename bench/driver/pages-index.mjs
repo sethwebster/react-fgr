@@ -29,6 +29,8 @@ const records = (
           profile:
             manifest.mode === "aa"
               ? "A/A control"
+              : manifest.mode === "hierarchy"
+                ? "hierarchy comparison"
               : Number(manifest.cpuThrottle ?? 1) === 1
                 ? "native CPU"
                 : String(manifest.cpuThrottle) + "× CPU",
@@ -36,7 +38,7 @@ const records = (
           machine: [manifest.cpu, manifest.cores ? String(manifest.cores) + " cores" : null]
             .filter(Boolean)
             .join(" · "),
-          gate: samples?.gate?.ok,
+          gate: samples?.gate?.ok ?? samples?.correctness?.ok,
           hasDashboard: files.has("report.html"),
           hasMarkdown: files.has("REPORT.md"),
           hasSamples: files.has("samples.json"),

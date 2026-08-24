@@ -42,6 +42,8 @@ export interface SignalBinding {
   name: string;
   setter: string | null;
   init: t.Expression | null;
+  /** Reads see pending writes and static member assignments lower to path writes. */
+  mutable?: boolean;
   /**
    * True when `init` is not a literal: React calls a function-valued
    * initializer once, so the runtime resolves the value at setup.
@@ -72,6 +74,8 @@ export interface DerivedBinding {
   memoized: boolean;
   /** Set when the developer wrote an explicit `useMemo`. */
   explicit: boolean;
+  /** Static source path recovered from an inline view read. */
+  projection?: { root: string; path: string[] };
 }
 
 /** A value with no reactive inputs. Computed once at setup. */

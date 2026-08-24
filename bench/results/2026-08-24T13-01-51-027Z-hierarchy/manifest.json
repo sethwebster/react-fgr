@@ -1,0 +1,34 @@
+{
+  "timestamp": "2026-08-24T13:01:51.027Z",
+  "mode": "hierarchy",
+  "samples": 25,
+  "width": 128,
+  "burnIterations": 40000,
+  "syncIterations": 20,
+  "loadAverage": [
+    2.0986328125,
+    2.201171875,
+    2.23974609375
+  ],
+  "commit": "b6c40e498bf9af8331054b4e8c1bdf2140d74bae",
+  "dirty": true,
+  "browser": "Chrome/152.0.7977.42",
+  "bundles": {
+    "current": {
+      "bytes": 36409,
+      "sha256": "ac20501d583b370167c041dc0263507dfb51931ec7792061e2624239420f2e49"
+    },
+    "projection": {
+      "bytes": 38329,
+      "sha256": "b24949bcf615375eb2bed13635d9477069e267a903259fcc6f3065d9c5ff900c"
+    },
+    "hierarchy": {
+      "bytes": 41211,
+      "sha256": "beeb52ed46758955d664cf632216a10c63fe989b62a5f887dd0fe464cf33cd94"
+    },
+    "mutable": {
+      "bytes": 43166,
+      "sha256": "b6a3b29a8024290ef3c5349381ab89f8f2629ea2bf3f994dbac1ef0ab1ce2294"
+    }
+  }
+}

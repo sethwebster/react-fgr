@@ -9,11 +9,18 @@ import {
   layoutEffect,
   onCleanup,
   passiveEffect,
+  projectSource,
+  readMutableSource,
+  runEvent,
   scope,
   setCatcher,
   signal,
+  source,
   stats,
   untrack,
+  writeSource,
+  writeSourcePath,
+  writeSourcePaths,
 } from "../src/runtime/signal.js";
 import { useTransition } from "../src/runtime/semantics.js";
 
@@ -59,6 +66,104 @@ describe("reactive core", () => {
     expect(downstream).toHaveBeenCalledTimes(1);
     count.set(5);
     expect(downstream).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates ancestor and descendant projections on a hinted source path", () => {
+    const state = source({ deep: { left: { value: 1 }, right: { value: 2 } } });
+    const deepRead = vi.fn((root: typeof state.value) => root.deep);
+    const leftRead = vi.fn((root: typeof state.value) => root.deep.left.value);
+    const rightRead = vi.fn((root: typeof state.value) => root.deep.right.value);
+    const seen: number[] = [];
+    let dispose = () => {};
+
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      const deep = projectSource(state, ["deep"], deepRead);
+      const left = projectSource(state, ["deep", "left", "value"], leftRead);
+      const right = projectSource(state, ["deep", "right", "value"], rightRead);
+      effect(() => seen.push(deep().left.value + left() + right()));
+    });
+
+    runEvent(() =>
+      writeSourcePaths(
+        state,
+        { deep: { left: state.value.deep.left, right: { value: 3 } } },
+        [["deep", "right"]],
+      ),
+    );
+    expect(seen).toEqual([4, 5]);
+    expect(deepRead).toHaveBeenCalledTimes(2);
+    expect(leftRead).toHaveBeenCalledTimes(1);
+    expect(rightRead).toHaveBeenCalledTimes(2);
+
+    writeSource(state, { deep: { left: { value: 4 }, right: state.value.deep.right } });
+    expect(seen).toEqual([4, 5, 11]);
+    expect(deepRead).toHaveBeenCalledTimes(3);
+    expect(leftRead).toHaveBeenCalledTimes(2);
+    expect(rightRead).toHaveBeenCalledTimes(3);
+    dispose();
+  });
+
+  it("copies one mutable path, exposes staged writes, and invalidates only that path", () => {
+    let unrelatedGetterReads = 0;
+    const initial = {
+      deep: {
+        left: { value: 1 },
+        right: { value: 2 },
+      },
+      get unrelated() {
+        unrelatedGetterReads++;
+        return 3;
+      },
+    };
+    const state = source(initial);
+    const leftRead = vi.fn((root: typeof initial) => root.deep.left.value);
+    const rightRead = vi.fn((root: typeof initial) => root.deep.right.value);
+    const seen: string[] = [];
+    let dispose = () => {};
+
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      const left = projectSource(state, ["deep", "left", "value"], leftRead);
+      const right = projectSource(state, ["deep", "right", "value"], rightRead);
+      effect(() => seen.push(`${left()}:${right()}`));
+    });
+
+    runEvent(() => {
+      expect(writeSourcePath(state, ["deep", "right", "value"], 3)).toBe(3);
+      expect(readMutableSource(state).deep.right.value).toBe(3);
+      expect(state.value).toBe(initial);
+      writeSourcePath(state, ["deep", "right", "value"], 4);
+      expect(readMutableSource(state).deep.right.value).toBe(4);
+    });
+
+    expect(Object.is(state.value, initial)).toBe(false);
+    expect(Object.is(state.value.deep, initial.deep)).toBe(false);
+    expect(state.value.deep.left).toBe(initial.deep.left);
+    expect(Object.is(state.value.deep.right, initial.deep.right)).toBe(false);
+    expect(initial.deep.right.value).toBe(2);
+    expect(unrelatedGetterReads).toBe(0);
+    expect(seen).toEqual(["1:2", "1:4"]);
+    expect(leftRead).toHaveBeenCalledTimes(1);
+    expect(rightRead).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+
+  it("canonicalizes numeric mutable paths to JavaScript string property keys", () => {
+    const state = source({ 1: { value: 1 }, other: { value: 2 } });
+    const numericRead = vi.fn((root: typeof state.value) => root[1].value);
+    let dispose = () => {};
+
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      const numeric = projectSource(state, ["1", "value"], numericRead);
+      effect(() => void numeric());
+    });
+
+    writeSourcePath(state, ["1", "value"], 2);
+    expect(state.value[1].value).toBe(2);
+    expect(numericRead).toHaveBeenCalledTimes(2);
+    dispose();
   });
 
   it("stays glitch-free across a diamond", () => {

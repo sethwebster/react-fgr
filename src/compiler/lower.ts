@@ -159,6 +159,8 @@ interface LEnv {
   accessors: Set<string>;
   /** Reactive bindings represented by compact source records, not functions. */
   sources: Set<string>;
+  /** Compact sources whose imperative reads observe pending transactional writes. */
+  mutableSources: Set<string>;
   /** Component prop locals that may be an accessor or compact source. */
   inputs: Set<string>;
   /** A hook's positional parameters; member value-reads off them normalize. */
@@ -174,20 +176,90 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
+  return {
+    accessors: new Set(),
+    sources: new Set(),
+    mutableSources: new Set(),
+    inputs: new Set(),
+    setters: new Map(),
+    hookParams: new Set(),
+    propsName,
+  };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const accessors = new Set(env.accessors);
   const sources = new Set(env.sources);
+  const mutableSources = new Set(env.mutableSources);
   const inputs = new Set(env.inputs);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
     sources.delete(name);
+    mutableSources.delete(name);
     inputs.delete(name);
   }
-  return { ...env, accessors, sources, inputs };
+  return { ...env, accessors, sources, mutableSources, inputs };
+}
+
+type StaticPath = string[];
+
+function staticMemberPath(node: t.Node, root: string): StaticPath | null {
+  const path: StaticPath = [];
+  let current = node;
+  while (current.type === "MemberExpression" || current.type === "OptionalMemberExpression") {
+    const property = current.property;
+    if (!current.computed && property.type === "Identifier") path.unshift(property.name);
+    else if (current.computed && property.type === "StringLiteral") path.unshift(property.value);
+    else if (current.computed && property.type === "NumericLiteral") path.unshift(String(property.value));
+    else return null;
+    current = current.object;
+  }
+  return current.type === "Identifier" && current.name === root ? path : null;
+}
+
+function staticObjectKey(property: t.ObjectProperty): string | null {
+  if (!property.computed && property.key.type === "Identifier") return property.key.name;
+  if (property.key.type === "StringLiteral") return property.key.value;
+  if (property.key.type === "NumericLiteral") return String(property.key.value);
+  return null;
+}
+
+function samePath(left: StaticPath | null, right: StaticPath): boolean {
+  return left !== null && left.length === right.length && left.every((key, index) => key === right[index]);
+}
+
+/**
+ * Recognizes the ordinary immutable-update shape `{ ...old, child: { ...old.child, changed } }`.
+ * Anything ambiguous falls back to whole-source invalidation.
+ */
+function changedObjectPaths(value: t.ObjectExpression, root: string, prefix: StaticPath): StaticPath[] | null {
+  const [spread, ...properties] = value.properties;
+  if (spread?.type !== "SpreadElement" || !samePath(staticMemberPath(spread.argument, root), prefix)) return null;
+  if (properties.some((property) => property.type === "SpreadElement")) return null;
+
+  const changed: StaticPath[] = [];
+  for (const property of properties) {
+    if (property.type !== "ObjectProperty") return null;
+    const key = staticObjectKey(property);
+    if (key === null || key === "__proto__") return null;
+    const path = [...prefix, key];
+    const nested = property.value.type === "ObjectExpression" ? changedObjectPaths(property.value, root, path) : null;
+    if (nested?.length) changed.push(...nested);
+    else changed.push(path);
+  }
+  return changed;
+}
+
+function inferredWritePaths(target: string, value: t.Node | undefined): t.ArrayExpression | null {
+  if (value?.type !== "ObjectExpression") return null;
+  const paths = changedObjectPaths(value, target, []);
+  if (!paths?.length) return null;
+  return t.arrayExpression(
+    paths.map((path) =>
+      t.arrayExpression(path.map((key) => t.stringLiteral(key))),
+    ),
+  );
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
@@ -196,9 +268,11 @@ function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
     local: (prefix) => e.local(prefix),
     isAccessor: (name) => env.accessors.has(name),
     isSource: (name) => env.sources.has(name),
+    isMutableSource: (name) => env.mutableSources.has(name),
     isInput: (name) => env.inputs.has(name),
     isHookParam: (name) => env.hookParams.has(name),
     setterTarget: (name) => env.setters.get(name) ?? null,
+    writePaths: inferredWritePaths,
     propsName: env.propsName,
     snapshots: env.snapshots,
     propSnapshots: env.propSnapshots,
@@ -228,6 +302,34 @@ function accessor(value: t.Expression, env: LEnv): t.Expression {
     return value.callee;
   }
   return thunk(value);
+}
+
+function emitProjectionReader(
+  binding: Extract<Binding, { kind: "derived" }>,
+  root: string,
+  e: Emitter,
+): t.ArrowFunctionExpression {
+  let body = t.cloneNode(binding.expr, true);
+  const value = e.local("_$value");
+  walk(
+    body,
+    {
+      enter(node, parent, key, replace, scope) {
+        if (
+          node.type === "Identifier" &&
+          node.name === root &&
+          isReferencePosition(node, parent, key) &&
+          !scope.has(root)
+        ) {
+          replace(t.identifier(value));
+        }
+      },
+    },
+    (next) => {
+      body = next as t.Expression;
+    },
+  );
+  return t.arrowFunctionExpression([t.identifier(value)], body);
 }
 
 /** True when the expression already evaluates to an accessor. */
@@ -352,7 +454,8 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       env.accessors.add(binding.name);
       if (compactSources) {
         env.sources.add(binding.name);
-        e.helper("readSource");
+        if (binding.mutable) env.mutableSources.add(binding.name);
+        e.helper(binding.mutable ? "readMutableSource" : "readSource");
         if (binding.setter) e.helper("writeSource");
       }
       if (binding.setter) env.setters.set(binding.setter, binding.name);
@@ -360,9 +463,21 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "derived": {
-      const body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
-      const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
-      const value = binding.memoized ? t.callExpression(e.helper("computed"), [fn]) : fn;
+      let value: t.Expression;
+      if (binding.projection && env.sources.has(binding.projection.root)) {
+        const path = t.arrayExpression(
+          binding.projection.path.map((key) => t.stringLiteral(key)),
+        );
+        value = t.callExpression(e.helper("projectSource"), [
+          t.identifier(binding.projection.root),
+          path,
+          emitProjectionReader(binding, binding.projection.root, e),
+        ]);
+      } else {
+        const body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
+        const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
+        value = binding.memoized ? t.callExpression(e.helper("computed"), [fn]) : fn;
+      }
       env.accessors.add(binding.name);
       return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), value)])];
     }

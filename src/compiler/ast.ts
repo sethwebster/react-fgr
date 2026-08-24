@@ -234,10 +234,14 @@ export interface RewriteEnv {
   isAccessor(name: string): boolean;
   /** Compiler-created compact sources are read/written through shared helpers. */
   isSource?(name: string): boolean;
+  /** Compiler-owned state whose reads observe pending path writes. */
+  isMutableSource?(name: string): boolean;
   /** Component inputs accept either accessor functions or compact sources. */
   isInput?(name: string): boolean;
   /** Maps a setter name to the signal identifier it writes. */
   setterTarget(name: string): string | null;
+  /** Static changed paths inferred for a complete source snapshot write. */
+  writePaths?(target: string, value: t.Node | undefined): t.ArrayExpression | null;
   /** When set, reads are replaced by these locals instead of accessor calls. */
   snapshots?: Map<string, string>;
   propsName?: string;
@@ -291,6 +295,24 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
       if (current.type === "ObjectProperty" && current.shorthand && current.key.type === "Identifier") {
         current.shorthand = false;
         current.key = t.identifier(current.key.name);
+      }
+
+      // A static assignment rooted at useMutableState is an authoritative
+      // path write. It stays an expression: writeSourcePath returns the value
+      // assigned, matching JavaScript's assignment result.
+      if (current.type === "AssignmentExpression" && current.operator === "=" && current.left.type === "MemberExpression") {
+        const target = staticMemberTarget(current.left);
+        if (target && !scope.has(target.root) && env.isMutableSource?.(target.root)) {
+          const value = rewriteNode(current.right, env, false);
+          replace(
+            t.callExpression(env.helper("writeSourcePath"), [
+              t.identifier(target.root),
+              t.arrayExpression(target.path.map((part) => t.stringLiteral(part))),
+              value,
+            ]),
+          );
+          return false;
+        }
       }
 
       // props.x  ->  props.x()  (or a snapshot local)
@@ -361,12 +383,17 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
       if (current.type === "CallExpression" && current.callee.type === "Identifier" && !scope.has(current.callee.name)) {
         const target = env.setterTarget(current.callee.name);
         if (target) {
+          const paths = env.isSource?.(target) ? env.writePaths?.(target, current.arguments[0]) : null;
           const args = current.arguments.map((arg) =>
             rewriteNode(arg as t.Node, env, false),
           ) as t.CallExpression["arguments"];
           replace(
             env.isSource?.(target)
-              ? t.callExpression(env.helper("writeSource"), [t.identifier(target), ...args])
+              ? t.callExpression(env.helper(paths ? "writeSourcePaths" : "writeSource"), [
+                  t.identifier(target),
+                  ...args,
+                  ...(paths ? [paths] : []),
+                ])
               : t.callExpression(t.memberExpression(t.identifier(target), t.identifier("set")), args),
           );
           return false;
@@ -405,10 +432,12 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
 
       const snapshot = env.snapshots?.get(current.name);
       replace(
-        snapshot
-          ? t.identifier(snapshot)
-          : env.isSource?.(current.name)
-            ? t.callExpression(env.helper("readSource"), [t.identifier(current.name)])
+          snapshot
+            ? t.identifier(snapshot)
+            : env.isSource?.(current.name)
+            ? t.callExpression(env.helper(env.isMutableSource?.(current.name) ? "readMutableSource" : "readSource"), [
+                t.identifier(current.name),
+              ])
             : env.isInput?.(current.name)
               ? t.callExpression(env.helper("readInput"), [t.identifier(current.name)])
             : t.callExpression(t.identifier(current.name), []),
@@ -419,6 +448,21 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
     result = next as T;
   });
   return result;
+}
+
+/** A statically keyed member chain and its free root identifier. */
+function staticMemberTarget(node: t.MemberExpression): { root: string; path: string[] } | null {
+  const path: string[] = [];
+  let current: t.Expression | t.Super = node;
+  while (current.type === "MemberExpression") {
+    const property = current.property;
+    if (!current.computed && property.type === "Identifier") path.unshift(property.name);
+    else if (current.computed && property.type === "StringLiteral") path.unshift(property.value);
+    else if (current.computed && property.type === "NumericLiteral") path.unshift(String(property.value));
+    else return null;
+    current = current.object;
+  }
+  return current.type === "Identifier" && path.length ? { root: current.name, path } : null;
 }
 
 /**

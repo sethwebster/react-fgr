@@ -12,6 +12,7 @@
     "./runtime": "./dist/runtime/index.js",
     "./server": "./dist/runtime/server.js",
     "./compiler": "./dist/compiler/index.js",
+    "./state": "./dist/state.js",
     "./vite": "./dist/vite.js",
     "./runtime/react": "./dist/runtime/react.js",
     "./runtime/hydrate": "./dist/runtime/hydrate.js",

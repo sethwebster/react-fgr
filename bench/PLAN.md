@@ -128,6 +128,17 @@ and an expected mechanism signature:
 | prop-drilling | value through 50 intermediate components; fgr parents shouldn't run |
 | many-timers | 500 independent 100 ms tickers; sustained-load frame drops |
 
+The first focused micro workload now exists as `bench/driver/hierarchy.mjs`.
+It compares root-dependent derived bindings, ordinary computed equality
+projections, inferred immutable-write paths, and authoritative
+`useMutableState` paths in four rotated FGR arms. It gates timings on identical
+DOM, expensive-call counts, and graph computation counts. Click-to-paint
+measures the user-visible outcome; an in-page synchronous loop isolates
+reactive execution from the browser's paint floor. A full-replace operation
+controls for the case where every projection changes. It is a hierarchy
+mechanism prototype, not yet the full React/React Compiler/depth matrix
+described above.
+
 ### 3.3 `adversarial` — where fgr should be neutral or lose
 
 Published in the bench report (`bench/results/*/REPORT.md`) with the same
@@ -234,10 +245,10 @@ bench/
 
 ## 7. Phasing
 
-Phases 1-3 are done and phase 5's memory and mechanism counters landed with the
-`keyed-rows` and `market-grid` suites; `micro`, `adversarial` as a separate
-suite, `macro`, and CI regression deltas remain future work. The suites below
-describe the intended shape, not what exists today.
+Phases 1-3 are done, phase 5's memory and mechanism counters landed with the
+`keyed-rows` and `market-grid` suites, and `micro` has its first hierarchy A/B
+prototype. The complete cross-framework micro matrix, `adversarial` as a
+separate suite, `macro`, and CI regression deltas remain future work.
 
 1. **Gate first**: build matrix + entry shims + DOM-equivalence harness on
    `macro-todo`. No timing yet. (Also immediately useful as an integration

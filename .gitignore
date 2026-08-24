@@ -5,6 +5,7 @@ dist
 bench/dist/
 bench/dist-demo/
 bench/dist-market-grid/
+bench/dist-hierarchy/
 .next/
 bench/results/index.html
 bench/results/.nojekyll

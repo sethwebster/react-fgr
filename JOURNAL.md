@@ -3,6 +3,97 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Authoritative mutable writes prove safe hierarchy
+
+Learned: a compiler-only `useMutableState` can turn
+`state.deep.value = next` into one descriptor-preserving copy-on-write root
+commit plus an authoritative path hint. Reads see staged writes immediately;
+the retained setter composes against the same staged root, and an opaque setter
+deliberately invalidates every projection. Unsupported aliases, dynamic keys,
+compound/delete writes, render-time writes, and mutating methods are fatal Vite
+diagnostics because a React bailout would silently mutate the snapshot.
+
+Learned: the 128-leaf rotated browser run at
+`bench/results/2026-08-24T13-01-51-027Z-hierarchy` passed identical-DOM and
+mechanism gates: sparse calls were 128/1/1/1 and graph computations were
+128/129/1/1 for root-dependent/computed/inferred/mutable. Synchronous cost was
+5.13/0.26/0.11/0.25 ms. Mutable therefore removed about 95% of the root cost
+and matched computed projections, but was 0.14 ms slower than inferred object
+spreads because its generic copy preserves descriptors without reading sibling
+getters. Click-to-paint (29.59 vs 29.66 ms) and full replacement showed no
+significant inferred/mutable difference.
+
+Decided: keep repeated inline paths as separate projections; deduplicating
+`state.value:state.value` changes getter evaluation, superseding the 2026-08-23
+entry that said inline reads deduplicate. Numeric keys are canonical strings.
+Keep the inferred-spread arm only as an exploratory performance comparator: its
+changed-path claim remains unsound for accessors, proxies, and prior mutation.
+
+Deferred: do not add a cached/simple-object clone fast path merely to close the
+0.14 ms raw-runtime gap; it would need an enforceable data-object invariant to
+avoid reintroducing getter or reflection semantic changes. The first mutable
+prototype stays limited to static `=` paths through plain objects.
+
+## 2026-08-23 — Targeted path invalidation removes projection fan-out
+
+Learned: computed equality projections stop downstream work but still wake and
+check every projection of an immutable root. A source-owned static-path trie
+lets the compiler emit `projectSource` readers that do not subscribe to the
+root and `writeSourcePaths` hints for unambiguous object-spread updates. One
+deep update among 128 leaves now executes 1 graph computation rather than 128
+root-dependent computations or 129 computed-projection checks; unknown write
+shapes deliberately fall back to full invalidation.
+
+Decided: keep path recovery compiler-owned and static for both local and inline
+view reads. The runtime stores only registered paths, invalidates ancestors and
+descendants of a changed path, and prunes empty branches on owner disposal; it
+does not proxy objects or make ordinary property access reactive. The final
+rotated browser run at
+`bench/results/2026-08-23T11-35-18-201Z-hierarchy` passed identical-DOM and
+mechanism gates. Synchronous update cost was 5.12/0.26/0.11 ms for current,
+computed projection, and targeted hierarchy respectively (hierarchy/projection
+ratio 0.404, 95% difference CI [-0.16, -0.15] ms, Holm-adjusted p=0.00015).
+Click-to-paint was 35.48/28.45/28.55 ms: hierarchy beat current, while paint
+hid the runtime difference from computed projections. Full replacement showed
+no significant regression. This supersedes the ordinary-computed design in
+the two entries below.
+
+## 2026-08-23 — Static inline paths become view-level projections
+
+Learned: static member paths can be recovered at JSX sinks without path-shaped
+runtime nodes. The analyzer now inserts cached derived bindings for paths such
+as `state.deep.left.value`, deduplicates repeated reads, and lets the existing
+push-pull graph stop unchanged branches before their downstream expression.
+Row-local paths are deliberately excluded because their projection belongs in
+the row graph, not the component scope.
+
+Decided: keep this prototype to static view reads; event bodies retain React
+snapshot semantics and dynamic keys remain root-dependent. The rotated browser
+A/B at `bench/results/2026-08-23T10-15-56-962Z-hierarchy` passed identical-DOM
+and mechanism gates. A one-leaf update reduced expensive calls from 128 to 1
+and measured 38.27 ms to 32.32 ms (hierarchy/current 0.845, 95% difference CI
+[-10.96, -1.38] ms, Holm-adjusted p=0.0003); the full-replace control kept
+128 calls in both arms and found no significant loss (38.16 vs 38.94 ms, CI
+[-1.63, 2.16] ms, p=0.85). This supersedes the earlier inline-recovery
+deferral below.
+
+## 2026-08-23 — One-use member derivations are hierarchy cutoffs
+
+Learned: FGR already had the runtime mechanism needed for a hierarchy
+prototype. A local `const leaf = state.deep.branch.value` was emitted as a
+plain thunk when it had one consumer, so the expensive consumer subscribed to
+the root object and reran on every sibling replacement. Giving member
+derivations a lazy `computed` cutoff reduced the focused 64-sibling test from
+64 expensive calls to 1 when one deep leaf changed; the unchanged projections
+still perform cheap equality checks.
+
+Decided: prototype hierarchy through the existing derived-binding policy
+before adding path-shaped IR or runtime tree nodes. This keeps ordinary React
+source and preserves snapshot semantics. Deferred: direct inline paths such as
+`<span>{state.deep.value}</span>` still subscribe to the root unless assigned
+to a local derived binding; automatic projection recovery and a browser timing
+workload should follow only if the cutoff prototype remains favorable.
+
 ## 2026-08-22 — Wrapped and aliased exports resolve; memo(X) bridges at the seam (#38, v0.2.20)
 
 Learned: the manifest gap had a worse sibling on the seam side — `export
