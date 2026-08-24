@@ -3,6 +3,35 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — The #58 closure was a provider chain, not one provider (#75)
+
+Learned: composing only spread-only roots exposed two more detached seams in
+the real layout. Radix `DropdownMenuContent` is Portal → Content; leaving that
+wrapper on the old bridge rendered MenuItem outside MenuContent context.
+`ThemeProvider` explicitly forwards `{children}`; leaving it detached produced
+the final empty `fgr-slot` below next-themes' inline script.
+
+Decided: `outerComposable` follows a stable linear all-foreign descriptor chain and
+requires proof that the exact incoming child reaches a leaf, either through a
+non-overridden props spread or a direct, non-defaulted children reference.
+Compiled DOM, transformed/defaulted children, conditional topology, and spreads
+overridden by structural children remain ineligible. The runtime marks the
+forwarded child at any depth rather than assuming it belongs to the root
+descriptor.
+
+Learned: the first Phase 6B Consensus found that multiple foreign siblings
+lower behind one array-producing thunk. The runtime could mark the outer thunk
+but not the nested child accessor, turning the React child into `[object
+Object]`. Eligibility now requires one child-carrying path, rejects direct
+fragment children, and tracks spread order so an unknown later spread cannot
+invalidate the child-carrier proof.
+
+Learned: the temporary real chatbot arm now has full non-empty SSR and no empty
+slot, Radix compound-context error, or script warning. It stops at the frozen
+PromptInput `attachments.files` context failure, so #58 no longer hides #50's
+capability gap. Clean provenance evidence must follow the implementation commit
+before #58 is closed.
+
 ## 2026-08-24 — Stateless foreign provider closures compose outside (#75)
 
 Learned: an opaque child reading ambient context makes the detached server

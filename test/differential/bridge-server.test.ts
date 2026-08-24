@@ -241,6 +241,95 @@ describe("a bridge given React children, on the server", () => {
     container.remove();
   });
 
+  it("composes a nested all-foreign wrapper chain without severing compound context", async () => {
+    const RootContext = React.createContext<string | null>(null);
+    const ContentContext = React.createContext<string | null>(null);
+    function Root({ children }: { children?: React.ReactNode }) {
+      return React.createElement(RootContext.Provider, { value: "root" }, children);
+    }
+    function Portal({ children }: { children?: React.ReactNode }) {
+      return React.createElement(React.Fragment, null, children);
+    }
+    function Content({ children, side }: { children?: React.ReactNode; side?: string }) {
+      const root = React.useContext(RootContext);
+      if (!root) throw new Error("Content must be used within Root");
+      return React.createElement(ContentContext.Provider, { value: `${root}:${side}` }, children);
+    }
+    function Item({ children, onClick }: { children?: React.ReactNode; onClick?: () => void }) {
+      const content = React.useContext(ContentContext);
+      if (!content) throw new Error("Item must be used within Content");
+      return React.createElement("button", { id: "compound-item", onClick }, `${content}:${children}`);
+    }
+    const result = compile(
+      `import { Root, Portal, Content, Item } from "menu-kit";
+       function RootWrapper({ children, ...props }) { return <Root {...props}>{children}</Root>; }
+       function ContentWrapper({ side = "bottom", ...props }) {
+         return <Portal><Content side={side} {...props} /></Portal>;
+       }
+       function ItemWrapper(props) { return <Item {...props}>{props.children}</Item>; }`,
+      {
+        inject: true,
+        hydratable: true,
+        manifests: {
+          "menu-kit": {
+            hooks: {},
+            components: { Root: "bailout", Portal: "bailout", Content: "bailout", Item: "bailout" },
+          },
+        },
+      },
+    );
+    expect(result.code).toContain('RootWrapper[Symbol.for("react-fgr.outer-composable")] = true');
+    expect(result.code).toContain('ContentWrapper[Symbol.for("react-fgr.outer-composable")] = true');
+    const wrappers = new Function(
+      "__rt",
+      "Root",
+      "Portal",
+      "Content",
+      "Item",
+      `${result.code}\nreturn { RootWrapper, ContentWrapper, ItemWrapper };`,
+    )(injected, Root, Portal, Content, Item) as Record<string, any>;
+    const RootBridge = reactCompat.bridge(wrappers.RootWrapper);
+    const ContentBridge = reactCompat.bridge(wrappers.ContentWrapper);
+    const ItemBridge = reactCompat.bridge(wrappers.ItemWrapper);
+    function App() {
+      const [clicks, setClicks] = React.useState(0);
+      return React.createElement(
+        RootBridge,
+        null,
+        React.createElement(
+          ContentBridge,
+          { side: "end" },
+          React.createElement(ItemBridge, { onClick: () => setClicks((value) => value + 1) }, `clicks=${clicks}`),
+        ),
+      );
+    }
+    const tree = React.createElement(App);
+    const html = reactRenderToString(tree);
+    expect(html).toContain('<button id="compound-item">root:end:clicks=0</button>');
+    expect(html).not.toContain("fgr-slot");
+    expect(html).not.toContain("fgr-island");
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const item = container.querySelector("#compound-item");
+    const recoverable: unknown[] = [];
+    const root = await React.act(async () =>
+      hydrateRoot(container, tree, { onRecoverableError: (error) => recoverable.push(error) }),
+    );
+    await React.act(async () => { await tick(); });
+    expect(recoverable).toEqual([]);
+    expect(container.querySelector("#compound-item")).toBe(item);
+    await React.act(async () => {
+      (item as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(container.querySelector("#compound-item")).toBe(item);
+    expect(item?.textContent).toBe("root:end:clicks=1");
+    await React.act(async () => root.unmount());
+    container.remove();
+  });
+
   it("does not mark no-child or mixed-DOM foreign wrappers outer-composable", async () => {
     function Provider({ children }: { children?: React.ReactNode }) {
       return React.createElement(React.Fragment, null, children);
@@ -262,6 +351,38 @@ describe("a bridge given React children, on the server", () => {
     `);
     expect(explicitChildren.result.code).not.toContain("react-fgr.outer-composable");
     expect(explicitChildren.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const defaultChildren = buildWrapper(`
+      function Wrapper({ children = "fallback", ...props }) { return <Provider {...props}>{children}</Provider>; }
+    `);
+    expect(defaultChildren.result.code).not.toContain("react-fgr.outer-composable");
+    expect(defaultChildren.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const overriddenSpread = buildWrapper(`
+      function Wrapper(props) { return <Provider {...props}><Provider /></Provider>; }
+    `);
+    expect(overriddenSpread.result.code).not.toContain("react-fgr.outer-composable");
+    expect(overriddenSpread.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const siblingChild = buildWrapper(`
+      function Wrapper({ children, ...props }) {
+        return <Provider {...props}><Provider />{children}</Provider>;
+      }
+    `);
+    expect(siblingChild.result.code).not.toContain("react-fgr.outer-composable");
+    expect(siblingChild.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const fragmentChild = buildWrapper(`
+      function Wrapper({ children, ...props }) { return <>{children}</>; }
+    `);
+    expect(fragmentChild.result.code).not.toContain("react-fgr.outer-composable");
+    expect(fragmentChild.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const unknownOverride = buildWrapper(`
+      function Wrapper({ override, ...props }) { return <Provider {...props} {...override} />; }
+    `);
+    expect(unknownOverride.result.code).not.toContain("react-fgr.outer-composable");
+    expect(unknownOverride.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
 
     const conditional = buildWrapper(`
       function Wrapper({ flag, ...props }) {

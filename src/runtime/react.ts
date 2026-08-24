@@ -273,6 +273,18 @@ function isIslandDescriptor(value: unknown): value is IslandDescriptor {
   return !!value && typeof value === "object" && (value as any)[REACT_ISLAND] === true;
 }
 
+/** Mark the one opaque React child carried through a linear all-foreign descriptor tree. */
+function markOuterComposableChildren(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const child of value) markOuterComposableChildren(child);
+    return;
+  }
+  if (!isIslandDescriptor(value)) return;
+  const children = value.props.children;
+  if (typeof children === "function") (children as any)[FOREIGN_VIEW] = true;
+  else markOuterComposableChildren(children);
+}
+
 function ReactValueHost({ value }: { value: React.ReactNode }) {
   return value;
 }
@@ -906,9 +918,7 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
         }
       }
       const descriptor = untrack(() => Compiled(composedProps));
-      if (isIslandDescriptor(descriptor) && typeof descriptor.props.children === "function") {
-        (descriptor.props.children as any)[FOREIGN_VIEW] = true;
-      }
+      markOuterComposableChildren(descriptor);
       const descriptorOwner = isIslandDescriptor(descriptor) ? descriptor.owner : owner;
       return withContexts(toReactNode(descriptor, descriptorOwner), compiledContexts(descriptorOwner)) as React.ReactElement;
     }

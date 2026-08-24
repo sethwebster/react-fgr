@@ -4546,12 +4546,26 @@ function analyzeComponent(
     ctx.bail("no-view", "A component must return markup.", fn);
   }
 
+  const outerView = view
+    ? analyzeOuterComposableView(view, {
+        childLocals: new Set(
+          (destructured ?? [])
+            .filter((entry) => entry.key === "children" && defaults[entry.local] === undefined)
+            .map((entry) => entry.local),
+        ),
+        childSpreads: new Set([
+          ...(destructured === null ? [env.propsName] : []),
+          ...(rest && !rest.excluded.includes("children") ? [rest.local] : []),
+        ]),
+        noChildSpreads: new Set(rest?.excluded.includes("children") ? [rest.local] : []),
+        propsName: destructured === null ? env.propsName : null,
+      })
+    : null;
   const outerComposable =
-    !!view &&
-    ((ctx.rest?.uses ?? 0) > 0 || env.propsObjectSpreads > 0) &&
+    !!outerView?.eligible &&
+    outerView.carriesChildren &&
     result.bindings.length === 0 &&
-    result.effects.length === 0 &&
-    isOuterComposableView(view);
+    result.effects.length === 0;
   if (outerComposable) {
     ctx.warn(
       "react-owned-slot",
@@ -4601,14 +4615,60 @@ function analyzeComponent(
   };
 }
 
-function isOuterComposableView(view: View): boolean {
+function analyzeOuterComposableView(
+  view: View,
+  forwarded: {
+    childLocals: Set<string>;
+    childSpreads: Set<string>;
+    noChildSpreads: Set<string>;
+    propsName: string | null;
+  },
+): { eligible: boolean; carriesChildren: boolean } {
   if (view.kind === "component") {
-    return view.islandKind === "foreign" &&
-      view.children.length === 0 &&
-      view.props.every((prop) => prop.name !== "children" && !prop.jsxView && !prop.renderProp);
+    if (view.islandKind !== "foreign" ||
+      view.children.length > 1 ||
+      view.props.some((prop) => prop.name === "children" || prop.jsxView || prop.renderProp)) {
+      return { eligible: false, carriesChildren: false };
+    }
+    const children = view.children.map((child) => analyzeOuterComposableView(child, forwarded));
+    if (children.some((child) => !child.eligible)) return { eligible: false, carriesChildren: false };
+    let spreadCarriesChildren = false;
+    if (view.children.length === 0) {
+      for (const prop of view.props) {
+        if (prop.name !== "...") continue;
+        if (prop.value.type === "Identifier" && forwarded.childSpreads.has(prop.value.name)) {
+          spreadCarriesChildren = true;
+        } else if (!(prop.value.type === "Identifier" && forwarded.noChildSpreads.has(prop.value.name))) {
+          // An unknown later spread may contain `children` and override the
+          // proven carrier. A rest record that statically excludes children
+          // cannot, so it leaves the current proof intact.
+          spreadCarriesChildren = false;
+        }
+      }
+    }
+    return {
+      eligible: true,
+      carriesChildren: spreadCarriesChildren || children.some((child) => child.carriesChildren),
+    };
   }
-  if (view.kind === "fragment") return view.children.every(isOuterComposableView);
-  return false;
+  if (view.kind === "dynamic") {
+    const carriesChildren = view.expr.type === "Identifier"
+      ? forwarded.childLocals.has(view.expr.name)
+      : !!forwarded.propsName &&
+      (view.expr.type === "MemberExpression" || view.expr.type === "OptionalMemberExpression") &&
+      view.expr.object.type === "Identifier" &&
+      view.expr.object.name === forwarded.propsName &&
+      ((!view.expr.computed && view.expr.property.type === "Identifier" && view.expr.property.name === "children") ||
+        (view.expr.computed && view.expr.property.type === "StringLiteral" && view.expr.property.value === "children"));
+    return { eligible: carriesChildren, carriesChildren };
+  }
+  if (view.kind === "fragment") {
+    if (view.children.length !== 1 || view.children[0].kind === "dynamic") {
+      return { eligible: false, carriesChildren: false };
+    }
+    return analyzeOuterComposableView(view.children[0], forwarded);
+  }
+  return { eligible: false, carriesChildren: false };
 }
 
 /** Contract class for JSX nested in a callback argument to a call. */

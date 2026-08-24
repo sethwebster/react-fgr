@@ -1169,12 +1169,13 @@ that returned React value through a narrow island.
 Promise/timer/event callbacks that return JSX are refused until their invocation
 phase is explicit, and an opaque DOM sink must declare a DOM contract.
 
-On the server, a stateless client component whose complete view is already one
-foreign React subtree composes directly in the outer React render. This is the
-provider-wrapper shape: opaque children keep Flight/context identity and
-hydrate in place without `fgr-slot`, a portal, or detached rendering. Components
-with compiled DOM, state, effects, or other bindings are not covered by this
-slice and keep the ordinary bridge path.
+On the server, a stateless client component whose complete stable view is one
+linear all-foreign React descriptor chain composes directly in the outer React render.
+This covers provider wrappers and compound package wrappers such as a Portal
+around Content: exact forwarded children keep Flight and context identity and
+hydrate in place without `fgr-slot`, a nested root, or detached rendering.
+Components with compiled DOM, sibling or conditional topology, transformed
+children, state, effects, or other bindings keep the ordinary bridge path.
 
 The demo carries one class component. Its counter climbs on every prop change
 while its fine-grained neighbours stay at one call:

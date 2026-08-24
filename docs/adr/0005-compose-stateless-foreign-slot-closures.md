@@ -1,6 +1,6 @@
 # Compose stateless foreign slot closures in the outer React tree
 
-Status: Accepted as the Phase 6A vertical slice. Mixed compiled-DOM slot closures, later Flight payloads, and the field consumer remain open in #75/#58.
+Status: Accepted for the Phase 6A/6B all-foreign closure. Mixed compiled-DOM slot closures, later Flight payloads, and the cumulative Phase 0B gate remain open in #75.
 
 ## Context
 
@@ -12,23 +12,24 @@ The wrapper's compiled view is already entirely one foreign React subtree (Radix
 
 Analysis marks a component `outerComposable` only when:
 
-- its whole view is a bare-package foreign React component/branch (not a local class or sibling island);
+- its whole stable view is one linear bare-package foreign React descriptor chain (not a local class or sibling island);
 - it has no bindings or effects;
 - its view lowers directly to a descriptor (or stable fragment), not a conditional/match thunk;
-- its foreign descriptor has no explicit `children`, child/view subtree, or JSX/render props;
-- it forwards incoming children through a proven rest/whole-props JSX spread; and
+- every wrapper has at most one child: another foreign descriptor or the exact incoming `children` value;
+- it has no explicit `children=` prop, transformed/defaulted child, JSX/render prop, or compiled host node;
+- it proves that incoming children reach the leaf through a rest/whole-props JSX spread, or through a direct `{children}`/`{props.children}` child expression, with no later unknown spread that can override them; and
 - it already reports `compat` through the foreign-component warning.
 
-Lowering publishes the fact on the raw function with `Symbol.for("react-fgr.outer-composable")`. A React bridge seeing that fact calls the raw descriptor factory with accessor-shaped current props. The opaque `children` accessor is marked foreign, so the foreign descriptor composes the actual React child. The bridge returns that React tree directly, wrapped only in any visible compiled contexts.
+Lowering publishes the fact on the raw function with `Symbol.for("react-fgr.outer-composable")`. A React bridge seeing that fact calls the raw descriptor factory with accessor-shaped current props. The runtime follows the proven descriptor tree and marks its forwarded opaque child, so every foreign wrapper composes in one React tree. The bridge returns that React tree directly, wrapped only in any visible compiled contexts.
 
 Server render, hydration, and later child updates therefore use the same outer React fiber tree. There is no `fgr-children`, `fgr-slot`, portal, nested root, or detached render for this closure. React owns every host node in the closure. Compiled callers still use the raw descriptor path, and unrelated declarations retain their modes.
 
 ## Evidence
 
-`test/differential/bridge-server.test.ts` compiles a foreign Provider wrapper, passes an opaque stateful child, and proves provider context, server HTML, zero hydration recovery, server child identity, event liveness, and retained identity after update. The compiler emits `react-owned-slot` and `outer-composable` explicitly.
+`test/differential/bridge-server.test.ts` covers both a single foreign Provider and a compound Root → Portal → Content → Item chain. It proves nested context, server HTML, zero hydration recovery, server child identity, event liveness, and retained identity after update, with no FGR host or slot. Defaulted, overridden, multi-sibling, fragment-only, unknown-spread, conditional, explicit-prop, local, sibling-island, and mixed-DOM children pin the refusal boundary.
+
+The real chatbot arm advances from #58's empty SSR to the previously frozen PromptInput context failure: the page shell and prompt text server-render, the empty-slot signature disappears, and the Radix compound-context and inline-script errors disappear. Clean provenance-bound fixtures record that result in the following evidence commit.
 
 ## Limits
 
-This is not the general mixed-DOM slot solution. A component with compiled host elements, conditional/match topology, explicit `children` or other child/view expressions under the foreign root, state, effects, or other bindings keeps the existing bridge path. A bare props-object parameter without an actual JSX spread is not a child carrier. Such a child can still require detached rendering and remains unsupported for opaque/RSC values. Phase 6B–6D must split a React-owned host closure from compiled computation rather than extending this marker or falling back the component.
-
-The active chatbot arm has not yet been rerun against this uncommitted slice, so #58 stays open until the field result and Phase 0B evidence change reproducibly.
+This is not the general mixed-DOM slot solution. A component with compiled host elements, sibling child topology, conditional/match topology, state, effects, other bindings, or a transformed child keeps the existing bridge path. A bare props-object parameter without an actual JSX spread is not a child carrier, and a spread whose `children` may be overridden does not count. Phase 6C/6D still need the host-closure split, streaming/reveal/error proof, and later Flight-payload identity rather than broadening this marker or falling back the component.
