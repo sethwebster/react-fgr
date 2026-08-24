@@ -1,6 +1,6 @@
 # Keep slot-bearing host closures React-owned
 
-Status: Accepted for Phase 3 feasibility. Production lowering and runtime integration remain Phases 4–6.
+Status: Accepted. Phase 6C implements the mixed-slot client path. Mixed server composition and streaming remain open.
 
 ## Context
 
@@ -11,6 +11,12 @@ The crossing must preserve author DOM structure, context, keys, refs, hydration 
 ## Decision
 
 The smallest slot-bearing host closure is React-owned. Compiled execution may retain the closure's state and computation, but it publishes only committed snapshots through a public external-store contract. React renders the exact author host topology and opaque child in the outer tree on the server, during hydration, and on later updates.
+
+For the Phase 6C client path, `bridge()` does not create the child portal from the bridge fiber before compiled placement. The child host first resolves under its actual compiled owner and nearest React host. That React host mounts the portal, so package providers in the surrounding React tree remain above the child. A committed external-store frame re-provides compiled contexts at the same position. Another committed store carries later React child values without rerunning compiled setup.
+
+`ReactiveChildren` stays mounted across a compiled hot revision. Its React host updates the existing portal entry with the rebuilt provider frame. The mount scheduler releases a replaced slot only after pending compiled mounts can retain it, so ordinary deletion stays immediate. A stable host ref carries rebuilt native nodes back from the retained compiler container when an edit removes a composed provider. The React child keeps its fiber, state, and DOM node while topology stays compatible; removing its provider remounts the child with the new context, as React does.
+
+Compiled placement must resolve under a `REACT_HOST`. If code asks for a bridge child slot outside that owner, the runtime throws `react-fgr: a bridge child slot was placed outside its React host`. It does not create a detached root or silently drop provider scope.
 
 The ownership-plan edge strategy is `react-owned-slot`. It does not imply React ownership for the enclosing component or unrelated declarations. Inside the closure:
 
@@ -26,7 +32,7 @@ The ownership-plan edge strategy is `react-owned-slot`. It does not imply React 
 
 React performs DOM work inside the narrow closure, so that region does not receive fine-grained DOM mutation. Computation outside and behind the published snapshot remains compiled. This is a localized ownership transfer, not a component or module bailout.
 
-Phase 4 may use the closure to expose a real React context provider at a compiled-provider → React-consumer edge. Phase 6 may use it for opaque RSC slots, but must still specify representation generation, streaming, later Flight payloads, and production hydration handoff. The Phase 3 spike does not claim those capabilities.
+Phase 4 uses the closure to expose a real React context provider at a compiled-provider to React-consumer edge. Phase 6C now preserves compiled and package provider scope for client portals. Client tests cover Strict Mode replay, provider updates, child updates, and retained child identity. The client change does not solve mixed server representation: the current ordinary bridge still invokes the detached child renderer during a server pass. Server composition, hydration adoption from that representation, streaming, and later Flight payloads remain open under #75.
 
 ## Rejected alternatives
 
@@ -34,4 +40,5 @@ Phase 4 may use the closure to expose a real React context provider at a compile
 - A nested React root: severs context and creates a second scheduler/lifecycle owner.
 - Server raw-HTML fragments around a React child: public React has no wrapper-free raw-HTML child primitive, so this changes or invalidates author DOM structure.
 - Server inline child followed by a client portal: React does not hydrate the inline fiber into a portal; replacing it loses server node identity.
+- A portal created as a sibling of the bridge host: the DOM target is correct, but React context follows fiber ancestry and loses providers around the target.
 - Whole-component React fallback: preserves behavior by hiding the unsupported value edge and abandons unrelated compiled work.

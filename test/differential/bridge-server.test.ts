@@ -441,6 +441,186 @@ describe("a bridge given React children, on the server", () => {
     container.remove();
   });
 
+  it("keeps a separately bridged child inside a mixed compiled provider", async () => {
+    const compiled = build(`
+      const Ctx = createContext("missing");
+      function Shell({ children }) {
+        const [value, setValue] = useState("dark");
+        return (
+          <Ctx.Provider value={value}>
+            <section id="mixed-provider-shell">
+              <button id="mixed-provider-swap" onClick={() => setValue("light")}>swap</button>
+              <div id="mixed-provider-slot">{children}</div>
+            </section>
+          </Ctx.Provider>
+        );
+      }
+      function Leaf({ label }) {
+        return <output id="mixed-provider-child">{useContext(Ctx)}:{label}</output>;
+      }
+    `);
+    const ShellBridge = reactCompat.bridge(compiled.Shell);
+    const LeafBridge = reactCompat.bridge(compiled.Leaf);
+    function App() {
+      const [label, setLabel] = React.useState("one");
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement("button", { id: "mixed-provider-parent", onClick: () => setLabel("two") }, "parent"),
+        React.createElement(ShellBridge, null, React.createElement(LeafBridge, { label })),
+      );
+    }
+    const tree = React.createElement(React.StrictMode, null, React.createElement(App));
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(tree);
+    await tick(4);
+
+    const child = container.querySelector("#mixed-provider-child");
+    expect(container.querySelectorAll("#mixed-provider-child")).toHaveLength(1);
+    expect(child?.textContent).toBe("dark:one");
+
+    await React.act(async () => {
+      (container.querySelector("#mixed-provider-swap") as HTMLElement).dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+      await tick();
+    });
+    expect(container.querySelector("#mixed-provider-child")).toBe(child);
+    expect(child?.textContent).toBe("light:one");
+
+    await React.act(async () => {
+      (container.querySelector("#mixed-provider-parent") as HTMLElement).dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+      await tick();
+    });
+    expect(container.querySelector("#mixed-provider-child")).toBe(child);
+    expect(child?.textContent).toBe("light:two");
+
+    root.unmount();
+    container.remove();
+  });
+
+  it("keeps a separately bridged child inside a mixed package provider", async () => {
+    const RootContext = React.createContext<string | null>(null);
+    const ContentContext = React.createContext<string | null>(null);
+    function Root({ children }: { children?: React.ReactNode }) {
+      return React.createElement(RootContext.Provider, { value: "root" }, children);
+    }
+    function Portal({ children }: { children?: React.ReactNode }) {
+      return React.createElement(React.Fragment, null, children);
+    }
+    function Content({ children }: { children?: React.ReactNode }) {
+      const root = React.useContext(RootContext);
+      return React.createElement(ContentContext.Provider, { value: `${root}:content` }, children);
+    }
+    function Item() {
+      return React.createElement("button", { id: "mixed-package-child" }, React.useContext(ContentContext) ?? "missing");
+    }
+    const result = compile(
+      `import { Root, Portal, Content, Item } from "menu-kit";
+       function RootWrapper(props) { return <Root {...props} />; }
+       function ContentWrapper({ children }) {
+         return <Portal><span id="mixed-package-overlay" /><Content>{children}</Content></Portal>;
+       }
+       function ItemWrapper(props) { return <Item {...props} />; }`,
+      {
+        inject: true,
+        hydratable: true,
+        manifests: {
+          "menu-kit": {
+            hooks: {},
+            components: { Root: "bailout", Portal: "bailout", Content: "bailout", Item: "bailout" },
+          },
+        },
+      },
+    );
+    const wrappers = new Function(
+      "__rt",
+      "Root",
+      "Portal",
+      "Content",
+      "Item",
+      `${result.code}\nreturn { RootWrapper, ContentWrapper, ItemWrapper };`,
+    )(injected, Root, Portal, Content, Item) as Record<string, any>;
+    const RootBridge = reactCompat.bridge(wrappers.RootWrapper);
+    const ContentBridge = reactCompat.bridge(wrappers.ContentWrapper);
+    const ItemBridge = reactCompat.bridge(wrappers.ItemWrapper);
+    const tree = React.createElement(
+      React.StrictMode,
+      null,
+      React.createElement(
+        RootBridge,
+        null,
+        React.createElement(ContentBridge, null, React.createElement(ItemBridge)),
+      ),
+    );
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(tree);
+    await tick(5);
+
+    expect(container.querySelector("#mixed-package-overlay")).not.toBeNull();
+    expect(container.querySelector("#mixed-package-child")?.textContent).toBe("root:content");
+
+    root.unmount();
+    container.remove();
+  });
+
+  it("unmounts a hosted child when an ordinary compiled branch deletes its slot", async () => {
+    const compiled = build(`
+      function Shell({ children }) {
+        const [show, setShow] = useState(true);
+        return (
+          <section>
+            <button id="hosted-slot-toggle" onClick={() => setShow(!show)}>toggle</button>
+            {show ? <div id="hosted-slot-position">{children}</div> : null}
+          </section>
+        );
+      }
+    `);
+    const ShellBridge = reactCompat.bridge(compiled.Shell);
+    function StatefulChild() {
+      const [count, setCount] = React.useState(0);
+      return React.createElement(
+        "button",
+        { id: "hosted-slot-state", onClick: () => setCount((value) => value + 1) },
+        String(count),
+      );
+    }
+    const tree = React.createElement(ShellBridge, null, React.createElement(StatefulChild));
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(tree);
+    await tick(4);
+
+    const first = container.querySelector("#hosted-slot-state");
+    (first as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await tick(2);
+    expect(first?.textContent).toBe("1");
+
+    (container.querySelector("#hosted-slot-toggle") as HTMLElement).dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    await tick(3);
+    expect(container.querySelector("#hosted-slot-state")).toBeNull();
+
+    (container.querySelector("#hosted-slot-toggle") as HTMLElement).dispatchEvent(
+      new MouseEvent("click", { bubbles: true }),
+    );
+    await tick(3);
+    expect(container.querySelector("#hosted-slot-state")).not.toBe(first);
+    expect(container.querySelector("#hosted-slot-state")?.textContent).toBe("0");
+
+    root.unmount();
+    container.remove();
+  });
+
   it("hydrates without a mismatch, without duplicating the children, and keeps them live", async () => {
     const Bridged = reactCompat.bridge(buildShell());
     function App() {
@@ -458,9 +638,9 @@ describe("a bridge given React children, on the server", () => {
     container.innerHTML = html;
 
     // React reports a hydration mismatch through console.error (dev) and
-    // onRecoverableError; both must stay silent. The portal defers past the
-    // hydration pass exactly to keep React's still-active hydration walker
-    // away from the parent's DOM cursor.
+    // onRecoverableError; both must stay silent. Compiled placement runs after
+    // the hydration commit, so the hosted portal cannot consume the parent's
+    // still-active hydration cursor.
     const complaints: string[] = [];
     const seen = console.error;
     console.error = (...args: unknown[]) => complaints.push(args.map(String).join(" "));

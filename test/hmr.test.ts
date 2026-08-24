@@ -124,8 +124,9 @@ describe("compiled-module HMR", () => {
       writeFile(
         join(fixtureRoot, "src/App.tsx"),
         `
-          import { useEffect } from "react";
+          import { useContext, useEffect, useState } from "react";
           import { bridge } from ${JSON.stringify(reactCompatModule)};
+          import { Context } from "provider-kit";
           import { Leaf } from "./fgr/Leaf";
           import { Other } from "./fgr/Other";
 
@@ -140,15 +141,27 @@ describe("compiled-module HMR", () => {
             return <aside data-sibling>unchanged sibling</aside>;
           }
 
+          function SlotChild() {
+            const [count, setCount] = useState(0);
+            const context = useContext(Context);
+            return <button data-slot-child onClick={() => setCount((value) => value + 1)}>{context}:slot={count}</button>;
+          }
+
           export function App() {
             window.__appRenders = (window.__appRenders ?? 0) + 1;
-            return <><UnrelatedSibling /><LeafForReact /><OtherForReact /></>;
+            return <><UnrelatedSibling /><LeafForReact><SlotChild /></LeafForReact><OtherForReact /></>;
           }
         `,
       ),
       writeLeaf("version one"),
       writeChild("child one"),
       writeHook("hook one"),
+      writeFile(
+        join(fixtureRoot, "src/Provider.tsx"),
+        `import { createContext } from "react";
+         export const Context = createContext("missing");
+         export function Provider({ children }) { return <Context.Provider value="provider">{children}</Context.Provider>; }`,
+      ),
       writeFile(
         join(fixtureRoot, "src/fgr/Other.tsx"),
         `export function Other() { return <section data-other>independent compiled root</section>; }`,
@@ -168,6 +181,7 @@ describe("compiled-module HMR", () => {
         }),
         react({ exclude: fineGrainedFiles }),
       ],
+      resolve: { alias: { "provider-kit": join(fixtureRoot, "src/Provider.tsx") } },
       server: {
         host: "127.0.0.1",
         port: 0,
@@ -188,13 +202,16 @@ describe("compiled-module HMR", () => {
     } catch (error) {
       throw new Error(`HMR fixture did not mount: ${errors.join("\n") || String(error)}\n${await page.content()}`);
     }
+    await page.click("[data-slot-child]");
 
     const before = await page.evaluate(() => {
       (window as any).__otherNode = document.querySelector("[data-other]");
+      (window as any).__slotNode = document.querySelector("[data-slot-child]");
       return {
         appRenders: (window as any).__appRenders,
         siblingRenders: (window as any).__siblingRenders,
         siblingMounts: (window as any).__siblingMounts,
+        slotText: document.querySelector("[data-slot-child]")?.textContent,
       };
     });
 
@@ -209,17 +226,49 @@ describe("compiled-module HMR", () => {
       leaves: document.querySelectorAll("[data-leaf]").length,
       others: document.querySelectorAll("[data-other]").length,
       sameOther: (window as any).__otherNode === document.querySelector("[data-other]"),
+      sameSlot: (window as any).__slotNode === document.querySelector("[data-slot-child]"),
+      slotText: document.querySelector("[data-slot-child]")?.textContent,
       hosts: document.querySelectorAll("fgr-children").length,
     }));
 
     expect(after).toEqual({
       ...before,
-      text: "version twochild onehook one",
+      text: "version twochild onehook oneprovider:slot=1",
       leaves: 1,
       others: 1,
       sameOther: true,
+      sameSlot: true,
       hosts: 2,
     });
+
+    await writeLeaf("version three", false);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+    const afterProviderRemoval = await page.evaluate(() => ({
+      appRenders: (window as any).__appRenders,
+      siblingRenders: (window as any).__siblingRenders,
+      siblingMounts: (window as any).__siblingMounts,
+      text: document.querySelector("[data-leaf]")?.textContent,
+      leaves: document.querySelectorAll("[data-leaf]").length,
+      others: document.querySelectorAll("[data-other]").length,
+      sameOther: (window as any).__otherNode === document.querySelector("[data-other]"),
+      sameSlot: (window as any).__slotNode === document.querySelector("[data-slot-child]"),
+      slotText: document.querySelector("[data-slot-child]")?.textContent,
+      hosts: document.querySelectorAll("fgr-children").length,
+    }));
+
+    expect(afterProviderRemoval).toEqual({
+      ...before,
+      text: "version threechild onehook onemissing:slot=0",
+      leaves: 1,
+      others: 1,
+      sameOther: true,
+      sameSlot: false,
+      slotText: "missing:slot=0",
+      hosts: 2,
+    });
+    await page.evaluate(() => { (window as any).__slotNode = document.querySelector("[data-slot-child]"); });
+    await page.click("[data-slot-child]");
 
     await writeChild("child two");
     await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -233,16 +282,20 @@ describe("compiled-module HMR", () => {
       children: document.querySelectorAll("[data-child]").length,
       others: document.querySelectorAll("[data-other]").length,
       sameOther: (window as any).__otherNode === document.querySelector("[data-other]"),
+      sameSlot: (window as any).__slotNode === document.querySelector("[data-slot-child]"),
+      slotText: document.querySelector("[data-slot-child]")?.textContent,
       hosts: document.querySelectorAll("fgr-children").length,
     }));
 
     expect(afterDependencyEdit).toEqual({
       ...before,
-      text: "version twochild twohook one",
+      text: "version threechild twohook onemissing:slot=1",
       leaves: 1,
       children: 1,
       others: 1,
       sameOther: true,
+      sameSlot: true,
+      slotText: "missing:slot=1",
       hosts: 2,
     });
 
@@ -257,13 +310,17 @@ describe("compiled-module HMR", () => {
         text: document.querySelector("[data-leaf]")?.textContent,
         others: document.querySelectorAll("[data-other]").length,
         sameOther: (window as any).__otherNode === document.querySelector("[data-other]"),
+        sameSlot: (window as any).__slotNode === document.querySelector("[data-slot-child]"),
+        slotText: document.querySelector("[data-slot-child]")?.textContent,
         hosts: document.querySelectorAll("fgr-children").length,
       })),
     ).toEqual({
       ...before,
-      text: "version twochild twohook two",
+      text: "version threechild twohook twomissing:slot=1",
       others: 1,
       sameOther: true,
+      sameSlot: true,
+      slotText: "missing:slot=1",
       hosts: 2,
     });
     expect(errors).toEqual([]);
@@ -379,16 +436,18 @@ describe("compiled-module HMR", () => {
   });
 });
 
-async function writeLeaf(label: string): Promise<void> {
+async function writeLeaf(label: string, provider = true): Promise<void> {
   if (!fixtureRoot) throw new Error("HMR fixture is not initialized");
+  const view = `<section data-leaf>${label}<Child />{message}{children}</section>`;
   await writeFile(
     join(fixtureRoot, "src/fgr/Leaf.tsx"),
     `
       import { Child } from "./Child";
       import { useMessage } from "./useMessage";
-      export function Leaf() {
+      import { Provider } from "provider-kit";
+      export function Leaf({ children }) {
         const message = useMessage();
-        return <section data-leaf>${label}<Child />{message}</section>;
+        return ${provider ? `<Provider>${view}</Provider>` : view};
       }
     `,
   );

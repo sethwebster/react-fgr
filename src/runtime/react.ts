@@ -108,11 +108,14 @@ const BRIDGE_CONTEXTS = Symbol.for("react-fgr.bridge-contexts");
 const BRIDGE_CONTEXT_PROPS = Symbol.for("react-fgr.bridge-context-props");
 const OUTER_COMPOSABLE = Symbol.for("react-fgr.outer-composable");
 
-type Mount = (element: React.ReactElement) => () => void;
+type Mounted = (() => void) & { update?: (element: React.ReactElement) => void };
+type Mount = (element: React.ReactElement) => Mounted;
 
 interface ReactHost {
   /** Mounts an element into this React tree; returns an unmount. */
   mount: Mount;
+  /** True only while a hot revision replaces this host's compiled graph. */
+  replacing: () => boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -146,6 +149,49 @@ function withContexts(
     node = React.createElement(Provider as any, { value: values[i] }, node);
   });
   return node;
+}
+
+interface CompiledContextFrame {
+  entries: ContextEntry[];
+  subscribe: (listener: () => void) => () => void;
+  snapshot: () => number;
+  values: () => unknown[];
+}
+
+interface BridgeSlotState {
+  adopted?: ChildNode[];
+  subscribeChildren: (listener: () => void) => () => void;
+  childrenSnapshot: () => React.ReactNode;
+}
+
+/** A committed external-store view of the compiled providers around one React slot. */
+function compiledContextFrame(entries: ContextEntry[]): CompiledContextFrame {
+  const listeners = new Set<() => void>();
+  let revision = 0;
+  let values: unknown[] = [];
+  let initialized = false;
+  effectOwned(() => {
+    const next = entries.map((entry) => entry.value());
+    if (!initialized) {
+      initialized = true;
+      values = next;
+      return;
+    }
+    if (next.length === values.length && next.every((value, index) => Object.is(value, values[index]))) return;
+    values = next;
+    revision++;
+    for (const listener of listeners) listener();
+  });
+  onCleanup(() => listeners.clear());
+  return {
+    entries,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    snapshot: () => revision,
+    values: () => values,
+  };
 }
 
 /**
@@ -318,27 +364,15 @@ function toReactNode(value: unknown, owner: unknown): React.ReactNode {
     // evaluated here — the compiler already emitted all-foreign children as a
     // plain array of descriptors. A thunk means real compiled content, which
     // ReactiveChildren runs inside its own render so hook islands find a host.
-    // Keyed by the thunk's identity: two different compiled views rendered at
-    // the same React position (Routes swapping <Home/> for <User/>) must be
-    // different instances, not one instance whose setup already ran.
-    return React.createElement(ReactiveChildren, { key: keyFor(value), accessor: value as () => unknown, owner });
+    // A changed accessor rebuilds the compiled graph in the same React
+    // position. Keeping the host fiber lets React-owned descendants survive a
+    // compiled hot revision while the compiled component state still resets.
+    return React.createElement(ReactiveChildren, { accessor: value as () => unknown, owner });
   }
   if (typeof value === "object" && (value as Node).nodeType) {
     return React.createElement(ReactiveChildren, { accessor: () => value, owner });
   }
   return value as React.ReactNode;
-}
-
-/** Stable per-function keys, so React distinguishes distinct compiled views. */
-const thunkKeys = new WeakMap<object, string>();
-let nextThunkKey = 0;
-function keyFor(fn: unknown): string {
-  let key = thunkKeys.get(fn as object);
-  if (!key) {
-    key = `fgr${nextThunkKey++}`;
-    thunkKeys.set(fn as object, key);
-  }
-  return key;
 }
 
 function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.ReactElement {
@@ -616,18 +650,35 @@ type Nested = { key: number; element: React.ReactElement };
  * together, as one tree would, instead of each committing on its own.
  */
 let pendingMounts: Array<() => void> = [];
-function scheduleMount(mount: () => void): void {
-  pendingMounts.push(mount);
-  if (pendingMounts.length > 1) return;
+let afterPendingMounts: Array<() => void> = [];
+let mountFlushPending = false;
+
+function scheduleMountFlush(): void {
+  if (mountFlushPending) return;
+  mountFlushPending = true;
   queueMicrotask(() => {
+    mountFlushPending = false;
     const mounts = pendingMounts;
+    const after = afterPendingMounts;
     pendingMounts = [];
+    afterPendingMounts = [];
     // A batch, not a hold: a hold would read as "React is mid-commit" and
     // stop hook islands from rendering their first value synchronously.
     batch(() => {
       for (const run of mounts) run();
     });
+    for (const run of after) run();
   });
+}
+
+function scheduleMount(mount: () => void): void {
+  pendingMounts.push(mount);
+  scheduleMountFlush();
+}
+
+function afterScheduledMounts(run: () => void): void {
+  afterPendingMounts.push(run);
+  scheduleMountFlush();
 }
 
 /** The element the compiled subtree's markup lives in, server side and client side alike. */
@@ -650,13 +701,50 @@ function ReactiveChildren({
   contextSeeds?: Array<readonly [Context<unknown>, unknown]>;
 }) {
   const ref = React.useRef<HTMLElement | null>(null);
+  const retainedContainer = React.useRef<HTMLElement | null>(null);
+  const attachHost = React.useCallback((node: HTMLElement | null) => {
+    const retained = retainedContainer.current;
+    // A composed-to-native rebuild writes into the detached compiler host for
+    // one revision. Move those nodes when React commits the replacement host.
+    if (node && retained && retained !== node && retained.childNodes.length) {
+      node.replaceChildren(...retained.childNodes);
+    }
+    ref.current = node;
+    if (node) retainedContainer.current = node;
+  }, []);
   const [nested, setNested] = React.useState<Nested[]>([]);
   const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
   const nextKey = React.useRef(0);
+  // Cleanup needs to know whether this committed host is being replaced. A
+  // speculative render can only cause one deferred cleanup; afterScheduledMounts
+  // still releases the slot when no replacement commits.
+  const latestAccessor = React.useRef(accessor);
+  latestAccessor.current = accessor;
+  const replacing = React.useRef(false);
+  const hostApi = React.useMemo<ReactHost>(() => ({
+    mount(element) {
+      const key = nextKey.current++;
+      let mounted = true;
+      setNested((current) => [...current, { key, element }]);
+      const unmount = (() => {
+        if (!mounted) return;
+        mounted = false;
+        setNested((current) => current.filter((entry) => entry.key !== key));
+      }) as Mounted;
+      unmount.update = (next) => {
+        if (!mounted) return;
+        setNested((current) => current.map((entry) => entry.key === key ? { key, element: next } : entry));
+      };
+      return unmount;
+    },
+    replacing: () => replacing.current,
+  }), []);
   const [, requested] = React.useReducer((n: number) => n + 1, 0);
   const seam = React.useRef<ContextSeam | null>(null);
   // A context asked for by the compiled subtree needs a tap rendering for it,
   // and the asking happens after this host has committed.
+  // This seam belongs to the stable React position. Accessor replacement keeps
+  // the bounded union of contexts requested by prior views at that position.
   seam.current ||= contextSeam(() => {
     // Taps are liveness, and a server render is one pass: nothing changes
     // after it, and a state dispatch during it is a render-phase update the
@@ -720,7 +808,7 @@ function ReactiveChildren({
     }
     markup = rendered.html;
   }
-  const host = React.useMemo(() => serverHost(ref, markup), []);
+  const host = React.useMemo(() => serverHost(attachHost, markup), [attachHost]);
 
   // React's context values exist only while React is rendering, and the
   // compiled subtree below sets up after the commit — so take the reading here
@@ -739,15 +827,10 @@ function ReactiveChildren({
   }
 
   React.useLayoutEffect(() => {
-    const container = ref.current;
+    const container = ref.current ?? retainedContainer.current;
     if (!container) return;
-
-    const mount: Mount = (element) => {
-      const key = nextKey.current++;
-      setNested((current) => [...current, { key, element }]);
-      return () => setNested((current) => current.filter((entry) => entry.key !== key));
-    };
-    const hostApi: ReactHost = { mount };
+    retainedContainer.current = container;
+    replacing.current = false;
 
     let dispose = () => {};
     let cancelled = false;
@@ -784,6 +867,7 @@ function ReactiveChildren({
             } else {
               batch(build);
             }
+            if (!composedChildren) setComposed(undefined);
             commitEffects();
           });
           return d;
@@ -792,6 +876,7 @@ function ReactiveChildren({
     });
     return () => {
       cancelled = true;
+      replacing.current = latestAccessor.current !== accessor;
       // React Strict Mode replays layout effects without removing this host.
       // Disposing tears down the graph; clear its imperative DOM before the
       // replay mounts a fresh compiled subtree into the same container.
@@ -804,7 +889,7 @@ function ReactiveChildren({
       });
       queueMicrotask(release);
     };
-  }, []);
+  }, [accessor, hostApi, owner]);
 
   return React.createElement(
     React.Fragment,
@@ -866,6 +951,11 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     // new value (or `undefined` for a prop the parent stopped passing). When
     // something enumerated the props (a forwarded rest spread), a changed key
     // set bumps the keys tick so the enumeration re-runs.
+    // Publish only from the commit, but before the scheduled compiled setup.
+    // An abandoned render cannot seed the slot with children it never committed.
+    React.useLayoutEffect(() => {
+      current.publishChildren((props as Record<string, unknown>).children as React.ReactNode);
+    });
     React.useEffect(() => {
       batch(() => {
         for (const [key, propSource] of current.signals) writeSourceValue(propSource, (props as any)[key]);
@@ -896,13 +986,8 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
         setHotRoot(Compiled);
         return untrack(() => Compiled(current.bridged));
       },
-      [generation],
+      [generation, hotRevision],
     );
-
-    // Keep hook order stable when HMR changes whether a compiled export is an
-    // outer-composable closure. The value is unused on that path, but React
-    // must still see the same hooks before and after the edit.
-    const canPortal = React.useSyncExternalStore(subscribeNever, hydratedSnapshot, serverSnapshot);
 
     if ((Compiled as typeof Compiled & { [OUTER_COMPOSABLE]?: boolean })[OUTER_COMPOSABLE]) {
       const composedProps: Record<string, unknown> = {};
@@ -923,38 +1008,15 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       return withContexts(toReactNode(descriptor, descriptorOwner), compiledContexts(descriptorOwner)) as React.ReactElement;
     }
 
-    // False on the server and during the hydration pass, true from the very
-    // next (synchronous) render on. React's hydration walker stays active
-    // inside a portal — `HostPortal` never resets hydration state — so a
-    // portal rendered while hydrating claims the *parent's* DOM cursor and
-    // manufactures a mismatch against whatever sibling the server wrote next.
-    // Deferring past hydration is the same discipline every portal-rendering
-    // React library follows; a client-only mount sees `true` immediately.
-    // On a server the portal never renders, so the compiled child's read of
-    // `childHost` is what carries the children into the markup: the getter
-    // fills the slot with React's own rendering of them. Parity with mainline
-    // React, where children server-render inline.
+    // The client portal mounts only after ReactiveChildren commits and compiled
+    // placement reads childHost. React's hydration walker has finished by then,
+    // so the portal cannot claim the parent's next DOM cursor. On the server no
+    // portal mounts; the childHost read still uses the legacy child renderer.
     current.serverChildren = props.children !== undefined && bridgeServerHtml() ? props.children : undefined;
 
-    return React.createElement(
-      React.Fragment,
-      null,
-      React.createElement(ReactiveChildren, { key: `${hotRevision}:${generation}`, accessor, owner, contextSeeds }),
-      // The compiled child places `childHost` in the document; React fills it.
-      // The host is created lazily by the compiled child, never here on a
-      // server — creating it at React render time touched
-      // `document.createElement` with no document bound, found by the first
-      // Server Component that passed children into a bridge.
-      props.children !== undefined && canPortal
-        ? createPortal(React.createElement(AdoptedSlot, { state: current }, props.children), current.childHost)
-        : null,
-    );
+    return React.createElement(ReactiveChildren, { accessor, owner, contextSeeds });
   };
 }
-
-const subscribeNever = () => () => {};
-const hydratedSnapshot = () => true;
-const serverSnapshot = () => false;
 
 /**
  * The portal's first commit replaces the slot's server-rendered children with
@@ -972,7 +1034,44 @@ function AdoptedSlot({ state, children }: { state: { adopted?: ChildNode[] }; ch
   return children as React.ReactElement;
 }
 
-interface BridgeState<P> {
+function ContextualSlot({
+  frame,
+  state,
+  children,
+}: {
+  frame: CompiledContextFrame;
+  state: BridgeSlotState;
+  children?: React.ReactNode;
+}) {
+  React.useSyncExternalStore(frame.subscribe, frame.snapshot, frame.snapshot);
+  return withContexts(
+    React.createElement(AdoptedSlot, { state }, children),
+    frame.entries,
+    frame.values(),
+  ) as React.ReactElement;
+}
+
+function HostedSlot({
+  frame,
+  state,
+  target,
+}: {
+  frame: CompiledContextFrame;
+  state: BridgeSlotState;
+  target: HTMLElement;
+}) {
+  const children = React.useSyncExternalStore(
+    state.subscribeChildren,
+    state.childrenSnapshot,
+    state.childrenSnapshot,
+  );
+  return createPortal(
+    React.createElement(ContextualSlot, { frame, state }, children),
+    target,
+  );
+}
+
+interface BridgeState<P> extends BridgeSlotState {
   latest: P;
   /** One source per prop the compiled child has read; created on first read. */
   signals: Map<string, Source<any>>;
@@ -990,6 +1089,12 @@ interface BridgeState<P> {
    * create it in, and a subtree with no React children never needs one.
    */
   readonly childHost: HTMLElement;
+  slotUnmount: Mounted | null;
+  slotHost: ReactHost | null;
+  slotRetained: boolean;
+  publishChildren: (children: React.ReactNode) => void;
+  subscribeChildren: (listener: () => void) => () => void;
+  childrenSnapshot: () => React.ReactNode;
   /** The props object handed to the compiled component. */
   bridged: Record<string, any>;
   /**
@@ -1015,6 +1120,8 @@ interface BridgeState<P> {
  */
 function createBridgeState<P extends Record<string, any>>(props: P): BridgeState<P> {
   let childHost: HTMLElement | null = null;
+  let committedChildren = props.children as React.ReactNode;
+  const childListeners = new Set<() => void>();
   const state: BridgeState<P> = {
     latest: props,
     signals: new Map(),
@@ -1039,11 +1146,56 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
           childHost.appendChild(render(state.serverChildren));
         }
       }
+      if (!bridgeServerHtml()) {
+        const frame = compiledContextFrame(compiledContexts());
+        const reactHost = getContext(REACT_HOST) as ReactHost | undefined;
+        if (!reactHost) throw new Error("react-fgr: a bridge child slot was placed outside its React host");
+        const element = React.createElement(HostedSlot, { frame, state, target: childHost });
+        if (state.slotUnmount && state.slotHost === reactHost && state.slotUnmount.update) {
+          state.slotUnmount.update(element);
+        } else {
+          state.slotUnmount?.();
+          state.slotUnmount = reactHost.mount(element);
+          state.slotHost = reactHost;
+        }
+        state.slotRetained = true;
+        const mounted = state.slotUnmount;
+        onCleanup(() => {
+          if (state.slotUnmount !== mounted) return;
+          if (!reactHost.replacing()) {
+            mounted();
+            state.slotUnmount = null;
+            state.slotHost = null;
+            state.slotRetained = false;
+            return;
+          }
+          state.slotRetained = false;
+          afterScheduledMounts(() => {
+            if (state.slotUnmount !== mounted || state.slotRetained) return;
+            mounted();
+            state.slotUnmount = null;
+            state.slotHost = null;
+          });
+        });
+      }
       return childHost;
     },
     bridged: {},
     keys: null,
     lastKeys: null,
+    slotUnmount: null,
+    slotHost: null,
+    slotRetained: false,
+    publishChildren(children) {
+      if (Object.is(committedChildren, children)) return;
+      committedChildren = children;
+      for (const listener of childListeners) listener();
+    },
+    subscribeChildren(listener) {
+      childListeners.add(listener);
+      return () => childListeners.delete(listener);
+    },
+    childrenSnapshot: () => committedChildren,
   };
   const handlers = new Map<string, (...args: any[]) => any>();
   // Enumeration (a rest-props record spreading the bridged props) subscribes

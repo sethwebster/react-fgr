@@ -1148,7 +1148,10 @@ React component expects. `bridge()` goes the other way: each prop becomes a
 signal written on every React render, and handlers get a stable identity, so a
 compiled subtree keeps updating fine-grained even though its React parent
 re-renders wholesale. Children cross in both directions, via a portal on the way
-down.
+down. For a mixed compiled host, the bridge waits until compiled placement finds
+the slot's nearest React host. That host creates the portal, which keeps package
+providers above the child. A committed external-store frame supplies compiled
+provider values, and another committed store supplies later React children.
 
 Context crosses too, in both directions and live. A context created here is also
 a React context, so a bailed-out component reads it with `useContext` and

@@ -3,6 +3,40 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Mixed client slots originate in the nearest React host (#75)
+
+Learned: a separately bridged compiled child under a compiled provider read the
+default because the ordinary bridge created its portal as a sibling of the
+compiled host. A package provider failed for the same reason. The portal's DOM
+target was correct, but React context follows the portal fiber's ancestry.
+
+Decided: the child host is not portal-ready until compiled placement reads it.
+At that point, the runtime captures the compiled provider frame and asks the
+nearest `REACT_HOST` to mount the portal. The package provider remains above
+that host, compiled provider values publish through `useSyncExternalStore`, and
+React child changes publish only after the parent commits.
+
+Learned: mounting the hosted portal below the keyed compiled root initially
+reset the React child's state on a compiled HMR edit. An early two-microtask
+retention check worked but depended on scheduler timing. `ReactiveChildren` now
+survives hot revisions, its host updates the existing portal entry, and the
+scheduler releases replacements only after pending mounts can retain them. The
+real Vite test keeps the child's `slot=1` state and DOM node through parent,
+dependency, and hook edits.
+
+Learned: the next Consensus pass found that a composed-provider to native-DOM
+edit left the old composed React tree selected. Clearing that state was not
+enough because React mounted a new empty host while rebuilt DOM remained in the
+detached compiler container. A stable ref now moves those nodes into the newly
+committed host. The HMR test removes the provider, observes the new native view
+and default context, then proves later dependency and hook edits stay live.
+
+Deferred: the ordinary bridge still uses the detached child renderer on the
+server. The first server form of this tracer fails with an invalid hook call,
+so mixed server composition, hydration from that representation, streaming,
+and later Flight payloads remain open. Clean chatbot replay waits for a
+Consensus-approved client-slice commit.
+
 ## 2026-08-24 — Direct hook roles cleared; mixed bridge slots lost provider scope (#75/#76)
 
 Learned: a fresh chatbot at `c2f8235` with clean package commit `3d41cd2`
