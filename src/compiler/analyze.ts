@@ -371,6 +371,8 @@ class Env {
   /** Prop names bound by destructuring; null when the unit uses a props object. */
   destructured: Set<string> | null = null;
   usesPropsObject = false;
+  /** Number of JSX spreads that forward the whole props object. */
+  propsObjectSpreads = 0;
   /** Every identifier declared in the body, so a module-level lookup knows when it is shadowed. */
   localNames = new Set<string>();
   /** Body-level bindings initialized with an array literal, resolvable as a named dependency array. */
@@ -392,6 +394,7 @@ class Env {
     next.propsName = this.propsName;
     next.destructured = this.destructured;
     next.usesPropsObject = this.usesPropsObject;
+    next.propsObjectSpreads = this.propsObjectSpreads;
     next.localNames = new Set(this.localNames);
     next.localArrays = new Map(this.localArrays);
     return next;
@@ -671,6 +674,7 @@ function analyzeProps(
         ((ctx.rest && argument.name === ctx.rest.local) ||
           (env.usesPropsObject && argument.name === env.propsName));
       if (record && ctx.rest && (argument as t.Identifier).name === ctx.rest.local) ctx.rest.uses++;
+      if (record && argument.type === "Identifier" && argument.name === env.propsName) env.propsObjectSpreads++;
       const deps = record ? [] : reactiveDeps(argument, env);
       if (!record) warnRefReads(argument, ctx);
       props.push({
@@ -1726,6 +1730,7 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
 
   if (module.reactUnits.has(root)) {
     view.island = true;
+    view.islandKind = "local";
     return;
   }
 
@@ -1757,6 +1762,7 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
         return;
       }
       view.island = true;
+      view.islandKind = "sibling";
       if (behind && behind !== "bailout") {
         ctx.warn(
           "client-boundary-island",
@@ -1810,6 +1816,7 @@ function resolveComponentTarget(tag: string, view: View & { kind: "component" },
       return;
     }
     view.island = true;
+    view.islandKind = "foreign";
     ctx.warn(
       "foreign-component",
       `\`${tag}\` comes from "${source}", which is not compiled; it will run as a React island.`,
@@ -4539,6 +4546,20 @@ function analyzeComponent(
     ctx.bail("no-view", "A component must return markup.", fn);
   }
 
+  const outerComposable =
+    !!view &&
+    ((ctx.rest?.uses ?? 0) > 0 || env.propsObjectSpreads > 0) &&
+    result.bindings.length === 0 &&
+    result.effects.length === 0 &&
+    isOuterComposableView(view);
+  if (outerComposable) {
+    ctx.warn(
+      "react-owned-slot",
+      "This stateless component is an all-React slot closure; React owns its host topology while compiled callers keep the raw descriptor path.",
+      fn,
+    );
+  }
+
   // The remainder record is not a plain object: handing it to user code would
   // hand over accessors. Static-key reads were normalized onto the props record
   // above, so every surviving reference must be a JSX spread; the count of
@@ -4570,6 +4591,7 @@ function analyzeComponent(
     effects: result.effects,
     view,
     mode,
+    ...(outerComposable ? { outerComposable: true } : {}),
     diagnostics,
     contextReferences: contextDependencies.contexts,
     importedContextHooks: contextDependencies.importedHooks,
@@ -4577,6 +4599,16 @@ function analyzeComponent(
     contextPropKeys: contextDependencies.propKeys,
     node: fn,
   };
+}
+
+function isOuterComposableView(view: View): boolean {
+  if (view.kind === "component") {
+    return view.islandKind === "foreign" &&
+      view.children.length === 0 &&
+      view.props.every((prop) => prop.name !== "children" && !prop.jsxView && !prop.renderProp);
+  }
+  if (view.kind === "fragment") return view.children.every(isOuterComposableView);
+  return false;
 }
 
 /** Contract class for JSX nested in a callback argument to a call. */

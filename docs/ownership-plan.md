@@ -198,6 +198,17 @@ retries the failed edge.
 
 Phase 1 itself does not change compiler modes, lowering, runtime adapters, manifests, diagnostics, or consumer behavior. Phase 2 implements only the binding, include/fallback, hook-edge, and canonical projection slice without adding a join or scheduler phase. Reference fallbacks remain comparison arms.
 
+## Phase 6A outer-composable slot slice
+
+A stateless component whose entire view is already foreign React topology may
+project its opaque children directly into the outer React tree. Its bridge
+consumes `react-owned-slot`; React owns the closure on server, hydration, and
+later updates, while compiled callers retain the raw descriptor convention.
+The projection is ineligible when the component has bindings, effects, or
+compiled host DOM. This closes only the provider-wrapper vertical slice; mixed
+DOM closures, streaming/later Flight payloads, and general ownership handoff
+remain Phase 6B–6D. See ADR 0005.
+
 ## Phase 3 feasibility decision
 
 A known React-renderable value selected by compiled topology uses a

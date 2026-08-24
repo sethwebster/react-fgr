@@ -1,6 +1,6 @@
 import * as React from "react";
 import { renderToString as reactRenderToString } from "react-dom/server";
-import { hydrateRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { compile } from "../../src/compiler/index.js";
 import * as runtime from "../../src/runtime/index.js";
@@ -190,6 +190,134 @@ describe("a bridge given React children, on the server", () => {
     );
     expect(html).toContain("<h2>t</h2>");
     expect(html).toMatch(/<fgr-slot[^>]*><em id="kid">kid<\/em><\/fgr-slot>/);
+  });
+
+  it("composes a stateless foreign provider wrapper in the outer render and hydrates its child by identity", async () => {
+    const Ambient = React.createContext("missing");
+    function Provider({ children, value }: { children: React.ReactNode; value: string }) {
+      return React.createElement(Ambient.Provider, { value }, children);
+    }
+    const result = compile(
+      `import { Provider } from "provider-kit";
+       function Wrapper({ value, ...props }) { return <Provider value={value} {...props} />; }`,
+      { inject: true, hydratable: true, manifests: { "provider-kit": { hooks: {}, components: { Provider: "bailout" } } } },
+    );
+    expect(result.report).toEqual([{ name: "Wrapper", kind: "component", mode: "compat" }]);
+    expect(result.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "react-owned-slot", component: "Wrapper" }),
+    ]));
+    expect(result.code).toContain('Wrapper[Symbol.for("react-fgr.outer-composable")] = true');
+    const Wrapper = new Function("__rt", "Provider", `${result.code}\nreturn Wrapper;`)(injected, Provider);
+    const Bridged = reactCompat.bridge(Wrapper);
+    function OpaqueChild() {
+      const value = React.useContext(Ambient);
+      const [label, setLabel] = React.useState("child");
+      return React.createElement("em", { id: "outer-slot-child", onClick: () => setLabel("grown") }, `${value}:${label}`);
+    }
+    const tree = React.createElement(Bridged, { value: "provided-by-wrapper" }, React.createElement(OpaqueChild));
+    const html = reactRenderToString(tree);
+    expect(html).toContain('<em id="outer-slot-child">provided-by-wrapper:child</em>');
+    expect(html).not.toContain("fgr-slot");
+    expect(html).not.toContain("fgr-children");
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const serverChild = container.querySelector("#outer-slot-child");
+    const recoverable: unknown[] = [];
+    const root = await React.act(async () =>
+      hydrateRoot(container, tree, { onRecoverableError: (error) => recoverable.push(error) }),
+    );
+    await React.act(async () => { await tick(); });
+    expect(recoverable).toEqual([]);
+    expect(container.querySelector("#outer-slot-child")).toBe(serverChild);
+    await React.act(async () => {
+      (serverChild as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(container.querySelector("#outer-slot-child")).toBe(serverChild);
+    expect(serverChild?.textContent).toBe("provided-by-wrapper:grown");
+    await React.act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("does not mark no-child or mixed-DOM foreign wrappers outer-composable", async () => {
+    function Provider({ children }: { children?: React.ReactNode }) {
+      return React.createElement(React.Fragment, null, children);
+    }
+    const buildWrapper = (body: string) => {
+      const result = compile(
+        `import { Provider } from "provider-kit"; ${body}`,
+        { inject: true, manifests: { "provider-kit": { hooks: {}, components: { Provider: "bailout" } } } },
+      );
+      const Wrapper = new Function("__rt", "Provider", `${result.code}\nreturn Wrapper;`)(injected, Provider);
+      return { result, Wrapper };
+    };
+    const noChild = buildWrapper(`function Wrapper(props) { return <Provider value={props.value} />; }`);
+    expect(noChild.result.code).not.toContain("react-fgr.outer-composable");
+    expect(noChild.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const explicitChildren = buildWrapper(`
+      function Wrapper(props) { return <Provider {...props} children={props.children} />; }
+    `);
+    expect(explicitChildren.result.code).not.toContain("react-fgr.outer-composable");
+    expect(explicitChildren.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const conditional = buildWrapper(`
+      function Wrapper({ flag, ...props }) {
+        return flag ? <Provider {...props} /> : <Provider {...props} />;
+      }
+    `);
+    expect(conditional.result.code).not.toContain("react-fgr.outer-composable");
+    expect(conditional.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const sibling = compile(
+      `import { Provider } from "./provider";
+       function Wrapper(props) { return <Provider {...props} />; }`,
+      { inject: true, resolveLocalComponent: () => "bailout" },
+    );
+    expect(sibling.code).not.toContain("react-fgr.outer-composable");
+    expect(sibling.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const localClass = compile(`
+      class Legacy extends React.Component {
+        render() { return <section>{this.props.children}</section>; }
+      }
+      function Wrapper(props) { return <Legacy {...props} />; }
+    `, { inject: true });
+    expect(localClass.code).not.toContain("react-fgr.outer-composable");
+    expect(localClass.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+
+    const mixed = buildWrapper(`
+      function Wrapper({ value, ...props }) {
+        return <Provider value={value}><div className="chrome">{props.children}</div></Provider>;
+      }
+    `);
+    expect(mixed.result.code).not.toContain("react-fgr.outer-composable");
+    expect(mixed.result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("react-owned-slot");
+    const Bridged = reactCompat.bridge(mixed.Wrapper);
+    function App() {
+      const [label, setLabel] = React.useState("kid0");
+      return React.createElement(
+        Bridged,
+        { value: "v" },
+        React.createElement("em", { id: "mixed-slot-child", onClick: () => setLabel("kid1") }, label),
+      );
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(React.createElement(App));
+    await tick(4);
+    const child = container.querySelector("#mixed-slot-child");
+    expect(container.querySelector(".chrome #mixed-slot-child")?.textContent).toBe("kid0");
+    expect(container.querySelector("fgr-slot")).not.toBeNull();
+    (child as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await tick(3);
+    expect(container.querySelector("#mixed-slot-child")).toBe(child);
+    expect(child?.textContent).toBe("kid1");
+    root.unmount();
+    container.remove();
   });
 
   it("hydrates without a mismatch, without duplicating the children, and keeps them live", async () => {

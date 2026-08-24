@@ -1881,6 +1881,22 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   for (const component of module.components) {
     if (component.mode === "bailout") e.bailouts.add(component.name);
   }
+  for (const component of module.components) {
+    if (!component.outerComposable || component.mode === "bailout") continue;
+    program.body.push(
+      t.expressionStatement(
+        t.assignmentExpression(
+          "=",
+          t.memberExpression(
+            t.identifier(component.name),
+            t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.outer-composable")]),
+            true,
+          ),
+          t.booleanLiteral(true),
+        ),
+      ),
+    );
+  }
   const lowered = new Set(module.components.filter((c) => c.mode !== "bailout").map((c) => c.name));
 
   // What React-side code and the client boundary must bridge: the lowered

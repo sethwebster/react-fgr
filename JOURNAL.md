@@ -3,6 +3,51 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Stateless foreign provider closures compose outside (#75)
+
+Learned: an opaque child reading ambient context makes the detached server
+render fail with an invalid hook dispatcher, a stronger local #58 repro than
+the empty RSC markers. The field provider wrapper is narrower than a mixed DOM
+slot: its view is already entirely a foreign React Provider and it has no graph
+bindings or effects.
+
+Decided: analysis marks only that stateless all-foreign shape as
+`outerComposable`. Its bridge invokes the raw descriptor factory with current
+accessor-shaped props and a foreign-marked opaque child, then returns the real
+React tree directly. Synthetic SSR/hydration has no FGR wrapper/slot, adopts the
+server child, preserves provider context, and keeps child state/identity live.
+
+Deferred: mixed compiled host DOM around an opaque child still needs the full
+Phase 3 host-closure split; extending `outerComposable` to state/effects would
+hide speculative-work and dual-ownership problems. Streaming, later Flight
+payloads, the real chatbot arm, and Phase 0B remain open. #58 is not closed by
+the synthetic slice alone.
+
+Learned: the first Phase 6A Consensus showed that “foreign root” did not imply
+“all-foreign subtree.” `<Provider><div>{children}</div></Provider>` hid compiled
+DOM in the island child thunk, and a bare props-object parameter was mistaken
+for child forwarding. Eligibility now requires an actual rest/whole-props JSX
+spread and an island descriptor with zero explicit children/JSX/render props.
+Negative client coverage proves mixed DOM keeps its live `fgr-slot` path and
+no-child wrappers keep their prior diagnostics/mode.
+
+Learned: local class and sibling islands share the generic `island` bit with
+bare-package components. The Phase 6A decision is package-provider-specific, so
+IR now records island provenance and eligibility requires `foreign`; a local
+class spread wrapper stays on the ordinary island/slot path.
+
+Learned: conditional/match foreign views lower to fresh accessor thunks, so
+marking them outer-composable remounted the opaque child on unrelated parent
+renders. An explicit `children=` prop also duplicated the spread-only carrier.
+Eligibility now accepts only direct descriptor/stable-fragment topology and
+rejects explicit children props; conditional, explicit-child, and sibling
+fixtures pin the exclusions.
+
+Learned: the approved slice still had a dev-only hook-order hazard if HMR
+changed an export between eligible and ineligible shapes. `canPortal` now runs
+before the outer-composable branch, so the same bridged fiber sees an invariant
+hook list across that edit.
+
 ## 2026-08-24 — Escaping JSX follows the callback value edge (#74)
 
 Learned: the #51 module had two execution owners even though it had no bailout

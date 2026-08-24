@@ -106,6 +106,7 @@ function flushWhenAllowed(work: () => void): void {
 const REACT_HOST = Symbol("react-host");
 const BRIDGE_CONTEXTS = Symbol.for("react-fgr.bridge-contexts");
 const BRIDGE_CONTEXT_PROPS = Symbol.for("react-fgr.bridge-context-props");
+const OUTER_COMPOSABLE = Symbol.for("react-fgr.outer-composable");
 
 type Mount = (element: React.ReactElement) => () => void;
 
@@ -886,6 +887,32 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
       [generation],
     );
 
+    // Keep hook order stable when HMR changes whether a compiled export is an
+    // outer-composable closure. The value is unused on that path, but React
+    // must still see the same hooks before and after the edit.
+    const canPortal = React.useSyncExternalStore(subscribeNever, hydratedSnapshot, serverSnapshot);
+
+    if ((Compiled as typeof Compiled & { [OUTER_COMPOSABLE]?: boolean })[OUTER_COMPOSABLE]) {
+      const composedProps: Record<string, unknown> = {};
+      for (const key of Object.keys(props)) {
+        if (key === "children") {
+          const children = () => props.children;
+          (children as any)[FOREIGN_VIEW] = true;
+          composedProps.children = children;
+        } else if (isHandler(key)) {
+          composedProps[key] = (props as any)[key];
+        } else {
+          composedProps[key] = () => (props as any)[key];
+        }
+      }
+      const descriptor = untrack(() => Compiled(composedProps));
+      if (isIslandDescriptor(descriptor) && typeof descriptor.props.children === "function") {
+        (descriptor.props.children as any)[FOREIGN_VIEW] = true;
+      }
+      const descriptorOwner = isIslandDescriptor(descriptor) ? descriptor.owner : owner;
+      return withContexts(toReactNode(descriptor, descriptorOwner), compiledContexts(descriptorOwner)) as React.ReactElement;
+    }
+
     // False on the server and during the hydration pass, true from the very
     // next (synchronous) render on. React's hydration walker stays active
     // inside a portal — `HostPortal` never resets hydration state — so a
@@ -893,8 +920,6 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     // manufactures a mismatch against whatever sibling the server wrote next.
     // Deferring past hydration is the same discipline every portal-rendering
     // React library follows; a client-only mount sees `true` immediately.
-    const canPortal = React.useSyncExternalStore(subscribeNever, hydratedSnapshot, serverSnapshot);
-
     // On a server the portal never renders, so the compiled child's read of
     // `childHost` is what carries the children into the markup: the getter
     // fills the slot with React's own rendering of them. Parity with mainline

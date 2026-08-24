@@ -302,6 +302,8 @@ export interface ComponentView {
   runtime?: string;
   /** The target is a React component (foreign import or class); mount as an island. */
   island?: boolean;
+  /** Why the target is an island; outer slot composition is limited to foreign packages. */
+  islandKind?: "foreign" | "local" | "sibling";
   /**
    * The target is a client-boundary sibling's bridged export whose unit
    * compiled: lowering imports the sibling's raw compiled export (under its
@@ -433,6 +435,8 @@ export interface ComponentIR {
   effects: EffectIR[];
   view: View | null;
   mode: Mode;
+  /** Stateless all-foreign view: its bridge may compose directly in the outer React tree. */
+  outerComposable?: boolean;
   diagnostics: Diagnostic[];
   /** Statically named module context identities consumed by this unit. */
   contextReferences?: t.Expression[];
