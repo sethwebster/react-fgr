@@ -1,0 +1,11 @@
+ts	phase	decision	why	evidence	result
+2026-08-24T00:31:00Z	0A	Freeze measurement semantics before adding instrumentation	Later phases must not improve their score by changing what a counter means	Issue #61 Phase 0 exit gate and child #62	in_progress
+2026-08-24T00:32:00Z	0A	Represent zero separately from unavailable unsupported and invalid	A missing observation must never look like zero work	Consensus-vetted #61 mandatory deterministic-counter gate	in_progress
+2026-08-24T00:37:00Z	0A	Count function-entry attempts but restrict DOM evidence to committed mutations	Replayed and abandoned functions consume work while only committed calls mutate live host state	docs/runtime-work-report.md attribution and scheduling contract	accepted
+2026-08-24T00:38:00Z	0A	Advance Phase 0A to external review	Focused contract tests and every repository gate pass	6 focused tests; 951 full tests; typecheck; core and Next builds; pack dry-run	consensus_pending
+2026-08-24T00:43:00Z	0A	Reject the first Phase 0A candidate	Consensus found ambiguous DOM windows locale-dependent ordering sparse-array holes missing comparison gates and an unpinned control	4/4 panel responses; synthesized VERDICT REVISE	revise
+2026-08-24T00:45:00Z	0A	Make cross-report gates executable in schema v1	A canonical report alone cannot prove repeat equality input equality or mutation attribution totals	compareRuntimeWorkReports plus synthetic regression cases	in_progress
+2026-08-24T00:47:00Z	0A	Return the revised Phase 0A candidate to Consensus	All five mandatory findings are covered and repository gates pass	11 focused tests; 956 full tests; typecheck; core and Next builds; pack dry-run	consensus_pending
+2026-08-24T00:52:00Z	0A	Reject the second Phase 0A candidate	JSON reorders integer-index object keys after application-level sorting	4/4 panel responses; 3 individual approvals; synthesized VERDICT REVISE	revise
+2026-08-24T00:53:00Z	0A	Forbid integer-index counter names	Schema v1 uses JSON objects and must preserve its documented code-unit order	mapCounts validation and 10/2 regression	in_progress
+2026-08-24T00:54:00Z	0A	Return the integer-key revision to Consensus	The second-pass blocker is fixed and all gates pass again	12 focused tests; 957 full tests; typecheck; core and Next builds; pack dry-run	consensus_pending

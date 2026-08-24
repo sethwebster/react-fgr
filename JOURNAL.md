@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Runtime work is evidence, compiler mode is not (#61/#62)
+
+Decided: the Phase 0 report counts executed React component entries and
+compiled setup attempts because replayed or abandoned work still costs work;
+commit outcome is a separate scheduling classification. Compiled reactive
+recomputations start only after the initial settle point, so component setup
+and initial graph construction cannot inflate the update score.
+
+Learned: the existing `stats.computations`/`stats.effects`, RSC `setupRan`, and
+benchmark `MutationObserver` each measure a useful fragment, but none can
+attribute a mixed React/compiled run. In particular, an observer can validate
+mutation totals but cannot say which runtime called the mutation. The Phase 0
+contract therefore marks mixed attribution invalid until call-site counters
+and observer totals agree.
+
+Decided: zero, unavailable, unsupported, and invalid are separate observation
+states. Portals keep their logical ownership path for alternating-depth counts
+while DOM writes follow the physical runtime that performed them. The
+`compiled-shell-react-app` control pins the consequence: one native shell, one
+React island, and zero compiled recomputations for the useful update.
+
+Learned: the first pre-commit Consensus pass rejected an ambiguous window: the
+run envelope included mount and cleanup while the shell's DOM numbers described
+only its update. The frozen contract now gives every update-work metric the
+same first-settle-to-final-update-settle interval. That review also caught
+locale-dependent sorting and sparse arrays, both of which made purportedly
+canonical JSON environment- or representation-dependent.
+
 ## 2026-08-23 — React-fallback sibling truth survives resolution (#59)
 
 Learned: the Next loader correctly decided that a hook-island module stayed on

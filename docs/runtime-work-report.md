@@ -1,0 +1,109 @@
+# Runtime-work report contract
+
+This document specifies the Phase 0 evidence artifact for [#61](https://github.com/sethwebster/react-fgr/issues/61). It measures which runtime performed work. It does not infer runtime work from compiler modes.
+
+The machine-readable contract is `test/corpus/runtime-work.ts`. Schema version 1 is test infrastructure, not a package export.
+
+## Run boundary
+
+A report describes one arm, fixture, named trace, and recorded-input identity. The run envelope starts immediately before the initial render or hydration and stops after the trace's last named settle point and cleanup. Counters that use a narrower window state it explicitly; all others cover the whole run envelope. The trace definition specifies Strict Mode, server or client environment, bundler, build mode, input recording, update interval, and settle rules.
+
+The three arm roles are:
+
+- `react-control`: uncompiled source under the repository's pinned React version.
+- `candidate`: the active ownership and lowering policy.
+- `reference-50` or `reference-60`: the preserved broad fallback, only for a field case that it covers.
+
+An arm may use another stable name, but comparisons state which role it fills. All compared arms carry the same `recordedInputs` content identity and consume that replayed sequence.
+
+## Observation states
+
+Every counter is an observation:
+
+- `observed` carries a measured value. Zero means the collector ran and observed no work.
+- `unavailable` means this harness did not collect the metric.
+- `unsupported` means the arm cannot represent the measured behavior.
+- `invalid` means collection ran but its attribution or integrity check failed.
+
+The last three states require a non-blank reason. Each fixture declares the fields its exit gate requires. `compareRuntimeWorkReports` fails when one of those fields is not `observed`; it does not coerce another state to zero. A report missing any schema field is malformed. A source-evaluated fixture may therefore declare shipped bytes unavailable while a production-bundle fixture requires them observed.
+
+## Counter definitions
+
+| Field | Unit and observation window |
+| --- | --- |
+| `reactComponentEntries` | Function-body entries by stable, non-integer component identifier. Count every execution attempt, including Strict Mode replay, retries, and abandoned renders, because each consumed runtime work. The fixture declares the complete probe set, including explicit zeroes. A later scheduling artifact may classify attempts by commit outcome; it must not subtract them from this total. |
+| `compiledSetupEntries` | Calls to compiled component setup functions by stable, non-integer identifier. Count attempts as work, and retain explicit zeroes from the fixture's declared probe set. A setup reached from abandoned React work is also a scheduling violation recorded by the trace; it is not erased from this total. |
+| `compiledReactiveRecomputations` | Executions of compiled reactive nodes from the first settle point through the final named update settle point. Include computed and effect nodes; exclude their initial evaluation, component setup, plain signal writes, cleanup callbacks, and unmount. |
+| `domMutations` | `childList`, `attributes`, and `characterData` operations from the first settle point through the final named update settle point, attributed to the runtime whose mutation call committed them. Initial construction and final cleanup are deliberately outside this counter. A `MutationObserver` can validate totals; it cannot attribute a mixed-runtime mutation by itself. Mixed arms remain `invalid` until call-site attribution and observer totals agree. |
+| `domMutationObserverTotal` | Aggregate observer counts over exactly the `domMutations` interval. The comparison validator requires each category to equal the sum of its React and compiled attributed counts. |
+| `bridges` | Distinct mounted React-to-compiled boundary instances. Creating a wrapper type is not an entry. Remounting a disposed instance creates another entry. |
+| `islands` | Distinct mounted compiled-to-React boundary instances. Several React components under one island root count once; separately mounted islands count separately. |
+| `maximumAlternatingOwnershipDepth` | Largest number of React/compiled owner changes on a logical render path. The outer owner starts at depth zero; same-owner nesting does not increase it. A portal continues the creator's logical path and does not reset depth at its host container. |
+| `hostOwnershipTransitions` | Transfers of mutation authority for an existing host node. Creation has no transition. Adopting server markup into its sole client owner counts once. Moving a node in the DOM without changing its mutation owner does not count. |
+| `retainedDomNodeIdentity` | Stable names of explicit identity probes, partitioned into `retained` and `replaced` after the named update. Unprobed nodes make no claim. A name cannot appear in both sets. |
+| `hydrationRecoverableErrors` | Calls to the arm's recoverable hydration-error channel during the run. Console text is supporting evidence, not the counter source. |
+| `compatibilityDecisions` | One record per compatibility or refusal decision: stable decision ID, crossing edge, final owner, crossing strategy, and a non-empty finite cause set. Duplicate IDs are invalid. |
+| `shippedBytes` | Raw production output bytes partitioned into React runtime, compiled runtime, named adapters, and application code, plus their checked total. Source maps and compression are excluded. Shared chunks are counted once per arm. Module attribution comes from the bundler graph, not substring matching. |
+
+Timing is outside schema version 1. A later timing contract must name the instrumented build, warm-up, repetition count, environment controls, and variance threshold.
+
+## Attribution and scheduling
+
+Function entries count attempts because attempted work still costs time. DOM mutation and retained identity describe committed host state. The trace records whether React work committed, was replayed, or was abandoned when that distinction is observable. Until Phase 7 defines concurrent ownership, an arm fails its scheduling gate if abandoned React work causes compiled cells or live DOM to change.
+
+Exactly one runtime owns mutation of a host node at a time. Component ancestry does not supply attribution. In particular, a compiled shell does not make mutations inside its React island compiled mutations.
+
+Portals follow logical ownership for alternating-depth calculation and physical mutation ownership for DOM attribution. A portal host outside the creator's DOM subtree therefore changes neither rule.
+
+## Canonical artifacts
+
+All persisted text uses UTF-8 and one trailing newline. Re-normalizing a canonical artifact must reproduce the same bytes.
+
+### Runtime-work JSON
+
+`canonicalRuntimeWorkReport` validates every schema field, sorts strings by explicit UTF-16 code-unit order, sorts compatibility decisions by ID, and sorts and deduplicates cause sets and identity names. It rejects integer-index map keys, which JSON would reorder numerically, and sparse arrays, which JSON would convert to `null`. It verifies idempotence before returning. Trace step arrays, when added to a surrounding corpus artifact, preserve chronological order.
+
+`compareRuntimeWorkReports` supplies the checks that one report cannot perform. The caller names required observed fields. Requiring `domMutations` also requires `domMutationObserverTotal`. The validator requires one fixture, trace, and recorded-input identity; checks attributed mutations against the observer total; and requires repeated reports for the same arm to be byte-identical. Different arms may have different work counts.
+
+### Later Phase 0 child: recorded inputs and traces
+
+Record network responses, model tokens, clock reads, random values, and external-store emissions at the boundary where the application observes them. Each record carries a fixture-local sequence number. Replay uses that sequence, not wall time. Object keys are sorted; event and token arrays retain recorded order. Secrets and transport-only headers are excluded before persistence.
+
+### Later Phase 0 child: server HTML and Suspense markers
+
+Canonicalization preserves text, element order, namespaces, meaningful whitespace, and React's structural Suspense comments (`$`, `$?`, `$!`, and `/$`). It normalizes attribute order and quoting and removes only an explicitly versioned allowlist of framework metadata. It must not parse through a browser DOM, because browser repair could hide invalid server output. Runtime-private empty anchors may be represented by a stable token; they are not silently deleted.
+
+### Later Phase 0 child: manifests, plans, and causes
+
+Normalize path separators to `/` and replace the declared corpus root with `<root>`. Sort modules by normalized path, declarations and edges by stable source identity, diagnostics by `(file, location, code, decision)`, and every cause set lexically after deduplication. Omit elapsed time, process IDs, absolute temporary paths, discovery order, and cache timestamps. Importer-first and exporter-first runs must then produce byte-identical output.
+
+## Compiled-shell falsification control
+
+The required Phase 0 instrumentation fixture `compiled-shell-react-app` will have a compiled `CompiledShell` and one React-owned `ReactApp` island. This section freezes its result before a later child implements collection. Its `mount-update` trace mounts once, settles, resets the update-window counters, updates state once without replacing the probed output node, settles, and unmounts outside the update window.
+
+Without Strict Mode, the required report is:
+
+- React entries: `ReactApp = 2` (mount and update).
+- Compiled setups: `CompiledShell = 1`.
+- Compiled reactive recomputations: `0` after initial settle.
+- DOM mutations for the update: React `characterData = 1`; every compiled mutation count is `0`; the observer total agrees.
+- Bridges: `0`; islands: `1`; maximum alternating depth: `1`.
+- Host ownership transitions: `0`; the React output probe is retained.
+- Hydration errors: `0`; shipped bytes are explicitly unavailable in this source-evaluated fixture.
+
+The compatibility record attributes the island to the crossing edge and its finite causes. A compiler census may call the shell native, but this report shows that the useful update remained React-owned.
+
+## Failure rules
+
+A corpus comparison gate fails when:
+
+- a fixture-declared required observation is not observed;
+- canonicalization is not idempotent;
+- repeated runs differ after normalization;
+- observer mutation totals disagree with attributed mutation calls;
+- an identity probe is both retained and replaced;
+- byte partitions do not sum to `total`;
+- a compatibility decision has no cause or a duplicate ID;
+- or compared arms carry different recorded-input identities.
+
+Schema validation enforces malformed values, sparse arrays, identity contradictions, byte totals, and compatibility causes. `compareRuntimeWorkReports` enforces required observations, repeated-run equality, mutation-total agreement, and recorded-input equality. The future corpus harness supplies the independent repeated runs and observer/call-site measurements to those pure validators. These failures cannot be converted to warnings when claiming a Phase 0 or later exit gate.
