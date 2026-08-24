@@ -44,6 +44,80 @@ async function chunksOf(element: React.ReactElement): Promise<string[]> {
 }
 
 describe("a compiled subtree that suspends on the server", () => {
+  it("streams opaque children through a mixed native shell in the outer React pass", async () => {
+    let settle: (value: string) => void = () => {};
+    (globalThis as any).opaqueSlow = new Promise<string>((resolve) => {
+      settle = resolve;
+    });
+    const compiled = build(`
+      function Shell({ children }) {
+        const [count] = useState(0);
+        return <section id="mixed-stream-shell"><span id="mixed-stream-count">{count}</span><div>{children}</div></section>;
+      }
+    `);
+    const Bridged = reactCompat.bridge(compiled.Shell);
+    function OpaqueChild() {
+      const value = React.use((globalThis as any).opaqueSlow) as string;
+      return React.createElement("strong", { id: "mixed-stream-value" }, value);
+    }
+    const tree = React.createElement(
+      Bridged,
+      null,
+      React.createElement(
+        React.Suspense,
+        { fallback: React.createElement("i", { id: "mixed-stream-fallback" }, "waiting") },
+        React.createElement(OpaqueChild),
+      ),
+    );
+
+    setTimeout(() => settle("arrived"), 20);
+    const chunks = await chunksOf(tree);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[0]).toContain('<section id="mixed-stream-shell">');
+    expect(chunks[0]).toContain('<i id="mixed-stream-fallback">waiting</i>');
+    expect(chunks[0]).not.toContain('id="mixed-stream-value"');
+    expect(chunks.slice(1).join("")).toContain('<strong id="mixed-stream-value">arrived</strong>');
+    expect(chunks.join("")).not.toContain("fgr-slot");
+    expect(chunks.join("")).not.toContain("fgr-children");
+  }, 15_000);
+
+  it("routes an opaque stream rejection through the outer Fizz error path", async () => {
+    let reject: (error: Error) => void = () => {};
+    (globalThis as any).opaqueRejected = new Promise<string>((_resolve, rejectPromise) => {
+      reject = rejectPromise;
+    });
+    const compiled = build(`function Shell({ children }) { return <section id="mixed-error-shell">{children}</section>; }`);
+    const Bridged = reactCompat.bridge(compiled.Shell);
+    function OpaqueFailure() {
+      React.use((globalThis as any).opaqueRejected);
+      return React.createElement("strong", { id: "unreachable" }, "unreachable");
+    }
+    const errors: string[] = [];
+    const tree = React.createElement(
+      Bridged,
+      null,
+      React.createElement(
+        React.Suspense,
+        { fallback: React.createElement("i", { id: "mixed-error-fallback" }, "waiting") },
+        React.createElement(OpaqueFailure),
+      ),
+    );
+
+    setTimeout(() => reject(new Error("opaque-stream-boom")), 20);
+    const stream = await renderToReadableStream(tree, {
+      onError: (error) => {
+        errors.push(error instanceof Error ? error.message : String(error));
+      },
+    });
+    const html = await new Response(stream).text();
+    expect(errors).toEqual(["opaque-stream-boom"]);
+    expect(html).toContain('<section id="mixed-error-shell">');
+    expect(html).toContain('<i id="mixed-error-fallback">waiting</i>');
+    expect(html).not.toContain('id="unreachable"');
+    expect(html).not.toContain("fgr-slot");
+    expect(html).not.toContain("fgr-children");
+  }, 15_000);
+
   it("ships React's fallback with the shell, then streams the compiled markup in", async () => {
     let settle: (value: string) => void = () => {};
     (globalThis as any).slow = new Promise<string>((resolve) => {

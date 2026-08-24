@@ -3,6 +3,56 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Prepared projections publish one isolated graph (#75)
+
+Learned: the first abandoned-render correction used a global statistics
+snapshot. A second review showed that restoring that snapshot could erase
+unrelated committed work from a nested or interleaved render. This supersedes
+the counter-delta description below: each prepared graph now owns its pending
+statistics, ownership roots, and detached source dependencies. Commit publishes
+that graph alone; disposal before commit leaves the global graph unchanged, and
+a later commit of the disposed preparation is a no-op.
+
+Decided: stop this session at the tested Phase 6D implementation boundary. The
+user waived the outstanding consensus requirement for this handoff. Immutable
+consumer replay, canonical evidence, and Phase 0B remain for the next agent.
+
+## 2026-08-24 — Mixed projections stream and survive later RSC payloads (#75)
+
+Learned: the first real RSC shell tracer counted `SlotShell` setup twice. The
+client hydration render built a disposable object projection, then the layout
+phase built the live graph. Markup and identity were correct, but that was not
+fine-grained setup semantics.
+
+Decided: the client prepares one graph during React render. At that point it can
+mutate only its detached object DOM and keeps commit-phase work queued. React
+renders and hydrates that snapshot, attaches the real refs, then activates the
+same graph. The storefront now records one `SlotShell` setup. Client-only Strict
+Mode required replay-safe deferred disposal so the prepared store survives the
+layout-effect setup/cleanup/setup cycle.
+
+Learned: the first Phase 6D review found two lifecycle claims the happy path did
+not prove. Clearing the live-store ref during an HMR render was not rollback-
+safe, and an abandoned initial render left its graph reflected in global runtime
+counters. Accessor replacement now keeps the current store through render and
+prepares its successor only after commit. Initial prepared work records counter
+deltas privately and publishes them only if React commits it; the discarded-
+render test proves live owners, computations, links, and edges do not change.
+
+Learned: the mixed shell ships in the first Fizz chunk with the opaque React
+fallback, then the opaque content arrives in a later chunk with no FGR host or
+slot. In the real Vite RSC app, four later page/category payloads preserve the
+server shell node, local `shell 1` state, and one setup while replacing its RSC
+children. The cart and streamed recommendation remain live.
+
+Learned: the error leg stays in React too. A rejected opaque thenable reports
+once through Fizz's `onError` while the mixed shell and fallback remain in the
+stream. On the client, an opaque React error boundary can replace its failed
+child and retry without replacing the shell or resetting its local count.
+
+Deferred: immutable chatbot/storefront replay, canonical corpus evidence, and
+the Phase 0B gate still stand between this implementation and closing #75.
+
 ## 2026-08-24 — Mixed server slots need a committed React projection (#75)
 
 Learned: a stateful compiled `<section>` with an opaque context-reading React

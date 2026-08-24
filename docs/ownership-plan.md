@@ -219,7 +219,17 @@ handlers, and effects, but mutates only the object graph. Object mutations and
 later opaque children publish through separate committed external stores.
 Prepared commit-phase work becomes visible only after React attaches projected
 refs. Unrelated declarations and ordinary compiled callers retain their modes.
-Streaming and later Flight payload identity remain Phase 6D. See ADR 0002.
+See ADR 0002.
+
+## Phase 6D streaming and later payloads
+
+The client prepares one detached object graph during the hydration render and
+activates that same graph after React commits its refs. It does not run setup a
+second time. Opaque Suspense children stay in the outer Fizz tree, so Fizz owns
+fallback, reveal, and rejection reporting. React error boundaries own client
+retry. Later RSC payloads publish new opaque children through the committed
+child store while the projected shell's host identity, local state, and setup
+remain unchanged.
 
 ## Phase 3 feasibility decision
 

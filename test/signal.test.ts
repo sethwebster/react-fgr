@@ -406,6 +406,53 @@ describe("flush failure safety", () => {
     expect(log).toEqual(["layout", "passive", "layout-cleanup", "passive-cleanup"]);
   });
 
+  it("discards an uncommitted prepared graph without undercounting live work", () => {
+    const before = { ...stats };
+    const input = signal(1);
+    let dispose!: () => void;
+    const prepared = prepareCommitEffects(() =>
+      createRoot((rootDispose) => {
+        dispose = rootDispose;
+        effect(() => void input());
+        layoutEffect(() => {});
+      }),
+    );
+
+    expect(stats).toEqual(before);
+    dispose();
+    expect(stats).toEqual(before);
+    prepared.commit();
+    expect(stats).toEqual(before);
+  });
+
+  it("does not roll back committed computation work touched during preparation", () => {
+    const input = signal(1);
+    const doubled = computed(() => input() * 2);
+    expect(doubled()).toBe(2);
+    input.set(2);
+    const before = stats.computations;
+
+    const prepared = prepareCommitEffects(() => doubled());
+    expect(prepared.result).toBe(4);
+    expect(stats.computations).toBe(before + 1);
+  });
+
+  it("publishes prepared structural dependencies only when the graph commits", () => {
+    const input = signal(0);
+    const seen: number[] = [];
+    const prepared = prepareCommitEffects(() =>
+      createRoot(() => {
+        effect(() => seen.push(input()));
+      }),
+    );
+    expect(seen).toEqual([0]);
+    input.set(1);
+    expect(seen).toEqual([0]);
+    prepared.commit();
+    input.set(2);
+    expect(seen).toEqual([0, 2]);
+  });
+
   it("attaches remaining refs and runs later phases when a ref callback throws", () => {
     const log: string[] = [];
     createRoot(() => {

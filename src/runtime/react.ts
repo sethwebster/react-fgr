@@ -734,24 +734,27 @@ function ReactiveChildren({
   }, []);
   const [nested, setNested] = React.useState<Nested[]>([]);
   const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
-  const [projection, setProjection] = React.useState<ReactProjectionStore | null>(null);
-  const latestServerAccessor = React.useRef(serverAccessor);
-  latestServerAccessor.current = serverAccessor;
+  const [projectionVersion, bumpProjection] = React.useReducer((version: number) => version + 1, 0);
+  const projection = React.useRef<ReactProjectionStore | null>(null);
+  const projectionAccessor = React.useRef(serverAccessor);
+  const activeProjections = React.useRef(new Set<ReactProjectionStore>());
   const retiredProjections = React.useRef<ReactProjectionStore[]>([]);
   const subscribeProjection = React.useCallback(
-    (listener: () => void) => projection?.subscribe(listener) ?? (() => {}),
-    [projection],
+    (listener: () => void) => projection.current?.subscribe(listener) ?? (() => {}),
+    [projectionVersion],
   );
-  const projectionSnapshot = React.useCallback(() => projection?.getSnapshot() ?? 0, [projection]);
+  const projectionSnapshot = React.useCallback(() => projection.current?.getSnapshot() ?? 0, [projectionVersion]);
   React.useSyncExternalStore(subscribeProjection, projectionSnapshot, projectionSnapshot);
   React.useLayoutEffect(() => {
-    projection?.commit();
-    if (projection && retiredProjections.current.length) {
+    const current = projection.current;
+    if (projectionAccessor.current !== serverAccessor) return;
+    current?.commit();
+    if (current && retiredProjections.current.length) {
       const retired = retiredProjections.current;
       retiredProjections.current = [];
-      for (const store of retired) if (store !== projection) store.dispose();
+      for (const store of retired) if (store !== current) store.dispose();
     }
-  }, [projection]);
+  }, [projectionVersion, serverAccessor]);
   const nextKey = React.useRef(0);
   // Cleanup needs to know whether this committed host is being replaced. A
   // speculative render can only cause one deferred cleanup; afterScheduledMounts
@@ -823,8 +826,22 @@ function ReactiveChildren({
       seam.current.capture();
       for (const [context, value] of contextSeeds) seam.current.seed(context, value);
     }
-    if (projection) {
-      projected = projection.value();
+    if (!render) {
+      if (
+        projection.current &&
+        !projection.current.committed() &&
+        projectionAccessor.current !== serverAccessor
+      ) {
+        // React may restart an uncommitted render with a different hot export.
+        // The old graph has no published counters, owner link, source observer,
+        // or commit work, so dropping the last reference makes it ordinary GC.
+        projection.current = null;
+      }
+      if (!projection.current) {
+        projection.current = runWithOwner(owner, () => prepareReactProjection(projectionView));
+        projectionAccessor.current = serverAccessor;
+      }
+      projected = projection.current.value();
     } else {
       let seen = 0;
       let rendered;
@@ -902,31 +919,45 @@ function ReactiveChildren({
 
   React.useLayoutEffect(() => {
     if (serverAccessor) {
-      let mounted: ReactProjectionStore | null = null;
+      let mounted = projection.current;
       let cancelled = false;
-      scheduleMount(() => {
-        if (cancelled) return;
-        runWithOwner(owner, () => {
-          mounted = prepareReactProjection(projectionView);
-          setProjection(mounted);
+      if (projectionAccessor.current !== serverAccessor) {
+        mounted = null;
+        scheduleMount(() => {
+          if (cancelled) return;
+          const replacement = runWithOwner(owner, () => prepareReactProjection(projectionView));
+          if (cancelled) {
+            replacement.dispose();
+            return;
+          }
+          mounted = replacement;
+          projection.current = replacement;
+          projectionAccessor.current = serverAccessor;
+          activeProjections.current.add(replacement);
+          bumpProjection();
         });
-      });
+      } else if (mounted) {
+        activeProjections.current.add(mounted);
+      }
       return () => {
         cancelled = true;
+        if (mounted) activeProjections.current.delete(mounted);
         if (!mounted) {
-          if (latestServerAccessor.current === serverAccessor) {
-            for (const store of retiredProjections.current) store.dispose();
-            retiredProjections.current = [];
-          }
+          // An accessor replacement can unmount before its deferred graph is
+          // prepared. The prior effect's after-mount check releases the old
+          // store when no replacement took ownership.
           return;
         }
-        if (latestServerAccessor.current !== serverAccessor) {
-          retiredProjections.current.push(mounted);
-        } else {
-          mounted.dispose();
+        if (!retiredProjections.current.includes(mounted)) retiredProjections.current.push(mounted);
+        const current = mounted;
+        afterScheduledMounts(() => {
+          if (activeProjections.current.has(current)) return;
+          // A prepared successor owns `projection.current` before it commits;
+          // its layout effect drains every retired predecessor afterward.
+          if (projection.current !== current) return;
           for (const store of retiredProjections.current) store.dispose();
           retiredProjections.current = [];
-        }
+        });
       };
     }
     const container = ref.current ?? retainedContainer.current;

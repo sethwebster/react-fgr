@@ -24,6 +24,7 @@ export interface ReactProjectionResult {
 
 export interface ReactProjectionStore {
   commit: () => void;
+  committed: () => boolean;
   dispose: () => void;
   getSnapshot: () => number;
   subscribe: (listener: () => void) => () => void;
@@ -237,6 +238,7 @@ export function prepareReactProjection(view: () => unknown): ReactProjectionStor
   );
   return {
     commit: prepared.commit,
+    committed: prepared.committed,
     dispose,
     getSnapshot: () => revision,
     subscribe(listener) {

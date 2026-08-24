@@ -1,6 +1,7 @@
 import * as React from "react";
 import { describe, expect, it } from "vitest";
 import { bridge } from "../src/runtime/react.js";
+import { stats } from "../src/runtime/signal.js";
 import { build, buildWithModules, compileModule, mount, tick } from "./harness.js";
 
 /**
@@ -297,6 +298,92 @@ describe("React parent, fine-grained child", () => {
     expect(cleanups).toEqual(["mixed-client-shell"]);
     container.remove();
   });
+
+  it("keeps the mixed shell alive while opaque React children fail and retry", async () => {
+    let setups = 0;
+    (globalThis as any).recordRetryShellSetup = () => { setups++; };
+    const { exports } = build(`
+      function Shell({ children }) {
+        recordRetryShellSetup();
+        const [count, setCount] = useState(0);
+        return <section id="retry-shell"><button id="retry-shell-count" onClick={() => setCount(count + 1)}>{count}</button>{children}</section>;
+      }
+    `);
+    const Bridged = bridge(exports.Shell);
+    class Boundary extends React.Component<
+      { children?: React.ReactNode; retry: () => void },
+      { error: boolean }
+    > {
+      state = { error: false };
+      static getDerivedStateFromError() { return { error: true }; }
+      render() {
+        return this.state.error
+          ? React.createElement("button", { id: "retry-opaque", onClick: this.props.retry }, "retry")
+          : this.props.children;
+      }
+    }
+    function Flaky({ attempt }: { attempt: number }) {
+      if (attempt === 1) throw new Error("opaque-boom");
+      return React.createElement("strong", { id: "retry-value" }, attempt === 0 ? "ready" : "recovered");
+    }
+    function App() {
+      const [attempt, setAttempt] = React.useState(0);
+      const [boundary, setBoundary] = React.useState(0);
+      return React.createElement(
+        Bridged,
+        null,
+        React.createElement("button", { id: "fail-opaque", onClick: () => setAttempt(1) }, "fail"),
+        React.createElement(
+          Boundary,
+          {
+            key: boundary,
+            retry: () => {
+              setAttempt(2);
+              setBoundary((value) => value + 1);
+            },
+          },
+          React.createElement(Flaky, { attempt }),
+        ),
+      );
+    }
+
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(React.createElement(App));
+    await tick(4);
+    const shell = container.querySelector("#retry-shell");
+    const committedSetups = setups;
+    expect(committedSetups).toBe(1);
+    expect(container.querySelector("#retry-value")?.textContent).toBe("ready");
+
+    await React.act(async () => {
+      (container.querySelector("#retry-shell-count") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(container.querySelector("#retry-shell-count")?.textContent).toBe("1");
+
+    await React.act(async () => {
+      (container.querySelector("#fail-opaque") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(container.querySelector("#retry-opaque")?.textContent).toBe("retry");
+    expect(container.querySelector("#retry-shell")).toBe(shell);
+    expect(setups).toBe(committedSetups);
+
+    await React.act(async () => {
+      (container.querySelector("#retry-opaque") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+    });
+    expect(container.querySelector("#retry-value")?.textContent).toBe("recovered");
+    expect(container.querySelector("#retry-shell")).toBe(shell);
+    expect(container.querySelector("#retry-shell-count")?.textContent).toBe("1");
+    expect(setups).toBe(committedSetups);
+
+    await React.act(async () => root.unmount());
+    container.remove();
+  });
 });
 
 describe("the full sandwich", () => {
@@ -478,20 +565,33 @@ describe("a discarded React render must not freeze the flush", () => {
     // Next store's layout cart died the moment a bridge rendered inside a
     // suspending navigation. Asserted here on an unrelated compiled root,
     // which is what the leak actually breaks.
+    let discardedSetups = 0;
+    (globalThis as any).recordDiscardedProjectionSetup = () => { discardedSetups++; };
     const { exports } = build(`
       function Counter() {
         const [n, setN] = useState(0);
         return <button id="count" onClick={() => setN(n + 1)}>{n}</button>;
       }
-      function Leaf() { return <b id="leaf">bridged</b>; }
+      function Leaf({ children }) {
+        recordDiscardedProjectionSetup();
+        return <section id="leaf">{children}</section>;
+      }
+      function PlainLeaf() { return <b id="plain-leaf">bridged</b>; }
     `);
     const React = await import("react");
     const { createRoot } = await import("react-dom/client");
     const Bridged = bridge(exports.Leaf);
+    const PlainBridged = bridge(exports.PlainLeaf);
 
     const view = mount(exports.Counter);
     view.click("#count");
     expect(view.find("#count").textContent).toBe("1");
+    const liveBefore = {
+      liveOwners: stats.liveOwners,
+      liveComputations: stats.liveComputations,
+      ownedLinks: stats.ownedLinks,
+      edges: stats.edges,
+    };
 
     // A sibling that never resolves: the attempt containing the bridge is
     // rendered, then thrown away, and its commit never happens.
@@ -506,11 +606,19 @@ describe("a discarded React render must not freeze the flush", () => {
       React.createElement(
         React.Suspense,
         { fallback: null },
-        React.createElement(Bridged),
+        React.createElement(PlainBridged),
+        React.createElement(Bridged, null, React.createElement("i", null, "opaque")),
         React.createElement(Suspender),
       ),
     );
     await tick(4);
+    expect(discardedSetups).toBeGreaterThan(0);
+    expect({
+      liveOwners: stats.liveOwners,
+      liveComputations: stats.liveComputations,
+      ownedLinks: stats.ownedLinks,
+      edges: stats.edges,
+    }).toEqual(liveBefore);
 
     // Past the task boundary the leaked hold has expired, and a write to the
     // unrelated root must still reach the DOM.
@@ -518,6 +626,13 @@ describe("a discarded React render must not freeze the flush", () => {
     await tick(2);
     expect(view.find("#count").textContent).toBe("2");
     root.unmount();
+    await tick();
+    expect({
+      liveOwners: stats.liveOwners,
+      liveComputations: stats.liveComputations,
+      ownedLinks: stats.ownedLinks,
+      edges: stats.edges,
+    }).toEqual(liveBefore);
     view.dispose();
   });
 });

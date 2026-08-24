@@ -11,6 +11,7 @@ import { Cart } from "../client/Cart";
 import { CategoryTabs } from "../client/CategoryTabs";
 import { PickPanel } from "../client/PickPanel";
 import { Pager } from "../client/Pager";
+import { SlotShell } from "../client/SlotShell";
 
 /**
  * An async Server Component: it awaits the lookup and hands the compiled
@@ -44,27 +45,29 @@ export function Page({ category, page }: { category: Category; page: number }) {
 
       <CategoryTabs categories={CATEGORIES} active={category} />
 
-      {/* The shell does not wait for this. `Recommendation` is an async Server
-          Component, so React sends everything above it immediately with the
-          fallback in place, and streams the compiled subtree in when the
-          lookup settles. */}
-      <Suspense fallback={<p className="pick" id="pick-pending">Looking for a recommendation…</p>}>
-        <PickPanel pick={recommendationFor(category)} />
-      </Suspense>
+      <SlotShell>
+        {/* The shell does not wait for this. `Recommendation` is an async Server
+            Component, so React sends everything above it immediately with the
+            fallback in place, and streams the compiled subtree in when the
+            lookup settles. */}
+        <Suspense fallback={<p className="pick" id="pick-pending">Looking for a recommendation…</p>}>
+          <PickPanel pick={recommendationFor(category)} />
+        </Suspense>
 
-      <ul className="grid" id="grid">
-        {slice.items.map((product) => (
-          <li className="card" key={product.id} data-product={product.id}>
-            <div className="thumb" style={{ background: product.swatch }} aria-hidden="true">
-              {product.glyph}
-            </div>
-            <h2>{product.name}</h2>
-            <p className="blurb">{product.blurb}</p>
-            <p className="price">{money(product.price)}</p>
-            <AddToCart id={product.id} name={product.name} price={product.price} />
-          </li>
-        ))}
-      </ul>
+        <ul className="grid" id="grid">
+          {slice.items.map((product) => (
+            <li className="card" key={product.id} data-product={product.id}>
+              <div className="thumb" style={{ background: product.swatch }} aria-hidden="true">
+                {product.glyph}
+              </div>
+              <h2>{product.name}</h2>
+              <p className="blurb">{product.blurb}</p>
+              <p className="price">{money(product.price)}</p>
+              <AddToCart id={product.id} name={product.name} price={product.price} />
+            </li>
+          ))}
+        </ul>
+      </SlotShell>
 
       <Pager category={category} page={slice.page} pages={slice.pages} />
 

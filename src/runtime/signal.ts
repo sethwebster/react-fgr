@@ -40,6 +40,7 @@ const HIDDEN_CHILD_SCOPE = 5;
 
 const NO_OWNER_SLOT = -2;
 const INLINE_OWNER_SLOT = -1;
+const DETACHED_OBSERVER_SLOT = -2;
 const INLINE_OBSERVER_SLOT = -1;
 // Breadth is legitimate (large tables can wake >100k independent sinks). Only
 // bound successive waves appended by effects during the same flush.
@@ -48,6 +49,18 @@ const MAX_FLUSH_WAVES = 1_000;
 type Comparator<T> = (a: T, b: T) => boolean;
 type TransitionThenableTracker = (thenable: PromiseLike<unknown>) => void;
 const ALWAYS_UNEQUAL = () => false;
+type StatName =
+  | "computations" | "effects" | "writes" | "ownedLinks" | "edges"
+  | "edgeArrays" | "ownerArrays" | "cleanups" | "cleanupArrays"
+  | "liveOwners" | "liveComputations";
+
+interface PreparedGraph {
+  committed: boolean;
+  nodes: ComputationNode[];
+  owners: OwnerNode[];
+  roots: OwnerNode[];
+  stats: Record<StatName, number>;
+}
 
 interface SourceNode<T = unknown> {
   kind: typeof SOURCE;
@@ -76,6 +89,7 @@ interface ComputationBase {
   owned: OwnedState | null;
   transition: boolean;
   transitionTrackers: Set<TransitionThenableTracker> | null;
+  preparation: PreparedGraph | null;
 }
 
 interface EffectNode extends ComputationBase {
@@ -99,6 +113,7 @@ interface ScopeNode {
   ownerSlot: number;
   depth: number;
   owned: OwnedState | null;
+  preparation: PreparedGraph | null;
 }
 
 type ReactiveSource<T = unknown> = SourceNode<T> | ComputedNode<T>;
@@ -127,6 +142,7 @@ interface OwnedState {
 
 let listener: ComputationNode | null = null;
 let owner: OwnerNode | null = null;
+let activePreparation: PreparedGraph | null = null;
 let batchDepth = 0;
 let stagedWrites: Map<SourceNode<any>, unknown> | null = null;
 let stagedBases: Map<SourceNode<any>, unknown> | null = null;
@@ -162,6 +178,12 @@ export const stats = {
   liveComputations: 0,
 };
 
+function adjustStat(node: OwnerNode | null, key: StatName, delta: number): void {
+  const preparation = node?.preparation;
+  if (preparation && !preparation.committed) preparation.stats[key] += delta;
+  else stats[key] += delta;
+}
+
 function optionComparator<T>(
   options?: { equals?: false | Comparator<T> },
 ): Comparator<T> | undefined {
@@ -193,9 +215,8 @@ function makeSource<T>(
 }
 
 function makeEffect(fn: () => unknown, phase: EffectPhase = STRUCTURAL): EffectNode {
-  stats.liveOwners++;
-  stats.liveComputations++;
-  return {
+  const preparation = owner?.preparation ?? activePreparation;
+  const node: EffectNode = {
     kind: EFFECT,
     phase: ownerHidden(owner) ? phase | HIDDEN : phase,
     fn,
@@ -209,15 +230,20 @@ function makeEffect(fn: () => unknown, phase: EffectPhase = STRUCTURAL): EffectN
     owned: null,
     transition: transitionCommitDepth > 0,
     transitionTrackers: transitionThenableTracker ? new Set([transitionThenableTracker]) : null,
+    preparation,
   };
+  preparation?.nodes.push(node);
+  preparation?.owners.push(node);
+  adjustStat(node, "liveOwners", 1);
+  adjustStat(node, "liveComputations", 1);
+  return node;
 }
 
 function makeComputed<T>(
   fn: () => T,
   options?: { equals?: false | Comparator<T> },
 ): ComputedNode<T> {
-  stats.liveOwners++;
-  stats.liveComputations++;
+  const preparation = owner?.preparation ?? activePreparation;
   const node: ComputedNode<T> = {
     kind: COMPUTED,
     value: undefined as T,
@@ -234,22 +260,31 @@ function makeComputed<T>(
     owned: null,
     transition: false,
     transitionTrackers: null,
+    preparation,
   };
   const equals = optionComparator(options);
   if (equals) node.equals = equals;
+  preparation?.nodes.push(node);
+  preparation?.owners.push(node);
+  adjustStat(node, "liveOwners", 1);
+  adjustStat(node, "liveComputations", 1);
   return node;
 }
 
 function makeScope(): ScopeNode {
-  stats.liveOwners++;
-  return {
+  const preparation = owner?.preparation ?? activePreparation;
+  const node: ScopeNode = {
     kind: OWNER,
     state: ownerHidden(owner) ? HIDDEN_CHILD_SCOPE : CLEAN,
     owner,
     ownerSlot: NO_OWNER_SLOT,
     depth: owner ? owner.depth + 1 : 0,
     owned: null,
+    preparation,
   };
+  preparation?.owners.push(node);
+  adjustStat(node, "liveOwners", 1);
+  return node;
 }
 
 function ensureOwned(node: OwnerNode): OwnedState {
@@ -280,6 +315,11 @@ function maybeReleaseOwned(node: OwnerNode): void {
 function adopt(node: OwnerNode): void {
   const parent = node.owner;
   if (!parent) return;
+  const preparation = node.preparation;
+  if (preparation && !preparation.committed && parent.preparation !== preparation) {
+    preparation.roots.push(node);
+    return;
+  }
   const state = ensureOwned(parent);
   if (state.children) {
     node.ownerSlot = state.children.length;
@@ -290,12 +330,12 @@ function adopt(node: OwnerNode): void {
     state.children = [first, node];
     first.ownerSlot = 0;
     node.ownerSlot = 1;
-    stats.ownerArrays++;
+    adjustStat(node, "ownerArrays", 1);
   } else {
     state.child = node;
     node.ownerSlot = INLINE_OWNER_SLOT;
   }
-  stats.ownedLinks++;
+  adjustStat(node, "ownedLinks", 1);
 }
 
 /** Removes one ownership edge while preserving eventual sibling cleanup order. */
@@ -315,7 +355,7 @@ function unlinkOwner(node: OwnerNode): void {
   if (slot === INLINE_OWNER_SLOT) {
     if (state.child !== node) return;
     state.child = null;
-    stats.ownedLinks--;
+    adjustStat(node, "ownedLinks", -1);
     maybeReleaseOwned(parent);
     return;
   }
@@ -324,13 +364,13 @@ function unlinkOwner(node: OwnerNode): void {
   if (slot < 0 || !children || children[slot] !== node) return;
   children[slot] = null;
   state.childHoles++;
-  stats.ownedLinks--;
+  adjustStat(node, "ownedLinks", -1);
 
   const live = children.length - state.childHoles;
   if (live === 0) {
     state.children = null;
     state.childHoles = 0;
-    stats.ownerArrays--;
+    adjustStat(node, "ownerArrays", -1);
     maybeReleaseOwned(parent);
     return;
   }
@@ -340,7 +380,7 @@ function unlinkOwner(node: OwnerNode): void {
     state.children = null;
     state.childHoles = 0;
     remaining.ownerSlot = INLINE_OWNER_SLOT;
-    stats.ownerArrays--;
+    adjustStat(node, "ownerArrays", -1);
     return;
   }
   if (state.childHoles * 2 >= children.length) {
@@ -362,11 +402,11 @@ function addCleanup(node: OwnerNode, cleanup: Cleanup): void {
     state.cleanup = cleanup;
   } else if (typeof current === "function") {
     state.cleanup = [current, cleanup];
-    stats.cleanupArrays++;
+    adjustStat(node, "cleanupArrays", 1);
   } else {
     current.push(cleanup);
   }
-  stats.cleanups++;
+  adjustStat(node, "cleanups", 1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -685,22 +725,37 @@ function commitEffect(fn: () => unknown, phase: EffectPhase, tracked: boolean): 
 }
 
 /** Prepares commit-phase Effects without exposing them before their host tree commits. */
-export function prepareCommitEffects<T>(run: () => T): { result: T; commit: () => void } {
-  const outer = deferredCommitEffects;
+export function prepareCommitEffects<T>(run: () => T): { result: T; commit: () => void; committed: () => boolean } {
+  const outerEffects = deferredCommitEffects;
+  const outerPreparation = activePreparation;
   const prepared: EffectNode[] = [];
+  const statKeys = Object.keys(stats) as StatName[];
+  const preparation: PreparedGraph = {
+    committed: false,
+    nodes: [],
+    owners: [],
+    roots: [],
+    stats: Object.fromEntries(statKeys.map((key) => [key, 0])) as Record<StatName, number>,
+  };
   deferredCommitEffects = prepared;
+  activePreparation = preparation;
   let result: T;
   try {
     result = run();
   } finally {
-    deferredCommitEffects = outer;
+    deferredCommitEffects = outerEffects;
+    activePreparation = outerPreparation;
   }
-  let committed = false;
   return {
     result,
+    committed: () => preparation.committed,
     commit() {
-      if (committed) return;
-      committed = true;
+      if (preparation.committed) return;
+      preparation.committed = true;
+      if (!preparation.owners.some((node) => node.state !== DISPOSED)) return;
+      for (const key of statKeys) stats[key] += preparation.stats[key];
+      for (const root of preparation.roots) if (root.state !== DISPOSED) adopt(root);
+      for (const node of preparation.nodes) if (node.state !== DISPOSED) attachPreparedSources(node);
       for (const node of prepared) if (node.state !== DISPOSED) enqueueEffect(node);
       commitEffects();
     },
@@ -1082,7 +1137,7 @@ function attachObserver(source: ReactiveSource, observer: ComputationNode): numb
   const first = source.observer;
   source.observer = null;
   source.observers = [first, observer];
-  stats.edgeArrays++;
+  adjustStat(observer, "edgeArrays", 1);
   updateDependencySlot(first, source, 0);
   return 1;
 }
@@ -1095,7 +1150,7 @@ function detachObserver(
   if (requestedSlot === INLINE_OBSERVER_SLOT) {
     if (source.observer !== observer) return false;
     source.observer = null;
-    stats.edges--;
+    adjustStat(observer, "edges", -1);
     return true;
   }
 
@@ -1115,12 +1170,12 @@ function detachObserver(
     source.observer = remaining;
     source.observers = null;
     updateDependencySlot(remaining, source, INLINE_OBSERVER_SLOT);
-    stats.edgeArrays--;
+    adjustStat(observer, "edgeArrays", -1);
   } else if (observers.length === 0) {
     source.observers = null;
-    stats.edgeArrays--;
+    adjustStat(observer, "edgeArrays", -1);
   }
-  stats.edges--;
+  adjustStat(observer, "edges", -1);
   return true;
 }
 
@@ -1136,7 +1191,8 @@ function hasDependency(observer: ComputationNode, source: ReactiveSource): boole
 
 function trackSource(observer: ComputationNode, source: ReactiveSource): void {
   if (hasDependency(observer, source)) return;
-  const slot = attachObserver(source, observer);
+  const detached = !!observer.preparation && !observer.preparation.committed;
+  const slot = detached ? DETACHED_OBSERVER_SLOT : attachObserver(source, observer);
   const dependencies = observer.sources;
   if (dependencies) {
     dependencies.push(source, slot);
@@ -1147,9 +1203,23 @@ function trackSource(observer: ComputationNode, source: ReactiveSource): void {
     observer.sources = [observer.source, observer.sourceSlot, source, slot];
     observer.source = null;
     observer.sourceSlot = INLINE_OBSERVER_SLOT;
-    stats.edgeArrays++;
+    adjustStat(observer, "edgeArrays", 1);
   }
-  stats.edges++;
+  adjustStat(observer, "edges", 1);
+}
+
+/** Publishes dependency edges recorded while a detached graph was prepared. */
+function attachPreparedSources(node: ComputationNode): void {
+  if (node.source) {
+    node.sourceSlot = attachObserver(node.source, node);
+    return;
+  }
+  const dependencies = node.sources;
+  if (!dependencies) return;
+  for (let index = 0; index < dependencies.length; index += 2) {
+    const source = dependencies[index] as ReactiveSource;
+    dependencies[index + 1] = attachObserver(source, node);
+  }
 }
 
 /**
@@ -1157,25 +1227,30 @@ function trackSource(observer: ComputationNode, source: ReactiveSource): void {
  * across a multi-source rerun and filled again, avoiding update-time churn.
  */
 function clearSources(node: ComputationNode, final: boolean): void {
+  const detached = !!node.preparation && !node.preparation.committed;
   const dependencies = node.sources;
   if (dependencies) {
     for (let index = 0; index < dependencies.length; index += 2) {
-      detachObserver(
-        dependencies[index] as ReactiveSource,
-        node,
-        dependencies[index + 1] as number,
-      );
+      if (detached) adjustStat(node, "edges", -1);
+      else {
+        detachObserver(
+          dependencies[index] as ReactiveSource,
+          node,
+          dependencies[index + 1] as number,
+        );
+      }
     }
     if (final) {
       node.sources = null;
-      stats.edgeArrays--;
+      adjustStat(node, "edgeArrays", -1);
     } else {
       dependencies.length = 0;
     }
     return;
   }
   if (node.source) {
-    detachObserver(node.source, node, node.sourceSlot);
+    if (detached) adjustStat(node, "edges", -1);
+    else detachObserver(node.source, node, node.sourceSlot);
     node.source = null;
     node.sourceSlot = INLINE_OBSERVER_SLOT;
   }
@@ -1189,10 +1264,10 @@ function normalizeSources(node: ComputationNode): void {
     node.source = dependencies[0] as ReactiveSource;
     node.sourceSlot = dependencies[1] as number;
     node.sources = null;
-    stats.edgeArrays--;
+    adjustStat(node, "edgeArrays", -1);
   } else if (dependencies.length === 0) {
     node.sources = null;
-    stats.edgeArrays--;
+    adjustStat(node, "edgeArrays", -1);
   }
 }
 
@@ -1217,10 +1292,10 @@ function removeDependencyOnly(observer: ComputationNode, source: ReactiveSource)
       observer.source = dependencies[0] as ReactiveSource;
       observer.sourceSlot = dependencies[1] as number;
       observer.sources = null;
-      stats.edgeArrays--;
+      adjustStat(observer, "edgeArrays", -1);
     } else if (dependencies.length === 0) {
       observer.sources = null;
-      stats.edgeArrays--;
+      adjustStat(observer, "edgeArrays", -1);
     }
     return true;
   }
@@ -1232,15 +1307,16 @@ function clearObservers(source: ReactiveSource): void {
   const observers = source.observers;
   source.observer = null;
   source.observers = null;
-  if (observers) stats.edgeArrays--;
+  const accounting = source.kind === COMPUTED ? source : (single ?? observers?.[0] ?? null);
+  if (observers) adjustStat(accounting, "edgeArrays", -1);
 
   if (single) {
-    if (removeDependencyOnly(single, source)) stats.edges--;
+    if (removeDependencyOnly(single, source)) adjustStat(single, "edges", -1);
     return;
   }
   if (!observers) return;
   for (const observer of observers) {
-    if (removeDependencyOnly(observer, source)) stats.edges--;
+    if (removeDependencyOnly(observer, source)) adjustStat(observer, "edges", -1);
   }
 }
 
@@ -1314,7 +1390,7 @@ function writeNode<T>(node: ReactiveSource<T>, value: T): void {
     }
   }
   if (isEqual(node, node.value, value)) return;
-  stats.writes++;
+  adjustStat(owner, "writes", 1);
   node.value = value;
   if (node.observer || node.observers) {
     batchDepth++;
@@ -1457,8 +1533,8 @@ function updateNode(node: ComputationNode, prepared = false): void {
   node.state = CLEAN;
 
   try {
-    if (node.kind === EFFECT) stats.effects++;
-    else stats.computations++;
+    if (node.kind === EFFECT) adjustStat(node, "effects", 1);
+    else adjustStat(node, "computations", 1);
     const next = node.fn!();
     if (node.kind === EFFECT) {
       if (typeof next === "function") addCleanup(node, next as Cleanup);
@@ -1490,7 +1566,7 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   state.child = null;
   state.children = null;
   state.childHoles = 0;
-  if (children) stats.ownerArrays--;
+  if (children) adjustStat(node, "ownerArrays", -1);
 
   // Every owned child and cleanup runs even if an earlier one throws; the
   // first failure is rethrown once teardown is complete.
@@ -1503,7 +1579,7 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   };
   const disposeChild = (owned: OwnerNode) => {
     owned.ownerSlot = NO_OWNER_SLOT;
-    stats.ownedLinks--;
+    adjustStat(owned, "ownedLinks", -1);
     try {
       disposeNode(owned, true);
     } catch (thrown) {
@@ -1519,15 +1595,15 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   state.cleanup = null;
   if (cleanup) {
     if (typeof cleanup === "function") {
-      stats.cleanups--;
+      adjustStat(node, "cleanups", -1);
       try {
         cleanup();
       } catch (thrown) {
         fail(thrown);
       }
     } else {
-      stats.cleanups -= cleanup.length;
-      stats.cleanupArrays--;
+      adjustStat(node, "cleanups", -cleanup.length);
+      adjustStat(node, "cleanupArrays", -1);
       for (let index = cleanup.length - 1; index >= 0; index--) {
         try {
           cleanup[index]();
@@ -1589,15 +1665,15 @@ function disposeNodeNow(node: OwnerNode, final: boolean): void {
     if (final) {
       node.state = DISPOSED;
       node.fn = null;
-      stats.liveComputations--;
-      stats.liveOwners--;
+      adjustStat(node, "liveComputations", -1);
+      adjustStat(node, "liveOwners", -1);
     }
     return;
   }
 
   if (final) {
     node.state = DISPOSED;
-    stats.liveOwners--;
+    adjustStat(node, "liveOwners", -1);
   }
 }
 

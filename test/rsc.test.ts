@@ -149,6 +149,8 @@ describe("the storefront example", () => {
     expect(html).toContain('<p class="price">$89.00</p>');
     expect(html).toContain('<span id="cart-count">0</span>');
     expect(html).toContain('id="total">$0.00</dd>');
+    expect(html).toContain('<section id="slot-shell" data-shell-count="0" style="display:contents">');
+    expect(html).not.toContain("fgr-slot");
 
     // Pagination is the server's: page one carries four of fifteen products,
     // and the fifth is nowhere in the response.
@@ -171,6 +173,7 @@ describe("the storefront example", () => {
     // rather than adopting it, the marker goes with the node it replaced.
     await page.evaluate(() => {
       (document.querySelector("#cart") as HTMLElement).dataset.fromServer = "1";
+      (document.querySelector("#slot-shell") as HTMLElement).dataset.fromServer = "1";
     });
 
     const read = () =>
@@ -187,6 +190,8 @@ describe("the storefront example", () => {
         subtotal: document.querySelector("#subtotal")?.textContent,
         lines: [...document.querySelectorAll("[data-line]")].map((node) => (node as HTMLElement).dataset.line),
         adopted: (document.querySelector("#cart") as HTMLElement | null)?.dataset.fromServer ?? null,
+        shellCount: (document.querySelector("#slot-shell") as HTMLElement | null)?.dataset.shellCount,
+        shellAdopted: (document.querySelector("#slot-shell") as HTMLElement | null)?.dataset.fromServer ?? null,
         query: window.location.search,
         setups: (globalThis as any).__fgrSetups,
       }));
@@ -195,7 +200,7 @@ describe("the storefront example", () => {
     // `AddToCart` and `PickPanel` are deliberately not among them: each page
     // shows different products, and each category streams a different
     // recommendation, so those are real mounts rather than re-renders.
-    const persistent = { Cart: 1, CategoryTabs: 1, Pager: 1 };
+    const persistent = { Cart: 1, CategoryTabs: 1, Pager: 1, SlotShell: 1 };
 
     expect(await read()).toMatchObject({
       category: "all",
@@ -209,6 +214,8 @@ describe("the storefront example", () => {
       cartCount: "0",
       lines: [],
       adopted: "1",
+      shellCount: "0",
+      shellAdopted: "1",
       query: "",
       setups: { ...persistent, AddToCart: 4, PickPanel: 1 },
     });
@@ -238,6 +245,14 @@ describe("the storefront example", () => {
     expect(settledAt).toBeGreaterThan(fallbackAt);
     expect(chunks[settledAt].at).toBeGreaterThan(chunks[fallbackAt].at);
 
+    // 1c. Local compiled state in the slot shell survives every later payload.
+    await page.evaluate(() => {
+      document.querySelector("#slot-shell")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    await page.waitForFunction(
+      () => (document.querySelector("#slot-shell") as HTMLElement | null)?.dataset.shellCount === "1",
+    );
+
     // 2. Two adds, from two different cards.
     await page.click('[data-add="lamp"]');
     await page.click('[data-add="riser"]');
@@ -246,6 +261,8 @@ describe("the storefront example", () => {
       cartCount: "2",
       subtotal: "$213.00",
       lines: ["lamp", "riser"],
+      shellCount: "1",
+      shellAdopted: "1",
       setups: persistent,
     });
 
@@ -265,6 +282,8 @@ describe("the storefront example", () => {
       subtotal: "$213.00",
       lines: ["lamp", "riser"],
       adopted: "1",
+      shellCount: "1",
+      shellAdopted: "1",
       query: "?page=2",
       setups: persistent,
     });
@@ -280,6 +299,8 @@ describe("the storefront example", () => {
       nextDisabled: true,
       cartCount: "2",
       adopted: "1",
+      shellCount: "1",
+      shellAdopted: "1",
       query: "?page=4",
       setups: persistent,
     });
@@ -300,6 +321,8 @@ describe("the storefront example", () => {
       subtotal: "$213.00",
       lines: ["lamp", "riser"],
       adopted: "1",
+      shellCount: "1",
+      shellAdopted: "1",
       query: "?category=paper",
       setups: persistent,
     });

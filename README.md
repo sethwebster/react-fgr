@@ -1161,7 +1161,10 @@ as ordinary React elements. React therefore owns the exact host closure in the
 outer server render, during hydration, and on later commits; compiled state and
 effects stay active but mutate only the object graph. A committed external store
 publishes those mutations, another publishes later React children, and commit-
-phase effects wait until React has attached projected refs. The older hosted
+phase effects wait until React has attached projected refs. The client prepares
+that graph once during hydration and commits the same instance. Opaque Suspense
+fallbacks, reveals, errors, and retries stay in React, and later RSC children do
+not reset compiled shell state or setup. The older hosted
 portal remains only for child positions that lack this proven mixed projection.
 
 Context crosses too, in both directions and live. A context created here is also
