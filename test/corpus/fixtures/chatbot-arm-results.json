@@ -60,29 +60,29 @@
       "run": {
         "schemaVersion": 1,
         "arm": "active-candidate",
-        "expected": "context-failure-uncaught",
+        "expected": "slot-context-failure",
         "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
         "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
         "provenance": {
           "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
           "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
           "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
-          "consumerLockSha256": "93c79b9bb0da05e39ae317d52551da1f13b085b3f5ce66f00aac321bedc969fc",
+          "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
           "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
           "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
           "reactFgr": "1",
-          "packageCommit": "e63c6dc16c957be4a4337533fe5a2e1feacd9593",
+          "packageCommit": "3d41cd2c3ee4d3a744705a24cb8c11d8d72178ac",
           "packageOverlays": [],
-          "coreArtifactsSha256": "7661d33b11515beec5ca4e50c1acb68baa97429a3a2f46407af69af8d9eeb9f9",
+          "coreArtifactsSha256": "9b287c598c3db94d86e4d943aed1c14a94d2e9fca37f048cdb13357b1c85ea74",
           "nextArtifactsSha256": "91de49d793b2f2d06f54ae3239a0dc0fef2c207deef57d3b9aa4c5204520c247"
         },
         "server": {
           "status": 200,
           "path": "/",
           "chatRoute": true,
-          "bytes": 80175,
-          "canonicalSha256": "9f1475ca4560e774b771c02863c35a24ab6135b85472aa756861386699944dd9",
-          "semanticSha256": "ee8deb40da13780a382ff0408c27b7967d806d3b5a91cc2b30094c2fe6689397",
+          "bytes": 74658,
+          "canonicalSha256": "6c235ff0aa63638f73b4e7b01d37b3dea7021962e46c2be078439aa31173df5a",
+          "semanticSha256": "5f3860d345de540da66550f477c8cef3eb69abea6625743842a8740b490eacd8",
           "emptySlotSignature": [],
           "inputInServerHtml": false
         },
@@ -93,11 +93,14 @@
           "weather": false,
           "weatherInitiallyAbsent": true,
           "promptBeforeWeather": false,
-          "errorObserved": false,
+          "errorObserved": true,
           "errorAfterWeather": false,
-          "contextFailure": true,
-          "errors": ["Cannot read properties of undefined (reading 'files')"],
-          "errorPage": false
+          "contextFailure": false,
+          "errors": [
+            "usePromptInputAttachments must be used within a PromptInput or PromptInputProvider",
+            "`AlertDialogCancel` must be used within `AlertDialogContent`"
+          ],
+          "errorPage": true
         }
       }
     },

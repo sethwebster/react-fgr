@@ -18,6 +18,8 @@ const byId = Object.fromEntries(results.arms.map((artifact) => [artifact.run.arm
 const inputIdentity = "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac";
 const scriptError = "Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template).";
 const contextError = "Cannot read properties of undefined (reading 'files')";
+const promptSlotContextError = "usePromptInputAttachments must be used within a PromptInput or PromptInputProvider";
+const alertDialogSlotContextError = "`AlertDialogCancel` must be used within `AlertDialogContent`";
 const renderableError = "Objects are not valid as a React child (found: [object HTMLDivElement]). If you meant to render a collection of children, use an array instead.";
 
 describe("the real chatbot arm characterization", () => {
@@ -65,9 +67,7 @@ describe("the real chatbot arm characterization", () => {
         versions: { ai: "7.0.15", next: "16.2.10", react: "19.2.7", "react-dom": "19.2.7" },
       });
       expect(run.provenance.consumerLockSha256).toBe(
-        run.arm === "active-candidate"
-          ? "93c79b9bb0da05e39ae317d52551da1f13b085b3f5ce66f00aac321bedc969fc"
-          : "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+        "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
       );
       expect(run.browser.weatherInitiallyAbsent).toBe(true);
     }
@@ -124,21 +124,21 @@ describe("the real chatbot arm characterization", () => {
     });
   });
 
-  it("pins the active candidate clearing #58 and exposing the next context failure", () => {
+  it("pins the active candidate clearing direct-hook role loss and exposing mixed-slot context loss", () => {
     expect(byId["active-candidate"]).toMatchObject({
       kind: "candidate",
       references: ["d8a5a777e2806287fe4dd21c7a0ec7fe04847b92"],
       run: {
-        expected: "context-failure-uncaught",
+        expected: "slot-context-failure",
         provenance: {
           reactFgr: "1",
-          packageCommit: "e63c6dc16c957be4a4337533fe5a2e1feacd9593",
+          packageCommit: "3d41cd2c3ee4d3a744705a24cb8c11d8d72178ac",
           packageOverlays: [],
-          coreArtifactsSha256: "7661d33b11515beec5ca4e50c1acb68baa97429a3a2f46407af69af8d9eeb9f9",
+          coreArtifactsSha256: "9b287c598c3db94d86e4d943aed1c14a94d2e9fca37f048cdb13357b1c85ea74",
           nextArtifactsSha256: "91de49d793b2f2d06f54ae3239a0dc0fef2c207deef57d3b9aa4c5204520c247",
         },
-        server: { status: 200, path: "/", chatRoute: true, semanticSha256: "ee8deb40da13780a382ff0408c27b7967d806d3b5a91cc2b30094c2fe6689397", emptySlotSignature: [], inputInServerHtml: false },
-        browser: { input: false, promptSubmitted: false, promptObserved: false, weather: false, weatherInitiallyAbsent: true, promptBeforeWeather: false, errorObserved: false, errorAfterWeather: false, contextFailure: true, errors: [contextError], errorPage: false },
+        server: { status: 200, path: "/", chatRoute: true, semanticSha256: "5f3860d345de540da66550f477c8cef3eb69abea6625743842a8740b490eacd8", emptySlotSignature: [], inputInServerHtml: false },
+        browser: { input: false, promptSubmitted: false, promptObserved: false, weather: false, weatherInitiallyAbsent: true, promptBeforeWeather: false, errorObserved: true, errorAfterWeather: false, contextFailure: false, errors: [promptSlotContextError, alertDialogSlotContextError], errorPage: true },
       },
     });
   });

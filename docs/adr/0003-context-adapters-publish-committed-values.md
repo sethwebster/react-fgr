@@ -28,7 +28,7 @@ Module-wide static metadata is conservative: a bridge may read a known context t
 
 Opaque computed context identities, defaulted context props, transitions outside the tested Suspense path, and RSC transport are not claimed. At Phase 4 acceptance the active chatbot was still blocked by #58, so PromptInput field success was B-class; the minimized mixed compiled/React fixture was the Phase 4 behavioral proof.
 
-Field update (2026-08-24): Phase 6 clears #58 in the active arm and exposes an uncaught PromptInput `attachments.files` context failure before input mount. That context crossing is now the live field blocker under #75; the minimized Phase 4 fixture remains the only positive proof until the real arm passes it.
+Field update (2026-08-24): `3d41cd2` clears the direct-hook `attachments.files` role failure. The next clean replay proves a narrower missing direction: separately bridged React children lose compiled provider scope when the ordinary bridge portals them from outside a mixed slot closure. `PromptInputTextarea` and `AlertDialogCancel` both fail their intended provider invariants. That Phase 6C topology remains the live blocker under #75; the minimized Phase 4 fixture still proves the context adapter within its named topology.
 
 ## Rejected alternatives
 

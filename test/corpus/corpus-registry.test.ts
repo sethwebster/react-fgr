@@ -30,7 +30,7 @@ describe("the Phase 0 corpus registry", () => {
         class: "consumer",
         status: "blocked",
         blockerIssue: 75,
-        evidence: "real active-candidate replay clears #58 with non-empty zero-slot server output, then stops before input mount on one uncaught attachments.files context failure",
+        evidence: "real active-candidate replay clears #58 and #76's attachments.files role failure, then stops before input mount because two React child bridges lose their compiled provider closures under #75",
       },
     ]);
   });

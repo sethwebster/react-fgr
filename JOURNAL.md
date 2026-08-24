@@ -3,6 +3,27 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Direct hook roles cleared; mixed bridge slots lost provider scope (#75/#76)
+
+Learned: a fresh chatbot at `c2f8235` with clean package commit `3d41cd2`
+removes the old `attachments.files` exception. Both attachment hooks remain
+native with accessor roles. The arm instead reaches the hook's intended
+missing-provider error plus Radix's `AlertDialogCancel` missing-content error,
+with zero empty server slots and semantic digest `5f3860d3…`.
+
+Learned: both errors share one topology. `multimodal-input.tsx` and
+`chat/shell.tsx` stay on React, so their compiled children enter separate
+bridges. The ordinary bridge portals those React children as its own sibling,
+outside the compiled `PromptInput` and package `AlertDialogContent` provider
+closures. Phase 4's context adapters work inside the topologies they cover;
+the missing mixed-slot closure belongs to #75 Phase 6C.
+
+Decided: freeze `slot-context-failure` as the active outcome, keep #50/#60
+unchanged, and treat #76 as complete only after this evidence commit passes.
+The next implementation must compose or adopt mixed React children inside the
+provider closure. It cannot solve the field errors by moving either module back
+to React.
+
 ## 2026-08-24 — A direct hook return had no binding to carry its role (#76)
 
 Learned: `useOptionalProviderAttachments` compiled `return useContext(...)`

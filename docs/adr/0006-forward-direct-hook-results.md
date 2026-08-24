@@ -1,6 +1,6 @@
 # Forward direct hook results in the compiled convention
 
-Status: Accepted for #76's implementation slice. Clean chatbot field evidence follows after the implementation commit.
+Status: Accepted and field-proven for #76.
 
 ## Context
 
@@ -25,6 +25,8 @@ TypeScript's transparent `as`, non-null, `satisfies`, and parenthesized wrappers
 
 `test/direct-hook-forward.test.ts` covers state, reducer, memo, compiled object results with accessor arguments, effect refusal, and JSX refusal. `test/external-hooks.test.ts` forwards an unknown foreign hook through one island. `test/foreign-context.test.ts` pins the chatbot shape: a direct `useContext` wrapper, a local/provider nullish choice, property reads, and a live provider update.
 
+The clean `3d41cd2` chatbot replay removes the old `Cannot read properties of undefined (reading 'files')` error. Both attachment hooks remain native and publish accessor roles. The arm advances to two exact provider-scope errors in separately bridged React children, which #75 Phase 6C owns.
+
 ## Limits
 
-This decision applies only to an unconditional direct hook-call return. Conditional hook calls remain subject to the Rules of Hooks. An open-ended object or empty declared array returned from a React hook island remains unforwardable until its fields are declared; compiled hooks can forward their own open result because they already share the compiled convention. Sparse array manifests preserve only declared indexes. The real chatbot arm remains frozen at the pre-fix `attachments.files` failure until a clean post-commit replay replaces that evidence.
+This decision applies only to an unconditional direct hook-call return. Conditional hook calls remain subject to the Rules of Hooks. An open-ended object or empty declared array returned from a React hook island remains unforwardable until its fields are declared; compiled hooks can forward their own open result because they already share the compiled convention. Sparse array manifests preserve only declared indexes. Context scope for React children crossing a mixed compiled bridge is separate from hook-result forwarding and remains open under #75 Phase 6C.

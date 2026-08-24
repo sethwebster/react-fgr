@@ -45,6 +45,10 @@ const weatherText = modelResponses
   .map((response) => response.delta)
   .join("")
   .trimEnd();
+const slotContextErrors = [
+  "usePromptInputAttachments must be used within a PromptInput or PromptInputProvider",
+  "`AlertDialogCancel` must be used within `AlertDialogContent`",
+];
 
 function digest(value: string | Buffer): string {
   return createHash("sha256").update(value).digest("hex");
@@ -431,6 +435,10 @@ try {
   }
   if (arm.expected === "context-failure-uncaught" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || errorObserved || errorAfterWeather || !contextFailure || browserErrors.length !== 1 || errorPage || emptySlots.length !== 0)) {
     throw new Error(`${arm.id}: expected one uncaught context failure before input mount`);
+  }
+  const exactSlotContextErrors = JSON.stringify(browserErrors) === JSON.stringify(slotContextErrors);
+  if (arm.expected === "slot-context-failure" && (input || promptSubmitted || promptObserved || weather || promptBeforeWeather || !errorObserved || errorAfterWeather || contextFailure || !exactSlotContextErrors || !errorPage || emptySlots.length !== 0)) {
+    throw new Error(`${arm.id}: expected only the two mixed-slot context failures before input mount, got input=${!!input} errorObserved=${errorObserved} contextFailure=${contextFailure} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);
   }
   const renderableFailure = browserErrors.some((message) => message.includes("Objects are not valid as a React child (found: [object HTMLDivElement])"));
   if (arm.expected === "renderable-failure" && (!input || !promptSubmitted || !promptObserved || !weather || !promptBeforeWeather || !errorObserved || !errorAfterWeather || !renderableFailure || !errorPage || emptySlots.length !== 0)) {

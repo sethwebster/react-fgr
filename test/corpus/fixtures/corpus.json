@@ -150,7 +150,7 @@
       "id": "active-candidate-failure-signature",
       "class": "foundation",
       "status": "passed",
-      "evidence": "test/corpus/fixtures/chatbot-arm-results.json pins active e63c6dc candidate HTTP 200 with non-empty zero-slot server output, no input, and one uncaught attachments.files context failure"
+      "evidence": "test/corpus/fixtures/chatbot-arm-results.json pins active 3d41cd2 candidate HTTP 200 with non-empty zero-slot server output, no attachments.files role error, and two exact mixed-slot provider-context failures before input mount"
     },
     {
       "id": "frozen-foundation-identities",
@@ -163,7 +163,7 @@
       "class": "consumer",
       "status": "blocked",
       "blockerIssue": 75,
-      "evidence": "real active-candidate replay clears #58 with non-empty zero-slot server output, then stops before input mount on one uncaught attachments.files context failure"
+      "evidence": "real active-candidate replay clears #58 and #76's attachments.files role failure, then stops before input mount because two React child bridges lose their compiled provider closures under #75"
     },
     {
       "id": "production-bundle-byte-attribution",
