@@ -125,6 +125,110 @@ describe("independent bindings", () => {
   });
 });
 
+describe("hierarchical projections", () => {
+  it("caches static member derivations with the existing computed helper", () => {
+    const { code } = build(`
+      function Profile() {
+        const [state] = useState({ user: { profile: { name: "initial" } } });
+        const name = state.user.profile.name;
+        return <span>{name}</span>;
+      }
+    `);
+
+    expect(code).toContain("const name = computed(() => readSource(state).user.profile.name)");
+  });
+
+  it("recovers inline paths and stops unchanged siblings before downstream work", () => {
+    const calls: number[] = [];
+    (globalThis as any).expensive = (value: number) => {
+      calls.push(value);
+      return `value:${value}`;
+    };
+    const { code, exports } = build(`
+      function DeepState() {
+        const [state, setState] = useState({
+          deep: {
+            left: { value: 1 },
+            right: { value: 2 },
+          },
+        });
+        return <div>
+          <button onClick={() => setState({
+            ...state,
+            deep: {
+              ...state.deep,
+              right: { value: state.deep.right.value + 1 },
+            },
+          })}>update right</button>
+          <span id="left">{expensive(state.deep.left.value)}</span>
+          <span id="right">{expensive(state.deep.right.value)}</span>
+        </div>;
+      }
+    `);
+
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.left\.value\)/);
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.right\.value\)/);
+
+    const view = mount(exports.DeepState);
+    calls.length = 0;
+    view.click("button");
+    expect(calls).toEqual([3]);
+    expect(view.find("#left").textContent).toBe("value:1");
+    expect(view.find("#right").textContent).toBe("value:3");
+    view.dispose();
+  });
+
+  it("projects static literal paths passed through a component boundary", () => {
+    const { code } = build(`
+      function Name({ value }) {
+        return <span>{value}</span>;
+      }
+      function Profile() {
+        const [state] = useState({ users: [{ name: "initial" }] });
+        return <Name value={state?.["users"]?.[0]?.name} />;
+      }
+    `);
+
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)/);
+  });
+
+  it("preserves repeated getter reads and leaves dynamic and row-local paths alone", () => {
+    let getterReads = 0;
+    (globalThis as any).nextGetterValue = () => ++getterReads;
+    (globalThis as any).identity = (value: unknown) => value;
+    const repeated = build(`
+      function RepeatedGetter() {
+        const [state] = useState({ deep: { get value() { return nextGetterValue(); } } });
+        return <p>{identity(state.deep.value)}:{identity(state.deep.value)}</p>;
+      }
+    `);
+    expect(repeated.code.match(/computed\(\(\) => readSource\(state\)\.deep\.value\)/g)).toHaveLength(2);
+    const getterView = mount(repeated.exports.RepeatedGetter);
+    expect(getterView.text).toBe("1:2");
+    getterView.dispose();
+
+    const dynamic = build(`
+      function Dynamic() {
+        const [state] = useState({ left: 1 });
+        const [key] = useState("left");
+        return <p>{state[key]}</p>;
+      }
+    `);
+    expect(dynamic.code).not.toMatch(/const _\$path(?:_\d+)? = computed/);
+
+    const rows = build(`
+      function Rows() {
+        const [items] = useState([{ id: 1, name: "inner" }]);
+        return <ul>{items.map((item) => <li key={item.id}>{item.name}</li>)}</ul>;
+      }
+    `);
+    expect(rows.code).not.toContain("computed(() => readSource(item).name)");
+    const rowsView = mount(rows.exports.Rows);
+    expect(rowsView.text).toBe("inner");
+    rowsView.dispose();
+  });
+});
+
 describe("props", () => {
   it("passes props as accessors so a child updates without the parent rebuilding", () => {
     let childSetups = 0;

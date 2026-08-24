@@ -486,6 +486,8 @@ interface Ctx {
   tagBindings: Map<string, t.Expression>;
   /** Capitalized `let`/`var` bindings: a tag over one refuses by name. */
   mutableTags: Set<string>;
+  /** Equality cutoffs recovered from member paths used directly by the view. */
+  projections: Binding[];
   bail: (code: string, message: string, node?: t.Node) => void;
   warn: (code: string, message: string, node?: t.Node) => void;
   note: (code: string, message: string, node?: t.Node) => void;
@@ -521,6 +523,7 @@ function makeCtx(
     rest: null,
     tagBindings: new Map(),
     mutableTags: new Set(),
+    projections: [],
     bail: emit("error"),
     warn: emit("warning"),
     note: emit("info"),
@@ -605,6 +608,89 @@ function shouldMemoize(expr: t.Node, useCount: number): boolean {
   };
   visit(expr);
   return expensive;
+}
+
+/* ------------------------------------------------------------------ */
+/* Inline projection recovery                                         */
+/* ------------------------------------------------------------------ */
+
+/** The reactive root of a static member chain, or null for a dynamic path. */
+function staticMemberRoot(node: t.MemberExpression | t.OptionalMemberExpression): string | null {
+  let current: t.Expression | t.Super = node;
+  while (current.type === "MemberExpression" || current.type === "OptionalMemberExpression") {
+    const property = current.property;
+    if (
+      (current.computed && property.type !== "StringLiteral" && property.type !== "NumericLiteral") ||
+      (!current.computed && property.type !== "Identifier")
+    ) {
+      return null;
+    }
+    current = current.object;
+  }
+  return current.type === "Identifier" ? current.name : null;
+}
+
+function isProjectionRoot(root: string, ctx: Ctx): boolean {
+  return ctx.env.accessors.has(root) || (ctx.env.usesPropsObject && root === ctx.env.propsName);
+}
+
+/**
+ * Turns static member paths at reactive view sinks into ordinary computed
+ * bindings. Event bodies keep snapshot semantics, and row-local paths stay in
+ * the row graph rather than being hoisted into component scope.
+ */
+function recoverInlineProjections(
+  expression: t.Expression,
+  ctx: Ctx,
+  env: Env,
+  includeWholeExpression = false,
+): t.Expression {
+  if (env !== ctx.env || (!includeWholeExpression && !shouldMemoize(expression, 1))) return expression;
+  let result = t.cloneNode(expression, true);
+  walk(
+    result,
+    {
+      enter(current, parent, key, replace, scope) {
+        if (current.type !== "MemberExpression" && current.type !== "OptionalMemberExpression") return;
+        // A whole member at a component/list boundary needs a cutoff. A whole
+        // member at an equality-aware DOM sink does not.
+        if (!includeWholeExpression && !parent) return;
+        if (
+          ((parent?.type === "CallExpression" || parent?.type === "OptionalCallExpression" || parent?.type === "NewExpression") &&
+            key === "callee") ||
+          (parent?.type === "TaggedTemplateExpression" && key === "tag") ||
+          (parent?.type === "AssignmentExpression" && key === "left") ||
+          parent?.type === "UpdateExpression" ||
+          (parent?.type === "UnaryExpression" && parent.operator === "delete")
+        ) {
+          return;
+        }
+
+        const root = staticMemberRoot(current);
+        if (!root || scope.has(root) || !isProjectionRoot(root, ctx)) return;
+        const deps = reactiveDeps(current, env);
+        if (!deps.length) return;
+
+        const name = ctx.module.fresh("_$path");
+        ctx.projections.push({
+          kind: "derived",
+          name,
+          expr: t.cloneNode(current, true),
+          block: null,
+          deps,
+          memoized: true,
+          explicit: false,
+        });
+        ctx.env.accessors.add(name);
+        replace(t.identifier(name));
+        return false;
+      },
+    },
+    (next) => {
+      result = next as t.Expression;
+    },
+  );
+  return result;
 }
 
 /* ------------------------------------------------------------------ */
@@ -766,9 +852,10 @@ function analyzeProps(
     }
 
     const handler = isHandlerProp(name);
-    const deps = reactiveDeps(value, env);
     const isFunctionValue =
       value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression";
+    if (!handler && !isFunctionValue) value = recoverInlineProjections(value, ctx, env, isComponent);
+    const deps = reactiveDeps(value, env);
     // Components take every non-handler prop as an accessor so the child can
     // depend on it without the parent re-running. A function literal under a
     // non-handler name is imperative code the child calls itself (`format`);
@@ -902,21 +989,23 @@ function analyzeChildren(children: t.Node[], ctx: Ctx, env: Env, componentParent
 
 function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): View {
   if (expression.type === "ConditionalExpression") {
+    const test = recoverInlineProjections(expression.test, ctx, env);
     return {
       kind: "when",
-      test: expression.test,
-      deps: reactiveDeps(expression.test, env),
+      test,
+      deps: reactiveDeps(test, env),
       consequent: analyzeChildExpression(expression.consequent, ctx, env),
       alternate: analyzeChildExpression(expression.alternate, ctx, env),
     };
   }
 
   if (expression.type === "LogicalExpression" && expression.operator === "&&") {
+    const test = recoverInlineProjections(expression.left, ctx, env);
     // React renders the left operand when it is falsy: `0 && <ul />` shows "0".
     return {
       kind: "when",
-      test: expression.left,
-      deps: reactiveDeps(expression.left, env),
+      test,
+      deps: reactiveDeps(test, env),
       consequent: analyzeChildExpression(expression.right, ctx, env),
       alternate: null,
       logical: true,
@@ -1016,7 +1105,8 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     );
   }
   warnRefReads(expression, ctx);
-  const deps = reactiveDeps(expression, env);
+  const projected = recoverInlineProjections(expression, ctx, env);
+  const deps = reactiveDeps(projected, env);
   const localReactValue = expression.type === "Identifier" ? env.reactValues.get(expression.name) : undefined;
   const reactValue = directReactValue;
   if (reactValue) {
@@ -1028,7 +1118,7 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     );
   }
   return {
-    kind: "dynamic", expr: expression, deps, reactive: !localHelper && deps.length > 0,
+    kind: "dynamic", expr: projected, deps, reactive: !localHelper && deps.length > 0,
     ...(reactValue ? { reactValue: true } : {}),
     ...(localHelper ? { localHelper: true } : {}),
   };
@@ -1268,11 +1358,12 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
   const body = analyzeJSX(returned, ctx, rowEnv);
   const key = extractKey(returned, ctx, rowEnv);
   verifyScopedViews(scoped, [returned, ...rowBindings.map((binding) => binding.expr)], ctx);
+  const list = recoverInlineProjections(callee.object as t.Expression, ctx, env, true);
 
   return {
     kind: "each",
-    list: callee.object as t.Expression,
-    deps: reactiveDeps(callee.object, env),
+    list,
+    deps: reactiveDeps(list, env),
     item: itemParam,
     index: (indexParam as t.Identifier) ?? null,
     key,
@@ -3451,13 +3542,17 @@ function analyzeDeclarator(
 
   if (declarator.id.type === "Identifier") {
     const name = declarator.id.name;
+    const root =
+      init.type === "MemberExpression" || init.type === "OptionalMemberExpression"
+        ? staticMemberRoot(init)
+        : null;
     bindings.push({
       kind: "derived",
       name,
       expr: init,
       block: null,
       deps,
-      memoized: shouldMemoize(init, consumersOf(name, useCounts)),
+      memoized: (root !== null && isProjectionRoot(root, ctx)) || shouldMemoize(init, consumersOf(name, useCounts)),
       explicit: false,
     });
     env.accessors.add(name);
@@ -4922,6 +5017,7 @@ function analyzeComponent(
   if (body) verifyReactValueClaims(env, body, ctx);
 
   classifyRawCallbackEscapes(result.bindings, ctx);
+  result.bindings.push(...ctx.projections);
 
   if (!view && !diagnostics.some((d) => d.severity === "error")) {
     ctx.bail("no-view", "A component must return markup.", fn);
