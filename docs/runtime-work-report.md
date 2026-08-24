@@ -71,13 +71,17 @@ Record network responses, model tokens, clock reads, random values, and external
 
 `test/corpus/fixtures/chatbot-weather.json` records the weather response and 10 ms word-stream clock advances from `vercel/chatbot` commit `c2f8235`, Git blob `efcc7a1`. Its network channel is explicitly `none`. `test/corpus/recorded-inputs.test.ts` drives three independent replay cursors through one shared consumer under the reserved labels `react-control`, `candidate`, and `reference`; no React render, compiled candidate, or reference implementation consumes the fixture yet. Every cursor sees the same canonical artifact without sleeping, and wrong, missing, extra, or out-of-order reads fail by label and sequence. Identity is computed over validated canonical bytes, not the source formatting of the JSON file.
 
-### Later Phase 0 child: server HTML and Suspense markers
+### Server HTML and Suspense markers
 
 Canonicalization preserves text, element order, namespaces, meaningful whitespace, and React's structural Suspense comments (`$`, `$?`, `$!`, and `/$`). It normalizes attribute order and quoting and removes only an explicitly versioned allowlist of framework metadata. It must not parse through a browser DOM, because browser repair could hide invalid server output. Runtime-private empty anchors may be represented by a stable token; they are not silently deleted.
 
-### Later Phase 0 child: manifests, plans, and causes
+`canonicalServerHtml` in `test/corpus/canonical-artifacts.ts` emits a versioned token artifact rather than reparsed HTML. It preserves Suspense, FGR slot, ordinary comment, text, tag-case, namespace-sensitive attribute, and raw script bytes in order; only attribute order and quote representation normalize. The tokenizer validates balanced generated markup and fails by byte offset. It intentionally does not claim full HTML5 error recovery.
+
+### Manifests; plans remain blocked on Phase 1
 
 Normalize path separators to `/` and replace the declared corpus root with `<root>`. Sort modules by normalized path, declarations and edges by stable source identity, diagnostics by `(file, location, code, decision)`, and every cause set lexically after deduplication. Omit elapsed time, process IDs, absolute temporary paths, discovery order, and cache timestamps. Importer-first and exporter-first runs must then produce byte-identical output.
+
+`canonicalManifestSet` applies the path and discovery-order rules to the current `ManifestSet` shape while preserving ABI, modes, hook shapes, roles, and runtime convention. Ownership plans and cause sets are not normalized yet: Phase 1 must define their schema before a canonicalizer can preserve rather than invent their semantics.
 
 ## Compiled-shell falsification control
 

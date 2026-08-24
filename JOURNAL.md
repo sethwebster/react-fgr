@@ -3,6 +3,24 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — Canonical server output must not become repaired output (#65)
+
+Decided: normalize server HTML into a versioned token artifact, not another
+HTML string and never a browser DOM. Browser parsing could close, reparent, or
+drop the malformed structure the corpus is meant to catch. The tokenizer
+preserves text and meaningful whitespace, tag/attribute case, raw Flight
+scripts, ordinary comments, Suspense markers, and FGR slot/empty markers in
+order; only attribute order and quote representation normalize.
+
+Learned: the modern-web guidance catalog has no server-serialization guide;
+its nearest results concern document semantics and form UI. The repository's
+no-repair requirement is therefore the controlling standard for this seam.
+
+Decided: canonicalize the current `ManifestSet` now, including checkout-root
+replacement and discovery-order independence, but do not invent an ownership
+plan shape. Plan/cause normalization remains blocked until Phase 1 defines
+`ownerOf`, `contractFor`, `causesFor`, stable identities, and their ordering.
+
 ## 2026-08-23 — The first chatbot trace records inputs, not a lucky live turn (#64)
 
 Learned: the surviving clean `vercel/chatbot` clone is pinned at `c2f8235`, and
