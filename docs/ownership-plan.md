@@ -222,3 +222,17 @@ remain accessor-backed for compiled consumers and become real React Providers
 for React consumers. No direction changes the owner of an unrelated
 declaration. See ADR 0003 and the directional regressions in
 `test/foreign-context.test.ts` and `test/package-manifest.test.ts`.
+
+## Phase 5 callback-adapter decision
+
+An escaping JSX callback result uses role `render-callback` and strategy
+`callback-adapter`. Unknown callback sinks default to React-renderable output;
+the callback's JSX becomes React elements and compiled component references
+bridge at that edge. Known collection/deferred callbacks require an explicit
+invocation-phase contract and otherwise refuse. JSX passed directly to an
+opaque call is not assumed to be renderable: DOM sinks need an explicit DOM
+contract. The enclosing component and unrelated declarations keep their
+execution owners. A compiled view that calls an ordinary React-value producer
+uses role `compiled-view` and the same callback adapter through one narrow React
+island. Only child position adapts; attributes and opaque consumers refuse.
+See ADR 0004 and `test/escaping-renderable.test.ts`.

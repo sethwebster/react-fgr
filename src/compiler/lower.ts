@@ -1354,6 +1354,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 
     case "dynamic": {
       const value = expr(view.expr, env, e);
+      if (view.reactValue) return t.callExpression(e.compatHelper("reactValue"), [accessor(value, env)]);
       return view.reactive ? accessor(value, env) : value;
     }
 
@@ -1916,6 +1917,34 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     }
   }
 
+  const compatContext: CompatContext = {
+    compiled: linked,
+    requireBridge: e.requireBridge,
+    reactExportOf: (name) => reactExportOf(name, scope),
+    compiledHookOf: (name) => {
+      if (!options.resolveLocalHook) return null;
+      const specifier = scope.imports.get(name);
+      if (!specifier) return null;
+      return options.resolveLocalHook(scope.importedAs.get(name) ?? name, specifier);
+    },
+    requireCompiledHookAdapter: () => e.compatHelper("useCompiledHook").name,
+  };
+
+  // JSX inside an otherwise raw foreign-call statement is an escaping React
+  // value, not this component's DOM view. Transform only that raw statement:
+  // compiled component references bridge at the callback edge while the
+  // containing component's own view/state still lowers normally.
+  let transformedReactValueEscape = false;
+  for (const unit of [...module.hooks, ...module.components]) {
+    if (unit.mode === "bailout") continue;
+    for (const binding of unit.bindings) {
+      if (binding.kind === "raw" && binding.reactValueEscape) {
+        transformNode(binding.statement, compatContext);
+        transformedReactValueEscape = true;
+      }
+    }
+  }
+
   for (const hook of module.hooks) {
     if (hook.mode === "bailout") continue;
     compiled.set(hook.name, emitHook(hook, e));
@@ -1930,22 +1959,10 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   // references become `React.*`, and references to compiled components are
   // bridged. Only those declarations are touched; everything else is about to
   // be replaced by its lowered form.
-  const reactSide = new Set([...e.bailouts, ...module.classComponents]);
+  const reactSide = new Set([...e.bailouts, ...module.classComponents, ...module.reactValueFunctions]);
   if (reactSide.size) {
-    const ctx: CompatContext = {
-      compiled: linked,
-      requireBridge: e.requireBridge,
-      reactExportOf: (name) => reactExportOf(name, scope),
-      compiledHookOf: (name) => {
-        if (!options.resolveLocalHook) return null;
-        const specifier = scope.imports.get(name);
-        if (!specifier) return null;
-        return options.resolveLocalHook(scope.importedAs.get(name) ?? name, specifier);
-      },
-      requireCompiledHookAdapter: () => e.compatHelper("useCompiledHook").name,
-    };
     for (const statement of program.body) {
-      if (declaresAny(statement, reactSide)) transformNode(statement, ctx);
+      if (declaresAny(statement, reactSide)) transformNode(statement, compatContext);
     }
   }
 
@@ -2088,7 +2105,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     );
   }
 
-  const needsReact = reactSide.size > 0;
+  const needsReact = reactSide.size > 0 || e.bridges.size > 0 || transformedReactValueEscape;
   pruneReactImports(program, e, new Set(scope.effectAliases.keys()));
 
   // Hoisted templates go directly under the imports: one parse per shape.
@@ -2175,6 +2192,7 @@ function contextExpressionsOf(module: ModuleIR): t.Expression[] {
     .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     .map(([, context]) => context);
 }
+
 
 /** Imported compiled hooks whose own static context metadata must propagate. */
 function importedContextHookNamesOf(module: ModuleIR): string[] {

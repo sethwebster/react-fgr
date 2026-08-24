@@ -186,4 +186,67 @@ describe.skipIf(!built)("the production ownership-plan interface", () => {
       manifest: {},
     } as never)).toThrow(/unknown role/);
   });
+
+  it("represents an escaping render callback at the callback edge", async () => {
+    const { createOwnershipPlan } = await load();
+    const id = "/app/toast.tsx#callback->sonner#custom:render-callback:0:contract";
+    const plan = createOwnershipPlan({
+      file: "/app/toast.tsx",
+      owner: "compiled",
+      causes: ["/app/toast.tsx:fact:include-eligible"],
+      units: [],
+      contracts: [{
+        id,
+        source: "/app/toast.tsx#callback",
+        sink: "sonner#custom",
+        role: "render-callback",
+        knowledge: "opaque",
+        strategy: "callback-adapter",
+        causes: ["/app/toast.tsx#callback:fact:opaque-render-callback"],
+      }],
+      dependencies: [],
+      manifest: {},
+    });
+    expect(plan.contractFor(id)).toMatchObject({
+      role: "render-callback",
+      knowledge: "opaque",
+      strategy: "callback-adapter",
+    });
+    const viewId = "/app/panel.tsx#renderBadge->/app/panel.tsx#child:compiled-view:0:contract";
+    const viewPlan = createOwnershipPlan({
+      file: "/app/panel.tsx",
+      owner: "compiled",
+      causes: ["/app/panel.tsx:fact:include-eligible"],
+      units: [],
+      contracts: [{
+        id: viewId,
+        source: "/app/panel.tsx#renderBadge",
+        sink: "/app/panel.tsx#child",
+        role: "compiled-view",
+        knowledge: "known",
+        strategy: "callback-adapter",
+        causes: ["/app/panel.tsx#renderBadge:fact:compiled-view-to-react-value"],
+      }],
+      dependencies: [],
+      manifest: {},
+    });
+    expect(viewPlan.contractFor(viewId).strategy).toBe("callback-adapter");
+    expect(() => createOwnershipPlan({
+      file: "/app/toast.tsx",
+      owner: "compiled",
+      causes: ["/app/toast.tsx:fact:include-eligible"],
+      units: [],
+      contracts: [{
+        id,
+        source: "/app/toast.tsx#callback",
+        sink: "sonner#custom",
+        role: "context",
+        knowledge: "opaque",
+        strategy: "callback-adapter",
+        causes: ["/app/toast.tsx#callback:fact:opaque-render-callback"],
+      }],
+      dependencies: [],
+      manifest: {},
+    })).toThrow(/strategy does not match/);
+  });
 });

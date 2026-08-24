@@ -151,6 +151,8 @@ export interface HookBinding {
 export interface RawBinding {
   kind: "raw";
   statement: t.Statement;
+  /** Analysis proved JSX occurs inside a callback argument to a foreign call. */
+  reactValueEscape?: boolean;
 }
 
 /**
@@ -346,6 +348,8 @@ export interface DynamicView {
   deps: string[];
   /** False when the expression has no reactive inputs and can be emitted once. */
   reactive: boolean;
+  /** This expression calls an ordinary module function that returns React JSX. */
+  reactValue?: boolean;
 }
 
 export interface WhenView {
@@ -483,6 +487,8 @@ export interface ModuleIR {
   hooks: HookIR[];
   /** Local class components (kept on React, mounted as islands). */
   classComponents: string[];
+  /** Ordinary top-level functions whose residual JSX produces React values. */
+  reactValueFunctions: string[];
   /**
    * `use*` functions that call no hook. Not units: they are ordinary functions
    * the name convention swept up, and they are reported so a coverage number is

@@ -1159,6 +1159,16 @@ publish to compiled consumers only from layout commit, so an abandoned render
 cannot leak a speculative value. Server bridges use the same public read rather
 than React renderer-private value slots.
 
+JSX that escapes through a foreign render callback crosses as a React value.
+Ordinary helper/API functions emit `React.createElement`, while compiled
+components referenced by that JSX remain compiled behind one stable bridge. A
+compiled component or hook can contain the foreign callback and stay lowered
+(`compat`) with a `callback-adapter` diagnostic; unrelated declarations remain
+native. A compiled view calling an ordinary JSX-producing helper adapts only
+that returned React value through a narrow island.
+Promise/timer/event callbacks that return JSX are refused until their invocation
+phase is explicit, and an opaque DOM sink must declare a DOM contract.
+
 The demo carries one class component. Its counter climbs on every prop change
 while its fine-grained neighbours stay at one call:
 

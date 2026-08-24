@@ -10,7 +10,7 @@ export type PlanOwner = "react" | "compiled";
 export const OWNERSHIP_PLAN_SCHEMA = 1;
 const PLAN_ROLES = new Set(["plain", "reactive", "react-renderable", "compiled-view", "compiled-component", "context", "render-callback", "dom-node"]);
 const PLAN_KNOWLEDGE = new Set(["known", "opaque"]);
-const PLAN_STRATEGIES = new Set(["direct-value", "react-owned-slot", "context-adapter", "refusal"]);
+const PLAN_STRATEGIES = new Set(["direct-value", "react-owned-slot", "context-adapter", "callback-adapter", "refusal"]);
 
 export interface PlanDecision {
   id: string;
@@ -24,7 +24,7 @@ export interface PlanContract {
   sink: string;
   role: "plain" | "reactive" | "react-renderable" | "compiled-view" | "compiled-component" | "context" | "render-callback" | "dom-node";
   knowledge: "known" | "opaque";
-  strategy: "direct-value" | "react-owned-slot" | "context-adapter" | "refusal";
+  strategy: "direct-value" | "react-owned-slot" | "context-adapter" | "callback-adapter" | "refusal";
   causes: string[];
 }
 
@@ -121,7 +121,8 @@ export function createOwnershipPlan(input: OwnershipPlanInput): ImmutableOwnersh
   }
   if (input.contracts.some((contract) =>
     (contract.strategy === "context-adapter" && (contract.role !== "context" || contract.knowledge !== "known")) ||
-    (contract.strategy === "react-owned-slot" && contract.role !== "react-renderable")
+    (contract.strategy === "react-owned-slot" && contract.role !== "react-renderable") ||
+    (contract.strategy === "callback-adapter" && contract.role !== "render-callback" && contract.role !== "compiled-view")
   )) {
     throw new Error("ownership plan crossing strategy does not match its value role and knowledge");
   }

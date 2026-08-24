@@ -365,6 +365,8 @@ class Env {
   viewLocals = new Map<string, ViewLocalRecord>();
   /** Local JSX-returning helpers claimed as view functions. */
   viewFunctions = new Map<string, ViewFunctionRecord>();
+  /** Locals whose value is a React element from an ordinary module producer. */
+  reactValues = new Map<string, { uses: number }>();
   propsName = "props";
   /** Prop names bound by destructuring; null when the unit uses a props object. */
   destructured: Set<string> | null = null;
@@ -386,6 +388,7 @@ class Env {
     next.refs = new Set(this.refs);
     next.viewLocals = new Map(this.viewLocals);
     next.viewFunctions = new Map(this.viewFunctions);
+    next.reactValues = new Map(this.reactValues);
     next.propsName = this.propsName;
     next.destructured = this.destructured;
     next.usesPropsObject = this.usesPropsObject;
@@ -402,6 +405,7 @@ class Env {
     this.refs.delete(name);
     this.viewLocals.delete(name);
     this.viewFunctions.delete(name);
+    this.reactValues.delete(name);
   }
 
   isAccessor = (name: string) => this.accessors.has(name);
@@ -414,6 +418,8 @@ export interface ModuleScope extends ReactScope {
   locals: Set<string>;
   /** Local class components — React code, mounted as islands. */
   reactUnits: Set<string>;
+  /** Ordinary module functions whose return value is React-renderable JSX. */
+  reactValueFunctions: Set<string>;
   /** Every identifier the source occupies plus every name analysis synthesises; `fresh` allocates against it. */
   names: Set<string>;
   /** A name no source identifier and no earlier synthesised binding uses. */
@@ -647,6 +653,14 @@ function analyzeProps(
         ctx.bail("spread-props", "A JSX spread whose argument contains JSX cannot be lowered.", attribute);
         continue;
       }
+      if (containsReactValueProducerCall(argument, ctx.module) || containsReactValueLocal(argument, env)) {
+        ctx.bail(
+          "react-value-position",
+          "A JSX spread contains a React-renderable helper result. Render that value directly in child position instead of forwarding it through props.",
+          attribute,
+        );
+        continue;
+      }
       // A rest binding or the whole props object is a reactive record and is
       // forwarded as-is; per-key reads subscribe individually and key
       // additions/removals propagate. Any other expression is snapshotted at
@@ -736,6 +750,15 @@ function analyzeProps(
       // function its binding already is; the reference is a claimed use.
       const viewFn = env.viewFunctions.get(value.name);
       if (viewFn) viewFn.uses++;
+    }
+
+    if (containsReactValueProducerCall(value, ctx.module) || containsReactValueLocal(value, env)) {
+      ctx.bail(
+        "react-value-position",
+        `\`${name}\` receives a React-renderable value outside an adapted child position. Render it as children or keep the receiving sink on React.`,
+        attribute,
+      );
+      continue;
     }
 
     const handler = isHandlerProp(name);
@@ -948,6 +971,22 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
     if (viewFn) viewFn.uses++;
   }
 
+  const directReactValue =
+    (expression.type === "CallExpression" &&
+      expression.callee.type === "Identifier" &&
+      ctx.module.reactValueFunctions.has(expression.callee.name)) ||
+    (expression.type === "Identifier" && env.reactValues.has(expression.name));
+  if (
+    !directReactValue &&
+    (containsReactValueProducerCall(expression, ctx.module) || containsReactValueLocal(expression, env))
+  ) {
+    ctx.bail(
+      "react-value-position",
+      "A React-renderable helper result is nested in an unadapted child expression. Render it directly or bind one result and render that binding directly.",
+      expression,
+    );
+  }
+
   if (containsPortalCall(expression, ctx.module)) {
     ctx.bail(
       "portal-position",
@@ -970,7 +1009,17 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   }
   warnRefReads(expression, ctx);
   const deps = reactiveDeps(expression, env);
-  return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0 };
+  const localReactValue = expression.type === "Identifier" ? env.reactValues.get(expression.name) : undefined;
+  const reactValue = directReactValue;
+  if (reactValue) {
+    if (localReactValue) localReactValue.uses++;
+    ctx.warn(
+      "react-value-adapter",
+      "A React-value helper is rendered inside compiled DOM; only this value crosses through a React island.",
+      expression,
+    );
+  }
+  return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0, ...(reactValue ? { reactValue: true } : {}) };
 }
 
 /**
@@ -2783,6 +2832,33 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
           }
         }
         if (declareHookStatement(statement.expression, bindings, ctx)) break;
+        if (containsJSX(statement.expression)) {
+          const escape = renderCallbackEscapeOf(statement.expression);
+          if (escape === "render") {
+            bindings.push({ kind: "raw", statement });
+          } else if (escape === "stored") {
+            ctx.bail(
+              "callback-phase",
+              "A JSX callback is passed to a known non-render or deferred sink. Stored/asynchronous callbacks need an explicit scheduler, context, cleanup, and error-routing contract.",
+              statement,
+            );
+          } else {
+            ctx.bail(
+              "jsx-expression",
+              "JSX is handed directly to an opaque call. React render callbacks must wrap it in a function; a DOM sink needs an explicit DOM contract.",
+              statement,
+            );
+          }
+          break;
+        }
+        if (containsReactValueProducerCall(statement.expression, ctx.module) || containsReactValueLocal(statement.expression, env)) {
+          ctx.bail(
+            "react-value-position",
+            "A React-renderable helper result escapes into an opaque call. Render it in child position or keep the receiving sink on React.",
+            statement,
+          );
+          break;
+        }
         if (isReactive(statement.expression, env)) {
           ctx.bail(
             "reactive-statement",
@@ -3184,12 +3260,32 @@ function analyzeDeclarator(
     return;
   }
 
+  const directReactValue =
+    init.type === "CallExpression" &&
+    init.callee.type === "Identifier" &&
+    ctx.module.reactValueFunctions.has(init.callee.name);
+  if (!directReactValue && containsReactValueProducerCall(init, ctx.module)) {
+    ctx.bail(
+      "react-value-position",
+      "A React-renderable helper result is nested in an unadapted value. Bind its direct result and render that binding in child position.",
+      declarator,
+    );
+    return;
+  }
+
   // A capitalized `const` may be rendered as a tag (`const Tag = cond ? A :
   // "button"`); its initializer is the tag's value set. `const` only — the
   // guarded-let folder has already rewritten the one supported mutation idiom
   // into a `guarded(...)` initializer by the time this runs.
   if (kind === "const" && declarator.id.type === "Identifier" && /^[A-Z]/.test(declarator.id.name)) {
     ctx.tagBindings.set(declarator.id.name, init);
+  }
+
+  if (
+    declarator.id.type === "Identifier" &&
+    directReactValue
+  ) {
+    env.reactValues.set(declarator.id.name, { uses: 0 });
   }
 
   const deps = reactiveDeps(init, env);
@@ -4365,6 +4461,56 @@ function verifyUnitViewClaims(env: Env, statements: t.Statement[], ctx: Ctx): vo
   }
 }
 
+function verifyReactValueClaims(env: Env, body: t.BlockStatement, ctx: Ctx): void {
+  if (ctx.diagnostics.some((diagnostic) => diagnostic.code === "react-value-position")) return;
+  const counts = countUses(body);
+  for (const [name, record] of env.reactValues) {
+    if (record.uses >= consumersOf(name, counts)) continue;
+    ctx.bail(
+      "react-value-position",
+      `\`${name}\` holds a React-renderable value but escapes outside an adapted view position. Render it directly as a child or keep the receiving sink on React.`,
+      body,
+    );
+  }
+}
+
+function containsReactValueProducerCall(root: t.Node, module: ModuleScope): boolean {
+  let found = false;
+  walk(root, {
+    enter(node) {
+      if (found) return false;
+      if (
+        node.type === "CallExpression" &&
+        node.callee.type === "Identifier" &&
+        module.reactValueFunctions.has(node.callee.name)
+      ) {
+        found = true;
+        return false;
+      }
+    },
+  });
+  return found;
+}
+
+function containsReactValueLocal(root: t.Node, env: Env): boolean {
+  let found = false;
+  walk(root, {
+    enter(node, parent, key, _replace, scope) {
+      if (found) return false;
+      if (
+        node.type === "Identifier" &&
+        env.reactValues.has(node.name) &&
+        isReferencePosition(node, parent, key) &&
+        !scope.has(node.name)
+      ) {
+        found = true;
+        return false;
+      }
+    },
+  });
+  return found;
+}
+
 function analyzeComponent(
   name: string,
   fn: t.Function,
@@ -4385,6 +4531,9 @@ function analyzeComponent(
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
   const view = buildView(result, ctx);
   verifyUnitViewClaims(env, result.statements, ctx);
+  if (body) verifyReactValueClaims(env, body, ctx);
+
+  classifyRawCallbackEscapes(result.bindings, ctx);
 
   if (!view && !diagnostics.some((d) => d.severity === "error")) {
     ctx.bail("no-view", "A component must return markup.", fn);
@@ -4428,6 +4577,86 @@ function analyzeComponent(
     contextPropKeys: contextDependencies.propKeys,
     node: fn,
   };
+}
+
+/** Contract class for JSX nested in a callback argument to a call. */
+function renderCallbackEscapeOf(root: t.Node): "render" | "stored" | null {
+  let foundRender = false;
+  let foundStored = false;
+  const nonRenderSinks = new Set([
+    "forEach", "map", "flatMap", "filter", "reduce", "reduceRight", "some", "every", "find", "findIndex", "sort",
+    "then", "catch", "finally", "setTimeout", "setInterval", "queueMicrotask", "addEventListener",
+  ]);
+  const containsDeferredJsx = (candidate: t.Node): boolean => {
+    let deferred = false;
+    walk(candidate, {
+      enter(node) {
+        if (deferred) return false;
+        if (node.type !== "CallExpression") return;
+        const sink =
+          node.callee.type === "Identifier"
+            ? node.callee.name
+            : node.callee.type === "MemberExpression" && !node.callee.computed && node.callee.property.type === "Identifier"
+              ? node.callee.property.name
+              : null;
+        if (!sink || !nonRenderSinks.has(sink)) return;
+        if (node.arguments.some((argument) =>
+          (argument.type === "ArrowFunctionExpression" || argument.type === "FunctionExpression") && containsJSX(argument),
+        )) {
+          deferred = true;
+          return false;
+        }
+      },
+    });
+    return deferred;
+  };
+  walk(root, {
+    enter(node) {
+      if (foundRender) return false;
+      if (node.type !== "CallExpression") return;
+      const sink =
+        node.callee.type === "Identifier"
+          ? node.callee.name
+          : node.callee.type === "MemberExpression" && !node.callee.computed && node.callee.property.type === "Identifier"
+            ? node.callee.property.name
+            : null;
+      const callbacks = node.arguments.filter((argument): argument is t.ArrowFunctionExpression | t.FunctionExpression =>
+        (argument.type === "ArrowFunctionExpression" || argument.type === "FunctionExpression") && containsJSX(argument),
+      );
+      if (!callbacks.length) return;
+      if (callbacks.some(containsDeferredJsx)) {
+        foundStored = true;
+        return false;
+      }
+      if (sink && nonRenderSinks.has(sink)) {
+        foundStored = true;
+        return false;
+      }
+      foundRender = true;
+      return false;
+    },
+  });
+  return foundRender ? "render" : foundStored ? "stored" : null;
+}
+
+function classifyRawCallbackEscapes(bindings: Binding[], ctx: Ctx): void {
+  for (const binding of bindings) {
+    if (binding.kind !== "raw" || !containsJSX(binding.statement)) continue;
+    binding.reactValueEscape = renderCallbackEscapeOf(binding.statement) === "render";
+    if (binding.reactValueEscape) {
+      ctx.warn(
+        "callback-adapter",
+        "JSX escapes through a foreign call callback; its result is emitted as a React-renderable value while this unit's own execution remains compiled. Stored or asynchronous invocation is supported only when the sink's phase is explicitly documented.",
+        binding.statement,
+      );
+    } else {
+      ctx.bail(
+        "jsx-expression",
+        "JSX is handed directly to an opaque call. React render callbacks must wrap it in a function; a DOM sink needs an explicit DOM contract.",
+        binding.statement,
+      );
+    }
+  }
 }
 
 function analyzeHook(
@@ -4513,12 +4742,25 @@ function analyzeHook(
   const result = body
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
+  classifyRawCallbackEscapes(result.bindings, ctx);
+  if (body) verifyReactValueClaims(env, body, ctx);
 
   // A guard ladder in a hook folds into one conditional return: the runtime
   // has no view slots to select between, and a nested conditional preserves
   // exactly React's evaluation — a later arm (and its branch-local consts)
   // evaluates only when every earlier guard failed.
   const returned = result.tail.length ? mergedGuardReturn(result) : result.returned;
+  if (
+    returned &&
+    !ctx.diagnostics.some((diagnostic) => diagnostic.code === "react-value-position") &&
+    (containsReactValueProducerCall(returned, module) || containsReactValueLocal(returned, env))
+  ) {
+    ctx.bail(
+      "react-value-position",
+      "A hook cannot return a React-renderable helper result through its data shape. Return plain data and render the React value at an adapted component child edge.",
+      returned,
+    );
+  }
   // A hook has no view to lower markup into; a returned element would be
   // emitted raw. Refuse loudly rather than ship JSX to the bundler.
   if (returned && containsJSX(returned)) {
@@ -4818,6 +5060,8 @@ interface ModuleSurvey {
   candidates: Candidate[];
   /** Class components (and forwardRef units the unwrap pass could not reach): React code, kept as islands. */
   reactUnits: string[];
+  /** Lowercase ordinary functions containing JSX: React-value producers, not compiled units. */
+  reactValueFunctions: string[];
   /** `use*` functions that call no hook: ordinary functions, emitted untouched. */
   plainFunctions: string[];
   /** `const X = lazy(...)`: compiled-convention components from the runtime. */
@@ -4907,6 +5151,7 @@ function reportUnhandledReactImports(program: t.Program, diagnostics: Diagnostic
 function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagnostic[]): ModuleSurvey {
   const candidates: Candidate[] = [];
   const reactUnits: string[] = [];
+  const reactValueFunctions: string[] = [];
   const plainFunctions: string[] = [];
   const lazyComponents: string[] = [];
 
@@ -4935,6 +5180,8 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
       // and the manifest's bailout entry (#37) islands it correctly at
       // compiled call sites.
       candidates.push({ name, fn, kind: "component" });
+    } else if (containsJSX(fn)) {
+      reactValueFunctions.push(name);
     }
   };
 
@@ -5024,7 +5271,7 @@ function surveyModule(program: t.Program, scope: ReactScope, diagnostics: Diagno
     else candidates.push(candidate);
   }
 
-  return { candidates, reactUnits, plainFunctions, lazyComponents };
+  return { candidates, reactUnits, reactValueFunctions, plainFunctions, lazyComponents };
 }
 
 /**
@@ -5350,6 +5597,7 @@ export function analyzeModule(
     ...scope,
     locals: localComponents,
     reactUnits: new Set(survey.reactUnits),
+    reactValueFunctions: new Set(survey.reactValueFunctions),
     names,
     fresh: (prefix) => uniqueName(prefix, names),
     manifests: options.manifests,
@@ -5395,6 +5643,7 @@ export function analyzeModule(
     components,
     hooks: hookResults,
     classComponents: survey.reactUnits,
+    reactValueFunctions: survey.reactValueFunctions,
     plainFunctions: survey.plainFunctions,
     lazyComponents: survey.lazyComponents,
     names,

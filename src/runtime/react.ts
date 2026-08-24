@@ -272,6 +272,15 @@ function isIslandDescriptor(value: unknown): value is IslandDescriptor {
   return !!value && typeof value === "object" && (value as any)[REACT_ISLAND] === true;
 }
 
+function ReactValueHost({ value }: { value: React.ReactNode }) {
+  return value;
+}
+
+/** A React-renderable value selected into compiled DOM at one explicit edge. */
+export function reactValue(value: () => React.ReactNode): unknown {
+  return island(ReactValueHost, { value });
+}
+
 /**
  * Converts a compiled value (an island descriptor, a DOM node, text, an array,
  * or an accessor of those) into what React can render at that position.

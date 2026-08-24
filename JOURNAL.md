@@ -3,6 +3,70 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Escaping JSX follows the callback value edge (#74)
+
+Learned: the #51 module had two execution owners even though it had no bailout
+unit. `Toast` lowered natively, while lowercase `toast()` remained ordinary JS;
+its residual JSX was later transformed by React/SWC and called raw `Toast`,
+producing an `HTMLDivElement` as a React child. Ordinary JSX-producing functions
+now emit React values and bridge only their compiled component references.
+
+Decided: inline JSX callbacks to unknown foreign calls default to
+`callback-adapter`. A compiled caller remains lowered as `compat`; only its raw
+callback statement becomes React JSX. The same callback/key retains the bridged
+DOM and one compiled setup, while an unrelated declaration remains native.
+
+Learned: “callback” alone is not evidence of a render sink. Collection methods,
+promises, timers, microtasks, and event subscriptions are known non-render or
+deferred phases and now refuse JSX with `callback-phase`. Direct JSX at an
+opaque call refuses with `jsx-expression`; a DOM sink needs an explicit
+contract rather than receiving a React value by accident.
+
+Deferred: stored async callback scheduling/error routing, opaque DOM
+materialization, and errors thrown later during compiled bridge setup remain
+unsupported. The real weather-toast result is B-class behind #58; #50/#60 stay
+comparison arms.
+
+Learned: the first focused Consensus found the same edge missing in compiled
+hooks and found compiled view calls into lowercase React-value helpers falling
+through as dynamic DOM text. Hooks now share the raw-escape classifier.
+React-value helper calls in view position become a single reactive island
+descriptor; the compiled parent, reactive source, and bridged child each retain
+one setup across updates. Reactive state and prop reads inside the supported
+synchronous foreign callback are evaluated at invocation and pinned by test.
+
+Learned: the second focused Consensus found module-wide producer ownership was
+broader than direct call-site adaptation. A local holding `renderBadge()` could
+reach `bindText` as a React object, and a deferred `.then()` nested inside an
+unknown render callback bypassed the phase refusal. React-value locals now
+carry a claimed-use count and adapt only in child position; attributes and
+other escapes refuse. Deferred-sink detection is transitive through the outer
+callback. `compiled-view` is now an explicit tested plan role.
+
+Learned: the final focused gate found the local claimed-use verifier was inert
+because it counted only free references from the declaring block, and found
+host-only callback transforms missing a React ESM import. React-value locals now
+use the same consumer counter as JSX locals; arrays, opaque arguments, and
+attributes fail by name unless the value is a direct adapted child. Any raw
+callback transform marks React as required even when it bridges no compiled
+component. Host-only ESM output is pinned.
+
+Learned: the final prop check still matched only direct calls/identifiers, so a
+ternary could hide `renderBadge()` one level down and reach a compiled child as
+`[object Object]`. Props now use the same recursive producer/local scan as
+child expressions and declarators; the exact nested ternary refuses.
+
+Learned: spread props and hook return shapes were the last two independent
+sinks. `{...{ content: renderBadge() }}` never entered the named-attribute
+branch, and hooks never ran claimed-use verification, so both could publish a
+raw React object. Spread arguments now use the recursive scan and hooks verify
+every React-value local before producing a signature.
+
+Learned: `return renderBadge()` in a hook bypassed local claimed-use accounting
+because it declared no local at all. The merged hook return expression now runs
+the recursive producer/local scan before signature construction; direct and
+bound hook return shapes both refuse once, with the same diagnostic.
+
 ## 2026-08-24 — Context identities seed publicly; values publish on commit (#73)
 
 Learned: holding fine-grained flushes did not make a render-phase context write
