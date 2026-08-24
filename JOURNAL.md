@@ -3,6 +3,116 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Whole-props host spreads must materialize structural children (#77)
+
+Learned: the `b17b4be` client slot existed, but compiled `InputGroup` never put
+its `fgr-slot` target in the DOM. Its source is `<div {...props} />`; lowering
+emitted only `spreadProps`, whose runtime merge deliberately skipped
+`children`. The resulting form and input-group host were healthy while every
+React child stayed in a detached portal target.
+
+Decided: lowering gives a spread operation structural ownership only when the
+host JSX has no explicit child list. `spreadProps` publishes the merged
+`children` winner through one source and `insert`, so source order remains
+later-wins. Explicit JSX children keep their existing insert path and cannot
+duplicate spread children.
+
+Learned: the first exact-diff Consensus returned two approvals but also exposed
+three reachable regressions: `dangerouslySetInnerHTML` could coexist with
+spread children, every structurally eligible spread allocated a child effect
+even when no `children` key existed, and a dynamic child gained an observable
+comment node. Red tests measured all three. Child state is now allocated only
+when a winner exists, the HTML/children conflict throws as React does, and a
+same-owner child accessor shares the wrapper's tracking effect.
+
+Decided: an approval does not waive a concrete finding. The first panel is
+evidence that the candidate needed hardening, not permission to commit it. Its
+Claude arm was also unpinned and took 833 seconds; remaining panels name
+`claude:opus` explicitly and cap a reviewer at five minutes.
+
+Learned: the pinned-Opus panel found two more reachable ownership conflicts.
+Spread children could be inserted into void elements, and changing raw HTML to
+children inserted the child before clearing the old `innerHTML`, erasing the
+new node. Four red tests cover client void hosts, server serialization, both
+transition directions, and `{ __html: undefined }` beside children.
+
+Learned: Opus's third wording was stricter than React 19. React throws the
+children/HTML conflict only when `__html` is non-null; its installed source and
+a live React sequence both confirm that `{ __html: undefined }` is a no-op.
+The actionable gap was still real: react-fgr treated undefined as empty HTML
+and erased children. `setProp` now validates the wrapper but writes only a
+non-null `__html`, while a previous raw-HTML owner is released before the next
+child reconciles. Void detection uses the shared `VOID_ELEMENTS` table in the
+runtime so template, builder, browser, and server paths agree.
+
+Learned: the next exact panel found that key presence was still the wrong raw-
+HTML owner. Re-reconciling `{ __html: undefined, children: "text" }` cleared
+the child because `previous.has("dangerouslySetInnerHTML")` stayed true even
+though no HTML had ever been written. The same review promoted explicit JSX
+children, a compact-source seam guard, and cross-owner comment stability into
+the #77 proof. Five red tests reproduced each claim; a sixth exercises a
+nullable explicit child moving both directions across raw HTML.
+
+Decided: raw HTML and an uncertain explicit child use a two-way reactive
+handshake only on spread hosts that need it. The child publishes presence
+before the deferred spread effect validates; raw-HTML release wakes a blocked
+child slot so it inserts only after `innerHTML` ownership is gone. Statically
+non-null children need no sources, and ordinary non-spread children pay only a
+WeakMap miss. A child accessor whose slot owner changes now runs in a tracked,
+disposable scope under the new owner, removing the comment without leaking the
+old subtree. No component or host falls back to React.
+
+Learned: the implementation-only panel exposed one last owner-lifetime bug.
+The wrapper effect was parented to the first tagged child owner; after the
+child switched owners, disposing the first branch silently killed the still-
+needed wrapper. A red test now switches owners, disposes the first, then updates
+the second. The wrapper belongs to the stable spread owner; every tagged child,
+including the first, runs in its disposable tracked scope.
+
+Decided: explicit-child registrations are created once outside their effects,
+so reruns do not publish a false absence. A spread child discarded by explicit
+JSX is not guarded or watched, and definite explicit children allocate no
+coordination sources. The remaining non-spread raw-HTML/explicit-child conflict
+reproduces without #77 and is tracked as #79 for Phase 8; the maintained
+`late-explicit` spread test proves the changed path already throws correctly.
+
+Learned: the next 2/2 approval still surfaced a real fused-sink hole. Fusion
+skips non-insert operations, so two sibling spread hosts with direct nullable
+children and the same dependency share one effect even though each host has
+only one child. Removing tracking from `updateChild` therefore bypassed both
+hosts. The first conditional repro used `when` slots and did not fuse; direct
+nullable state produced the failing generated shape.
+
+Decided: every uncertain-child spread host is watched before any fused effect
+is created. Only fused sinks whose parent path is one of those hosts receive a
+stable registered token; ordinary fused sinks keep the old call shape and cost.
+The regression asserts both generated token calls and the runtime conflict.
+
+Decided: supersedes the token decision above. A per-parent raw-HTML dependency
+inside one fused effect still couples sibling hosts, and registering tokens
+outside that effect obscures their lifetime. Watched uncertain-child inserts
+now break fusion and use their existing `bindText` effects; every parent tracks
+only its own raw-HTML source. Ordinary inserts remain eligible for fusion, and
+the temporary token API was removed. The same regression now asserts two
+independent `bindText` calls and no token helper.
+
+Learned: the mixed-provider identity misses were test-flush races. Those tests
+called `React.act` while leaving `IS_REACT_ACT_ENVIRONMENT` unset, then asserted
+after fixed microtask counts. A cleanup-safe `withActRoot` now gates the full
+render and unmount; ten concurrent package-provider runs pass.
+
+Learned: the builder-path regression first used a compiled `<circle>` child and
+exposed a pre-existing namespace gap. A child authored below a component call
+lowers in the call site's HTML namespace even when the component later inserts
+it below `<svg>`. The same failure reproduces through explicit `{children}`, so
+#78 records it independently and the #77 builder test uses namespace-neutral
+text.
+
+Deferred: clean chatbot replay waits for a Consensus-approved implementation
+commit. The provisional `slot-child-missing` corpus edits remain uncommitted;
+the next replay will decide whether that outcome survives this fix. #78 does
+not block the chatbot's HTML host-spread field case.
+
 ## 2026-08-24 — Mixed client slots originate in the nearest React host (#75)
 
 Learned: a separately bridged compiled child under a compiled provider read the

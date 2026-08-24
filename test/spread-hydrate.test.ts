@@ -170,4 +170,37 @@ describe("spread elements hydrate by adoption", () => {
     expect(container.querySelector("#echo")?.textContent).toBe("typed");
     dispose();
   });
+
+  it("server-renders and adopts children carried only by a whole-props spread", () => {
+    const { container, dispose, html } = roundTrip(`
+      function Pass(props) {
+        return <div id="spread-parent" {...props} />;
+      }
+      function App() {
+        const [count, setCount] = useState(0);
+        return <Pass><button id="spread-child" onClick={() => setCount(count + 1)}>{count}</button></Pass>;
+      }
+    `);
+    expect(html).toContain('<button id="spread-child">0</button>');
+    const child = container.querySelector("#spread-child");
+    expect(child?.textContent).toBe("0");
+    child?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(container.querySelector("#spread-child")).toBe(child);
+    expect(child?.textContent).toBe("1");
+    dispose();
+  });
+
+  it("rejects spread children on a void host before server serialization", () => {
+    const exports = build(`
+      function Host(props) {
+        return <input {...props} />;
+      }
+      function App() {
+        return <Host>child</Host>;
+      }
+    `);
+    expect(() => renderToString(() => exports.App({}))).toThrow(
+      /input is a void element tag and must neither have `children`/,
+    );
+  });
 });

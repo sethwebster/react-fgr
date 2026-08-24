@@ -476,11 +476,17 @@ a component forwards the record through the ordinary prop seam — an island
 receives plain values. A statically keyed read off the binding (`rest.value`,
 `rest["aria-label"]`) compiles too, reactive per key and `undefined` for a key
 the record does not carry, so the common wrapper that reads one prop and
-forwards the rest compiles whole. What `rest-props` still refuses is where a
-remainder record and a plain object differ: a computed key, enumeration
-(`Object.keys`, spreading into an object), and handing the record to an opaque
-call. JSX spread children keep their `spread-child` refusal since `{expr}`
-renders an array identically.
+forwards the rest compiles whole. When a host element has no explicit child
+list, a winning `children` key from the merged spread materializes at that host;
+later spreads may add or remove it. Explicit JSX children keep their own insert
+path and override a spread's `children`, as React does. The merged path also
+keeps React's host invariants: void elements reject children or raw HTML, and a
+non-null `dangerouslySetInnerHTML.__html` cannot coexist with either spread or
+explicit children. What `rest-props` still refuses is where a remainder record
+and a plain object differ: a computed key,
+enumeration (`Object.keys`, spreading into an object), and handing the record
+to an opaque call. JSX spread children keep their `spread-child` refusal since
+`{expr}` renders an array identically.
 
 
 ### The compilation census

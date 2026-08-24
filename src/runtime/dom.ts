@@ -25,11 +25,12 @@ import {
   isCompactSource,
   readInput,
   readSource,
+  runTrackedWithOwner,
   writeSourceValue,
   untrack,
   isServerRendering,
 } from "./signal.js";
-import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, DELEGATABLE_EVENTS, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, attributeName, cssValue, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
+import { BOOLEAN_ATTRIBUTES, DEFAULT_PROPS, DELEGATABLE_EVENTS, ENUMERATED_ATTRIBUTES, PROPERTY_PROPS, RESERVED_PROPS, SUPPRESS_HYDRATION_ATTR, VOID_ELEMENTS, attributeName, cssValue, attributeNamespace, isEventAttributeName, reactEventName, sanitizeUrlAttribute } from "../shared/dom-tables.js";
 
 export type Child = Node | string | number | boolean | null | undefined | Child[] | (() => Child);
 
@@ -85,15 +86,16 @@ const UNSET = Symbol("unset");
 /* Elements                                                            */
 /* ------------------------------------------------------------------ */
 
-export function h(tag: string, props?: Record<string, any> | null, children?: Child[]): Element {
-  return build(doc.createElement(tag), props, children);
+export function h(tag: string, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
+  return build(doc.createElement(tag), props, children, trackChildren);
 }
 
-export function svg(tag: string, props?: Record<string, any> | null, children?: Child[]): Element {
-  return build(doc.createElementNS("http://www.w3.org/2000/svg", tag), props, children);
+export function svg(tag: string, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
+  return build(doc.createElementNS("http://www.w3.org/2000/svg", tag), props, children, trackChildren);
 }
 
-function build(el: Element, props?: Record<string, any> | null, children?: Child[]): Element {
+function build(el: Element, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
+  if (trackChildren) watchChildProps(el);
   if (props) applyProps(el, props);
   if (children) {
     try {
@@ -431,6 +433,110 @@ export function template(html: string): () => Element {
  */
 const SUPPRESSED = new WeakSet<object>();
 
+/** Host content currently owned by a non-null `dangerouslySetInnerHTML.__html`. */
+const RAW_HTML = new WeakSet<Element>();
+
+interface ChildPropSlot {
+  present: boolean;
+}
+
+interface ChildPropHost {
+  slots: Map<object, ChildPropSlot>;
+  present: boolean;
+  revision: number;
+  version: Source<number>;
+  raw: boolean;
+  rawRevision: number;
+  rawVersion: Source<number>;
+}
+
+/** Explicit JSX child positions watched only on hosts whose props may carry raw HTML. */
+const CHILD_PROP_HOSTS = new WeakMap<Element, ChildPropHost>();
+
+/** Idempotently enables bookkeeping; a host's state is never replaced while its slots live. */
+export function watchChildProps(el: Element): void {
+  if (!CHILD_PROP_HOSTS.has(el)) {
+    CHILD_PROP_HOSTS.set(el, {
+      slots: new Map(),
+      present: false,
+      revision: 0,
+      version: source(0),
+      raw: RAW_HTML.has(el),
+      rawRevision: 0,
+      rawVersion: source(0),
+    });
+  }
+}
+
+function elementTag(el: Element): string {
+  return String((el as any).localName ?? (el as any).tagName ?? (el as any).nodeName ?? "").toLowerCase();
+}
+
+function concreteChildValue(value: Child): boolean {
+  if (value == null) return false;
+  // An ordinary function is an internal accessor; its own slot records the
+  // value it resolves. A host slot is already a concrete React child.
+  return typeof value !== "function" || (value as { [HOST_SLOT]?: HostMount })[HOST_SLOT] !== undefined;
+}
+
+function hasExplicitChild(el: Element): boolean {
+  const host = CHILD_PROP_HOSTS.get(el);
+  if (!host) return false;
+  readSource(host.version);
+  return host.present;
+}
+
+function publishChildPresence(host: ChildPropHost): void {
+  let present = false;
+  for (const slot of host.slots.values()) {
+    if (slot.present) {
+      present = true;
+      break;
+    }
+  }
+  if (present === host.present) return;
+  host.present = present;
+  writeSourceValue(host.version, ++host.revision);
+}
+
+function trackExplicitChild(el: Element, token: object, value: Child): void {
+  const host = CHILD_PROP_HOSTS.get(el);
+  if (!host) return;
+  const slot = host.slots.get(token);
+  if (!slot) return;
+  slot.present = concreteChildValue(value);
+  publishChildPresence(host);
+}
+
+function registerExplicitChild(el: Element, token: object): void {
+  const host = CHILD_PROP_HOSTS.get(el);
+  if (!host || host.slots.has(token)) return;
+  const slot = { present: false };
+  host.slots.set(token, slot);
+  onCleanup(() => {
+    const current = CHILD_PROP_HOSTS.get(el);
+    if (!current || current.slots.get(token) !== slot) return;
+    current.slots.delete(token);
+    publishChildPresence(current);
+  });
+}
+
+function rawHtmlActive(el: Element): boolean {
+  const host = CHILD_PROP_HOSTS.get(el);
+  if (!host) return RAW_HTML.has(el);
+  readSource(host.rawVersion);
+  return host.raw;
+}
+
+function publishRawHtml(el: Element, active: boolean): void {
+  if (active) RAW_HTML.add(el);
+  else RAW_HTML.delete(el);
+  const host = CHILD_PROP_HOSTS.get(el);
+  if (!host || host.raw === active) return;
+  host.raw = active;
+  writeSourceValue(host.rawVersion, ++host.rawRevision);
+}
+
 export function isSuppressed(node: object): boolean {
   return SUPPRESSED.has(node);
 }
@@ -474,8 +580,37 @@ function setProp(el: Element, key: string, value: any) {
     // React writes the HTML verbatim and sanitizes nothing — the name is the
     // warning. The injection protections elsewhere guard markup this compiler
     // generates; this is the developer's explicit escape hatch from them.
-    const html = value == null ? "" : (value.__html ?? "");
-    if (el.innerHTML !== html) el.innerHTML = String(html);
+    if (value == null) {
+      if (RAW_HTML.has(el)) {
+        publishRawHtml(el, false);
+        if (el.innerHTML !== "") el.innerHTML = "";
+      }
+      return;
+    }
+    const tag = elementTag(el);
+    if (VOID_ELEMENTS.has(tag)) {
+      throw new Error(`${tag} is a void element tag and must neither have \`children\` nor use \`dangerouslySetInnerHTML\`.`);
+    }
+    if (typeof value !== "object" || !("__html" in value)) {
+      throw new Error(
+        "`props.dangerouslySetInnerHTML` must be in the form `{__html: ...}`. " +
+          "Please visit https://react.dev/link/dangerously-set-inner-html for more information.",
+      );
+    }
+    const html = value.__html;
+    if (html == null) {
+      if (RAW_HTML.has(el)) {
+        publishRawHtml(el, false);
+        if (el.innerHTML !== "") el.innerHTML = "";
+      }
+      return;
+    }
+    if (hasExplicitChild(el)) {
+      throw new Error("Can only set one of `children` or `props.dangerouslySetInnerHTML`.");
+    }
+    const text = String(html);
+    if (el.innerHTML !== text) el.innerHTML = text;
+    publishRawHtml(el, true);
     return;
   }
   if (key === "style") {
@@ -723,11 +858,18 @@ export function mergeProps(segments: SpreadSegment[]): Record<string, unknown> {
  * the element first, so hydration adopts server attributes instead of
  * rewriting them.
  */
-export function spreadProps(el: Element, segments: SpreadSegment[]): void {
+export function spreadProps(
+  el: Element,
+  segments: SpreadSegment[],
+  materializeChildren = false,
+  definiteExplicitChildren = false,
+): void {
   const handlers = new Map<string, unknown>();
   const boundEvents = new Set<string>();
   let previous: Map<string, unknown> | null = null;
   let previousStyle: Map<string, string> | null = null;
+  let childSource: Source<Child> | null = null;
+  const spreadOwner = materializeChildren ? getOwner() : null;
 
   // The ref attaches once, at setup, like the static ref op. It is resolved
   // outside the reconcile effect: `applyRef` registers its cleanup with the
@@ -762,6 +904,66 @@ export function spreadProps(el: Element, segments: SpreadSegment[]): void {
           (typeof raw === "function" && (raw as any)[JSX_PROP]);
         merged.set(key, plain ? raw : readInput(raw));
       }
+    }
+    const spreadChildren = merged.get("children") as Child;
+    const children =
+      materializeChildren && merged.has("children")
+        ? guardValue(spreadChildren, "the `children` prop")
+        : spreadChildren;
+    const innerHtml = merged.get("dangerouslySetInnerHTML");
+    if (!materializeChildren && !definiteExplicitChildren && merged.has("children")) watchChildProps(el);
+    const tag = elementTag(el);
+    const explicitChildren = definiteExplicitChildren || hasExplicitChild(el);
+    if (
+      VOID_ELEMENTS.has(tag) &&
+      ((materializeChildren && children != null) || explicitChildren || innerHtml != null)
+    ) {
+      throw new Error(`${tag} is a void element tag and must neither have \`children\` nor use \`dangerouslySetInnerHTML\`.`);
+    }
+    if (innerHtml != null && (typeof innerHtml !== "object" || !("__html" in innerHtml))) {
+      throw new Error(
+        "`props.dangerouslySetInnerHTML` must be in the form `{__html: ...}`. " +
+          "Please visit https://react.dev/link/dangerously-set-inner-html for more information.",
+      );
+    }
+    const html = innerHtml == null ? undefined : (innerHtml as { __html?: unknown }).__html;
+    if (((materializeChildren && children != null) || explicitChildren) && html != null) {
+      throw new Error("Can only set one of `children` or `props.dangerouslySetInnerHTML`.");
+    }
+    // React releases the previous raw-HTML ownership before reconciling the
+    // next children. Doing this after `insert` would erase the new nodes and
+    // leave its slot pointing at detached DOM.
+    if (RAW_HTML.has(el) && html == null) {
+      setProp(el, "dangerouslySetInnerHTML", null);
+    }
+    if (materializeChildren && merged.has("children")) {
+      if (childSource) {
+        writeSourceValue(childSource, children);
+      } else {
+        childSource = source(children);
+        // A child slot created on a later spread reconciliation must outlive
+        // that reconciliation effect. Parent it beside the spread effect,
+        // exactly where an eagerly-created slot would have lived.
+        runWithOwner(spreadOwner, () =>
+          insert(
+            el,
+            () => {
+              const child = readSource(childSource!);
+              if (typeof child !== "function" || (child as { [HOST_SLOT]?: HostMount })[HOST_SLOT]) return child;
+              const owner = (child as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
+              // The wrapper source and its current child can share one tracking
+              // effect when they belong to the same scope. Besides avoiding a
+              // redundant effect, this keeps the host DOM identical to React's:
+              // a text child is a Text node, not Text plus an internal anchor.
+              return owner === undefined || owner === spreadOwner ? child() : runTrackedWithOwner(owner, child);
+            },
+            undefined,
+            false,
+          ),
+        );
+      }
+    } else if (childSource) {
+      writeSourceValue(childSource, undefined);
     }
 
     const first = previous === null;
@@ -809,6 +1011,7 @@ export function spreadProps(el: Element, segments: SpreadSegment[]): void {
     if (previous) {
       for (const key of previous.keys()) {
         if (merged.has(key) || key === "children" || key === "key" || key === "ref") continue;
+        if (key === "dangerouslySetInnerHTML") continue; // released before child reconciliation above
         if (reactEventName(key)) {
           handlers.delete(key);
           continue;
@@ -1229,14 +1432,26 @@ export function setNodeHidden(node: Node, hidden: boolean): void {
   }
 }
 
-export function insert(parent: Element, value: Child, marker?: Comment): void {
+export function insert(parent: Element, value: Child, marker?: Comment, trackChildProp = true): void {
   const host = typeof value === "function" ? (value as { [HOST_SLOT]?: HostMount })[HOST_SLOT] : undefined;
   if (host) {
+    if (trackChildProp) {
+      const token = {};
+      registerExplicitChild(parent, token);
+      trackExplicitChild(parent, token, value);
+      if (concreteChildValue(value) && rawHtmlActive(parent)) return;
+    }
     host(parent, marker ?? null);
     return;
   }
   if (typeof value !== "function") {
+    const token = {};
     const place = () => {
+      if (trackChildProp) {
+        registerExplicitChild(parent, token);
+        trackExplicitChild(parent, token, value);
+        if (concreteChildValue(value) && rawHtmlActive(parent)) return;
+      }
       for (const node of materialize(value)) parent.insertBefore(node, marker ?? null);
       drain();
     };
@@ -1249,15 +1464,17 @@ export function insert(parent: Element, value: Child, marker?: Comment): void {
   // it: a compiled component's whole view can be a provider's children, and the
   // effect below has to be owned by that provider for the children to see it.
   const tagged = (value as { [SLOT_OWNER]?: unknown })[SLOT_OWNER];
-  const place = () => insertSlot(parent, value as () => Child, marker);
+  const place = () => insertSlot(parent, value as () => Child, marker, trackChildProp);
   const run = tagged === undefined ? place : () => runWithOwner(tagged, place);
   if (claims) claims.slot(marker, run);
   else run();
 }
 
 
-function insertSlot(parent: Element, value: () => Child, marker?: Comment): void {
+function insertSlot(parent: Element, value: () => Child, marker?: Comment, trackChildProp = true): void {
   let current: Node[] = [];
+  const childToken = {};
+  if (trackChildProp) registerExplicitChild(parent, childToken);
   // Registered on the enclosing owner, not on our own effect: it must fire when
   // the surrounding branch is torn down, not on every re-run of this slot.
   // Nodes already detached with their subtree (a disposed list row, a cleared
@@ -1272,6 +1489,10 @@ function insertSlot(parent: Element, value: () => Child, marker?: Comment): void
 
   const update = () => {
       const next = (value as () => Child)();
+      if (trackChildProp) {
+        trackExplicitChild(parent, childToken, next);
+        if (concreteChildValue(next) && rawHtmlActive(parent)) return;
+      }
       if ((typeof next === "string" || typeof next === "number") && current.length === 1 && current[0].nodeType === 3) {
         const text = textOf(next);
         if ((current[0] as Text).data !== text) (current[0] as Text).data = text;
@@ -1300,9 +1521,14 @@ function insertSlot(parent: Element, value: () => Child, marker?: Comment): void
  */
 export function bindText(parent: Element, value: () => Child, marker?: Comment): void {
   let current: Node | Node[] | null = null;
+  const childToken = {};
+  registerExplicitChild(parent, childToken);
 
   const update = () => {
-    current = updateChild(parent, current, value(), marker);
+    const next = value();
+    trackExplicitChild(parent, childToken, next);
+    if (concreteChildValue(next) && rawHtmlActive(parent)) return;
+    current = updateChild(parent, current, next, marker);
   };
   const bind = () => effectOwned(claims ? claims.firstRun(update) : update);
   if (claims) claims.slot(marker, bind);

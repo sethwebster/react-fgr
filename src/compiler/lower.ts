@@ -612,7 +612,7 @@ type TplOp =
   | { kind: "event"; path: number[]; event: string; capture: boolean; handler: t.Expression }
   | { kind: "ref"; path: number[]; value: t.Expression }
   | { kind: "formAction"; path: number[]; name: string; value: t.Expression }
-  | { kind: "spread"; path: number[]; segments: t.Expression[] }
+  | { kind: "spread"; path: number[]; segments: t.Expression[]; children: boolean; explicitChildren: boolean }
   | {
       kind: "insert";
       path: number[];
@@ -625,6 +625,14 @@ type TplOp =
 /** Fragments are transparent for child-shape decisions. */
 function flattenChildren(children: View[]): View[] {
   return children.flatMap((child) => (child.kind === "fragment" ? flattenChildren(child.children) : [child]));
+}
+
+/** React's `props.children` is definitely non-null without evaluating a dynamic child. */
+function hasDefiniteExplicitChildren(children: View[]): boolean {
+  if (children.length !== 1) return children.length > 0;
+  const child = children[0];
+  if (child.kind === "scope") return hasDefiniteExplicitChildren([child.body]);
+  return child.kind !== "dynamic" && child.kind !== "when" && child.kind !== "match";
 }
 
 function isMarkerChild(view: View): boolean {
@@ -747,7 +755,13 @@ function serializeElement(
       prop.name === "suppressHydrationWarning" ||
       (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null),
     );
-    plan.ops.push({ kind: "spread", path, segments });
+    plan.ops.push({
+      kind: "spread",
+      path,
+      segments,
+      children: view.children.length === 0,
+      explicitChildren: hasDefiniteExplicitChildren(view.children),
+    });
     plan.html.push(">");
     return serializeElementChildren(view, path, plan, env, e);
   }
@@ -977,6 +991,19 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
     if (op.kind === "insert" && !op.soleChild) nodeRef(op.path.slice(0, -1));
   }
 
+  const pathKey = (path: number[]) => path.join(".");
+  const watchedChildPaths = new Set<string>();
+  for (const op of plan.ops) {
+    if (op.kind !== "spread" || op.children || op.explicitChildren) continue;
+    watchedChildPaths.add(pathKey(op.path));
+    // Publish every watched host before any fused child effect is created: a
+    // fused run may span sibling hosts whose spread ops occur on either side
+    // of the run's first insert.
+    statements.push(
+      t.expressionStatement(t.callExpression(e.helper("watchChildProps"), [nodeRef(op.path)])),
+    );
+  }
+
   type InsertOp = Extract<TplOp, { kind: "insert" }>;
   // Fuse only *runs*: consecutive same-dependency inserts, where any other
   // insert breaks the run. A global grouping moved a later slot's evaluation to
@@ -1001,6 +1028,14 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
     for (let index = 0; index < plan.ops.length; index++) {
       const op = plan.ops[index];
       if (op.kind !== "insert") continue;
+      const parentPath = op.soleChild ? op.path : op.path.slice(0, -1);
+      if (watchedChildPaths.has(pathKey(parentPath))) {
+        // Raw-HTML coordination adds a parent-local dependency. Folding two
+        // watched parents into one effect would let either parent's ownership
+        // change re-evaluate the other's child.
+        close();
+        continue;
+      }
       const key = op.bind && op.deps?.length ? op.deps.join("\u0000") : null;
       if (key === null || key !== runKey) close();
       if (key !== null) {
@@ -1103,13 +1138,29 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
           ),
         );
         break;
-      case "spread":
-        statements.push(
-          t.expressionStatement(
-            t.callExpression(e.helper("spreadProps"), [nodeRef(op.path), t.arrayExpression(op.segments)]),
-          ),
+      case "spread": {
+        const watchChildren = !op.children && !op.explicitChildren;
+        const statement = t.expressionStatement(
+          t.callExpression(e.helper("spreadProps"), [
+            nodeRef(op.path),
+            t.arrayExpression(op.segments),
+            t.booleanLiteral(op.children),
+            t.booleanLiteral(op.explicitChildren),
+          ]),
         );
+        // A dynamic explicit child publishes its current presence before the
+        // spread validates raw HTML. Creation order also preserves that fact
+        // on later updates when both depend on the same source.
+        let last = opIndex;
+        if (watchChildren) {
+          for (let index = opIndex + 1; index < plan.ops.length; index++) {
+            if (isWithin(op.path, plan.ops[index].path)) last = index;
+          }
+        }
+        if (last === opIndex) statements.push(statement);
+        else refsAfter.set(last, [statement, ...(refsAfter.get(last) || [])]);
         break;
+      }
       case "ref": {
         const statement = t.expressionStatement(
           t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value]),
@@ -1395,6 +1446,9 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       const args: t.Expression[] = [t.stringLiteral(view.tag)];
       if (props.length || children.length) args.push(props.length ? t.objectExpression(props) : t.nullLiteral());
       if (children.length) args.push(t.arrayExpression(children));
+      if (hasSpread && children.length && !hasDefiniteExplicitChildren(view.children)) {
+        args.push(t.booleanLiteral(true));
+      }
       const call = t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
       if (!actions.length && !hasSpread) return call;
       const element = t.identifier(e.local("_$el"));
@@ -1414,6 +1468,8 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
                       t.arrayExpression(
                         emitSpreadSegments(view.props, env, e, false, (prop) => actions.includes(prop)),
                       ),
+                      t.booleanLiteral(children.length === 0),
+                      t.booleanLiteral(hasDefiniteExplicitChildren(view.children)),
                     ]),
                   ),
                 ]

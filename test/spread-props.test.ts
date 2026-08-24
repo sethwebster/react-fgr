@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { build, mount, tick } from "./harness.js";
+import { ownSlots, spreadProps } from "../src/runtime/dom.js";
+import { createRoot, disposeOwner, getOwner, scope, signal, source } from "../src/runtime/signal.js";
+import { build, measure, mount, tick } from "./harness.js";
 
 /**
  * Spread and rest props compile (#41): a rest pattern in unit props becomes a
@@ -98,6 +100,417 @@ describe("residue keeps its codes, narrowed", () => {
 });
 
 describe("element spread behavior", () => {
+  it("materializes children carried only by a whole-props spread", () => {
+    const { exports } = build(`
+      function Pass(props) {
+        return <div id="pass" {...props} />;
+      }
+      function App() {
+        const [count, setCount] = useState(0);
+        return <Pass><button id="spread-child" onClick={() => setCount(count + 1)}>{count}</button></Pass>;
+      }
+    `);
+    const view = mount(exports.App);
+    const child = view.find("#spread-child");
+    expect(child.textContent).toBe("0");
+    view.click("#spread-child");
+    expect(view.find("#spread-child")).toBe(child);
+    expect(child.textContent).toBe("1");
+    view.dispose();
+  });
+
+  it("does not wrap a dynamic spread child in an extra comment node", () => {
+    const { exports } = build(`
+      function Pass(props) {
+        return <div id="pass" {...props} />;
+      }
+      function App() {
+        const [count, setCount] = useState(0);
+        return <Pass onClick={() => setCount(count + 1)}>{count}</Pass>;
+      }
+    `);
+    const view = mount(exports.App);
+    const parent = view.find("#pass");
+    expect([...parent.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    const text = parent.firstChild;
+    view.click("#pass");
+    expect(parent.firstChild).toBe(text);
+    expect(parent.textContent).toBe("1");
+    view.dispose();
+  });
+
+  it("keeps the call-site context owner when flattening a spread child", () => {
+    const { exports } = build(`
+      const Theme = createContext("outside");
+      function Pass(props) {
+        return <div id="pass" {...props} />;
+      }
+      function ReadTheme() {
+        const theme = useContext(Theme);
+        return <span id="theme">{theme}</span>;
+      }
+      function App() {
+        return <Theme.Provider value="inside"><Pass><ReadTheme /></Pass></Theme.Provider>;
+      }
+    `);
+    const view = mount(exports.App);
+    const parent = view.find("#pass");
+    expect(view.find("#theme").textContent).toBe("inside");
+    expect([...parent.childNodes].map((node) => node.nodeType)).toEqual([Node.ELEMENT_NODE]);
+    view.dispose();
+  });
+
+  it("lets explicit JSX children override children from a spread", () => {
+    const { exports } = build(`
+      function Pass(props) {
+        return <div id="pass" {...props}>explicit</div>;
+      }
+    `);
+    const view = mount(exports.Pass, { children: "spread" });
+    expect(view.find("#pass").textContent).toBe("explicit");
+    view.dispose();
+  });
+
+  it("merges an explicit children prop after an earlier spread", () => {
+    const { exports } = build(`
+      function Pass(props) {
+        return <div id="pass" {...props} children="explicit" />;
+      }
+    `);
+    const view = mount(exports.Pass, { children: "spread" });
+    expect(view.find("#pass").textContent).toBe("explicit");
+    view.dispose();
+  });
+
+  it("materializes whole-props children through the element builder path", () => {
+    const { exports } = build(`
+      function Pass(props) {
+        return <svg id="pass" {...props} />;
+      }
+      function App() {
+        return <Pass>spread child</Pass>;
+      }
+    `);
+    const view = mount(exports.App);
+    expect(view.find("#pass").textContent).toBe("spread child");
+    view.dispose();
+  });
+
+  it("adds and removes children supplied by an arbitrary spread expression", () => {
+    const { exports } = build(`
+      function App() {
+        const [show, setShow] = useState(false);
+        return <div id="spread-parent" {...(show ? { children: "shown" } : {})} onClick={() => setShow(!show)} />;
+      }
+    `);
+    const view = mount(exports.App);
+    const parent = view.find("#spread-parent");
+    expect(parent.textContent).toBe("");
+    view.click("#spread-parent");
+    expect(parent.textContent).toBe("shown");
+    view.click("#spread-parent");
+    expect(parent.textContent).toBe("");
+    view.dispose();
+  });
+
+  it("rejects spread children combined with dangerouslySetInnerHTML", () => {
+    const { exports } = build(`
+      function Host(props) {
+        return <div {...props} />;
+      }
+      function App({ onError, ...props }) {
+        return (
+          <ErrorBoundary fallback={<p id="conflict">conflict</p>} onError={onError}>
+            <Host {...props} />
+          </ErrorBoundary>
+        );
+      }
+    `);
+    const errors: unknown[] = [];
+    const view = mount(exports.App, {
+      children: "child",
+      dangerouslySetInnerHTML: { __html: "<i>html</i>" },
+      onError: (error: unknown) => errors.push(error),
+    });
+    expect(view.find("#conflict").textContent).toBe("conflict");
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toMatch(/Can only set one of `children` or `props\.dangerouslySetInnerHTML`/);
+    view.dispose();
+  });
+
+  it("rejects spread children on a void host", () => {
+    const { exports } = build(`
+      function Host(props) {
+        return <input {...props} />;
+      }
+      function App({ onError, ...props }) {
+        return (
+          <ErrorBoundary fallback={<p id="void-conflict">conflict</p>} onError={onError}>
+            <Host {...props} />
+          </ErrorBoundary>
+        );
+      }
+    `);
+    const errors: unknown[] = [];
+    const view = mount(exports.App, {
+      children: "child",
+      onError: (error: unknown) => errors.push(error),
+    });
+    expect(view.find("#void-conflict").textContent).toBe("conflict");
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toMatch(/input is a void element tag and must neither have `children`/);
+    view.dispose();
+  });
+
+  it("switches between inner HTML and spread children without stale ownership", () => {
+    const { exports } = build(`
+      function App() {
+        const [html, setHtml] = useState(true);
+        return (
+          <div
+            id="switch"
+            {...(html ? { dangerouslySetInnerHTML: { __html: "<i>html</i>" } } : { children: "text" })}
+            onClick={() => setHtml(!html)}
+          />
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    const host = view.find("#switch");
+    expect(host.innerHTML).toBe("<i>html</i>");
+    view.click("#switch");
+    expect(host.innerHTML).toBe("text");
+    view.click("#switch");
+    expect(host.innerHTML).toBe("<i>html</i>");
+    view.click("#switch");
+    expect(host.innerHTML).toBe("text");
+    view.dispose();
+  });
+
+  it("lets spread children win when inner HTML is explicitly undefined", () => {
+    const { exports } = build(`
+      function App() {
+        const [count, setCount] = useState(0);
+        return (
+          <div
+            id="undefined-html"
+            {...{ dangerouslySetInnerHTML: { __html: undefined }, children: "text" }}
+            data-count={count}
+            onClick={() => setCount(count + 1)}
+          />
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    const host = view.find("#undefined-html");
+    const text = host.firstChild;
+    expect(host.innerHTML).toBe("text");
+    view.click("#undefined-html");
+    expect(host.innerHTML).toBe("text");
+    expect(host.firstChild).toBe(text);
+    view.dispose();
+  });
+
+  it("rejects raw HTML combined with explicit JSX children", () => {
+    const { exports } = build(`
+      function Host(props) {
+        return <div {...props}>explicit</div>;
+      }
+      function App({ onError, ...props }) {
+        return (
+          <ErrorBoundary fallback={<p id="explicit-conflict">conflict</p>} onError={onError}>
+            <Host {...props} />
+          </ErrorBoundary>
+        );
+      }
+    `);
+    const errors: unknown[] = [];
+    const view = mount(exports.App, {
+      dangerouslySetInnerHTML: { __html: "<i>html</i>" },
+      onError: (error: unknown) => errors.push(error),
+    });
+    expect(view.find("#explicit-conflict").textContent).toBe("conflict");
+    expect((errors[0] as Error).message).toMatch(/Can only set one of `children` or `props\.dangerouslySetInnerHTML`/);
+    view.dispose();
+  });
+
+  it("rejects explicit JSX children on a void spread host", () => {
+    const { exports } = build(`
+      function Host(props) {
+        return <input {...props}>explicit</input>;
+      }
+      function App({ onError }) {
+        return (
+          <ErrorBoundary fallback={<p id="explicit-void">conflict</p>} onError={onError}>
+            <Host />
+          </ErrorBoundary>
+        );
+      }
+    `);
+    const errors: unknown[] = [];
+    const view = mount(exports.App, { onError: (error: unknown) => errors.push(error) });
+    expect(view.find("#explicit-void").textContent).toBe("conflict");
+    expect((errors[0] as Error).message).toMatch(/input is a void element tag and must neither have `children`/);
+    view.dispose();
+  });
+
+  it("orders a nullable explicit child before raw-HTML spread validation", () => {
+    const { exports } = build(`
+      function App() {
+        const [showChild, setShowChild] = useState(false);
+        return (
+          <div
+            id="nullable-explicit"
+            {...(showChild ? {} : { dangerouslySetInnerHTML: { __html: "<i>html</i>" } })}
+            onClick={() => setShowChild(!showChild)}
+          >
+            {showChild ? "child" : null}
+          </div>
+        );
+      }
+    `);
+    const view = mount(exports.App);
+    const host = view.find("#nullable-explicit");
+    expect(host.innerHTML).toBe("<i>html</i>");
+    view.click("#nullable-explicit");
+    expect(host.innerHTML).toBe("child");
+    view.click("#nullable-explicit");
+    expect(host.innerHTML).toBe("<i>html</i>");
+    view.dispose();
+  });
+
+  it("rejects raw HTML when a nullable explicit child becomes present", () => {
+    const { exports } = build(`
+      function Content() {
+        const [showChild, setShowChild] = useState(false);
+        return (
+          <div
+            id="late-explicit"
+            {...{ dangerouslySetInnerHTML: { __html: "<i>html</i>" } }}
+            onClick={() => setShowChild(true)}
+          >
+            {showChild ? "child" : null}
+          </div>
+        );
+      }
+      function App({ onError }) {
+        return <ErrorBoundary fallback={<p id="late-conflict">conflict</p>} onError={onError}><Content /></ErrorBoundary>;
+      }
+    `);
+    const errors: unknown[] = [];
+    const view = mount(exports.App, { onError: (error: unknown) => errors.push(error) });
+    expect(view.find("#late-explicit").innerHTML).toBe("<i>html</i>");
+    view.click("#late-explicit");
+    expect(view.find("#late-conflict").textContent).toBe("conflict");
+    expect((errors[0] as Error).message).toMatch(/Can only set one of `children` or `props\.dangerouslySetInnerHTML`/);
+    view.dispose();
+  });
+
+  it("publishes nullable explicit children from a fused sink before spread validation", () => {
+    const { exports, code } = build(`
+      function Content() {
+        const [child, setChild] = useState(null);
+        return (
+          <section>
+            <div
+              id="fused-a"
+              {...{ dangerouslySetInnerHTML: { __html: "<i>a</i>" } }}
+              onClick={() => setChild("child")}
+            >
+              {child}
+            </div>
+            <div id="fused-b" {...{ dangerouslySetInnerHTML: { __html: "<i>b</i>" } }}>
+              {child}
+            </div>
+          </section>
+        );
+      }
+      function App({ onError }) {
+        return <ErrorBoundary fallback={<p id="fused-conflict">conflict</p>} onError={onError}><Content /></ErrorBoundary>;
+      }
+    `);
+    expect(code).not.toContain("registerChildProp(");
+    expect(code.match(/bindText\(/g)).toHaveLength(2);
+    const errors: unknown[] = [];
+    const view = mount(exports.App, { onError: (error: unknown) => errors.push(error) });
+    expect(view.find("#fused-a").innerHTML).toBe("<i>a</i>");
+    expect(view.find("#fused-b").innerHTML).toBe("<i>b</i>");
+    view.click("#fused-a");
+    expect(view.find("#fused-conflict").textContent).toBe("conflict");
+    expect((errors[0] as Error).message).toMatch(/Can only set one of `children` or `props\.dangerouslySetInnerHTML`/);
+    view.dispose();
+  });
+
+  it("guards an internal source at the spread children seam", () => {
+    const host = document.createElement("div");
+    let dispose = () => {};
+    expect(() =>
+      createRoot((rootDispose) => {
+        dispose = rootDispose;
+        spreadProps(host, [{ children: source("leak") }], true);
+      }),
+    ).toThrow(/internal signal source reached the `children` prop/);
+    dispose();
+  });
+
+  it("does not guard spread children discarded by explicit JSX", () => {
+    const host = document.createElement("div");
+    let dispose = () => {};
+    expect(() =>
+      createRoot((rootDispose) => {
+        dispose = rootDispose;
+        spreadProps(host, [{ children: source("discarded") }], false, true);
+      }),
+    ).not.toThrow();
+    dispose();
+  });
+
+  it("keeps a spread child anchor-free when its slot owner changes", () => {
+    const host = document.createElement("div");
+    const chooseSecond = signal(false);
+    const secondValue = signal("second");
+    let first!: () => string;
+    let second!: () => string;
+    let firstOwner: unknown;
+    const dispose = createRoot((rootDispose) => {
+      scope(() => {
+        firstOwner = getOwner();
+        first = ownSlots(() => "first", firstOwner) as () => string;
+      });
+      scope(() => {
+        second = ownSlots(() => secondValue(), getOwner()) as () => string;
+      });
+      spreadProps(host, [() => ({ children: chooseSecond() ? second : first })], true);
+      return rootDispose;
+    });
+    expect([...host.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    chooseSecond.set(true);
+    expect(host.textContent).toBe("second");
+    expect([...host.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    disposeOwner(firstOwner);
+    expect(host.textContent).toBe("second");
+    expect([...host.childNodes].map((node) => node.nodeType)).toEqual([Node.TEXT_NODE]);
+    secondValue.set("third");
+    expect(host.textContent).toBe("third");
+    dispose();
+  });
+
+  it("does not allocate child work when a host spread has no children", () => {
+    const { exports } = build(`
+      function Empty(props) {
+        return <div {...props} />;
+      }
+      function Fixed(props) {
+        return <div {...props}>fixed</div>;
+      }
+    `);
+    const empty = measure(() => mount(exports.Empty, { title: "empty" }));
+    const fixed = measure(() => mount(exports.Fixed, { title: "fixed" }));
+    expect(empty.effects).toBe(fixed.effects);
+    empty.result.dispose();
+    fixed.result.dispose();
+  });
+
   it("merges later-wins in both directions", () => {
     const first = build(`
       function App(props) {

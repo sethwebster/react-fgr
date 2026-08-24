@@ -21,6 +21,7 @@ export {
   createRoot,
   getOwner,
   runWithOwner,
+  runTrackedWithOwner,
   scope,
   setContext,
   getContext,
@@ -74,6 +75,7 @@ export {
   restProps,
   mergeProps,
   spreadProps,
+  watchChildProps,
   type SpreadSegment,
   type Child,
 } from "./dom.js";

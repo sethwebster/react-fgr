@@ -35,6 +35,20 @@ function build(source: string) {
   return new Function("__rt", `${result.code}\nreturn { ${names.join(", ")} };`)(injected) as Record<string, any>;
 }
 
+async function withActRoot(root: ReturnType<typeof createRoot>, run: () => Promise<void>) {
+  const previous = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await run();
+  } finally {
+    try {
+      await React.act(async () => root.unmount());
+    } finally {
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = previous;
+    }
+  }
+}
+
 const COMPILED = `
   function Counter({ label }) {
     const [count, setCount] = useState(0);
@@ -474,32 +488,34 @@ describe("a bridge given React children, on the server", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    root.render(tree);
-    await tick(4);
+    await withActRoot(root, async () => {
+      await React.act(async () => {
+        root.render(tree);
+        await tick();
+      });
 
-    const child = container.querySelector("#mixed-provider-child");
-    expect(container.querySelectorAll("#mixed-provider-child")).toHaveLength(1);
-    expect(child?.textContent).toBe("dark:one");
+      const child = container.querySelector("#mixed-provider-child");
+      expect(container.querySelectorAll("#mixed-provider-child")).toHaveLength(1);
+      expect(child?.textContent).toBe("dark:one");
 
-    await React.act(async () => {
-      (container.querySelector("#mixed-provider-swap") as HTMLElement).dispatchEvent(
-        new MouseEvent("click", { bubbles: true }),
-      );
-      await tick();
+      await React.act(async () => {
+        (container.querySelector("#mixed-provider-swap") as HTMLElement).dispatchEvent(
+          new MouseEvent("click", { bubbles: true }),
+        );
+        await tick();
+      });
+      expect(container.querySelector("#mixed-provider-child")).toBe(child);
+      expect(child?.textContent).toBe("light:one");
+
+      await React.act(async () => {
+        (container.querySelector("#mixed-provider-parent") as HTMLElement).dispatchEvent(
+          new MouseEvent("click", { bubbles: true }),
+        );
+        await tick();
+      });
+      expect(container.querySelector("#mixed-provider-child")).toBe(child);
+      expect(child?.textContent).toBe("light:two");
     });
-    expect(container.querySelector("#mixed-provider-child")).toBe(child);
-    expect(child?.textContent).toBe("light:one");
-
-    await React.act(async () => {
-      (container.querySelector("#mixed-provider-parent") as HTMLElement).dispatchEvent(
-        new MouseEvent("click", { bubbles: true }),
-      );
-      await tick();
-    });
-    expect(container.querySelector("#mixed-provider-child")).toBe(child);
-    expect(child?.textContent).toBe("light:two");
-
-    root.unmount();
     container.remove();
   });
 
@@ -561,13 +577,15 @@ describe("a bridge given React children, on the server", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    root.render(tree);
-    await tick(5);
+    await withActRoot(root, async () => {
+      await React.act(async () => {
+        root.render(tree);
+        await tick();
+      });
 
-    expect(container.querySelector("#mixed-package-overlay")).not.toBeNull();
-    expect(container.querySelector("#mixed-package-child")?.textContent).toBe("root:content");
-
-    root.unmount();
+      expect(container.querySelector("#mixed-package-overlay")).not.toBeNull();
+      expect(container.querySelector("#mixed-package-child")?.textContent).toBe("root:content");
+    });
     container.remove();
   });
 

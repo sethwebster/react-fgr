@@ -991,6 +991,34 @@ export function runWithOwner<T>(target: unknown, fn: () => T): T {
   }
 }
 
+/**
+ * Runs tracked work in a disposable scope parented to `target`.
+ *
+ * Unlike `runWithOwner`, this deliberately keeps the current listener: a DOM
+ * slot still owns the reactive dependency edge. The temporary scope gives
+ * components and context reads the child value's dynamic owner, and its
+ * disposer is attached to the slot effect so an owner change cannot leak the
+ * old subtree.
+ */
+export function runTrackedWithOwner<T>(target: unknown, fn: () => T): T {
+  const cleanupOwner = owner;
+  const previousOwner = owner;
+  owner = target as OwnerNode | null;
+  const node = makeScope();
+  adopt(node);
+  owner = node;
+  try {
+    const value = fn();
+    if (cleanupOwner) addCleanup(cleanupOwner, () => disposeNode(node, true));
+    return value;
+  } catch (error) {
+    disposeNode(node, true);
+    throw error;
+  } finally {
+    owner = previousOwner;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Compact graph edges                                                 */
 /* ------------------------------------------------------------------ */
