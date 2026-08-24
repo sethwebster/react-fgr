@@ -4,6 +4,12 @@ This document specifies the Phase 0 evidence artifact for [#61](https://github.c
 
 The machine-readable contract is `test/corpus/runtime-work.ts`. Schema version 1 is test infrastructure, not a package export.
 
+## Cumulative corpus status
+
+`test/corpus/fixtures/corpus.json` is the canonical registry for Phase 0. It names the compiled-shell control, recorded chatbot inputs, RSC storefront, Next store, ecosystem browser, React differential/fuzz runners, and the immutable #50/#60 reference commits. `test/corpus/corpus-registry.test.ts` verifies every active-tree path and refuses duplicate identities, malformed references, or a false completion claim.
+
+Phase 0 is currently `partial`. The recorded chatbot inputs have reserved arm labels but are not bound to real React/candidate/reference runtime integrations; the candidate remains blocked by #58. Production bundle-byte attribution also remains pending. Neither absence is represented as zero or as completed work.
+
 ## Run boundary
 
 A report describes one arm, fixture, named trace, and recorded-input identity. The run envelope starts immediately before the initial render or hydration and stops after the trace's last named settle point and cleanup. Counters that use a narrower window state it explicitly; all others cover the whole run envelope. The trace definition specifies Strict Mode, server or client environment, bundler, build mode, input recording, update interval, and settle rules.

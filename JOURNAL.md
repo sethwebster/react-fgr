@@ -3,6 +3,26 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — The corpus registry makes incomplete gates executable (#66)
+
+Learned: closing #50 and #60 as reference did not preserve their code. Both
+worktrees still pointed at `126171e` with uncommitted changes. They are now
+immutable local branch commits (`124dfb5` and `a14d152`), each full-gated and
+Consensus-reviewed. Both first review passes found a convention leak that the
+original behavior checkpoint had hidden, so a reference arm still needs to be
+safe enough to serve as an oracle.
+
+Decided: Phase 0 remains `partial`. The compiled-shell control, input recording,
+and current-artifact normalizers pass, but the chatbot recording has only
+reserved labels—not real runtime arms—and #58 still empties the candidate's
+server output. Production bundle-byte partitioning is also not connected to a
+corpus build. The registry validator refuses to call Phase 0 complete while
+either gate is open.
+
+Decided: corpus entries name paths and immutable upstream/reference identities;
+required gates name evidence and blockers separately. A runner existing is not
+the same fact as a phase gate passing.
+
 ## 2026-08-23 — Canonical server output must not become repaired output (#65)
 
 Decided: normalize server HTML into a versioned token artifact, not another

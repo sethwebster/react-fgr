@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "phase": "partial",
+  "entries": [
+    {
+      "id": "compiled-shell-control",
+      "kind": "runner",
+      "paths": [
+        "test/corpus/runtime-work-control.test.ts",
+        "test/corpus/runtime-work-control.ts"
+      ],
+      "artifacts": ["runtime-work", "dom-identity", "mutation-attribution"]
+    },
+    {
+      "id": "vercel-chatbot-weather",
+      "kind": "upstream",
+      "paths": [
+        "test/corpus/fixtures/chatbot-weather.json",
+        "test/corpus/recorded-inputs.test.ts"
+      ],
+      "artifacts": ["recorded-inputs"],
+      "upstream": {
+        "repo": "vercel/chatbot",
+        "commit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+        "blob": "efcc7a1c9ba834acda0f9f6e5b0ccb9c41328e53",
+        "path": "lib/ai/models.mock.ts"
+      }
+    },
+    {
+      "id": "rsc-storefront",
+      "kind": "runner",
+      "paths": ["test/rsc.test.ts", "examples/rsc/vite.config.ts"],
+      "artifacts": ["server-html", "stream", "hydration", "browser-behavior"]
+    },
+    {
+      "id": "next-store",
+      "kind": "runner",
+      "paths": ["test/next-store.test.ts", "examples/next-store/next.config.mjs"],
+      "artifacts": ["turbopack", "webpack", "react-control", "census", "browser-behavior"]
+    },
+    {
+      "id": "ecosystem-browser",
+      "kind": "runner",
+      "paths": ["test/ecosystem-demo.test.ts", "examples/ecosystem/vite.config.ts"],
+      "artifacts": ["browser-behavior", "setup-entries", "islands"]
+    },
+    {
+      "id": "react-differentials",
+      "kind": "runner",
+      "paths": ["test/differential", "test/fuzz/fuzz.test.ts"],
+      "artifacts": ["react-oracle", "hydration", "event-trace", "seeded-fuzz"]
+    },
+    {
+      "id": "reference-context-50",
+      "kind": "reference",
+      "paths": [],
+      "artifacts": ["behavior-fallback"],
+      "reference": {
+        "issue": 50,
+        "branch": "seth/issue-50",
+        "commit": "124dfb588be29f6d5604682f1f800768b0075766"
+      }
+    },
+    {
+      "id": "reference-rsc-60",
+      "kind": "reference",
+      "paths": [],
+      "artifacts": ["behavior-fallback", "rsc-storefront"],
+      "reference": {
+        "issue": 60,
+        "branch": "seth/issue-60",
+        "commit": "a14d15241c635eedb2b3dbfdc2ecf815f3511a78"
+      }
+    }
+  ],
+  "requiredGates": [
+    {
+      "id": "runtime-work-contract",
+      "status": "passed",
+      "evidence": "test/corpus/runtime-work.test.ts"
+    },
+    {
+      "id": "compiled-shell-control",
+      "status": "passed",
+      "evidence": "test/corpus/runtime-work-control.test.ts"
+    },
+    {
+      "id": "recorded-chatbot-inputs",
+      "status": "passed",
+      "evidence": "test/corpus/recorded-inputs.test.ts"
+    },
+    {
+      "id": "canonical-current-artifacts",
+      "status": "passed",
+      "evidence": "test/corpus/canonical-artifacts.test.ts"
+    },
+    {
+      "id": "immutable-reference-arms",
+      "status": "passed",
+      "evidence": "#50@124dfb5 and #60@a14d152"
+    },
+    {
+      "id": "chatbot-runtime-arms",
+      "status": "blocked",
+      "blockerIssue": 58,
+      "evidence": "recording has reserved labels only; candidate server output remains empty"
+    },
+    {
+      "id": "production-bundle-byte-attribution",
+      "status": "pending",
+      "evidence": "schema exists; no corpus production build partitions runtime and adapter bytes yet"
+    }
+  ]
+}
