@@ -28,7 +28,7 @@ const compiledShellReport = (): RuntimeWorkReport => ({
   maximumAlternatingOwnershipDepth: observed(1),
   hostOwnershipTransitions: observed(0),
   retainedDomNodeIdentity: observed({ retained: ["react-app-output"], replaced: [] }),
-  hydrationRecoverableErrors: observed(0),
+  hydrationRecoverableErrors: unavailable("client-mount control does not execute hydration"),
   compatibilityDecisions: observed([
     {
       decision: "foreign:ReactApp",
@@ -113,7 +113,10 @@ describe("the runtime-work report contract", () => {
         status: "observed",
         value: { retained: ["react-app-output"], replaced: [] },
       },
-      hydrationRecoverableErrors: { status: "observed", value: 0 },
+      hydrationRecoverableErrors: {
+        status: "unavailable",
+        reason: "client-mount control does not execute hydration",
+      },
       compatibilityDecisions: {
         status: "observed",
         value: [

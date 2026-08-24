@@ -79,7 +79,7 @@ Normalize path separators to `/` and replace the declared corpus root with `<roo
 
 ## Compiled-shell falsification control
 
-The required Phase 0 instrumentation fixture `compiled-shell-react-app` will have a compiled `CompiledShell` and one React-owned `ReactApp` island. This section freezes its result before a later child implements collection. Its `mount-update` trace mounts once, settles, resets the update-window counters, updates state once without replacing the probed output node, settles, and unmounts outside the update window.
+The Phase 0 instrumentation fixture `compiled-shell-react-app` has a compiled `CompiledShell` and one bare-package, React-owned `ReactApp` island. `test/corpus/runtime-work-control.test.ts` runs it beside its React control. Its `mount-update` trace mounts once, settles, resets the update-window counters, updates state once without replacing the probed output node, settles, and unmounts outside the update window.
 
 Without Strict Mode, the required report is:
 
@@ -89,7 +89,7 @@ Without Strict Mode, the required report is:
 - DOM mutations for the update: React `characterData = 1`; every compiled mutation count is `0`; the observer total agrees.
 - Bridges: `0`; islands: `1`; maximum alternating depth: `1`.
 - Host ownership transitions: `0`; the React output probe is retained.
-- Hydration errors: `0`; shipped bytes are explicitly unavailable in this source-evaluated fixture.
+- Hydration errors and shipped bytes are explicitly unavailable in this client-mount, source-evaluated fixture.
 
 The compatibility record attributes the island to the crossing edge and its finite causes. A compiler census may call the shell native, but this report shows that the useful update remained React-owned.
 

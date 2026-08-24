@@ -3,6 +3,28 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-23 — The compiled-shell control measures the owner that worked (#63)
+
+Learned: the real `compiled-shell-react-app` control needs no artificial
+bailout. `CompiledShell` imports `ReactApp` from a bare package, so the compiler
+keeps the shell on compiled execution (`compat` for its named island) and React
+owns only the app. The mount-update trace enters `ReactApp` twice under both arms;
+only the React control also enters `CompiledShell` through React. The candidate
+sets up `CompiledShell` once and records zero compiled graph evaluations after
+initial settle.
+
+Learned: React 19 changes the button's existing text node for the click. The
+update-window observer reports one `characterData` mutation and retains the
+button identity. In the candidate, the target sits inside the explicit
+`fgr-island` host, so the collector attributes it to React and checks the React
+plus compiled totals against the independent observer total. This is valid for
+the one-boundary control; it is not a general substitute for the call-site
+attribution required by later ownership sandwiches.
+
+Decided: keep the control and collector under `test/corpus/`. They prove the
+measurement contract without adding a production instrumentation API or
+runtime branches before the wider corpus shows where those hooks belong.
+
 ## 2026-08-23 — Runtime work is evidence, compiler mode is not (#61/#62)
 
 Decided: the Phase 0 report counts executed React component entries and
