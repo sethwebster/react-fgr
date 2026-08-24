@@ -3,6 +3,20 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Hierarchy projections reuse computed and preserve sink fusion
+
+Learned: blindly projecting `item.id` and `item.label` at direct text sinks
+failed the existing same-dependency sink-fusion regression by replacing one
+fused effect with two computed nodes. Direct text, host-attribute, and
+conditional sinks already compare their results, so another cutoff adds graph
+work without removing selector fan-out.
+
+Decided: the narrow PR changes only `src/compiler/analyze.ts`. Static member
+derivations and inline members feeding user computation become ordinary
+`memoized: true` derived bindings; direct equality-aware sinks stay fused. No
+IR, lowering, runtime, write, or public API changes are needed. The complete
+path-write and mutable-state work remains on `codex/hierarchy-experiments`.
+
 ## 2026-09-07 — `lazy` dispatches on what it loaded (#107)
 
 Learned: #105's fix covered suspension only. The runtime's `lazy` always
@@ -2418,7 +2432,6 @@ entry islands it correctly at call sites. The convention-consistency fixtures
 were rebuilt on spread/rest-prop bailouts, since their old no-JSX trigger now
 compiles; the demotion rule's remaining honest trigger is a claimed unit that
 bails.
-
 ## 2026-08-22 — Wrapped and aliased exports resolve; memo(X) bridges at the seam (#38, v0.2.20)
 
 Learned: the manifest gap had a worse sibling on the seam side — `export
