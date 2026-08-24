@@ -440,6 +440,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
       siblings.register(filename, {
         hooks: result.manifest,
+        hookExports: result.hookExports,
         components: result.componentModes,
         ...(Object.keys(result.componentBoundary).length ? { boundary: result.componentBoundary } : {}),
       });

@@ -169,6 +169,75 @@ export function reactScopeOf(program: t.Program): ReactScope {
   return scope;
 }
 
+/** A hook-shaped call whose binding comes from an import declaration. */
+export interface LocalHookReference {
+  /** Exported hook name (before any local import alias). */
+  name: string;
+  /** Source spelling from the import declaration. */
+  specifier: string;
+  /** Stable lexical discriminator for parallel calls. */
+  index: number;
+}
+
+/**
+ * Collect imported hook calls from the parsed program with lexical shadowing
+ * respected. Walking each non-import statement separately deliberately leaves
+ * module imports free while the shared walker still tracks function params and
+ * block bindings. This is the same parsed binding truth for named aliases and
+ * namespace members; build integrations must not reconstruct it with regexes.
+ */
+export function localHookReferencesOf(program: t.Program): LocalHookReference[] {
+  const named = new Map<string, { name: string; specifier: string }>();
+  const namespaces = new Map<string, string>();
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration") continue;
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportNamespaceSpecifier") {
+        namespaces.set(specifier.local.name, statement.source.value);
+      } else if (specifier.type === "ImportSpecifier") {
+        const name = specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
+        if (/^use[A-Z]/.test(name)) named.set(specifier.local.name, { name, specifier: statement.source.value });
+      } else if (/^use[A-Z]/.test(specifier.local.name)) {
+        named.set(specifier.local.name, { name: "default", specifier: statement.source.value });
+      }
+    }
+  }
+
+  const references = new Map<string, LocalHookReference>();
+  const record = (name: string, specifier: string, index: number) => {
+    const reference = { name, specifier, index };
+    references.set(`${specifier}\0${name}\0${index}`, reference);
+  };
+  for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration") continue;
+    walk(statement, {
+      enter(node, _parent, _key, _replace, scope) {
+        if (node.type !== "CallExpression") return;
+        if (node.callee.type === "Identifier") {
+          const imported = named.get(node.callee.name);
+          if (imported && !scope.has(node.callee.name)) record(imported.name, imported.specifier, node.start ?? 0);
+          return;
+        }
+        if (
+          node.callee.type === "MemberExpression" &&
+          !node.callee.computed &&
+          node.callee.object.type === "Identifier" &&
+          node.callee.property.type === "Identifier" &&
+          /^use[A-Z]/.test(node.callee.property.name) &&
+          !scope.has(node.callee.object.name)
+        ) {
+          const specifier = namespaces.get(node.callee.object.name);
+          if (specifier) record(node.callee.property.name, specifier, node.start ?? 0);
+        }
+      },
+    });
+  }
+  return [...references.values()].sort((left, right) =>
+    left.index - right.index ||
+    (left.specifier < right.specifier ? -1 : left.specifier > right.specifier ? 1 : left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
+  );
+}
+
 /**
  * The effect hook a module-level initializer names, following the conditional
  * and logical forms libraries pick between hooks with. Returns null unless
@@ -3638,10 +3707,11 @@ function declareHookCall(
       // integration hands us the sibling module's recovered signature; a
       // user manifest keyed by the specifier works too. Only when neither
       // knows the hook do we refuse.
+      const exportName = ctx.module.importedAs.get(hook) ?? hook;
       const local =
-        ctx.module.resolveLocalHook?.(hook, source) ??
-        (ctx.module.manifests?.[source]?.hooks?.[hook]
-          ? resolveExternalHook(hook, source, ctx.module.manifests)?.signature ?? null
+        ctx.module.resolveLocalHook?.(exportName, source) ??
+        (ctx.module.manifests?.[source]?.hooks?.[exportName]
+          ? resolveExternalHook(exportName, source, ctx.module.manifests)?.signature ?? null
           : null);
       if (!local) {
         ctx.bail(
@@ -5087,12 +5157,41 @@ export function analyzeModule(
     }
   }
 
+  // Module component identities are collected to a fixed point before any
+  // component body is analyzed. This is binding hoisting for analysis only:
+  // the AST stays in source order, so JavaScript's const TDZ remains intact.
+  // It lets an earlier JSX use resolve a later `const X = memo(Local)` or
+  // plain identity alias without pretending an opaque wrapper is a component.
+  const localComponents = new Set([
+    ...survey.candidates.filter((candidate) => candidate.kind === "component").map((candidate) => candidate.name),
+    ...survey.lazyComponents,
+  ]);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const statement of program.body) {
+      const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+      if (declaration?.type !== "VariableDeclaration") continue;
+      for (const declarator of declaration.declarations) {
+        if (declarator.id.type !== "Identifier" || !/^[A-Z]/.test(declarator.id.name) || localComponents.has(declarator.id.name) || !declarator.init) continue;
+        const init = declarator.init;
+        const target = init.type === "Identifier"
+          ? init.name
+          : init.type === "CallExpression" &&
+              reactExportOfExpression(init.callee, scope) === "memo" &&
+              init.arguments[0]?.type === "Identifier"
+            ? init.arguments[0].name
+            : null;
+        if (target && localComponents.has(target)) {
+          localComponents.add(declarator.id.name);
+          changed = true;
+        }
+      }
+    }
+  }
+
   const module: ModuleScope = {
     ...scope,
-    locals: new Set([
-      ...survey.candidates.filter((c) => c.kind === "component").map((c) => c.name),
-      ...survey.lazyComponents,
-    ]),
+    locals: localComponents,
     reactUnits: new Set(survey.reactUnits),
     names,
     fresh: (prefix) => uniqueName(prefix, names),

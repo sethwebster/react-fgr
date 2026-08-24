@@ -19,8 +19,8 @@ const built = existsSync(join(repositoryRoot, "packages/next/dist/index.js"));
 
 const load = () => import(join(repositoryRoot, "packages/next/dist/index.js"));
 
-const input = (filename: string) =>
-  ({ filename, layer: "ssr", isServer: true, bundler: "turbopack", logGraph: false }) as const;
+const input = (filename: string, extra: Record<string, unknown> = {}) =>
+  ({ filename, layer: "ssr", isServer: true, bundler: "turbopack", logGraph: false, ...extra }) as const;
 
 describe.skipIf(!built)("the Next loader's convention routing", () => {
   it("adapts a native module: import rewritten, context preamble injected", async () => {
@@ -109,6 +109,196 @@ describe.skipIf(!built)("the Next loader's convention routing", () => {
     // never lets the raw accessor reach a string position.
     expect(out?.code).toContain("pathname().startsWith(");
     expect(out?.code).not.toMatch(/[^(]pathname\.startsWith/);
+  });
+});
+
+describe.skipIf(!built)("the minimal ownership-plan tracer (#48/#49)", () => {
+  let root: string;
+  let hookPath: string;
+  let defaultHookPath: string;
+  const includePolicy = {
+    kind: "regex",
+    source: "^(?!.*use-thing\\.ts$).*$",
+    flags: "",
+  } as const;
+
+  beforeAll(async () => {
+    const { mkdtemp, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    root = await mkdtemp(join(tmpdir(), "fgr-ownership-plan-"));
+    hookPath = join(root, "use-thing.ts");
+    defaultHookPath = join(root, "use-default-thing.ts");
+    await writeFile(
+      hookPath,
+      `"use client";
+       import { useState } from "react";
+       export function useThing() {
+         const [value] = useState(1);
+         return { value };
+       }
+      `,
+    );
+    await writeFile(
+      defaultHookPath,
+      `"use client";
+       import { useState } from "react";
+       export default function useDefaultThing() {
+         const [value] = useState(1);
+         return { value };
+       }
+      `,
+    );
+  });
+
+  const fallbackImporter = `"use client";
+    import { useThing } from "./use-thing";
+    import { useForeign } from "foreign-hooks";
+    export function Mixed() {
+      const { value } = useThing();
+      const foreign = useForeign();
+      return <p>{value}{foreign}</p>;
+    }
+  `;
+
+  it("treats an excluded sibling as React in every resolver and records the causes", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      fallbackImporter,
+      input(join(root, "excluded-importer.tsx"), { includePolicy }),
+    );
+    expect(out?.code).toBeNull();
+    expect(out?.dependencies).toContain(hookPath);
+    expect(out?.plan).toContain('"owner": "react"');
+    expect(out?.plan).toContain("explicit-exclude");
+  });
+
+  it("keeps an excluded importer on React and refuses its compiled-hook edge", async () => {
+    const { transformForNext } = await load();
+    const excluded = { kind: "regex", source: "^(?!.*excluded-current\\.tsx$).*$", flags: "" } as const;
+    const plain = transformForNext(
+      `"use client"; export function Plain() { return <p>react</p>; }`,
+      input(join(root, "excluded-current.tsx"), { includePolicy: excluded }),
+    );
+    expect(plain?.code).toBeNull();
+    expect(plain?.plan).toContain("explicit-exclude");
+
+    try {
+      transformForNext(
+        fallbackImporter,
+        input(join(root, "excluded-current.tsx"), { includePolicy: excluded }),
+      );
+      throw new Error("expected the ownership refusal");
+    } catch (error) {
+      expect((error as Error).message).toMatch(/stays on React \(explicit-exclude\).*compiled hook/s);
+      expect((error as Error & { reactFgrDependencies?: string[] }).reactFgrDependencies).toContain(hookPath);
+    }
+  });
+
+  it("runs compiled-hook validation before an adapted-bailout return", async () => {
+    const { transformForNext } = await load();
+    expect(() => transformForNext(
+      `"use client";
+       import { usePathname } from "next/navigation";
+       import { useThing } from "./use-thing";
+       export function Mixed() {
+         const pathname = usePathname();
+         const { value } = useThing();
+         return <p>{wrap(<i>{pathname}{value}</i>)}</p>;
+       }
+      `,
+      input(join(root, "adapted-importer.tsx")),
+    )).toThrow(/stays on React \(adapted-bailout\).*compiled hook/s);
+  });
+
+  it("refuses a namespace call into a compiled sibling hook before React fallback", async () => {
+    const { transformForNext } = await load();
+    expect(() => transformForNext(
+      `"use client";
+       import * as Hooks from "./use-thing";
+       import { useForeign } from "foreign-hooks";
+       export function Mixed() {
+         const { value } = Hooks.useThing();
+         const foreign = useForeign();
+         return <p>{value}{foreign}</p>;
+       }
+      `,
+      input(join(root, "namespace-importer.tsx")),
+    )).toThrow(/stays on React \(hook-island\).*compiled hook/s);
+  });
+
+  it("does not mistake a shadowed namespace for the imported compiled hook", async () => {
+    const { transformForNext } = await load();
+    const out = transformForNext(
+      `"use client";
+       import * as Hooks from "./use-thing";
+       import { useForeign } from "foreign-hooks";
+       const invoke = (Hooks) => Hooks.useThing();
+       export function Mixed() {
+         const foreign = useForeign();
+         return <p>{invoke({ useThing: () => 1 })}{foreign}</p>;
+       }
+      `,
+      input(join(root, "shadowed-namespace.tsx")),
+    );
+    expect(out?.code).toBeNull();
+    expect(out?.dependencies).not.toContain(hookPath);
+  });
+
+  it("resolves a default hook export for native calls and React-fallback refusal", async () => {
+    const { transformForNext } = await load();
+    const native = transformForNext(
+      `"use client";
+       import useRenamed from "./use-default-thing";
+       export function Native() {
+         const { value } = useRenamed();
+         return <p>{value}</p>;
+       }
+      `,
+      input(join(root, "default-native.tsx")),
+    );
+    expect(native?.code).not.toBeNull();
+    expect(native?.warnings.join("\n")).not.toContain("cross-module-hook");
+    expect(native?.dependencies).toContain(defaultHookPath);
+
+    expect(() => transformForNext(
+      `"use client";
+       import useRenamed from "./use-default-thing";
+       import { useForeign } from "foreign-hooks";
+       export function Mixed() {
+         const { value } = useRenamed();
+         const foreign = useForeign();
+         return <p>{value}{foreign}</p>;
+       }
+      `,
+      input(join(root, "default-fallback.tsx")),
+    )).toThrow(/stays on React \(hook-island\).*compiled hook/s);
+  });
+
+  it("emits the same canonical plan in importer-first and exporter-first order", async () => {
+    const { transformForNext } = await load();
+    const orderImporter = `"use client";
+      import { useThing } from "./use-thing";
+      export function Ordered() {
+        const { value } = useThing();
+        return <p>{value}</p>;
+      }
+    `;
+    const importerFirst = transformForNext(orderImporter, input(join(root, "order-importer.tsx")));
+    transformForNext(await (await import("node:fs/promises")).readFile(hookPath, "utf8"), input(hookPath));
+    const exporterFirst = transformForNext(orderImporter, input(join(root, "order-importer.tsx")));
+    expect(exporterFirst?.plan).toBe(importerFirst?.plan);
+    const webpack = transformForNext(orderImporter, { ...input(join(root, "order-importer.tsx")), bundler: "webpack" });
+    expect(webpack?.plan).toBe(importerFirst?.plan);
+  });
+
+  it("relinks after a sibling ownership-changing edit", async () => {
+    const { readFile, writeFile } = await import("node:fs/promises");
+    const { transformForNext } = await load();
+    expect(() => transformForNext(fallbackImporter, input(join(root, "edit-importer.tsx")))).toThrow(/compiled hook/);
+    const compiled = await readFile(hookPath, "utf8");
+    await writeFile(hookPath, compiled.replace('"use client";', ""));
+    expect(() => transformForNext(fallbackImporter, input(join(root, "edit-importer.tsx")))).not.toThrow();
+    await writeFile(hookPath, compiled);
   });
 });
 

@@ -62,6 +62,8 @@ export interface PackageManifest {
   /** The calling convention this package was compiled against; absent means the first. */
   abi?: number;
   hooks: HookManifest;
+  /** Public hook export name to the local declaration name used by `hooks`. */
+  hookExports?: Record<string, string>;
   /** Compiled mode per exported component (`default` for the default export). */
   components?: Record<string, Mode>;
   /**
@@ -267,7 +269,7 @@ export interface SiblingResolver {
   /** The whole manifest of the module a specifier resolves to — for re-export barrels. */
   moduleFor(importer: string, specifier: string): PackageManifest | null;
   /** Records a compiled module's manifest (a transform already produced it). */
-  register(path: string, manifest: PackageManifest): void;
+  register(path: string, manifest: PackageManifest, source?: string): void;
   /** Every module seen, keyed by absolute path. */
   registry: Map<string, PackageManifest>;
 }
@@ -298,22 +300,35 @@ export function createSiblingResolver(deps: {
   include?: (path: string) => boolean;
 }): SiblingResolver {
   const registry = new Map<string, PackageManifest>();
+  const sources = new Map<string, string>();
+  const analyzing = new Set<string>();
   const include = deps.include ?? (() => true);
 
   const manifestFor = (path: string): PackageManifest | null => {
-    const cached = registry.get(path);
-    if (cached) return cached;
-    if (!include(path)) return null;
+    if (!include(path)) {
+      registry.delete(path);
+      sources.delete(path);
+      return null;
+    }
     const source = deps.readFile(path);
     if (source === null) return null;
+    const cached = registry.get(path);
+    if (cached && sources.get(path) === source) return cached;
+    if (analyzing.has(path)) return cached ?? { hooks: {}, components: {} };
+    analyzing.add(path);
     registry.set(path, { hooks: {}, components: {} });
-    const manifest = deps.analyze(source, path, {
-      hooks: forImporter(path),
-      components: componentsFor(path),
-      boundary: boundaryFor(path),
-    });
-    registry.set(path, manifest);
-    return manifest;
+    sources.set(path, source);
+    try {
+      const manifest = deps.analyze(source, path, {
+        hooks: forImporter(path),
+        components: componentsFor(path),
+        boundary: boundaryFor(path),
+      });
+      registry.set(path, manifest);
+      return manifest;
+    } finally {
+      analyzing.delete(path);
+    }
   };
 
   const candidatesOf = (importer: string, specifier: string): string[] => {
@@ -345,7 +360,10 @@ export function createSiblingResolver(deps: {
   const forImporter =
     (importer: string): LocalHookResolver =>
     (name, specifier) => {
-      const entry = lookup(importer, specifier, (manifest) => manifest.hooks[name]);
+      const entry = lookup(importer, specifier, (manifest) => {
+        const local = manifest.hookExports ? manifest.hookExports[name] : name;
+        return local ? manifest.hooks[local] : undefined;
+      });
       return entry ? toSignature(name, entry) : null;
     };
   const componentsFor =
@@ -355,5 +373,16 @@ export function createSiblingResolver(deps: {
     (importer: string): LocalComponentResolver =>
     (name, specifier) => lookup(importer, specifier, (manifest) => manifest.boundary?.[name]);
 
-  return { forImporter, componentsFor, boundaryFor, moduleFor, register: (path, manifest) => registry.set(path, manifest), registry };
+  return {
+    forImporter,
+    componentsFor,
+    boundaryFor,
+    moduleFor,
+    register: (path, manifest, source) => {
+      registry.set(path, manifest);
+      if (source === undefined) sources.delete(path);
+      else sources.set(path, source);
+    },
+    registry,
+  };
 }

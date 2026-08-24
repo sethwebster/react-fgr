@@ -180,7 +180,14 @@ Every integration implements the same invalidation relation:
 | Dependency manifest | package consumers, importer closure, projections | manifest content, ABI, dependency plan hash |
 | Planner schema | all plans and projections | planner schema version |
 
-Vite, webpack, Turbopack, and HMR share these obligations even if Phase 2 chooses different collection mechanisms. An ownership-changing HMR edit prepares the affected closure before swapping it. Until then, the previous plan stays active. A failed relink keeps the previous generation or requests a full reload; it cannot mix old and new ownership decisions.
+Phase 2 chooses deferred local-edge resolution through the build integration's process-wide registry. Vite, webpack, Turbopack, and HMR still share these obligations. An ownership-changing edit invalidates the affected source/policy/dependency entries and relinks the consulted closure before its projection is reused. A failed relink keeps the previous generation or requests a full reload; it cannot mix old and new ownership decisions.
+
+For Next, both bundlers invoke the ownership audit for every client module.
+The serialized include constraint selects execution ownership inside that
+audit; it is not a bundler rule that hides excluded importers. Excluded modules
+return unchanged, but their compiled-hook edges are still resolved and refused,
+and consulted dependencies survive on thrown diagnostics so an ownership edit
+retries the failed edge.
 
 ## Field mapping and non-goals
 
@@ -189,4 +196,4 @@ Vite, webpack, Turbopack, and HMR share these obligations even if Phase 2 choose
 - #58 maps to a React-owned RSC slot in the outer render. It forbids detached rendering and nested roots.
 - #48, #49, and #52 map to complete facts, canonical identities, and shared projections in Phase 2.
 
-This phase does not change compiler modes, lowering, runtime adapters, manifests, diagnostics, or consumer behavior. Reference fallbacks remain comparison arms. Phase 2 must implement this policy without adding an unspecified join or scheduler phase.
+Phase 1 itself does not change compiler modes, lowering, runtime adapters, manifests, diagnostics, or consumer behavior. Phase 2 implements only the binding, include/fallback, hook-edge, and canonical projection slice without adding a join or scheduler phase. Reference fallbacks remain comparison arms.

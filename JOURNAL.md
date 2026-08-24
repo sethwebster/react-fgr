@@ -3,6 +3,57 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Deferred local edges relink through one Next ownership plan (#71)
+
+Learned: #52 was not a statement-hoisting problem. `surveyModule` already read
+every declaration before unit analysis, but `ModuleScope.locals` omitted
+identity aliases such as a later `const HitboxLayer = memo(PureHitboxLayer)`.
+Collecting those aliases to a fixed point resolves earlier JSX while leaving
+the AST in source order, so the runtime TDZ is unchanged. Evidence:
+`test/later-memo-binding.test.ts`.
+
+Decided: the Next incremental mechanism is deferred local-edge resolution in
+the process-wide sibling registry. The serialized include policy, source text,
+and package cache tag determine a decision; every sibling read remains a
+bundler dependency. A changed source or include fingerprint relinks instead of
+reusing a path-only manifest. Evidence: `packages/next/src/ownership-plan.ts`
+and the edit/order cases in `test/next-loader.test.ts`.
+
+Learned: module fallback reason and fatal hook-edge validation must be computed
+before either `adapted-bailout` or `hook-island` returns. Hoisting one shared
+validation closes #49 without making the fallback cause itself policy.
+
+Learned: the first Phase 2 Consensus pass found that reconstructing hook edges
+from named-import regexes omitted `import * as Hooks; Hooks.useThing()` and
+that the plan constructor accepted blank provenance identities. Hook edges now
+come from the compiler's scope-aware parsed call collector (including lexical
+shadowing), and every exposed cause, contract endpoint, and dependency identity
+fails closed when blank. Evidence: the namespace/shadow cases in
+`test/next-loader.test.ts` and invalid-input cases in
+`test/next-ownership-plan.test.ts`.
+
+Learned: the focused follow-up review exposed a third import/export identity
+gap: a default-imported hook was recorded as public name `default`, while the
+sibling manifest was keyed only by its local declaration. Manifests now carry
+an explicit public-hook-export map (including named re-export aliases), so both
+native compilation and React-fallback refusal resolve the same exported
+binding. An empty map is meaningful for new manifests; absence retains legacy
+manifest compatibility. Evidence: the native/fallback default-hook case in
+`test/next-loader.test.ts`.
+
+Learned: a timed-out Consensus worker left `test/zz-hookprobe.test.ts`, which
+showed `transformForNext` compiling a module that its serialized policy marked
+excluded. The temporary probe was removed after promotion into the excluded-
+importer regression. Both Next bundlers now audit every client module and let
+the serialized plan return excluded source unchanged; this also makes the
+symmetric excluded-importer → compiled-hook edge visible and fatal. Refusal
+errors carry consulted dependencies back through `loader.cjs`, so fixing the
+sibling retriggers the failed module instead of leaving a stale error.
+
+Deferred: Phase 2 exposes only the plan slice consumed by binding resolution,
+hook edges, and canonical manifest diagnostics. Context, callback, and RSC slot
+contracts remain in their later phases.
+
 ## 2026-08-24 — Ownership resolution accumulates facts; it does not join modes (#70)
 
 Learned: a pairwise conflict table was insufficient. A complete SCC can carry

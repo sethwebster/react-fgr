@@ -45,15 +45,28 @@ import {
   mergeCensusJson,
   summaryLineOf,
   isClientBoundary,
+  localHookReferencesOf,
   moduleManifestOf,
   parseModule,
   type ManifestSet,
+  type LocalHookReference,
   formatDiagnostic,
   isFatal,
 } from "react-fgr/compiler";
 import { DIRECTIVE, injectionShift, shiftMap, withHydrationRegistration, withServerRegistration } from "react-fgr/vite";
 import { createAliasResolver } from "./tsconfig-paths.js";
 import { createDiagnosticsWatcher } from "./diagnostics.js";
+import {
+  createOwnershipPlan,
+  includePolicyFingerprint,
+  matchesIncludePolicy,
+  moduleOwnership,
+  OWNERSHIP_PLAN_SCHEMA,
+  serializeIncludePolicy,
+  type PlanContract,
+  type PlanDecision,
+  type SerializedIncludePolicy,
+} from "./ownership-plan.js";
 
 export interface NextFgrOptions {
   /**
@@ -61,8 +74,8 @@ export interface NextFgrOptions {
    * React. Defaults to `process.env.REACT_FGR !== "0"`.
    */
   enabled?: boolean;
-  /** Narrow which files the loader sees; a webpack rule condition. Defaults to app source. */
-  include?: RegExp | string | string[] | ((path: string) => boolean);
+  /** Select which client modules compile; excluded modules are still audited for invalid convention edges. */
+  include?: RegExp | string | string[];
   /** Print the recovered dependency graph for each compiled file. */
   logGraph?: boolean;
   /**
@@ -104,6 +117,8 @@ interface LoaderInput {
    * prints inline exactly as before.
    */
   diagnosticsFile?: string;
+  /** Serializable include constraint shared by the loader and every sibling resolver. */
+  includePolicy?: SerializedIncludePolicy;
 }
 
 /**
@@ -218,6 +233,8 @@ const isClientSource = (source: string) => {
  * is synchronous, so one shared set per call is race-free.
  */
 let consulted: Set<string> | null = null;
+let activeIncludePolicy: SerializedIncludePolicy = { kind: "all" };
+let activeIncludeFingerprint = includePolicyFingerprint(activeIncludePolicy);
 
 const readSource = (path: string): string | null => {
   try {
@@ -260,7 +277,7 @@ const resolveLocal = (importer: string, specifier: string): string | null => {
 const siblings = createSiblingResolver({
   include: (path) => {
     const source = readSource(path);
-    return source !== null && isClientSource(source);
+    return source !== null && isClientSource(source) && matchesIncludePolicy(path, activeIncludePolicy);
   },
   readFile: readSource,
   resolvePath: (importer, specifier) => resolvePath(dirname(importer), specifier),
@@ -434,7 +451,7 @@ const resolveComponent = (importer: string) => (name: string, specifier: string)
   const target = resolveLocal(importer, specifier);
   if (!target) return null;
   const source = readSource(target);
-  if (source === null || !isClientSource(source)) return "bailout" as const;
+  if (source === null || !isClientSource(source) || !matchesIncludePolicy(target, activeIncludePolicy)) return "bailout" as const;
   return siblings.componentsFor(importer)(name, specifier);
 };
 
@@ -442,28 +459,149 @@ const resolveComponent = (importer: string) => (name: string, specifier: string)
  * The loader body. Returns null to leave the module to SWC — Server Components,
  * plain utilities, anything without the directive.
  */
+interface NextTransformResult {
+  code: string | null;
+  map: object | null;
+  warnings: string[];
+  dependencies: string[];
+  /** Canonical immutable ownership projection for diagnostics, tests, and relinking. */
+  plan: string;
+}
+
 export function transformForNext(
   source: string,
   input: LoaderInput,
-): { code: string | null; map: object | null; warnings: string[]; dependencies: string[] } | null {
+): NextTransformResult | null {
   if (input.layer === "rsc") return null;
   if (!isClientSource(source)) return null;
+
+  const policy = input.includePolicy ?? { kind: "all" };
+  const fingerprint = includePolicyFingerprint(policy);
+  if (fingerprint !== activeIncludeFingerprint) {
+    siblings.registry.clear();
+    activeIncludeFingerprint = fingerprint;
+  }
+  activeIncludePolicy = policy;
 
   const reads = new Set<string>();
   consulted = reads;
   try {
+    if (!matchesIncludePolicy(input.filename, policy)) {
+      const decision = moduleOwnership(input.filename, true, policy);
+      const references = localHookReferencesOf(parseModule(source, input.filename).program);
+      const hookPlan = localHookPlan(references, input, decision);
+      const plan = createOwnershipPlan({
+        file: input.filename,
+        owner: decision.owner,
+        causes: decision.causes,
+        units: [],
+        contracts: hookPlan.contracts,
+        dependencies: [...reads],
+        manifest: { hooks: {}, hookExports: {}, components: {} },
+      });
+      if (hookPlan.compiledTargets.length) {
+        throw new Error(
+          `react-fgr: ${input.filename} stays on React (explicit-exclude), but it imports a compiled hook from ` +
+            `${hookPlan.compiledTargets.join(", ")}. Ordinary React code cannot call a compiled hook. ` +
+            "Include/exclude the complete shared-hook convention closure.",
+        );
+      }
+      return { code: null, map: null, warnings: [], dependencies: [...reads], plan: plan.canonical() };
+    }
     return compileForNext(source, input, reads);
+  } catch (error) {
+    if (error instanceof Error) {
+      Object.assign(error, { reactFgrDependencies: [...reads] });
+    }
+    throw error;
   } finally {
     consulted = null;
     scheduleCensusFlush(input);
   }
 }
 
+interface LocalHookPlan {
+  contracts: PlanContract[];
+  compiledTargets: string[];
+}
+
+/** Local hook edges resolved through the same include/fallback-aware registry as compilation. */
+function localHookPlan(references: LocalHookReference[], input: LoaderInput, importerDecision: PlanDecision): LocalHookPlan {
+  const contracts: PlanContract[] = [];
+  const compiledTargets: string[] = [];
+  const hooks = siblings.forImporter(input.filename);
+  for (const reference of references) {
+    const target = resolveLocal(input.filename, reference.specifier);
+    if (!target) continue;
+    const targetSource = readSource(target);
+    const compiled = hooks(reference.name, reference.specifier) !== null;
+    const targetOwner = compiled ? "compiled" : "react";
+    const targetDecision = moduleOwnership(
+      target,
+      targetSource !== null && isClientSource(targetSource),
+      activeIncludePolicy,
+      !compiled && targetSource !== null && isClientSource(targetSource) && matchesIncludePolicy(target, activeIncludePolicy)
+        ? "react-fallback"
+        : undefined,
+    );
+    const edgeId = `${input.filename}#module->${target}#${reference.name}:reactive:${reference.index}`;
+    const refusal = importerDecision.owner === "react" && targetOwner === "compiled";
+    contracts.push({
+      id: `${edgeId}:contract`,
+      source: `${input.filename}#module`,
+      sink: `${target}#${reference.name}`,
+      strategy: refusal ? "refusal" : "direct-value",
+      causes: refusal
+        ? [...importerDecision.causes, ...targetDecision.causes]
+        : targetDecision.causes,
+    });
+    if (refusal) compiledTargets.push(target);
+  }
+  return { contracts, compiledTargets: [...new Set(compiledTargets)].sort() };
+}
+
+function ownershipPlanFor(
+  input: LoaderInput,
+  result: ReturnType<typeof compileLean>,
+  fallbackCause: string | undefined,
+  reads: Set<string>,
+): { canonical: string; compiledHookTargets: string[] } {
+  const moduleDecision = moduleOwnership(input.filename, true, activeIncludePolicy, fallbackCause);
+  const hookPlan = localHookPlan(result.localHookReferences, input, moduleDecision);
+  const units = result.report.map((unit) => {
+    const owner = moduleDecision.owner === "react" || unit.mode === "bailout" ? "react" as const : "compiled" as const;
+    return {
+      id: `${input.filename}#${unit.kind}:${unit.name}:owner`,
+      kind: unit.kind,
+      owner,
+      causes: owner === "react"
+        ? fallbackCause ? moduleDecision.causes : [`${input.filename}#${unit.name}:fact:${unit.mode}`]
+        : [`${input.filename}#${unit.name}:fact:${unit.mode}`],
+    };
+  });
+  const manifest = {
+    hooks: result.manifest,
+    hookExports: result.hookExports,
+    components: result.componentModes,
+    ...(Object.keys(result.componentBoundary).length ? { boundary: result.componentBoundary } : {}),
+  };
+  const plan = createOwnershipPlan({
+    file: input.filename,
+    owner: moduleDecision.owner,
+    causes: moduleDecision.causes,
+    units,
+    contracts: hookPlan.contracts,
+    dependencies: [...reads],
+    manifest,
+  });
+  return { canonical: plan.canonical(), compiledHookTargets: hookPlan.compiledTargets };
+}
+
 function compileForNext(
   source: string,
   input: LoaderInput,
   reads: Set<string>,
-): { code: string | null; map: object | null; warnings: string[]; dependencies: string[] } {
+): NextTransformResult {
   const adapted = navigationFullyAdapted(source);
   const linkAdapted = linkFullyAdapted(source);
   const imageAdapted = imageFullyAdapted(source);
@@ -484,12 +622,25 @@ function compileForNext(
   });
   siblings.register(input.filename, {
     hooks: result.manifest,
+    hookExports: result.hookExports,
     components: result.componentModes,
     ...(Object.keys(result.componentBoundary).length ? { boundary: result.componentBoundary } : {}),
-  });
+  }, source);
 
   const fatal = result.diagnostics.filter(isFatal);
   if (fatal.length) throw new Error(fatal.map((diagnostic) => formatDiagnostic(diagnostic, input.filename)).join("\n"));
+
+  const adaptedFallback = adapted && result.report.some((unit) => unit.mode === "bailout");
+  const hookIslandFallback = result.diagnostics.some((diagnostic) => diagnostic.code === "hook-island");
+  const fallbackCause = adaptedFallback ? "adapted-bailout" : hookIslandFallback ? "hook-island" : undefined;
+  const planned = ownershipPlanFor(input, result, fallbackCause, reads);
+  if (fallbackCause && planned.compiledHookTargets.length) {
+    throw new Error(
+      `react-fgr: ${input.filename} stays on React (${fallbackCause}), but it imports a compiled hook from ` +
+        `${planned.compiledHookTargets.join(", ")}. Ordinary React code cannot call a compiled hook. ` +
+        "Move compatibility to that hook edge, or include/exclude the complete shared-hook convention closure.",
+    );
+  }
 
   // A module the loader leaves on React exports none of the compiled hooks or
   // raw client-boundary bindings found by the compiler's first analysis. Keep
@@ -497,7 +648,7 @@ function compileForNext(
   // later importer re-analyze the source without the loader's fallback rules
   // and resurrect exports (`__fgr$raw$X`) that this module never emits.
   const registerReactFallback = () => {
-    siblings.register(input.filename, { hooks: {}, components: result.componentModes });
+    siblings.register(input.filename, { hooks: {}, components: result.componentModes }, source);
   };
 
   // A hook island runs in a hidden React root, which needs a DOM — and Next
@@ -511,7 +662,7 @@ function compileForNext(
   // the accessor-convention `next/navigation` and hand React code an accessor
   // where its source had a string. No half-conventions in one module: the
   // whole module stays stock, deterministically, like the hook-island rule.
-  if (adapted && result.report.some((unit) => unit.mode === "bailout")) {
+  if (adaptedFallback) {
     registerReactFallback();
     const cause = {
       code: "adapted-bailout",
@@ -522,6 +673,7 @@ function compileForNext(
       code: null,
       map: null,
       dependencies: [...reads],
+      plan: planned.canonical,
       warnings: emitAdvisory(
         input,
         source,
@@ -534,25 +686,7 @@ function compileForNext(
     };
   }
 
-  if (result.diagnostics.some((diagnostic) => diagnostic.code === "hook-island")) {
-    // A module left on React must not consume a compiled sibling's hook — a
-    // compiled hook takes and returns accessors, which React code cannot call.
-    // Refusing here names the seam; silence would be a value that reads as an
-    // accessor object and fails somewhere later.
-    // Any specifier `resolveLocal` claims is application code — relative or
-    // aliased; a bare package resolves to null and is skipped.
-    for (const line of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*(["'])([^"']+)\2/g)) {
-      if (!/\buse[A-Z]/.test(line[1])) continue;
-      const target = resolveLocal(input.filename, line[3]);
-      const sibling = target && readSource(target);
-      if (sibling && isClientSource(sibling)) {
-        throw new Error(
-          `react-fgr: ${input.filename} stays on React (it holds a hook island), but it imports a hook from ${target}, ` +
-            "which compiles. Ordinary React code cannot call a compiled hook. Move the hook island out of this module, " +
-            "or exclude the hook's module from compilation.",
-        );
-      }
-    }
+  if (hookIslandFallback) {
     registerReactFallback();
     const islandDiagnostic = result.diagnostics.find((diagnostic) => diagnostic.code === "hook-island")!;
     census.record({
@@ -568,6 +702,7 @@ function compileForNext(
       code: null,
       map: null,
       dependencies: [...reads],
+      plan: planned.canonical,
       warnings: emitAdvisory(
         input,
         source,
@@ -660,7 +795,7 @@ function compileForNext(
   let map = shiftMap(result.map, preambleShift.atLine, preambleShift.lines);
   map = shiftMap(map, serverShift.atLine, serverShift.lines);
   map = shiftMap(map, hydrateShift.atLine, hydrateShift.lines);
-  return { code: hydrated, map, warnings, dependencies: [...reads] };
+  return { code: hydrated, map, warnings, dependencies: [...reads], plan: planned.canonical };
 }
 
 /**
@@ -752,12 +887,13 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
   };
 
   const assemble = (base: Record<string, any>, eventsFile?: string): Record<string, any> => {
+  const includePolicy = serializeIncludePolicy(options.include);
   // The versions ride in the loader options, which every bundler folds into
   // its transform cache key — so upgrading react-fgr or this package can never
   // serve stale compiled output from a persistent cache. Found the hard way:
   // a fixed compiler behind an unchanged cache key kept crashing an app that
   // had installed the fix.
-  const cacheTag = `${packageVersion("react-fgr")}+${packageVersion("@react-fgr/next")}`;
+  const cacheTag = `${packageVersion("react-fgr")}+${packageVersion("@react-fgr/next")}+plan${OWNERSHIP_PLAN_SCHEMA}`;
 
   // Turbopack: two rules per extension, split by graph. The content condition
   // keeps everything without a `"use client"` directive — Server Components,
@@ -767,12 +903,11 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
     ...(options.censusBaseline ? { censusBaseline: options.censusBaseline } : {}),
     ...(eventsFile ? { diagnosticsFile: eventsFile } : {}),
   };
-  const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer, cacheTag, ...censusOptions } });
+  const loader = (isServer: boolean) => ({ loader: "@react-fgr/next/loader", options: { isServer, cacheTag, includePolicy, ...censusOptions } });
   const directive = { content: /^['"]use client['"]/ };
-  const path = options.include instanceof RegExp ? [{ path: options.include }] : [];
   const graphs = [
-    { condition: { all: ["browser", directive, ...path] }, loaders: [loader(false)] },
-    { condition: { all: ["node", directive, ...path] }, loaders: [loader(true)] },
+    { condition: { all: ["browser", directive] }, loaders: [loader(false)] },
+    { condition: { all: ["node", directive] }, loaders: [loader(true)] },
   ];
 
   return {
@@ -791,14 +926,13 @@ export function withReactFgr(nextConfig: Record<string, any> = {}, options: Next
       resolved.module.rules.unshift({
         test: /\.[jt]sx?$/,
         exclude: /node_modules/,
-        ...(options.include ? { include: options.include } : {}),
         // Pre, so the compiler consumes the JSX and SWC receives plain
         // TypeScript — the same handoff the Rollup integration documents.
         enforce: "pre",
         use: [
           {
             loader: "@react-fgr/next/loader",
-            options: { isServer: !!context.isServer, cacheTag, logGraph: !!options.logGraph, ...censusOptions },
+            options: { isServer: !!context.isServer, cacheTag, includePolicy, logGraph: !!options.logGraph, ...censusOptions },
           },
         ],
       });

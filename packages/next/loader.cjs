@@ -20,6 +20,7 @@ module.exports = function reactFgrNextLoader(source, map) {
         census: options.census,
         censusBaseline: options.censusBaseline,
         diagnosticsFile: options.diagnosticsFile,
+        includePolicy: options.includePolicy,
       });
       if (!result) return callback(null, source, map);
       for (const dependency of result.dependencies) this.addDependency(dependency);
@@ -37,5 +38,8 @@ module.exports = function reactFgrNextLoader(source, map) {
       if (result.code === null) return callback(null, source, map);
       callback(null, result.code, result.map || undefined);
     })
-    .catch((error) => callback(error));
+    .catch((error) => {
+      for (const dependency of error && error.reactFgrDependencies || []) this.addDependency(dependency);
+      callback(error);
+    });
 };

@@ -889,8 +889,18 @@ import { withReactFgr } from "@react-fgr/next";
 
 export default withReactFgr({
   // your Next config
+}, {
+  // Optional. This exact constraint is serialized into the loader's
+  // ownership plan, so sibling resolution and both bundlers agree.
+  include: /\/src\/.*\.[jt]sx?$/,
 });
 ```
+
+Next include constraints must be serializable: use a `RegExp`, path string, or
+path string array. A callback cannot run in Turbopack workers and is refused
+instead of producing a different ownership decision in each graph. Both
+bundlers send every client module through the ownership audit; excluded files
+return unchanged on React, while invalid hook-convention edges are refused.
 
 The integration is its own package, `packages/next` in this repository, with
 `react-fgr` and `next` as peers. Separate on purpose: it is the piece that
@@ -898,8 +908,8 @@ would be upstreamed once react-fgr ships as a default, and a coherent package
 is what an upstream can absorb.
 
 The application itself contains no react-fgr code at all. Server Components
-stay React's; every `"use client"` module compiles, and what it exports is
-already a bridge under the original name, so React's RSC payload renders it
+stay React's; each included `"use client"` module compiles, and what it exports
+is already a bridge under the original name, so React's RSC payload renders it
 untouched. Set `REACT_FGR=0` and the same source is a stock Next app on
 mainline React — `test/next-store.test.ts` runs one purchase flow through both
 builds of `examples/next-store` and holds every observable equal.
@@ -925,9 +935,11 @@ The rules that fall out of Next's constraints:
   server-renders every client component, and a hook island is client-only, so
   the loader leaves such a module to SWC in both graphs, with a warning. It
   behaves exactly as it does in the stock app.
-- A module left on React that imports a compiled sibling's *hook* is refused by
-  name: ordinary React code cannot call a compiled hook. Keep router hooks and
-  compiled hooks in separate modules.
+- A module left on React for any reason that imports a compiled sibling's
+  *hook* is refused before fallback code can return. Include and exclude feed
+  the same immutable plan as sibling resolution, so excluding the complete
+  shared-hook convention closure is deterministic rather than a silent calling
+  convention mismatch.
 - Editing a compiled module under `next dev` hot-swaps it through Fast
   Refresh, on both bundlers: the bridge remounts its subtree when the compiled
   function's identity changes. Sibling components and React state survive;

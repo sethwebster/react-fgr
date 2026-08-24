@@ -1,7 +1,7 @@
 import { parse } from "@babel/parser";
 import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
-import { analyzeModule, reactExportOfExpression, reactScopeOf } from "./analyze.js";
+import { analyzeModule, localHookReferencesOf, reactExportOfExpression, reactScopeOf, type LocalHookReference } from "./analyze.js";
 import { isClientBoundary, lowerModule } from "./lower.js";
 import { setKeepLocations } from "./ast.js";
 import { injectViteHmr } from "./hmr.js";
@@ -9,7 +9,7 @@ import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
 import type { ComponentIR, Diagnostic, HookIR, HookSignature, Mode, ModuleIR, View } from "./ir.js";
 
 export * from "./ir.js";
-export { analyzeModule, nameAnonymousDefaults } from "./analyze.js";
+export { analyzeModule, localHookReferencesOf, nameAnonymousDefaults, type LocalHookReference } from "./analyze.js";
 export { isClientBoundary } from "./lower.js";
 export { formatDiagnostic, isFatal } from "./diagnostics.js";
 export {
@@ -107,6 +107,10 @@ export interface CompileResult {
    */
   map: RawSourceMap | null;
   diagnostics: Diagnostic[];
+  /** Parsed imported-hook call edges, preserving aliases and namespace members. */
+  localHookReferences: LocalHookReference[];
+  /** Public hook export name to the local declaration name used by `manifest`. */
+  hookExports: Record<string, string>;
   ir: ModuleIR;
   /** Per-unit compilation outcome. */
   report: Array<{ name: string; kind: "component" | "hook"; mode: string }>;
@@ -144,6 +148,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   // `setKeepLocations`. Compilation is synchronous, so this is scoped to it.
   setKeepLocations(options.sourceMaps ?? false);
   const file = parseModule(source, options.filename);
+  const localHookReferences = localHookReferencesOf(file.program);
   const ir = analyzeModule(file.program, {
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
@@ -159,6 +164,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const clientBoundary = (options.clientBoundary ?? false) && isClientBoundary(file.program);
   const componentModes = componentModesOf(file.program, ir, clientBoundary);
   const componentBoundary = clientBoundary ? componentBoundaryOf(file.program, ir) : {};
+  const hookExports = hookExportsOf(file.program, ir);
 
   const program = lowerModule(file.program, ir, {
     runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
@@ -206,7 +212,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   // Carry the original text, so a consumer resolving a frame does not have to
   // fetch the file — and so the slot cannot end up misaligned with `sources`.
   if (map) map.sourcesContent = map.sources.map(() => source);
-  return { code: generated.code, map, diagnostics, ir, report, manifest: manifestOf(ir), componentModes, componentBoundary };
+  return { code: generated.code, map, diagnostics, localHookReferences, hookExports, ir, report, manifest: manifestOf(ir), componentModes, componentBoundary };
 }
 
 /**
@@ -422,6 +428,40 @@ export function manifestOf(ir: ModuleIR): HookManifest {
   return manifest;
 }
 
+/** Public hook export names keyed to the local declarations in `manifestOf`. */
+export function hookExportsOf(program: t.Program, ir: ModuleIR): Record<string, string> {
+  const compiled = new Set(Object.keys(manifestOf(ir)));
+  const exports: Record<string, string> = {};
+  const declaredNames = (declaration: t.Node | null | undefined): string[] => {
+    if (!declaration) return [];
+    if ((declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") && declaration.id) {
+      return [declaration.id.name];
+    }
+    if (declaration.type === "VariableDeclaration") {
+      return declaration.declarations.flatMap((declarator) =>
+        declarator.id.type === "Identifier" ? [declarator.id.name] : [],
+      );
+    }
+    return declaration.type === "Identifier" ? [declaration.name] : [];
+  };
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") {
+      const [local] = declaredNames(statement.declaration);
+      if (local && compiled.has(local)) exports.default = local;
+      continue;
+    }
+    if (statement.type !== "ExportNamedDeclaration") continue;
+    for (const local of declaredNames(statement.declaration)) if (compiled.has(local)) exports[local] = local;
+    for (const specifier of statement.specifiers) {
+      if (specifier.type !== "ExportSpecifier" || specifier.local.type !== "Identifier") continue;
+      const local = specifier.local.name;
+      const exported = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value;
+      if (compiled.has(local)) exports[exported] = local;
+    }
+  }
+  return exports;
+}
+
 /**
  * Mode of each exported component, keyed by the name an importer sees
  * (`default` for the default export). A sibling module calls a bailout
@@ -554,7 +594,12 @@ function exportModesOf(program: t.Program, ir: ModuleIR): Record<string, Mode> {
 
 /** Everything a sibling module needs to link against this one. */
 export function moduleManifestOf(program: t.Program, ir: ModuleIR, clientBoundary = false): PackageManifest {
-  const manifest: PackageManifest = { hooks: manifestOf(ir), components: componentModesOf(program, ir, clientBoundary) };
+  const hookExports = hookExportsOf(program, ir);
+  const manifest: PackageManifest = {
+    hooks: manifestOf(ir),
+    hookExports,
+    components: componentModesOf(program, ir, clientBoundary),
+  };
   if (clientBoundary) {
     const boundary = componentBoundaryOf(program, ir);
     if (Object.keys(boundary).length) manifest.boundary = boundary;
