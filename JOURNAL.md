@@ -3,6 +3,47 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Phase 0A passes with failures preserved, not averaged away (#69)
+
+Learned: #50 and #60 are orthogonal interventions, not independently green
+applications. #50 alone has the same empty RSC slot as the active candidate;
+#60 alone restores complete server output and then reaches #50's
+`undefined.files` context crash. Composing the two pinned implementations is
+the only reference arm that observes the submitted prompt followed by the
+complete weather text, but it then hits #51's
+`HTMLDivElement`-as-React-child failure. Stock React is the only fully passing
+arm.
+
+Learned: the active candidate signature is structural and stable across the
+same integration boundary: HTTP 200, no input, and one empty
+`fgr-slot:&:/&`. The browser also reports React's script-tag warning, but that
+is supporting fallout rather than the #58 identity.
+
+Decided: Phase 0A can pass because every runnable and failing arm consumed the
+same provenance-backed input artifact and every failure is first-class. The
+canonical corpus digest freezes the apparatus and reference identities. The
+consumer gate remains blocked: only post-#58 candidate success can close it.
+
+Learned: the first composed-reference green result was false. The consumer's
+reused `.next` cache mixed prior package installs; after the Consensus dissent
+forced the runner to verify installed artifacts and clear that cache, a clean
+composition observed prompt-before-weather, then failed at #51. The
+runner now owns server/browser cleanup and rejects any live result that differs
+from the stable fields of the exact frozen arm record. Next dev assigns a new
+Turbopack module identity on each clean compilation, so the stored canonical
+hash identifies one build; the runner separately requires two requests against
+that build to normalize byte-identically. A separate cross-build body digest
+excludes framework resources and volatile IDs but gates authored tag, text,
+class, stable-attribute, and structural-marker changes exactly.
+
+Learned: the consumer speaks AI SDK UI-message SSE while the upstream fixture
+records provider events. The replay preserves event order and the terminal
+finish reason/usage but adds the UI start/step/finish envelope. It does not
+sleep the fixture's nine 10 ms clock advances; `recorded-inputs.test.ts` proves
+that schedule separately, while the browser arm proves rendered order and
+content. The exact Next integration config is committed as a text fixture so
+its frozen hash is independently checkable.
+
 ## 2026-08-23 — Bundle totals are exact; post-minification ownership is attributed (#68)
 
 Learned: Rollup exposes per-module `renderedLength` before Vite's final

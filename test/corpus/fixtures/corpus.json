@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "phase0Foundation": "partial",
+  "phase0Foundation": "passed",
   "consumerGate": "blocked",
   "entries": [
     {
@@ -22,6 +22,12 @@
       "artifacts": ["production-js-bytes", "runtime-partition", "adapter-partition"]
     },
     {
+      "id": "foundation-lock",
+      "kind": "runner",
+      "paths": ["test/corpus/fixtures/foundation-lock.json"],
+      "artifacts": ["corpus-digest", "normalizer-identity", "reference-identity", "schema-identity"]
+    },
+    {
       "id": "vercel-chatbot-weather",
       "kind": "upstream",
       "paths": [
@@ -35,6 +41,20 @@
         "blob": "efcc7a1c9ba834acda0f9f6e5b0ccb9c41328e53",
         "path": "lib/ai/models.mock.ts"
       }
+    },
+    {
+      "id": "vercel-chatbot-arms",
+      "kind": "runner",
+      "paths": [
+        "test/corpus/chatbot-arm-runner.ts",
+        "test/corpus/chatbot-arm-contract.ts",
+        "test/corpus/chatbot-determinism.cjs",
+        "test/corpus/chatbot-arm-results.test.ts",
+        "test/corpus/fixtures/chatbot-arm-manifest.json",
+        "test/corpus/fixtures/chatbot-arm-results.json",
+        "test/corpus/fixtures/chatbot-next.config.ts.txt"
+      ],
+      "artifacts": ["browser-behavior", "failure-signature", "provenance", "recorded-inputs", "server-html", "trace-order"]
     },
     {
       "id": "rsc-storefront",
@@ -123,27 +143,27 @@
     {
       "id": "runnable-reference-runtime-arms",
       "class": "foundation",
-      "status": "pending",
-      "evidence": "recorded trace is not yet bound to real React-control/#50/#60 consumer runs"
+      "status": "passed",
+      "evidence": "test/corpus/fixtures/chatbot-arm-results.json characterizes stock, #50, #60, and composed #50+#60 under one recording; the composition observes prompt-before-weather then preserves the #51 renderable failure"
     },
     {
       "id": "active-candidate-failure-signature",
       "class": "foundation",
-      "status": "pending",
-      "evidence": "#58 empty SSR signature is diagnosed but not yet a canonical monitored artifact"
+      "status": "passed",
+      "evidence": "test/corpus/fixtures/chatbot-arm-results.json pins active candidate HTTP 200 with fgr-slot:&:/&, no input, and blocked-by-#58"
     },
     {
       "id": "frozen-foundation-identities",
       "class": "foundation",
-      "status": "pending",
-      "evidence": "individual identities are pinned; aggregate foundation digest is not yet frozen"
+      "status": "passed",
+      "evidence": "test/corpus/chatbot-arm-results.test.ts pins the canonical corpus SHA-256 plus input/config/runner/schema/manifest/reference identities"
     },
     {
       "id": "chatbot-runtime-arms",
       "class": "consumer",
       "status": "blocked",
       "blockerIssue": 58,
-      "evidence": "recording has reserved labels only; candidate server output remains empty"
+      "evidence": "real active-candidate replay preserves HTTP 200 plus the fgr-slot:&:/& empty-SSR signature and no browser input"
     },
     {
       "id": "production-bundle-byte-attribution",

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { canonicalManifestSet, canonicalServerHtml } from "./canonical-artifacts.js";
+import { canonicalManifestSet, canonicalServerHtml, canonicalServerStructure } from "./canonical-artifacts.js";
 
 describe("canonical server HTML", () => {
   it("normalizes attribute order and quoting while preserving structural markers", () => {
@@ -42,6 +42,41 @@ describe("canonical server HTML", () => {
     expect(canonicalServerHtml(changedWhitespace)).not.toBe(canonicalServerHtml(base));
     expect(canonicalServerHtml(changedCase)).not.toBe(canonicalServerHtml(base));
     expect(canonicalServerHtml(changedScript)).not.toBe(canonicalServerHtml(base));
+  });
+
+  it("normalizes only Next's per-request bootstrap identity inside raw scripts", () => {
+    const first = '<script id="_R_">self.__next_r="V4iZPt61rYLURgryTQSnG"</script><script>self.__next_f.push("V4iZPt61rYLURgryTQSnG");keep-me</script>';
+    const second = '<script id="_R_">self.__next_r="Eg-1O8uV2OijY2X5cH94n"</script><script>self.__next_f.push("Eg-1O8uV2OijY2X5cH94n");keep-me</script>';
+    expect(canonicalServerHtml(first)).toBe(canonicalServerHtml(second));
+    expect(canonicalServerHtml(first)).toContain('self.__next_r=\\"<request-id>\\"');
+    expect(canonicalServerHtml(first)).toContain("keep-me");
+  });
+
+  it("normalizes Next asset attributes after parsing without rewriting text or arbitrary scripts", () => {
+    const first = '<script src="/_next/static/chunks/node_modules__pnpm_11.js?v=1"></script><p>/_next/static/chunks/visible.js</p><script>self.x="/_next/static/chunks/raw-11.js"</script>';
+    const second = "<script src=/_next/static/chunks/node_modules__pnpm_0r.js?v=2></script><p>/_next/static/chunks/changed.js</p><script>self.x=\"/_next/static/chunks/raw-0r.js\"</script>";
+    const normalized = canonicalServerHtml(first);
+    expect(normalized).toContain("/_next/static/chunks/<asset.js>");
+    expect(normalized).toContain("/_next/static/chunks/visible.js");
+    expect(normalized).toContain("/_next/static/chunks/raw-11.js");
+    expect(canonicalServerHtml(first)).not.toBe(canonicalServerHtml(second));
+  });
+
+  it("creates a cross-build structural digest without hiding authored DOM changes", () => {
+    const first = '<head><style>.build-a{}</style></head><main class="stable"><!--$--><h1 data-proof="1">hello</h1><script>self.__next_f.push("build-a")</script></main>';
+    const second = '<head><style>.build-b{}</style></head><main class="stable"><!--$--><h1 data-proof="1">hello</h1><script>self.__next_f.push("build-b")</script></main>';
+    expect(canonicalServerStructure(first)).toBe(canonicalServerStructure(second));
+    expect(canonicalServerStructure(second.replace("hello", "changed"))).not.toBe(canonicalServerStructure(first));
+    expect(canonicalServerStructure(second.replace('class="stable"', 'class="changed"'))).not.toBe(canonicalServerStructure(first));
+    expect(canonicalServerStructure(second.replaceAll("h1", "h2"))).not.toBe(canonicalServerStructure(first));
+    expect(canonicalServerStructure(second.replace('data-proof="1"', 'data-proof="2"'))).not.toBe(canonicalServerStructure(first));
+    expect(canonicalServerStructure(second.replace("<!--$-->", "<!--$?-->"))).not.toBe(canonicalServerStructure(first));
+    expect(canonicalServerHtml(first)).not.toBe(canonicalServerHtml(second));
+  });
+
+  it("does not leave script normalization active after a self-closing script", () => {
+    const html = '<script/><p>self.__next_r="V4iZPt61rYLURgryTQSnG"</p>';
+    expect(canonicalServerHtml(html)).toContain('self.__next_r=\\"V4iZPt61rYLURgryTQSnG\\"');
   });
 
   it("fails loudly on unterminated markup and duplicate attributes", () => {

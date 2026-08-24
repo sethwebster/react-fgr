@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "consumer": {
+    "repo": "vercel/chatbot",
+    "commit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+    "configPath": "next.config.ts",
+    "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
+    "versions": {
+      "ai": "7.0.15",
+      "next": "16.2.10",
+      "react": "19.2.7",
+      "react-dom": "19.2.7"
+    },
+    "allowedChanges": [" M next.config.ts", " M package.json", " M pnpm-lock.yaml"]
+  },
+  "determinism": {
+    "path": "test/corpus/chatbot-determinism.cjs",
+    "sha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006"
+  },
+  "commands": {
+    "consumer": "gh repo clone vercel/chatbot <consumer-root> && git -C <consumer-root> checkout --detach <consumer-commit>",
+    "config": "cp test/corpus/fixtures/chatbot-next.config.ts.txt <consumer-root>/next.config.ts",
+    "package": "git worktree add --detach <package-root> <package-commit>",
+    "overlay": "git -C <package-root> show <source-commit>:<path> > <package-root>/<path>",
+    "build": "npm ci --prefix <package-root> && npm run build --prefix <package-root>",
+    "install": "pnpm --dir <consumer-root> add --save-dev react-fgr@file:<package-root> @react-fgr/next@file:<package-root>/packages/next",
+    "run": "node_modules/.bin/tsx test/corpus/chatbot-arm-runner.ts <consumer-root> <package-root> <arm-id>"
+  },
+  "arms": [
+    {
+      "id": "react-control",
+      "kind": "control",
+      "expected": "pass",
+      "reactFgr": "0",
+      "references": [],
+      "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+      "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+      "packageCommit": "d8a5a777e2806287fe4dd21c7a0ec7fe04847b92",
+      "packageOverlays": []
+    },
+    {
+      "id": "active-candidate",
+      "kind": "candidate",
+      "expected": "empty-ssr",
+      "reactFgr": "1",
+      "references": ["d8a5a777e2806287fe4dd21c7a0ec7fe04847b92"],
+      "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+      "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+      "packageCommit": "d8a5a777e2806287fe4dd21c7a0ec7fe04847b92",
+      "packageOverlays": []
+    },
+    {
+      "id": "reference-50",
+      "kind": "reference",
+      "expected": "empty-ssr",
+      "reactFgr": "1",
+      "references": ["124dfb588be29f6d5604682f1f800768b0075766"],
+      "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+      "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+      "packageCommit": "124dfb588be29f6d5604682f1f800768b0075766",
+      "packageOverlays": []
+    },
+    {
+      "id": "reference-60",
+      "kind": "reference",
+      "expected": "context-failure",
+      "reactFgr": "1",
+      "references": ["a14d15241c635eedb2b3dbfdc2ecf815f3511a78"],
+      "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+      "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+      "packageCommit": "a14d15241c635eedb2b3dbfdc2ecf815f3511a78",
+      "packageOverlays": []
+    },
+    {
+      "id": "reference-50-plus-60",
+      "kind": "composed-reference",
+      "expected": "renderable-failure",
+      "reactFgr": "1",
+      "references": ["124dfb588be29f6d5604682f1f800768b0075766", "a14d15241c635eedb2b3dbfdc2ecf815f3511a78"],
+      "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+      "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+      "packageCommit": "a14d15241c635eedb2b3dbfdc2ecf815f3511a78",
+      "packageOverlays": [
+        {
+          "path": "packages/next/src/index.ts",
+          "sha256": "004d3a90dfbefcea5ec81345911a65a6a9a376dc36b6950d8e502ab36734f9e2",
+          "sourceCommit": "124dfb588be29f6d5604682f1f800768b0075766"
+        }
+      ]
+    }
+  ]
+}

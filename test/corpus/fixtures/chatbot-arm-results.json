@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "consumer": {
+    "repo": "vercel/chatbot",
+    "commit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+    "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7"
+  },
+  "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+  "arms": [
+    {
+      "kind": "control",
+      "references": [],
+      "run": {
+        "schemaVersion": 1,
+        "arm": "react-control",
+        "expected": "pass",
+        "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "provenance": {
+          "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+          "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
+          "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+          "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+          "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
+          "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
+          "reactFgr": "0",
+          "packageCommit": "d8a5a777e2806287fe4dd21c7a0ec7fe04847b92",
+          "packageOverlays": [],
+          "coreArtifactsSha256": "dec0b7320c6ebba073b49690c594ae64735d76c3308956f4174ef4540ed9a97e",
+          "nextArtifactsSha256": "7016bf9bb568bc7f908c139e3abd164b007182cf582c1a80c0d0ca0d2d932fb9"
+        },
+        "server": {
+          "status": 200,
+          "path": "/",
+          "chatRoute": true,
+          "bytes": 71944,
+          "canonicalSha256": "5fb90a3676d12b61d8f415451e2a8b463dbf361b4f54d08ba69ed9a999472227",
+          "semanticSha256": "d0652b1b3020ed722e5a3918a7ca1e99049b7c6e1c75f82cc83fdd192e2b5d34",
+          "emptySlotSignature": [],
+          "inputInServerHtml": false
+        },
+        "browser": {
+          "input": true,
+          "promptSubmitted": true,
+          "promptObserved": true,
+          "weather": true,
+          "weatherInitiallyAbsent": true,
+          "promptBeforeWeather": true,
+          "errorObserved": false,
+          "errorAfterWeather": false,
+          "contextFailure": false,
+          "errors": [],
+          "errorPage": false
+        }
+      }
+    },
+    {
+      "kind": "candidate",
+      "references": ["d8a5a777e2806287fe4dd21c7a0ec7fe04847b92"],
+      "run": {
+        "schemaVersion": 1,
+        "arm": "active-candidate",
+        "expected": "empty-ssr",
+        "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "provenance": {
+          "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+          "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
+          "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+          "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+          "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
+          "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
+          "reactFgr": "1",
+          "packageCommit": "d8a5a777e2806287fe4dd21c7a0ec7fe04847b92",
+          "packageOverlays": [],
+          "coreArtifactsSha256": "dec0b7320c6ebba073b49690c594ae64735d76c3308956f4174ef4540ed9a97e",
+          "nextArtifactsSha256": "7016bf9bb568bc7f908c139e3abd164b007182cf582c1a80c0d0ca0d2d932fb9"
+        },
+        "server": {
+          "status": 200,
+          "path": "/",
+          "chatRoute": true,
+          "bytes": 49900,
+          "canonicalSha256": "a05ae19cfac62cda1afb264b2cf75f41368fecb9f9d7d50c7fb64c95690684a7",
+          "semanticSha256": "26b139beea75148da6a19ac80f68ec5400c8b77ebef3386b18da1e8c76e405c6",
+          "emptySlotSignature": ["fgr-slot:&:/&"],
+          "inputInServerHtml": false
+        },
+        "browser": {
+          "input": false,
+          "promptSubmitted": false,
+          "promptObserved": false,
+          "weather": false,
+          "weatherInitiallyAbsent": true,
+          "promptBeforeWeather": false,
+          "errorObserved": false,
+          "errorAfterWeather": false,
+          "contextFailure": false,
+          "errors": ["Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template)."],
+          "errorPage": false
+        }
+      }
+    },
+    {
+      "kind": "reference",
+      "references": ["124dfb588be29f6d5604682f1f800768b0075766"],
+      "run": {
+        "schemaVersion": 1,
+        "arm": "reference-50",
+        "expected": "empty-ssr",
+        "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "provenance": {
+          "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+          "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
+          "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+          "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+          "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
+          "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
+          "reactFgr": "1",
+          "packageCommit": "124dfb588be29f6d5604682f1f800768b0075766",
+          "packageOverlays": [],
+          "coreArtifactsSha256": "dec0b7320c6ebba073b49690c594ae64735d76c3308956f4174ef4540ed9a97e",
+          "nextArtifactsSha256": "414d6aa025881fa4ef4bb5f205b5c991e5f0992c3f7f2a56e93359e22f894737"
+        },
+        "server": {
+          "status": 200,
+          "path": "/",
+          "chatRoute": true,
+          "bytes": 49900,
+          "canonicalSha256": "9c051bf176607af1d3cfe012548a518c3bc69fd2e2711420a2a823a7a5df245e",
+          "semanticSha256": "26b139beea75148da6a19ac80f68ec5400c8b77ebef3386b18da1e8c76e405c6",
+          "emptySlotSignature": ["fgr-slot:&:/&"],
+          "inputInServerHtml": false
+        },
+        "browser": {
+          "input": false,
+          "promptSubmitted": false,
+          "promptObserved": false,
+          "weather": false,
+          "weatherInitiallyAbsent": true,
+          "promptBeforeWeather": false,
+          "errorObserved": false,
+          "errorAfterWeather": false,
+          "contextFailure": false,
+          "errors": ["Encountered a script tag while rendering React component. Scripts inside React components are never executed when rendering on the client. Consider using template tag instead (https://developer.mozilla.org/en-US/docs/Web/HTML/Element/template)."],
+          "errorPage": false
+        }
+      }
+    },
+    {
+      "kind": "reference",
+      "references": ["a14d15241c635eedb2b3dbfdc2ecf815f3511a78"],
+      "run": {
+        "schemaVersion": 1,
+        "arm": "reference-60",
+        "expected": "context-failure",
+        "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "provenance": {
+          "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+          "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
+          "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+          "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+          "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
+          "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
+          "reactFgr": "1",
+          "packageCommit": "a14d15241c635eedb2b3dbfdc2ecf815f3511a78",
+          "packageOverlays": [],
+          "coreArtifactsSha256": "b4a606d746625cec9dda61e4fc6d7b2f6735f1b1a70acc46ec32e947ddcad71f",
+          "nextArtifactsSha256": "7016bf9bb568bc7f908c139e3abd164b007182cf582c1a80c0d0ca0d2d932fb9"
+        },
+        "server": {
+          "status": 200,
+          "path": "/",
+          "chatRoute": true,
+          "bytes": 79689,
+          "canonicalSha256": "346ab2769b4b8c0b160f1724edb2a116d8147821d8ce93fd5bf554cc2bdcc2ac",
+          "semanticSha256": "d0652b1b3020ed722e5a3918a7ca1e99049b7c6e1c75f82cc83fdd192e2b5d34",
+          "emptySlotSignature": [],
+          "inputInServerHtml": false
+        },
+        "browser": {
+          "input": false,
+          "promptSubmitted": false,
+          "promptObserved": false,
+          "weather": false,
+          "weatherInitiallyAbsent": true,
+          "promptBeforeWeather": false,
+          "errorObserved": true,
+          "errorAfterWeather": false,
+          "contextFailure": true,
+          "errors": ["Cannot read properties of undefined (reading 'files')"],
+          "errorPage": true
+        }
+      }
+    },
+    {
+      "kind": "composed-reference",
+      "references": ["124dfb588be29f6d5604682f1f800768b0075766", "a14d15241c635eedb2b3dbfdc2ecf815f3511a78"],
+      "run": {
+        "schemaVersion": 1,
+        "arm": "reference-50-plus-60",
+        "expected": "renderable-failure",
+        "inputIdentity": "sha256:4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "normalizedInputsSha256": "4b8b8da22b5926e18f38c118f6bd2ea7aee9fea71a58dcb8eeab592c041910ac",
+        "provenance": {
+          "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+          "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
+          "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+          "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+          "versions": { "ai": "7.0.15", "next": "16.2.10", "react": "19.2.7", "react-dom": "19.2.7" },
+          "determinismSha256": "d97333e298d82ebb9a52b0091caac634a846756b455cd870b2ce0b8a4500b006",
+          "reactFgr": "1",
+          "packageCommit": "a14d15241c635eedb2b3dbfdc2ecf815f3511a78",
+          "packageOverlays": [
+            {
+              "path": "packages/next/src/index.ts",
+              "sha256": "004d3a90dfbefcea5ec81345911a65a6a9a376dc36b6950d8e502ab36734f9e2",
+              "sourceCommit": "124dfb588be29f6d5604682f1f800768b0075766"
+            }
+          ],
+          "coreArtifactsSha256": "b4a606d746625cec9dda61e4fc6d7b2f6735f1b1a70acc46ec32e947ddcad71f",
+          "nextArtifactsSha256": "414d6aa025881fa4ef4bb5f205b5c991e5f0992c3f7f2a56e93359e22f894737"
+        },
+        "server": {
+          "status": 200,
+          "path": "/",
+          "chatRoute": true,
+          "bytes": 80307,
+          "canonicalSha256": "2e49791af77cf0dabb38f9092914a2c5b2aa78d01ee232a0b3214a96b73f60fd",
+          "semanticSha256": "ea6a61afe40628616b12dbf09540179a30f1c7a543aa02eb8c644f9f28284107",
+          "emptySlotSignature": [],
+          "inputInServerHtml": true
+        },
+        "browser": {
+          "input": true,
+          "promptSubmitted": true,
+          "promptObserved": true,
+          "weather": true,
+          "weatherInitiallyAbsent": true,
+          "promptBeforeWeather": true,
+          "errorObserved": true,
+          "errorAfterWeather": true,
+          "contextFailure": false,
+          "errors": ["Objects are not valid as a React child (found: [object HTMLDivElement]). If you meant to render a collection of children, use an array instead."],
+          "errorPage": true
+        }
+      }
+    }
+  ]
+}

@@ -149,10 +149,100 @@ function tokenizeServerHtml(input: string): HtmlToken[] {
   return tokens;
 }
 
+function normalizeFrameworkMetadata(tokens: HtmlToken[]): HtmlToken[] {
+  const requestIds = tokens.flatMap((token) => {
+    if (token.type !== "text") return [];
+    const match = /^self\.__next_r="([-A-Za-z0-9_]{21})"$/.exec(token.value);
+    return match ? [match[1]] : [];
+  });
+  if (new Set(requestIds).size > 1) throw new Error("server HTML contains conflicting Next request identities");
+  const requestId = requestIds[0];
+  let inScript = false;
+  return tokens.map((token) => {
+    if (token.type === "start") {
+      if (token.name.toLowerCase() === "script" && !token.selfClosing) inScript = true;
+      return {
+        ...token,
+        attributes: token.attributes.map((attribute) => {
+          const value = attribute.value;
+          if (!value || !/^\/_next\/static\/(chunks|css)\/[^\s"'<>]+$/.test(value)) return attribute;
+          const kind = value.startsWith("/_next/static/css/") ? "css" : "chunks";
+          const extension = /\.(css|js)(?:\?[^\s]*)?$/.exec(value)?.[1] ?? "asset";
+          return { ...attribute, value: `/_next/static/${kind}/<asset.${extension}>` };
+        }),
+      };
+    }
+    if (token.type === "end" && token.name.toLowerCase() === "script") inScript = false;
+    if (inScript && token.type === "text" && requestId && token.value.includes(requestId)) {
+      return { type: "text", value: token.value.replaceAll(requestId, "<request-id>") };
+    }
+    return token;
+  });
+}
+
+function structuralServerTokens(tokens: HtmlToken[]): HtmlToken[] {
+  const generatedIds = new Map<string, string>();
+  for (const token of tokens) {
+    if (token.type !== "start") continue;
+    const id = token.attributes.find((attribute) => attribute.name === "id")?.value;
+    if (id && (/^(?:radix-)?_R_[A-Za-z0-9_:-]+$/.test(id) || /^[BS]:\d+$/.test(id))) {
+      generatedIds.set(id, `<generated-id-${generatedIds.size}>`);
+    }
+  }
+  const result: HtmlToken[] = [];
+  let inHead = false;
+  let inResource = false;
+  for (const token of tokens) {
+    if (token.type === "start" && token.name.toLowerCase() === "head") {
+      inHead = true;
+      continue;
+    }
+    if (token.type === "end" && token.name.toLowerCase() === "head") {
+      inHead = false;
+      continue;
+    }
+    if (inHead) continue;
+    if (token.type === "start" && (token.name.toLowerCase() === "script" || token.name.toLowerCase() === "style" || token.name.toLowerCase() === "template")) {
+      if (!token.selfClosing) inResource = true;
+      continue;
+    }
+    if (token.type === "end" && (token.name.toLowerCase() === "script" || token.name.toLowerCase() === "style" || token.name.toLowerCase() === "template")) {
+      inResource = false;
+      continue;
+    }
+    if (inResource) continue;
+    if (token.type === "comment") continue;
+    if (token.type === "start") {
+      const nextAsset = token.name.toLowerCase() === "link" && token.attributes.some(
+        (attribute) => attribute.name === "href" && attribute.value?.startsWith("/_next/static/") === true,
+      );
+      if (nextAsset) continue;
+      result.push({
+        ...token,
+        attributes: token.attributes
+          .filter((attribute) => attribute.name !== "id" && attribute.name !== "style" && attribute.name !== "nonce")
+          .map((attribute) => {
+            const replacement = attribute.value ? generatedIds.get(attribute.value) : undefined;
+            return replacement ? { ...attribute, value: replacement } : attribute;
+          }),
+      });
+      continue;
+    }
+    result.push(token);
+  }
+  return result;
+}
+
 /** Tokenizes server output without invoking an HTML parser that could repair it. */
 export function canonicalServerHtml(input: string): string {
   if (typeof input !== "string") throw new Error("server HTML must be a string");
-  return `${JSON.stringify({ schemaVersion: 1, tokens: tokenizeServerHtml(input) }, null, 2)}\n`;
+  return `${JSON.stringify({ schemaVersion: 1, tokens: normalizeFrameworkMetadata(tokenizeServerHtml(input)) }, null, 2)}\n`;
+}
+
+/** Preserves authored DOM/text while replacing Next's raw Flight payload bytes with ordered markers. */
+export function canonicalServerStructure(input: string): string {
+  if (typeof input !== "string") throw new Error("server HTML must be a string");
+  return `${JSON.stringify({ schemaVersion: 1, tokens: structuralServerTokens(tokenizeServerHtml(input)) }, null, 2)}\n`;
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };

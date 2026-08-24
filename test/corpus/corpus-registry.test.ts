@@ -7,46 +7,30 @@ const text = readFileSync(new URL("./fixtures/corpus.json", import.meta.url), "u
 const registry = JSON.parse(text);
 
 describe("the Phase 0 corpus registry", () => {
-  it("names every runner and immutable reference while keeping the phase partial", () => {
+  it("names every runner and immutable reference while keeping the consumer gate blocked", () => {
     const result = validateCorpusRegistry(registry, new URL("../..", import.meta.url));
-    expect(result.phase0Foundation).toBe("partial");
+    expect(result.phase0Foundation).toBe("passed");
     expect(result.consumerGate).toBe("blocked");
     expect(result.entries.map((entry) => entry.id)).toEqual([
       "bundle-byte-attribution",
       "compiled-shell-control",
       "ecosystem-browser",
+      "foundation-lock",
       "next-store",
       "react-differentials",
       "reference-context-50",
       "reference-rsc-60",
       "rsc-storefront",
+      "vercel-chatbot-arms",
       "vercel-chatbot-weather",
     ]);
     expect(result.requiredGates.filter((gate) => gate.status !== "passed")).toEqual([
-      {
-        id: "active-candidate-failure-signature",
-        class: "foundation",
-        status: "pending",
-        evidence: "#58 empty SSR signature is diagnosed but not yet a canonical monitored artifact",
-      },
       {
         id: "chatbot-runtime-arms",
         class: "consumer",
         status: "blocked",
         blockerIssue: 58,
-        evidence: "recording has reserved labels only; candidate server output remains empty",
-      },
-      {
-        id: "frozen-foundation-identities",
-        class: "foundation",
-        status: "pending",
-        evidence: "individual identities are pinned; aggregate foundation digest is not yet frozen",
-      },
-      {
-        id: "runnable-reference-runtime-arms",
-        class: "foundation",
-        status: "pending",
-        evidence: "recorded trace is not yet bound to real React-control/#50/#60 consumer runs",
+        evidence: "real active-candidate replay preserves HTTP 200 plus the fgr-slot:&:/& empty-SSR signature and no browser input",
       },
     ]);
   });
@@ -78,7 +62,11 @@ describe("the Phase 0 corpus registry", () => {
     );
 
     const falseFoundation = structuredClone(registry);
-    falseFoundation.phase0Foundation = "passed";
+    const signatureGate = falseFoundation.requiredGates.find(
+      (gate: { id: string }) => gate.id === "active-candidate-failure-signature",
+    );
+    if (!signatureGate) throw new Error("fixture is missing active-candidate-failure-signature");
+    signatureGate.status = "pending";
     expect(() => validateCorpusRegistry(falseFoundation, new URL("../..", import.meta.url))).toThrow(
       "Phase 0A cannot pass while active-candidate-failure-signature is pending",
     );
@@ -92,6 +80,9 @@ describe("the Phase 0 corpus registry", () => {
     for (const gate of falseConsumer.requiredGates) {
       if (gate.class === "consumer") gate.status = "passed";
     }
+    expect(() => validateCorpusRegistry(falseConsumer, new URL("../..", import.meta.url))).not.toThrow();
+
+    falseConsumer.phase0Foundation = "partial";
     expect(() => validateCorpusRegistry(falseConsumer, new URL("../..", import.meta.url))).toThrow(
       "consumer gate cannot pass while Phase 0A foundation is partial",
     );

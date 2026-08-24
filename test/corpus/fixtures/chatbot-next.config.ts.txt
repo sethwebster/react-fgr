@@ -1,0 +1,98 @@
+import { withReactFgr } from "@react-fgr/next";
+import { withBotId } from "botid/next/config";
+import type { NextConfig } from "next";
+
+const basePath = process.env.IS_DEMO === "1" ? "/demo" : "";
+
+const nextConfig: NextConfig = {
+  ...(basePath
+    ? {
+        assetPrefix: "/demo-assets",
+        basePath,
+        redirects: async () => [
+          {
+            basePath: false,
+            destination: basePath,
+            permanent: false,
+            source: "/",
+          },
+        ],
+      }
+    : {}),
+  cacheComponents: true,
+  devIndicators: false,
+  env: {
+    NEXT_PUBLIC_BASE_PATH: basePath,
+  },
+  experimental: {
+    appNewScrollHandler: true,
+    cachedNavigations: true,
+    inlineCss: true,
+    prefetchInlining: true,
+    turbopackFileSystemCacheForDev: true,
+  },
+  images: {
+    remotePatterns: [
+      {
+        hostname: "avatar.vercel.sh",
+      },
+      {
+        hostname: "*.public.blob.vercel-storage.com",
+        protocol: "https",
+      },
+    ],
+  },
+  logging: {
+    fetches: {
+      fullUrl: false,
+    },
+    incomingRequests: false,
+  },
+  poweredByHeader: false,
+  reactCompiler: true,
+};
+
+// Modules the compiler refuses, plus everything joined to them by a local
+// hook import — a hook seam has one convention on both sides, so the whole
+// connected component stays on React together.
+//
+// Roots: computed tags whose value set cannot be established (`Comp`,
+// `MotionComponent`), declared-later `memo(...)` bindings (`HitboxLayer`,
+// `AttachmentPreviewItem`), and hook islands from bare-package hooks with
+// no manifest (`useSWRConfig`, `useChat`, `useActionState`).
+const fgrExcluded: string[] = [
+  "app/(auth)/register/page.tsx",
+  "components/ai-elements/shimmer.tsx",
+  "components/chat/app-sidebar.tsx",
+  "components/chat/chat-header.tsx",
+  "components/chat/data-stream-handler.tsx",
+  "components/chat/data-stream-provider.tsx",
+  "components/chat/document-preview.tsx",
+  "components/chat/message-reasoning.tsx",
+  "components/chat/message.tsx",
+  "components/chat/multimodal-input.tsx",
+  "components/chat/sheet-editor.tsx",
+  "components/chat/shell.tsx",
+  "components/chat/sidebar-history.tsx",
+  "components/chat/toolbar.tsx",
+  "components/chat/version-footer.tsx",
+  "components/chat/visibility-selector.tsx",
+  "components/ui/sidebar.tsx",
+  "hooks/use-active-chat.tsx",
+  "hooks/use-artifact.ts",
+  "hooks/use-auto-resume.ts",
+  "hooks/use-chat-visibility.ts",
+];
+
+const fgrInclude = fgrExcluded.length
+  ? new RegExp(
+      `^(?!.*(?:${fgrExcluded.map((f) => f.replace(/[/.]/g, "\\$&")).join("|")})$).*$`
+    )
+  : undefined;
+
+// react-fgr compiles every other "use client" module to fine-grained execution.
+// REACT_FGR=0 flips the same source back to stock Next on mainline React.
+export default withReactFgr(withBotId(nextConfig), {
+  census: "react-fgr-census.json",
+  ...(fgrInclude ? { include: fgrInclude } : {}),
+});
