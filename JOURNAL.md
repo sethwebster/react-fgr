@@ -3,6 +3,24 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — Ownership resolution accumulates facts; it does not join modes (#70)
+
+Learned: a pairwise conflict table was insufficient. A complete SCC can carry
+`compiled-required`, `explicit-exclude`, and `compiled-unsupported` together,
+which produces two minimal refusal pairs. Semantic impossibility now wins the
+tie deterministically, and projected causes are stable fact IDs rather than
+constraint names. `test/ownership-plan.test.ts` preserves both same-kind fact
+IDs through its cyclic fixture and exercises the triple conflict.
+
+Decided: reject a mode lattice. It would make an opaque value look React-owned
+and let a projection smuggle policy into a join. Facts accumulate to a finite
+fixed point; owner, knowledge, and crossing strategy remain independent.
+
+Deferred: Phase 2 chooses whole-program pre-analysis, optimistic relinking, or
+deferred manifest linking. Whichever mechanism it chooses must implement the
+same invalidation relation and byte-identical plan; Phase 1 does not select a
+mechanism by accident. `docs/ownership-plan.md` records that boundary.
+
 ## 2026-08-24 — Phase 0A passes with failures preserved, not averaged away (#69)
 
 Learned: #50 and #60 are orthogonal interventions, not independently green
