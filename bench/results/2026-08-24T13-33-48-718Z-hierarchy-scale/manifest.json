@@ -1,0 +1,22 @@
+{
+  "timestamp": "2026-08-24T13:33:48.718Z",
+  "mode": "hierarchy-scale",
+  "samples": 2,
+  "scales": [
+    128,
+    512
+  ],
+  "branching": 8,
+  "loadAverage": [
+    2.765625,
+    3.4150390625,
+    3.4423828125
+  ],
+  "commit": "8208fb9b419650591d5ca4e4e47d77cec6c65094",
+  "dirty": true,
+  "browser": "Chrome/152.0.7977.42",
+  "bundle": {
+    "bytes": 18048,
+    "sha256": "c47fd1ae8382da74600e653187cf892ba6bdf04501340282d663bb448ede4886"
+  }
+}

@@ -1,0 +1,174 @@
+# Plan: compiler-recovered hierarchy projections
+
+Date: 2026-08-24. Status: proposed; the behavior is validated by the focused
+hierarchy benchmark linked below.
+
+## Summary
+
+Let static child reads of reactive objects become fine-grained boundaries
+without changing how developers write React:
+
+```tsx
+function Profile() {
+  const [state, setState] = useState({
+    user: { profile: { name: "initial" } },
+    theme: "light",
+  });
+
+  return <span>{state.user.profile.name}</span>;
+}
+```
+
+The compiler should recover `state.user.profile.name` at the reactive view
+sink and cache that expression with the existing `computed` primitive.
+Replacing `state` still checks the projection, but an update to `theme` does
+not propagate past the unchanged `name` value.
+
+## Problem
+
+Today a deep member expression can remain directly dependent on its root object.
+Replacing any sibling in that object wakes downstream work even when the leaf
+value used by the view is unchanged. That makes object-shaped state behave like
+one coarse signal and leaves substantial work on the table.
+
+Developers can create a cutoff manually, but requiring an explicit projection
+for every leaf is verbose and contradicts react-fgr's goal of recovering the
+fine-grained graph from idiomatic React source. The compiler already has the
+scope and dependency information needed to place the cutoff.
+
+## Proposed behavior
+
+At a reactive view expression, recover a static member chain rooted in a
+reactive local value or the component props object:
+
+```tsx
+<span>{format(state.user.profile.name)}</span>
+```
+
+Conceptually lower it to:
+
+```ts
+const _$path = computed(() => readSource(state).user.profile.name);
+bindText(() => format(_$path()));
+```
+
+“Projection” describes the compiler role of this derived value; it does not
+require a new runtime primitive. `computed` already subscribes to the root,
+reevaluates when the root changes, and propagates only when the selected value
+is unequal to its previous value. The generated names and compact-source
+representation are implementation details.
+
+Supported paths are statically knowable property chains:
+
+- dot properties, such as `state.user.name`;
+- string-literal properties, such as `state["user"].name`;
+- numeric-literal properties, canonicalized to JavaScript string keys; and
+- optional member chains when the complete path remains static.
+
+Dynamic keys remain on the existing root-dependent path:
+
+```tsx
+<span>{state[selectedKey]}</span>
+```
+
+That fallback is correct and keeps this PR from inventing dynamic subscription
+semantics.
+
+## Semantic boundaries
+
+- Property access does not become globally reactive. Recovery happens only at
+  compiler-owned reactive view sinks.
+- Event bodies keep their existing render-snapshot semantics; the compiler does
+  not lift paths out of callbacks.
+- Assignment targets, updates, deletion, call/new callees, and tagged-template
+  tags are not projections.
+- Repeated source reads remain repeated projections. Deduplicating
+  `state.value:state.value` would change observable getter evaluation.
+- Row-local expressions remain in the row graph instead of being hoisted into
+  component scope.
+- A source replacement checks every attached projection. Arbitrary
+  setters therefore retain their existing behavior.
+- Equality is shallow at the selected value. There is no recursive comparison
+  of objects.
+
+These rules preserve ordinary object, getter, and snapshot behavior. An
+unsupported shape loses only the optimization; it does not need a diagnostic or
+React bailout.
+
+## PR scope
+
+Include:
+
+- Analysis that identifies eligible static member expressions at view sinks.
+- Compiler-generated memoized derived bindings that use the existing
+  `computed` runtime primitive.
+- The same cutoff for an eligible local member derivation whose downstream work
+  would otherwise subscribe to the root.
+- Compiler tests for inline and local paths, props, optional/static literal
+  keys, dynamic fallback, repeated getters, events, and row scopes.
+- Runtime behavior tests proving unchanged siblings stop before expensive work.
+- The focused 128-leaf sparse-update and full-replacement benchmark evidence.
+
+Non-goals:
+
+- Optimizing dynamic member keys.
+- Changing state write or transaction semantics.
+- Making ordinary property access reactive outside compiler-owned sinks.
+- Recursively comparing selected objects.
+
+## Implementation shape
+
+This should be a compiler-only change:
+
+- In `src/compiler/analyze.ts`, recognize an eligible static member chain and
+  emit a normal derived binding with `memoized: true`.
+- Apply the same rule to named local derivations and paths found directly at
+  reactive view sinks.
+- Keep repeated occurrences as separate derived bindings so getters retain
+  their evaluation count.
+- Use the existing `DerivedBinding` representation and ordinary lowering path.
+- Add no path metadata, runtime helper, or public API.
+
+`src/runtime/signal.ts` should not change. Its existing computed node already
+provides lazy evaluation, equality cutoff, ownership, disposal, errors,
+transitions, and dynamic dependency tracking for getter calls.
+
+## Evidence
+
+The focused browser workload updates one leaf among 128 and makes every leaf's
+downstream work deliberately expensive. Target order rotates within the run,
+DOM output and call counts are correctness gates, and whole-root replacement is
+the adversarial control.
+
+- Sparse expensive calls fell from 128 to 1.
+- Sparse synchronous update and flush fell from 5.12 ms to 0.26 ms with
+  equality projections.
+- The inline compiler-recovery run improved the complete measured operation
+  from 38.27 ms to 32.32 ms, with a 95% difference interval of
+  `[-10.96, -1.38] ms` and Holm-adjusted `p = 0.0003`.
+- Whole-root replacement kept 128 calls in both arms and found no significant
+  loss: 38.16 ms versus 38.94 ms, `p = 0.85`.
+- The inline-recovery fixture added 768 bytes to its production JavaScript
+  bundle (35,695 to 36,463 bytes before compression).
+
+Evidence:
+
+- [Inline recovery browser run](../../bench/results/2026-08-23T10-15-56-962Z-hierarchy/REPORT.md)
+- [Equality projection comparison](../../bench/results/2026-08-23T11-35-18-201Z-hierarchy/REPORT.md)
+
+## Acceptance criteria
+
+Before opening the PR:
+
+1. Ensure eligible inline and local static paths lower through the existing
+   `computed` helper, with no new runtime primitive.
+2. Keep the selected unit native and preserve the existing graph diagnostic
+   vocabulary.
+3. Pass typecheck, the full automated suite, production build, and package
+   dry-run.
+4. Run the focused hierarchy benchmark with identical DOM, sparse call-count,
+   and full-replacement gates passing.
+5. Verify a compiled leaf in the browser: changing one sibling must preserve
+   the unchanged leaf's DOM node and avoid its expensive downstream call.
+6. Confirm dynamic paths, event reads, repeated getters, and opaque setters
+   retain their documented fallback behavior.

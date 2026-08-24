@@ -16,7 +16,7 @@ export function archiveRun(runDirectory) {
 
   // Two-arm controls have their own report shape, so the four-target dashboard
   // does not apply. The modes with an HTML view write it before archiving.
-  if (!["aa", "ab", "hierarchy"].includes(manifest.mode)) {
+  if (!["aa", "ab", "hierarchy", "hierarchy-scale"].includes(manifest.mode)) {
     execFileSync(process.execPath, [join(driverDir, "report-html.mjs"), runDir], {
       stdio: "inherit",
     });

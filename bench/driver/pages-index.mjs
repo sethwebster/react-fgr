@@ -31,6 +31,8 @@ const records = (
               ? "A/A control"
               : manifest.mode === "hierarchy"
                 ? "hierarchy comparison"
+                : manifest.mode === "hierarchy-scale"
+                  ? "hierarchy scale"
               : Number(manifest.cpuThrottle ?? 1) === 1
                 ? "native CPU"
                 : String(manifest.cpuThrottle) + "× CPU",

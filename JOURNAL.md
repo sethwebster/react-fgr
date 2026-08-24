@@ -3,6 +3,40 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-24 — First hierarchy PR stops at equality projections
+
+Decided: keep `useMutableState`, authoritative write paths, inferred spread
+paths, and the source path trie out of the first hierarchy PR. The 8,192-leaf
+scale run proves targeted writes can win on balanced monolithic trees, but the
+128-leaf browser run could not distinguish their paint cost from equality
+projections, and flat writes regressed.
+`reviews/research/2026-08-24-hierarchy-experiments.md` records the attempted
+designs, tradeoffs, and evidence;
+`reviews/plans/2026-08-24-hierarchy-projections.md` owns the narrower PR scope
+and acceptance criteria.
+
+## 2026-08-24 — Hierarchy scales with shape, not store size alone
+
+Learned: the runtime sweep at
+`bench/results/2026-08-24T13-35-55-348Z-hierarchy-scale` passed checksums and
+mechanism gates through 8,192 leaves and explains the 128-leaf tie. A flat
+root keeps both approaches O(N): one mutable write copied 8,193 properties and
+took 2.72 ms versus 1.78 ms for 8,192 equality projections. An 8-way balanced
+root copied only 35 properties, so mutable took 0.007 ms versus 1.16 ms for
+projections; ten balanced writes took 0.060 versus 0.940 ms. The ten-write flat
+case exposed repeated COW of the same wide parent (22.34 versus 8.80 ms).
+
+Learned: independent sources remained the ceiling at roughly 0.001–0.003 ms
+and used about 3.1 MiB at 8,192 leaves versus 7.5 MiB for equality projections
+and 9.8 MiB for path projections. Full replacement is adversarial for the path
+trie: balanced mutable was 2.60 ms versus 2.06 ms for equality projections.
+
+Decided: describe authoritative hierarchy as a monolithic balanced-store
+feature, not a general large-app speedup. Idiomatic split FGR sources remain
+simpler, faster, and smaller. Deferred: a transaction-local draft could clone
+shared ancestors once for multiple writes, but the flat-store loss does not
+justify that additional mechanism without a real consumer workload.
+
 ## 2026-08-24 — Authoritative mutable writes prove safe hierarchy
 
 Learned: a compiler-only `useMutableState` can turn

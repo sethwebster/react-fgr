@@ -139,6 +139,14 @@ controls for the case where every projection changes. It is a hierarchy
 mechanism prototype, not yet the full React/React Compiler/depth matrix
 described above.
 
+`bench/driver/hierarchy-scale.mjs` isolates the runtime scaling question with
+128–8,192 observed leaves. It compares flat and balanced 8-way immutable roots
+against independent sources, gates selector and sink execution counts, and
+measures one write, ten transactional writes, full replacement, setup, heap,
+and a secondary paint check. This deliberately separates path shape from total
+store size: flat copy-on-write and root selectors are both O(N), while balanced
+copy-on-write depends on branching and depth.
+
 ### 3.3 `adversarial` — where fgr should be neutral or lose
 
 Published in the bench report (`bench/results/*/REPORT.md`) with the same

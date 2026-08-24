@@ -1,0 +1,6533 @@
+{
+  "correctness": {
+    "ok": true,
+    "cases": {
+      "flat-128-current": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          },
+          "sparse-ten": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "flat-128-projection": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 128,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 128,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "flat-128-inferred": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "flat-128-mutable": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "flat-128-distributed": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 0,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 0,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 0,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "balanced-128-current": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          },
+          "sparse-ten": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "balanced-128-projection": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 128,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 128,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "balanced-128-inferred": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "balanced-128-mutable": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 128,
+            "sinkRuns": 128
+          }
+        },
+        "checksum": 8267
+      },
+      "flat-512-current": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          },
+          "sparse-ten": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "flat-512-projection": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 512,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 512,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "flat-512-inferred": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "flat-512-mutable": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "flat-512-distributed": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 0,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 0,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 0,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "balanced-512-current": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          },
+          "sparse-ten": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "balanced-512-projection": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 512,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 512,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "balanced-512-inferred": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      },
+      "balanced-512-mutable": {
+        "observed": {
+          "sparse-one": {
+            "selectorRuns": 1,
+            "sinkRuns": 1
+          },
+          "sparse-ten": {
+            "selectorRuns": 10,
+            "sinkRuns": 10
+          },
+          "full-replace": {
+            "selectorRuns": 512,
+            "sinkRuns": 512
+          }
+        },
+        "checksum": 131339
+      }
+    }
+  },
+  "measurements": {
+    "flat-128-sparse-one": {
+      "current": [
+        {
+          "ms": 0.0234375
+        },
+        {
+          "ms": 0.022058823529411766
+        },
+        {
+          "ms": 0.022727272727272728
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.028846153846153848
+        },
+        {
+          "ms": 0.025
+        },
+        {
+          "ms": 0.023809523809523808
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.0036319612590799033
+        },
+        {
+          "ms": 0.0037313432835820895
+        },
+        {
+          "ms": 0.003246753246753247
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.03571428571428571
+        },
+        {
+          "ms": 0.0375
+        },
+        {
+          "ms": 0.0375
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005399999976158142
+        },
+        {
+          "ms": 0.0006002400960384153
+        },
+        {
+          "ms": 0.0005399999976158142
+        }
+      ]
+    },
+    "flat-128-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.041666666666666664
+        },
+        {
+          "ms": 0.04054054054054054
+        },
+        {
+          "ms": 0.03974358928509247
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.046875
+        },
+        {
+          "ms": 0.045454545454545456
+        },
+        {
+          "ms": 0.04285714285714286
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.028846153846153848
+        },
+        {
+          "ms": 0.029411764705882353
+        },
+        {
+          "ms": 0.02727272727272727
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.3999999985098839
+        },
+        {
+          "ms": 0.375
+        },
+        {
+          "ms": 0.35
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002564102564102564
+        },
+        {
+          "ms": 0.002276176024279211
+        },
+        {
+          "ms": 0.002336448598130841
+        }
+      ]
+    },
+    "flat-128-full-replace": {
+      "current": [
+        {
+          "ms": 0.015957446808510637
+        },
+        {
+          "ms": 0.014563106796116505
+        },
+        {
+          "ms": 0.014705882352941176
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.027777777777777776
+        },
+        {
+          "ms": 0.036585365853658534
+        },
+        {
+          "ms": 0.02830188679245283
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.03571428571428571
+        },
+        {
+          "ms": 0.03409090909090909
+        },
+        {
+          "ms": 0.02830188679245283
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.038461538461538464
+        },
+        {
+          "ms": 0.03488372093023256
+        },
+        {
+          "ms": 0.039473684210526314
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.009433962264150943
+        },
+        {
+          "ms": 0.009202453987730062
+        },
+        {
+          "ms": 0.01048951048951049
+        }
+      ]
+    },
+    "balanced-128-sparse-one": {
+      "current": [
+        {
+          "ms": 0.015957446808510637
+        },
+        {
+          "ms": 0.016129032258064516
+        },
+        {
+          "ms": 0.016666666666666666
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.02027027027027027
+        },
+        {
+          "ms": 0.02
+        },
+        {
+          "ms": 0.0189873417721519
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.0010087424344317419
+        },
+        {
+          "ms": 0.0009855453350854138
+        },
+        {
+          "ms": 0.0010224948875255625
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.004021447721179625
+        },
+        {
+          "ms": 0.003865979381443299
+        },
+        {
+          "ms": 0.0037974683544303796
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005399999976158142
+        },
+        {
+          "ms": 0.0006002400960384153
+        },
+        {
+          "ms": 0.0005399999976158142
+        }
+      ]
+    },
+    "balanced-128-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.016129032258064516
+        },
+        {
+          "ms": 0.015625
+        },
+        {
+          "ms": 0.015151515151515152
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.018292682926829267
+        },
+        {
+          "ms": 0.017241379310344827
+        },
+        {
+          "ms": 0.01764705882352941
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.006880733944954129
+        },
+        {
+          "ms": 0.006880733944954129
+        },
+        {
+          "ms": 0.006072874493927126
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.03409090909090909
+        },
+        {
+          "ms": 0.03488372093023256
+        },
+        {
+          "ms": 0.03260869565217391
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002564102564102564
+        },
+        {
+          "ms": 0.002276176024279211
+        },
+        {
+          "ms": 0.002336448598130841
+        }
+      ]
+    },
+    "balanced-128-full-replace": {
+      "current": [
+        {
+          "ms": 0.016129032258064516
+        },
+        {
+          "ms": 0.015789473684210527
+        },
+        {
+          "ms": 0.016853932584269662
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.025423728813559324
+        },
+        {
+          "ms": 0.025
+        },
+        {
+          "ms": 0.02459016393442623
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.030612244897959183
+        },
+        {
+          "ms": 0.029411764705882353
+        },
+        {
+          "ms": 0.028846153846153848
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.03409090909090909
+        },
+        {
+          "ms": 0.03409090909090909
+        },
+        {
+          "ms": 0.03571428571428571
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.009433962264150943
+        },
+        {
+          "ms": 0.009202453987730062
+        },
+        {
+          "ms": 0.01048951048951049
+        }
+      ]
+    },
+    "flat-512-sparse-one": {
+      "current": [
+        {
+          "ms": 0.125
+        },
+        {
+          "ms": 0.1
+        },
+        {
+          "ms": 0.10714285714285714
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.125
+        },
+        {
+          "ms": 0.11923077014776376
+        },
+        {
+          "ms": 0.11923077014776376
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.024218750186264515
+        },
+        {
+          "ms": 0.025423728813559324
+        },
+        {
+          "ms": 0.025
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.16999999880790712
+        },
+        {
+          "ms": 0.16666666666666666
+        },
+        {
+          "ms": 0.1550000011920929
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005199999928474427
+        },
+        {
+          "ms": 0.0005
+        },
+        {
+          "ms": 0.0006012024048096192
+        }
+      ]
+    },
+    "flat-512-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.32999999523162843
+        },
+        {
+          "ms": 0.3
+        },
+        {
+          "ms": 0.30999999642372134
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.3300000011920929
+        },
+        {
+          "ms": 0.3199999988079071
+        },
+        {
+          "ms": 0.3199999988079071
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.20625000074505806
+        },
+        {
+          "ms": 0.20624999701976776
+        },
+        {
+          "ms": 0.22142857313156128
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 1.7000000178813934
+        },
+        {
+          "ms": 1.5
+        },
+        {
+          "ms": 1.5
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002533783783783784
+        },
+        {
+          "ms": 0.002170767004341534
+        },
+        {
+          "ms": 0.0024154589371980675
+        }
+      ]
+    },
+    "flat-512-full-replace": {
+      "current": [
+        {
+          "ms": 0.09375
+        },
+        {
+          "ms": 0.07749999910593033
+        },
+        {
+          "ms": 0.08611111177338494
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.12307692261842582
+        },
+        {
+          "ms": 0.12307692261842582
+        },
+        {
+          "ms": 0.125
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.15
+        },
+        {
+          "ms": 0.14090909199281174
+        },
+        {
+          "ms": 0.15
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.15999999940395354
+        },
+        {
+          "ms": 0.16666666666666666
+        },
+        {
+          "ms": 0.16666666666666666
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.04705882335410399
+        },
+        {
+          "ms": 0.038461538461538464
+        },
+        {
+          "ms": 0.041666666666666664
+        }
+      ]
+    },
+    "balanced-512-sparse-one": {
+      "current": [
+        {
+          "ms": 0.06521739130434782
+        },
+        {
+          "ms": 0.075
+        },
+        {
+          "ms": 0.06818181818181818
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.075
+        },
+        {
+          "ms": 0.07894736842105263
+        },
+        {
+          "ms": 0.08823529411764706
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.0014299332697807435
+        },
+        {
+          "ms": 0.0013032145960034753
+        },
+        {
+          "ms": 0.0014478764478764478
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.00510204081632653
+        },
+        {
+          "ms": 0.004807692307692308
+        },
+        {
+          "ms": 0.0049504950495049506
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005199999928474427
+        },
+        {
+          "ms": 0.0005
+        },
+        {
+          "ms": 0.0006012024048096192
+        }
+      ]
+    },
+    "balanced-512-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.05172413793103448
+        },
+        {
+          "ms": 0.05172413793103448
+        },
+        {
+          "ms": 0.05
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.06521739130434782
+        },
+        {
+          "ms": 0.06
+        },
+        {
+          "ms": 0.0625
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.007978723404255319
+        },
+        {
+          "ms": 0.007653061224489796
+        },
+        {
+          "ms": 0.007246376811594203
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.039473684210526314
+        },
+        {
+          "ms": 0.038461538461538464
+        },
+        {
+          "ms": 0.036904762188593544
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002533783783783784
+        },
+        {
+          "ms": 0.002170767004341534
+        },
+        {
+          "ms": 0.0024154589371980675
+        }
+      ]
+    },
+    "balanced-512-full-replace": {
+      "current": [
+        {
+          "ms": 0.06818181818181818
+        },
+        {
+          "ms": 0.06521739130434782
+        },
+        {
+          "ms": 0.06458333383003871
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.09375
+        },
+        {
+          "ms": 0.10333333412806193
+        },
+        {
+          "ms": 0.1
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.13333333283662796
+        },
+        {
+          "ms": 0.12307692261842582
+        },
+        {
+          "ms": 0.12307692261842582
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.1600000023841858
+        },
+        {
+          "ms": 0.14545454491268506
+        },
+        {
+          "ms": 0.13636363636363635
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.04705882335410399
+        },
+        {
+          "ms": 0.038461538461538464
+        },
+        {
+          "ms": 0.041666666666666664
+        }
+      ]
+    }
+  },
+  "setupMeasurements": {
+    "flat-128-setup": {
+      "current": [
+        {
+          "ms": 0
+        },
+        {
+          "ms": 0.09999996423721313
+        },
+        {
+          "ms": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.09999996423721313
+        },
+        {
+          "ms": 0.19999998807907104
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0
+        },
+        {
+          "ms": 0.10000002384185791
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.10000002384185791
+        },
+        {
+          "ms": 0
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.10000002384185791
+        },
+        {
+          "ms": 0
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ]
+    },
+    "balanced-128-setup": {
+      "current": [
+        {
+          "ms": 0.19999998807907104
+        },
+        {
+          "ms": 0.10000002384185791
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0
+        },
+        {
+          "ms": 0.09999996423721313
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.10000002384185791
+        },
+        {
+          "ms": 0.10000002384185791
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0
+        },
+        {
+          "ms": 0.09999996423721313
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.10000002384185791
+        },
+        {
+          "ms": 0
+        },
+        {
+          "ms": 0.10000002384185791
+        }
+      ]
+    },
+    "flat-512-setup": {
+      "current": [
+        {
+          "ms": 0.40000003576278687
+        },
+        {
+          "ms": 0.30000001192092896
+        },
+        {
+          "ms": 0.40000003576278687
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.2999999523162842
+        },
+        {
+          "ms": 0.5999999642372131
+        },
+        {
+          "ms": 0.6000000238418579
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.3999999761581421
+        },
+        {
+          "ms": 0.5
+        },
+        {
+          "ms": 0.3999999761581421
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.5
+        },
+        {
+          "ms": 0.3999999761581421
+        },
+        {
+          "ms": 0.5
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.20000004768371582
+        },
+        {
+          "ms": 0.19999998807907104
+        },
+        {
+          "ms": 0.19999998807907104
+        }
+      ]
+    },
+    "balanced-512-setup": {
+      "current": [
+        {
+          "ms": 0.3999999761581421
+        },
+        {
+          "ms": 0.30000001192092896
+        },
+        {
+          "ms": 0.3999999761581421
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.3999999761581421
+        },
+        {
+          "ms": 0.2999999523162842
+        },
+        {
+          "ms": 0.40000003576278687
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.40000003576278687
+        },
+        {
+          "ms": 0.3999999761581421
+        },
+        {
+          "ms": 0.5
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.3999999761581421
+        },
+        {
+          "ms": 0.30000001192092896
+        },
+        {
+          "ms": 0.5
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.20000004768371582
+        },
+        {
+          "ms": 0.19999998807907104
+        },
+        {
+          "ms": 0.19999998807907104
+        }
+      ]
+    }
+  },
+  "heapMeasurements": {
+    "flat-128-heap": {
+      "current": [
+        {
+          "ms": 61308
+        },
+        {
+          "ms": 61308
+        },
+        {
+          "ms": 61308
+        }
+      ],
+      "projection": [
+        {
+          "ms": 94488
+        },
+        {
+          "ms": 95024
+        },
+        {
+          "ms": 95024
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 145224
+        },
+        {
+          "ms": 145684
+        },
+        {
+          "ms": 145236
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 145696
+        },
+        {
+          "ms": 145696
+        },
+        {
+          "ms": 145236
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 49056
+        },
+        {
+          "ms": 49068
+        },
+        {
+          "ms": 49068
+        }
+      ]
+    },
+    "balanced-128-heap": {
+      "current": [
+        {
+          "ms": 76124
+        },
+        {
+          "ms": 81708
+        },
+        {
+          "ms": 76112
+        }
+      ],
+      "projection": [
+        {
+          "ms": 109852
+        },
+        {
+          "ms": 109840
+        },
+        {
+          "ms": 109852
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 166452
+        },
+        {
+          "ms": 166440
+        },
+        {
+          "ms": 166452
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 166452
+        },
+        {
+          "ms": 166452
+        },
+        {
+          "ms": 166452
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 49056
+        },
+        {
+          "ms": 49068
+        },
+        {
+          "ms": 49068
+        }
+      ]
+    },
+    "flat-512-heap": {
+      "current": [
+        {
+          "ms": 378508
+        },
+        {
+          "ms": 377944
+        },
+        {
+          "ms": 378540
+        }
+      ],
+      "projection": [
+        {
+          "ms": 512460
+        },
+        {
+          "ms": 512544
+        },
+        {
+          "ms": 512544
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 715376
+        },
+        {
+          "ms": 672268
+        },
+        {
+          "ms": 672268
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 715376
+        },
+        {
+          "ms": 672268
+        },
+        {
+          "ms": 676508
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 202652
+        },
+        {
+          "ms": 202708
+        },
+        {
+          "ms": 202680
+        }
+      ]
+    },
+    "balanced-512-heap": {
+      "current": [
+        {
+          "ms": 304248
+        },
+        {
+          "ms": 304248
+        },
+        {
+          "ms": 304248
+        }
+      ],
+      "projection": [
+        {
+          "ms": 438076
+        },
+        {
+          "ms": 438048
+        },
+        {
+          "ms": 438076
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 664824
+        },
+        {
+          "ms": 601356
+        },
+        {
+          "ms": 601356
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 607132
+        },
+        {
+          "ms": 601344
+        },
+        {
+          "ms": 616340
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 202652
+        },
+        {
+          "ms": 202708
+        },
+        {
+          "ms": 202680
+        }
+      ]
+    }
+  },
+  "paintMeasurements": {
+    "flat-512-paint": {
+      "current": [
+        {
+          "ms": 21.600000023841858
+        },
+        {
+          "ms": 21.900000035762787
+        },
+        {
+          "ms": 22
+        }
+      ],
+      "projection": [
+        {
+          "ms": 21.600000023841858
+        },
+        {
+          "ms": 21.5
+        },
+        {
+          "ms": 21.400000035762787
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 21.599999964237213
+        },
+        {
+          "ms": 21.5
+        },
+        {
+          "ms": 21.80000001192093
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 20.899999976158142
+        },
+        {
+          "ms": 21.80000001192093
+        },
+        {
+          "ms": 21.80000001192093
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 21.900000035762787
+        },
+        {
+          "ms": 22.5
+        },
+        {
+          "ms": 21.399999976158142
+        }
+      ]
+    },
+    "balanced-512-paint": {
+      "current": [
+        {
+          "ms": 21.899999976158142
+        },
+        {
+          "ms": 22
+        },
+        {
+          "ms": 21.80000001192093
+        }
+      ],
+      "projection": [
+        {
+          "ms": 22
+        },
+        {
+          "ms": 21.799999952316284
+        },
+        {
+          "ms": 21.899999976158142
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 21.899999976158142
+        },
+        {
+          "ms": 21.700000047683716
+        },
+        {
+          "ms": 21.80000001192093
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 21.399999976158142
+        },
+        {
+          "ms": 21.700000047683716
+        },
+        {
+          "ms": 21.69999998807907
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 21.900000035762787
+        },
+        {
+          "ms": 22.5
+        },
+        {
+          "ms": 21.399999976158142
+        }
+      ]
+    }
+  },
+  "mechanisms": {
+    "flat-128-sparse-one": {
+      "current": [
+        {
+          "ms": 0.0234375,
+          "iterations": 128,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.022058823529411766,
+          "iterations": 136,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.022727272727272728,
+          "iterations": 132,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.028846153846153848,
+          "iterations": 104,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.025,
+          "iterations": 120,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.023809523809523808,
+          "iterations": 126,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.0036319612590799033,
+          "iterations": 826,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0037313432835820895,
+          "iterations": 804,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.003246753246753247,
+          "iterations": 924,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.03571428571428571,
+          "iterations": 84,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 129
+        },
+        {
+          "ms": 0.0375,
+          "iterations": 80,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 129
+        },
+        {
+          "ms": 0.0375,
+          "iterations": 80,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 129
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005399999976158142,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0006002400960384153,
+          "iterations": 4998,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0005399999976158142,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "flat-128-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.041666666666666664,
+          "iterations": 72,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.04054054054054054,
+          "iterations": 74,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.03974358928509247,
+          "iterations": 78,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.046875,
+          "iterations": 64,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.045454545454545456,
+          "iterations": 66,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.04285714285714286,
+          "iterations": 70,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.028846153846153848,
+          "iterations": 104,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.029411764705882353,
+          "iterations": 102,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.02727272727272727,
+          "iterations": 110,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.3999999985098839,
+          "iterations": 8,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 1290
+        },
+        {
+          "ms": 0.375,
+          "iterations": 8,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 1290
+        },
+        {
+          "ms": 0.35,
+          "iterations": 10,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 1290
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002564102564102564,
+          "iterations": 1170,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.002276176024279211,
+          "iterations": 1318,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.002336448598130841,
+          "iterations": 1284,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "flat-128-full-replace": {
+      "current": [
+        {
+          "ms": 0.015957446808510637,
+          "iterations": 188,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.014563106796116505,
+          "iterations": 206,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.014705882352941176,
+          "iterations": 204,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.027777777777777776,
+          "iterations": 108,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.036585365853658534,
+          "iterations": 82,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.02830188679245283,
+          "iterations": 106,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.03571428571428571,
+          "iterations": 84,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.02830188679245283,
+          "iterations": 106,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.038461538461538464,
+          "iterations": 78,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 256
+        },
+        {
+          "ms": 0.03488372093023256,
+          "iterations": 86,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 256
+        },
+        {
+          "ms": 0.039473684210526314,
+          "iterations": 76,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 256
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.009433962264150943,
+          "iterations": 318,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.009202453987730062,
+          "iterations": 326,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.01048951048951049,
+          "iterations": 286,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "balanced-128-sparse-one": {
+      "current": [
+        {
+          "ms": 0.015957446808510637,
+          "iterations": 188,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.016129032258064516,
+          "iterations": 186,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.016666666666666666,
+          "iterations": 180,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.02027027027027027,
+          "iterations": 148,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.02,
+          "iterations": 150,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0189873417721519,
+          "iterations": 158,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.0010087424344317419,
+          "iterations": 2974,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0009855453350854138,
+          "iterations": 3044,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0010224948875255625,
+          "iterations": 2934,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.004021447721179625,
+          "iterations": 746,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 19
+        },
+        {
+          "ms": 0.003865979381443299,
+          "iterations": 776,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 19
+        },
+        {
+          "ms": 0.0037974683544303796,
+          "iterations": 790,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 19
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005399999976158142,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0006002400960384153,
+          "iterations": 4998,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0005399999976158142,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "balanced-128-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.016129032258064516,
+          "iterations": 186,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.015625,
+          "iterations": 192,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.015151515151515152,
+          "iterations": 198,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.018292682926829267,
+          "iterations": 164,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.017241379310344827,
+          "iterations": 174,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.01764705882352941,
+          "iterations": 170,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.006880733944954129,
+          "iterations": 436,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.006880733944954129,
+          "iterations": 436,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.006072874493927126,
+          "iterations": 494,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 190
+        },
+        {
+          "ms": 0.03488372093023256,
+          "iterations": 86,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 190
+        },
+        {
+          "ms": 0.03260869565217391,
+          "iterations": 92,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 190
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002564102564102564,
+          "iterations": 1170,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.002276176024279211,
+          "iterations": 1318,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.002336448598130841,
+          "iterations": 1284,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "balanced-128-full-replace": {
+      "current": [
+        {
+          "ms": 0.016129032258064516,
+          "iterations": 186,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.015789473684210527,
+          "iterations": 190,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.016853932584269662,
+          "iterations": 178,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.025423728813559324,
+          "iterations": 118,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.025,
+          "iterations": 120,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.02459016393442623,
+          "iterations": 122,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.030612244897959183,
+          "iterations": 98,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.029411764705882353,
+          "iterations": 102,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.028846153846153848,
+          "iterations": 104,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 274
+        },
+        {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 274
+        },
+        {
+          "ms": 0.03571428571428571,
+          "iterations": 84,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 274
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.009433962264150943,
+          "iterations": 318,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.009202453987730062,
+          "iterations": 326,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.01048951048951049,
+          "iterations": 286,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "flat-512-sparse-one": {
+      "current": [
+        {
+          "ms": 0.125,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.1,
+          "iterations": 30,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.10714285714285714,
+          "iterations": 28,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.125,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.11923077014776376,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.11923077014776376,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.024218750186264515,
+          "iterations": 128,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.025423728813559324,
+          "iterations": 118,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.025,
+          "iterations": 120,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.16999999880790712,
+          "iterations": 20,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 513
+        },
+        {
+          "ms": 0.16666666666666666,
+          "iterations": 18,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 513
+        },
+        {
+          "ms": 0.1550000011920929,
+          "iterations": 20,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 513
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005199999928474427,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0005,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0006012024048096192,
+          "iterations": 4990,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "flat-512-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.32999999523162843,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.3,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.30999999642372134,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.3300000011920929,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.3199999988079071,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.3199999988079071,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.20625000074505806,
+          "iterations": 16,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.20624999701976776,
+          "iterations": 16,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.22142857313156128,
+          "iterations": 14,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 1.7000000178813934,
+          "iterations": 2,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 5130
+        },
+        {
+          "ms": 1.5,
+          "iterations": 2,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 5130
+        },
+        {
+          "ms": 1.5,
+          "iterations": 2,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 5130
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002533783783783784,
+          "iterations": 1184,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.002170767004341534,
+          "iterations": 1382,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0024154589371980675,
+          "iterations": 1242,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "flat-512-full-replace": {
+      "current": [
+        {
+          "ms": 0.09375,
+          "iterations": 32,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.07749999910593033,
+          "iterations": 40,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.08611111177338494,
+          "iterations": 36,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.125,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.15,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.14090909199281174,
+          "iterations": 22,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.15,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.15999999940395354,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1024
+        },
+        {
+          "ms": 0.16666666666666666,
+          "iterations": 18,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1024
+        },
+        {
+          "ms": 0.16666666666666666,
+          "iterations": 18,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1024
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.04705882335410399,
+          "iterations": 68,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.038461538461538464,
+          "iterations": 78,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.041666666666666664,
+          "iterations": 72,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "balanced-512-sparse-one": {
+      "current": [
+        {
+          "ms": 0.06521739130434782,
+          "iterations": 46,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.075,
+          "iterations": 40,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.06818181818181818,
+          "iterations": 44,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.075,
+          "iterations": 40,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.07894736842105263,
+          "iterations": 38,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.08823529411764706,
+          "iterations": 34,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.0014299332697807435,
+          "iterations": 2098,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0013032145960034753,
+          "iterations": 2302,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0014478764478764478,
+          "iterations": 2072,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.00510204081632653,
+          "iterations": 588,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 25
+        },
+        {
+          "ms": 0.004807692307692308,
+          "iterations": 624,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 25
+        },
+        {
+          "ms": 0.0049504950495049506,
+          "iterations": 606,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 25
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.0005199999928474427,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0005,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0006012024048096192,
+          "iterations": 4990,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "balanced-512-sparse-ten": {
+      "current": [
+        {
+          "ms": 0.05172413793103448,
+          "iterations": 58,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.05172413793103448,
+          "iterations": 58,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.05,
+          "iterations": 60,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.06521739130434782,
+          "iterations": 46,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.06,
+          "iterations": 50,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0625,
+          "iterations": 48,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.007978723404255319,
+          "iterations": 376,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.007653061224489796,
+          "iterations": 392,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.007246376811594203,
+          "iterations": 414,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.039473684210526314,
+          "iterations": 76,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 250
+        },
+        {
+          "ms": 0.038461538461538464,
+          "iterations": 78,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 250
+        },
+        {
+          "ms": 0.036904762188593544,
+          "iterations": 84,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 250
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.002533783783783784,
+          "iterations": 1184,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.002170767004341534,
+          "iterations": 1382,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.0024154589371980675,
+          "iterations": 1242,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        }
+      ]
+    },
+    "balanced-512-full-replace": {
+      "current": [
+        {
+          "ms": 0.06818181818181818,
+          "iterations": 44,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.06521739130434782,
+          "iterations": 46,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.06458333383003871,
+          "iterations": 48,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "projection": [
+        {
+          "ms": 0.09375,
+          "iterations": 32,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.10333333412806193,
+          "iterations": 30,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.1,
+          "iterations": 30,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "inferred": [
+        {
+          "ms": 0.13333333283662796,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      ],
+      "mutable": [
+        {
+          "ms": 0.1600000023841858,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1096
+        },
+        {
+          "ms": 0.14545454491268506,
+          "iterations": 22,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1096
+        },
+        {
+          "ms": 0.13636363636363635,
+          "iterations": 22,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1096
+        }
+      ],
+      "distributed": [
+        {
+          "ms": 0.04705882335410399,
+          "iterations": 68,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.038461538461538464,
+          "iterations": 78,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        },
+        {
+          "ms": 0.041666666666666664,
+          "iterations": 72,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        }
+      ]
+    }
+  },
+  "comparisons": {
+    "current": [
+      {
+        "op": "flat-128-sparse-one",
+        "baselineMedian": 0.022727272727272728,
+        "candidateMedian": 0.0375,
+        "ratio": 1.65,
+        "diffCI": {
+          "lo": 0.012276785714285712,
+          "hi": 0.015441176470588232
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-sparse-ten",
+        "baselineMedian": 0.04054054054054054,
+        "candidateMedian": 0.375,
+        "ratio": 9.25,
+        "diffCI": {
+          "lo": 0.3083333333333333,
+          "hi": 0.3602564092247914
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-full-replace",
+        "baselineMedian": 0.014705882352941176,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 2.6153846153846154,
+        "diffCI": {
+          "lo": 0.01892627412172192,
+          "hi": 0.02491057741440981
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-one",
+        "baselineMedian": 0.016129032258064516,
+        "candidateMedian": 0.003865979381443299,
+        "ratio": 0.23969072164948454,
+        "diffCI": {
+          "lo": -0.012869198312236287,
+          "hi": -0.011935999087331013
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-ten",
+        "baselineMedian": 0.015625,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 2.1818181818181817,
+        "diffCI": {
+          "lo": 0.016479663394109396,
+          "hi": 0.019732205778717406
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-full-replace",
+        "baselineMedian": 0.016129032258064516,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 2.1136363636363638,
+        "diffCI": {
+          "lo": 0.017236976506639426,
+          "hi": 0.019924812030075185
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-one",
+        "baselineMedian": 0.10714285714285714,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 1.5555555555555556,
+        "diffCI": {
+          "lo": 0.030000001192092896,
+          "hi": 0.06999999880790711
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-ten",
+        "baselineMedian": 0.30999999642372134,
+        "candidateMedian": 1.5,
+        "ratio": 4.838709733240562,
+        "diffCI": {
+          "lo": 1.1700000047683716,
+          "hi": 1.4000000178813934
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-full-replace",
+        "baselineMedian": 0.08611111177338494,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 1.9354838560820866,
+        "diffCI": {
+          "lo": 0.06624999940395354,
+          "hi": 0.08916666756073632
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-one",
+        "baselineMedian": 0.06818181818181818,
+        "candidateMedian": 0.0049504950495049506,
+        "ratio": 0.07260726072607261,
+        "diffCI": {
+          "lo": -0.07019230769230769,
+          "hi": -0.060115350488021295
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-ten",
+        "baselineMedian": 0.05172413793103448,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 0.7435897435897436,
+        "diffCI": {
+          "lo": -0.014819375742440938,
+          "hi": -0.01052631578947369
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-full-replace",
+        "baselineMedian": 0.06521739130434782,
+        "candidateMedian": 0.14545454491268506,
+        "ratio": 2.230303021994504,
+        "diffCI": {
+          "lo": 0.06818181818181818,
+          "hi": 0.09541666855414709
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      }
+    ],
+    "projection": [
+      {
+        "op": "flat-128-sparse-one",
+        "baselineMedian": 0.025,
+        "candidateMedian": 0.0375,
+        "ratio": 1.4999999999999998,
+        "diffCI": {
+          "lo": 0.0068681318681318645,
+          "hi": 0.01369047619047619
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-sparse-ten",
+        "baselineMedian": 0.045454545454545456,
+        "candidateMedian": 0.375,
+        "ratio": 8.25,
+        "diffCI": {
+          "lo": 0.303125,
+          "hi": 0.357142855652741
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-full-replace",
+        "baselineMedian": 0.02830188679245283,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 1.358974358974359,
+        "diffCI": {
+          "lo": -0.0017016449234259767,
+          "hi": 0.011695906432748537
+        },
+        "p": 0.20128993550322483,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-one",
+        "baselineMedian": 0.02,
+        "candidateMedian": 0.003865979381443299,
+        "ratio": 0.19329896907216496,
+        "diffCI": {
+          "lo": -0.016472801915839892,
+          "hi": -0.014965894050972275
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-ten",
+        "baselineMedian": 0.01764705882352941,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 1.9318181818181817,
+        "diffCI": {
+          "lo": 0.014316012725344645,
+          "hi": 0.01764234161988773
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-full-replace",
+        "baselineMedian": 0.025,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 1.3636363636363635,
+        "diffCI": {
+          "lo": 0.008667180277349765,
+          "hi": 0.011124121779859483
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-one",
+        "baselineMedian": 0.11923077014776376,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 1.3978494516148405,
+        "diffCI": {
+          "lo": 0.030000001192092896,
+          "hi": 0.050769228660143356
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-ten",
+        "baselineMedian": 0.3199999988079071,
+        "candidateMedian": 1.5,
+        "ratio": 4.687500017462298,
+        "diffCI": {
+          "lo": 1.169999998807907,
+          "hi": 1.3800000190734862
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-full-replace",
+        "baselineMedian": 0.12307692261842582,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 1.3541666717113305,
+        "diffCI": {
+          "lo": 0.03499999940395354,
+          "hi": 0.04358974404824084
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-one",
+        "baselineMedian": 0.07894736842105263,
+        "candidateMedian": 0.0049504950495049506,
+        "ratio": 0.06270627062706272,
+        "diffCI": {
+          "lo": -0.08342760180995476,
+          "hi": -0.06989795918367346
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-ten",
+        "baselineMedian": 0.0625,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 0.6153846153846154,
+        "diffCI": {
+          "lo": -0.02831262911575428,
+          "hi": -0.020526315789473684
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-full-replace",
+        "baselineMedian": 0.1,
+        "candidateMedian": 0.14545454491268506,
+        "ratio": 1.4545454491268506,
+        "diffCI": {
+          "lo": 0.03303030223557442,
+          "hi": 0.0662500023841858
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      }
+    ],
+    "inferred": [
+      {
+        "op": "flat-128-sparse-one",
+        "baselineMedian": 0.0036319612590799033,
+        "candidateMedian": 0.0375,
+        "ratio": 10.325,
+        "diffCI": {
+          "lo": 0.031982942430703626,
+          "hi": 0.03425324675324675
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-sparse-ten",
+        "baselineMedian": 0.028846153846153848,
+        "candidateMedian": 0.375,
+        "ratio": 13,
+        "diffCI": {
+          "lo": 0.3205882352941176,
+          "hi": 0.3727272712371566
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-full-replace",
+        "baselineMedian": 0.03409090909090909,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 1.1282051282051284,
+        "diffCI": {
+          "lo": -0.0008305647840531546,
+          "hi": 0.011171797418073483
+        },
+        "p": 0.20048997550122494,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-one",
+        "baselineMedian": 0.0010087424344317419,
+        "candidateMedian": 0.003865979381443299,
+        "ratio": 3.8324742268041234,
+        "diffCI": {
+          "lo": 0.002774973466904817,
+          "hi": 0.003035902386094211
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-ten",
+        "baselineMedian": 0.006880733944954129,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 4.954545454545454,
+        "diffCI": {
+          "lo": 0.025727961707219783,
+          "hi": 0.02881084643630543
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-full-replace",
+        "baselineMedian": 0.029411764705882353,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 1.159090909090909,
+        "diffCI": {
+          "lo": 0.0034786641929499054,
+          "hi": 0.0068681318681318645
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-one",
+        "baselineMedian": 0.025,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 6.666666666666666,
+        "diffCI": {
+          "lo": 0.12957627237853359,
+          "hi": 0.1457812486216426
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-ten",
+        "baselineMedian": 0.20625000074505806,
+        "candidateMedian": 1.5,
+        "ratio": 7.272727246455253,
+        "diffCI": {
+          "lo": 1.2785714268684387,
+          "hi": 1.4937500208616257
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-full-replace",
+        "baselineMedian": 0.15,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 1.1111111111111112,
+        "diffCI": {
+          "lo": 0.009999999403953547,
+          "hi": 0.02575757467385492
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-one",
+        "baselineMedian": 0.0014299332697807435,
+        "candidateMedian": 0.0049504950495049506,
+        "ratio": 3.4620462046204623,
+        "diffCI": {
+          "lo": 0.0033598158598158604,
+          "hi": 0.003798826220323055
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-ten",
+        "baselineMedian": 0.007653061224489796,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 5.025641025641026,
+        "diffCI": {
+          "lo": 0.028926038784338227,
+          "hi": 0.03222730739893211
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-full-replace",
+        "baselineMedian": 0.12307692261842582,
+        "candidateMedian": 0.14545454491268506,
+        "ratio": 1.1818181818181819,
+        "diffCI": {
+          "lo": 0.0030303035270083933,
+          "hi": 0.03692307976575998
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      }
+    ],
+    "distributed": [
+      {
+        "op": "flat-128-sparse-one",
+        "baselineMedian": 0.0005399999976158142,
+        "candidateMedian": 0.0375,
+        "ratio": 69.4444447510527,
+        "diffCI": {
+          "lo": 0.0351140456182473,
+          "hi": 0.03696000000238418
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-sparse-ten",
+        "baselineMedian": 0.002336448598130841,
+        "candidateMedian": 0.375,
+        "ratio": 160.5,
+        "diffCI": {
+          "lo": 0.3474358974358974,
+          "hi": 0.39772382248560467
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-128-full-replace",
+        "baselineMedian": 0.009433962264150943,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 4.0769230769230775,
+        "diffCI": {
+          "lo": 0.02439421044072207,
+          "hi": 0.03027123022279625
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-one",
+        "baselineMedian": 0.0005399999976158142,
+        "candidateMedian": 0.003865979381443299,
+        "ratio": 7.15922110835595,
+        "diffCI": {
+          "lo": 0.0031972282583919644,
+          "hi": 0.003481447723563811
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-sparse-ten",
+        "baselineMedian": 0.002336448598130841,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 14.590909090909092,
+        "diffCI": {
+          "lo": 0.030044593088071347,
+          "hi": 0.03260754490595335
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-128-full-replace",
+        "baselineMedian": 0.009433962264150943,
+        "candidateMedian": 0.03409090909090909,
+        "ratio": 3.6136363636363633,
+        "diffCI": {
+          "lo": 0.0236013986013986,
+          "hi": 0.02651183172655565
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-one",
+        "baselineMedian": 0.0005199999928474427,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 320.5128249214481,
+        "diffCI": {
+          "lo": 0.15439879878728327,
+          "hi": 0.16949999880790712
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-sparse-ten",
+        "baselineMedian": 0.0024154589371980675,
+        "candidateMedian": 1.5,
+        "ratio": 621,
+        "diffCI": {
+          "lo": 1.4974662162162162,
+          "hi": 1.6978292508770518
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "flat-512-full-replace",
+        "baselineMedian": 0.041666666666666664,
+        "candidateMedian": 0.16666666666666666,
+        "ratio": 4,
+        "diffCI": {
+          "lo": 0.11294117604984955,
+          "hi": 0.1282051282051282
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-one",
+        "baselineMedian": 0.0005199999928474427,
+        "candidateMedian": 0.0049504950495049506,
+        "ratio": 9.520182918458856,
+        "diffCI": {
+          "lo": 0.004206489902882689,
+          "hi": 0.004602040816326531
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-sparse-ten",
+        "baselineMedian": 0.0024154589371980675,
+        "candidateMedian": 0.038461538461538464,
+        "ratio": 15.923076923076925,
+        "diffCI": {
+          "lo": 0.03437097840480976,
+          "hi": 0.03730291720618478
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      },
+      {
+        "op": "balanced-512-full-replace",
+        "baselineMedian": 0.041666666666666664,
+        "candidateMedian": 0.14545454491268506,
+        "ratio": 3.4909090779044414,
+        "diffCI": {
+          "lo": 0.08930481300953236,
+          "hi": 0.12153846392264733
+        },
+        "p": 0.09984500774961252,
+        "pAdj": 1,
+        "significant": false
+      }
+    ]
+  },
+  "raw": [
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.09999996423721313,
+      "heapBytes": 94488,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.028846153846153848,
+          "iterations": 104,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.046875,
+          "iterations": 64,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.027777777777777776,
+          "iterations": 108,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 22696
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0,
+      "heapBytes": 145224,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0036319612590799033,
+          "iterations": 826,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.028846153846153848,
+          "iterations": 104,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.03571428571428571,
+          "iterations": 84,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 20746
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 145696,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.03571428571428571,
+          "iterations": 84,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 129
+        },
+        "sparse-ten": {
+          "ms": 0.3999999985098839,
+          "iterations": 8,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 1290
+        },
+        "full-replace": {
+          "ms": 0.038461538461538464,
+          "iterations": 78,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 256
+        }
+      },
+      "paintMs": null,
+      "checksum": 18276
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.19999998807907104,
+      "heapBytes": 76124,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.015957446808510637,
+          "iterations": 188,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.016129032258064516,
+          "iterations": 186,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.016129032258064516,
+          "iterations": 186,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 33984
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0,
+      "heapBytes": 109852,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.02027027027027027,
+          "iterations": 148,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.018292682926829267,
+          "iterations": 164,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.025423728813559324,
+          "iterations": 118,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 25020
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 166452,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0010087424344317419,
+          "iterations": 2974,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.006880733944954129,
+          "iterations": 436,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.030612244897959183,
+          "iterations": 98,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 28006
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0,
+      "heapBytes": 166452,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.004021447721179625,
+          "iterations": 746,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 19
+        },
+        "sparse-ten": {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 190
+        },
+        "full-replace": {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 274
+        }
+      },
+      "paintMs": null,
+      "checksum": 21018
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "distributed",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 49056,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0005399999976158142,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.002564102564102564,
+          "iterations": 1170,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.009433962264150943,
+          "iterations": 318,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 65532
+    },
+    {
+      "sample": 1,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0,
+      "heapBytes": 61308,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0234375,
+          "iterations": 128,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.041666666666666664,
+          "iterations": 72,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.015957446808510637,
+          "iterations": 188,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 33040
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 145684,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0037313432835820895,
+          "iterations": 804,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.029411764705882353,
+          "iterations": 102,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 21216
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0,
+      "heapBytes": 145696,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0375,
+          "iterations": 80,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 129
+        },
+        "sparse-ten": {
+          "ms": 0.375,
+          "iterations": 8,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 1290
+        },
+        "full-replace": {
+          "ms": 0.03488372093023256,
+          "iterations": 86,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 256
+        }
+      },
+      "paintMs": null,
+      "checksum": 19296
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 81708,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.016129032258064516,
+          "iterations": 186,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.015625,
+          "iterations": 192,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.015789473684210527,
+          "iterations": 190,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 34554
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.09999996423721313,
+      "heapBytes": 109840,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.02,
+          "iterations": 150,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.017241379310344827,
+          "iterations": 174,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.025,
+          "iterations": 120,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 25378
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 166440,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0009855453350854138,
+          "iterations": 3044,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.006880733944954129,
+          "iterations": 436,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.029411764705882353,
+          "iterations": 102,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 28588
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.09999996423721313,
+      "heapBytes": 166452,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.003865979381443299,
+          "iterations": 776,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 19
+        },
+        "sparse-ten": {
+          "ms": 0.03488372093023256,
+          "iterations": 86,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 190
+        },
+        "full-replace": {
+          "ms": 0.03409090909090909,
+          "iterations": 88,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 274
+        }
+      },
+      "paintMs": null,
+      "checksum": 21028
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "distributed",
+      "iterations": 2,
+      "setupMs": 0,
+      "heapBytes": 49068,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0006002400960384153,
+          "iterations": 4998,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.002276176024279211,
+          "iterations": 1318,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.009202453987730062,
+          "iterations": 326,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 68034
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.09999996423721313,
+      "heapBytes": 61308,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.022058823529411766,
+          "iterations": 136,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.04054054054054054,
+          "iterations": 74,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.014563106796116505,
+          "iterations": 206,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 35372
+    },
+    {
+      "sample": 2,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.19999998807907104,
+      "heapBytes": 95024,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.025,
+          "iterations": 120,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.045454545454545456,
+          "iterations": 66,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.036585365853658534,
+          "iterations": 82,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 19404
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 145236,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0375,
+          "iterations": 80,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 129
+        },
+        "sparse-ten": {
+          "ms": 0.35,
+          "iterations": 10,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 1290
+        },
+        "full-replace": {
+          "ms": 0.039473684210526314,
+          "iterations": 76,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 256
+        }
+      },
+      "paintMs": null,
+      "checksum": 18036
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 76112,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.016666666666666666,
+          "iterations": 180,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.015151515151515152,
+          "iterations": 198,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.016853932584269662,
+          "iterations": 178,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 33072
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 109852,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0189873417721519,
+          "iterations": 158,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.01764705882352941,
+          "iterations": 170,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.02459016393442623,
+          "iterations": 122,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 25602
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 166452,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0010224948875255625,
+          "iterations": 2934,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.006072874493927126,
+          "iterations": 494,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.028846153846153848,
+          "iterations": 104,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 29314
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "balanced",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 166452,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0037974683544303796,
+          "iterations": 790,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 19
+        },
+        "sparse-ten": {
+          "ms": 0.03260869565217391,
+          "iterations": 92,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 190
+        },
+        "full-replace": {
+          "ms": 0.03571428571428571,
+          "iterations": 84,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 274
+        }
+      },
+      "paintMs": null,
+      "checksum": 20590
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "distributed",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 49068,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0005399999976158142,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.002336448598130841,
+          "iterations": 1284,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.01048951048951049,
+          "iterations": 286,
+          "selectorRuns": 0,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 128,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 62576
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0,
+      "heapBytes": 61308,
+      "liveComputations": 128,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.022727272727272728,
+          "iterations": 132,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.03974358928509247,
+          "iterations": 78,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.014705882352941176,
+          "iterations": 204,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 0,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 35152
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 95024,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.023809523809523808,
+          "iterations": 126,
+          "selectorRuns": 128,
+          "sinkRuns": 1,
+          "computations": 128,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.04285714285714286,
+          "iterations": 70,
+          "selectorRuns": 128,
+          "sinkRuns": 10,
+          "computations": 128,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.02830188679245283,
+          "iterations": 106,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 22522
+    },
+    {
+      "sample": 3,
+      "leaves": 128,
+      "shape": "flat",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.10000002384185791,
+      "heapBytes": 145236,
+      "liveComputations": 256,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.003246753246753247,
+          "iterations": 924,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.02727272727272727,
+          "iterations": 110,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.02830188679245283,
+          "iterations": 106,
+          "selectorRuns": 128,
+          "sinkRuns": 128,
+          "computations": 128,
+          "effects": 128,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": null,
+      "checksum": 23720
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.2999999523162842,
+      "heapBytes": 512460,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.125,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.3300000011920929,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.600000023841858,
+      "checksum": 144253
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 715376,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.024218750186264515,
+          "iterations": 128,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.20625000074505806,
+          "iterations": 16,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.15,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.599999964237213,
+      "checksum": 141345
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.5,
+      "heapBytes": 715376,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.16999999880790712,
+          "iterations": 20,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 513
+        },
+        "sparse-ten": {
+          "ms": 1.7000000178813934,
+          "iterations": 2,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 5130
+        },
+        "full-replace": {
+          "ms": 0.15999999940395354,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1024
+        }
+      },
+      "paintMs": 20.899999976158142,
+      "checksum": 141097
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 304248,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.06521739130434782,
+          "iterations": 46,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.05172413793103448,
+          "iterations": 58,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.06818181818181818,
+          "iterations": 44,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.899999976158142,
+      "checksum": 153971
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 438076,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.075,
+          "iterations": 40,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.06521739130434782,
+          "iterations": 46,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.09375,
+          "iterations": 32,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 22,
+      "checksum": 147701
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.40000003576278687,
+      "heapBytes": 664824,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0014299332697807435,
+          "iterations": 2098,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.007978723404255319,
+          "iterations": 376,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.13333333283662796,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.899999976158142,
+      "checksum": 148963
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 607132,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.00510204081632653,
+          "iterations": 588,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 25
+        },
+        "sparse-ten": {
+          "ms": 0.039473684210526314,
+          "iterations": 76,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 250
+        },
+        "full-replace": {
+          "ms": 0.1600000023841858,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1096
+        }
+      },
+      "paintMs": 21.399999976158142,
+      "checksum": 142405
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "distributed",
+      "iterations": 2,
+      "setupMs": 0.20000004768371582,
+      "heapBytes": 202652,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0005199999928474427,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.002533783783783784,
+          "iterations": 1184,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.04705882335410399,
+          "iterations": 68,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.900000035762787,
+      "checksum": 182473
+    },
+    {
+      "sample": 1,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.40000003576278687,
+      "heapBytes": 378508,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.125,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.32999999523162843,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.09375,
+          "iterations": 32,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.600000023841858,
+      "checksum": 147325
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.5,
+      "heapBytes": 672268,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.025423728813559324,
+          "iterations": 118,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.20624999701976776,
+          "iterations": 16,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.14090909199281174,
+          "iterations": 22,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.5,
+      "checksum": 142359
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 672268,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.16666666666666666,
+          "iterations": 18,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 513
+        },
+        "sparse-ten": {
+          "ms": 1.5,
+          "iterations": 2,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 5130
+        },
+        "full-replace": {
+          "ms": 0.16666666666666666,
+          "iterations": 18,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1024
+        }
+      },
+      "paintMs": 21.80000001192093,
+      "checksum": 140071
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.30000001192092896,
+      "heapBytes": 304248,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.075,
+          "iterations": 40,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.05172413793103448,
+          "iterations": 58,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.06521739130434782,
+          "iterations": 46,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 22,
+      "checksum": 154989
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.2999999523162842,
+      "heapBytes": 438048,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.07894736842105263,
+          "iterations": 38,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.06,
+          "iterations": 50,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.10333333412806193,
+          "iterations": 30,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.799999952316284,
+      "checksum": 146715
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 601356,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0013032145960034753,
+          "iterations": 2302,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.007653061224489796,
+          "iterations": 392,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.700000047683716,
+      "checksum": 150351
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.30000001192092896,
+      "heapBytes": 601344,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.004807692307692308,
+          "iterations": 624,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 25
+        },
+        "sparse-ten": {
+          "ms": 0.038461538461538464,
+          "iterations": 78,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 250
+        },
+        "full-replace": {
+          "ms": 0.14545454491268506,
+          "iterations": 22,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1096
+        }
+      },
+      "paintMs": 21.700000047683716,
+      "checksum": 143485
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "distributed",
+      "iterations": 2,
+      "setupMs": 0.19999998807907104,
+      "heapBytes": 202708,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0005,
+          "iterations": 5000,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.002170767004341534,
+          "iterations": 1382,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.038461538461538464,
+          "iterations": 78,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 22.5,
+      "checksum": 189573
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.30000001192092896,
+      "heapBytes": 377944,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.1,
+          "iterations": 30,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.3,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.07749999910593033,
+          "iterations": 40,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.900000035762787,
+      "checksum": 151427
+    },
+    {
+      "sample": 2,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.5999999642372131,
+      "heapBytes": 512544,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.11923077014776376,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.3199999988079071,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.5,
+      "checksum": 144255
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.5,
+      "heapBytes": 676508,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.1550000011920929,
+          "iterations": 20,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 513
+        },
+        "sparse-ten": {
+          "ms": 1.5,
+          "iterations": 2,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 5130
+        },
+        "full-replace": {
+          "ms": 0.16666666666666666,
+          "iterations": 18,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1024
+        }
+      },
+      "paintMs": 21.80000001192093,
+      "checksum": 140073
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 304248,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.06818181818181818,
+          "iterations": 44,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.05,
+          "iterations": 60,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.06458333383003871,
+          "iterations": 48,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.80000001192093,
+      "checksum": 156037
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.40000003576278687,
+      "heapBytes": 438076,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.08823529411764706,
+          "iterations": 34,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.0625,
+          "iterations": 48,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.1,
+          "iterations": 30,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.899999976158142,
+      "checksum": 146691
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.5,
+      "heapBytes": 601356,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0014478764478764478,
+          "iterations": 2072,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.007246376811594203,
+          "iterations": 414,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.12307692261842582,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.80000001192093,
+      "checksum": 150341
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "balanced",
+      "mode": "mutable",
+      "iterations": 2,
+      "setupMs": 0.5,
+      "heapBytes": 616340,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0049504950495049506,
+          "iterations": 606,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 25
+        },
+        "sparse-ten": {
+          "ms": 0.036904762188593544,
+          "iterations": 84,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 250
+        },
+        "full-replace": {
+          "ms": 0.13636363636363635,
+          "iterations": 22,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 1096
+        }
+      },
+      "paintMs": 21.69999998807907,
+      "checksum": 143527
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "distributed",
+      "iterations": 2,
+      "setupMs": 0.19999998807907104,
+      "heapBytes": 202680,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.0006012024048096192,
+          "iterations": 4990,
+          "selectorRuns": 0,
+          "sinkRuns": 1,
+          "computations": 0,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.0024154589371980675,
+          "iterations": 1242,
+          "selectorRuns": 0,
+          "sinkRuns": 10,
+          "computations": 0,
+          "effects": 10,
+          "writes": 10,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.041666666666666664,
+          "iterations": 72,
+          "selectorRuns": 0,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 512,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.399999976158142,
+      "checksum": 185091
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "current",
+      "iterations": 2,
+      "setupMs": 0.40000003576278687,
+      "heapBytes": 378540,
+      "liveComputations": 512,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.10714285714285714,
+          "iterations": 28,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.30999999642372134,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.08611111177338494,
+          "iterations": 36,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 0,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 22,
+      "checksum": 149377
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "projection",
+      "iterations": 2,
+      "setupMs": 0.6000000238418579,
+      "heapBytes": 512544,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.11923077014776376,
+          "iterations": 26,
+          "selectorRuns": 512,
+          "sinkRuns": 1,
+          "computations": 512,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.3199999988079071,
+          "iterations": 10,
+          "selectorRuns": 512,
+          "sinkRuns": 10,
+          "computations": 512,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.125,
+          "iterations": 24,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.400000035762787,
+      "checksum": 143231
+    },
+    {
+      "sample": 3,
+      "leaves": 512,
+      "shape": "flat",
+      "mode": "inferred",
+      "iterations": 2,
+      "setupMs": 0.3999999761581421,
+      "heapBytes": 672268,
+      "liveComputations": 1024,
+      "operations": {
+        "sparse-one": {
+          "ms": 0.025,
+          "iterations": 120,
+          "selectorRuns": 1,
+          "sinkRuns": 1,
+          "computations": 1,
+          "effects": 1,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "sparse-ten": {
+          "ms": 0.22142857313156128,
+          "iterations": 14,
+          "selectorRuns": 10,
+          "sinkRuns": 10,
+          "computations": 10,
+          "effects": 10,
+          "writes": 1,
+          "copyProperties": 0
+        },
+        "full-replace": {
+          "ms": 0.15,
+          "iterations": 20,
+          "selectorRuns": 512,
+          "sinkRuns": 512,
+          "computations": 512,
+          "effects": 512,
+          "writes": 1,
+          "copyProperties": 0
+        }
+      },
+      "paintMs": 21.80000001192093,
+      "checksum": 141317
+    }
+  ]
+}
