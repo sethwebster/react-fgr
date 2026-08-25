@@ -5,6 +5,7 @@ import * as runtime from "../src/runtime/index.js";
 import * as reactCompat from "../src/runtime/react.js";
 import { renderToString } from "../src/runtime/server.js";
 import { hydrate } from "../src/runtime/hydrate.js";
+import { flushEventCheckpoint } from "./harness.js";
 
 /**
  * Spread-carrying elements hydrate by adoption (#41): the template keeps the
@@ -81,10 +82,12 @@ describe("spread elements hydrate by adoption", () => {
 
     // The lazy slot still materializes in order after adoption.
     container.querySelector<HTMLElement>("#toggle")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(container.querySelector("#lazy")?.textContent).toBe("open");
 
     // And a forwarded prop keeps updating the adopted element fine-grained.
     container.querySelector<HTMLElement>("#drive")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(container.querySelector("label input")).toBe(serverField);
     expect(serverField?.getAttribute("placeholder")).toBe("end");
 
@@ -146,6 +149,7 @@ describe("spread elements hydrate by adoption", () => {
     expect(container.querySelector("input")).toBe(serverField);
     expect(serverField?.getAttribute("id")).toBe("body");
     container.querySelector<HTMLElement>("#drive")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(container.querySelector("input")).toBe(serverField);
     expect(serverField?.getAttribute("placeholder")).toBe("p1");
     expect(serverField?.getAttribute("id")).toBe("body");
@@ -167,6 +171,7 @@ describe("spread elements hydrate by adoption", () => {
     const proto = Object.getPrototypeOf(input);
     Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(input, "typed");
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushEventCheckpoint();
     expect(container.querySelector("#echo")?.textContent).toBe("typed");
     dispose();
   });
@@ -185,6 +190,7 @@ describe("spread elements hydrate by adoption", () => {
     const child = container.querySelector("#spread-child");
     expect(child?.textContent).toBe("0");
     child?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(container.querySelector("#spread-child")).toBe(child);
     expect(child?.textContent).toBe("1");
     dispose();

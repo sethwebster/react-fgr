@@ -196,9 +196,11 @@ describe("React parent, fine-grained child", () => {
 
   it("keeps a mixed React-owned host projection live without the server adapter", async () => {
     let setups = 0;
+    const captures: string[] = [];
     const layouts: Array<string | null> = [];
     const cleanups: Array<string | null> = [];
     (globalThis as any).recordProjectionSetup = () => { setups++; };
+    (globalThis as any).recordProjectionCapture = (id: string) => { captures.push(id); };
     (globalThis as any).recordProjectionLayout = (node: HTMLElement | null) => {
       layouts.push(node?.id ?? null);
       return () => cleanups.push(node?.id ?? null);
@@ -212,7 +214,7 @@ describe("React parent, fine-grained child", () => {
         const shell = useRef(null);
         useLayoutEffect(() => recordProjectionLayout(shell.current), []);
         return (
-          <section id="mixed-client-shell" ref={shell}>
+          <section id="mixed-client-shell" ref={shell} onClickCapture={(event) => recordProjectionCapture(event.currentTarget.id)}>
             <button id="mixed-client-bump" onClick={() => setCount(count + 1)}>{count}</button>
             <input id="mixed-client-input" readOnly tabIndex={0} value={text} onChange={(event) => setText(event.currentTarget.value)} />
             <output id="mixed-client-text">{text}</output>
@@ -259,6 +261,7 @@ describe("React parent, fine-grained child", () => {
       await tick();
     });
     expect(container.querySelector("#mixed-client-bump")?.textContent).toBe("1");
+    expect(captures).toEqual(["mixed-client-shell"]);
     expect(container.querySelector("#mixed-client-shell")).toBe(shell);
     expect(container.querySelector("#mixed-client-child")).toBe(child);
     expect(setups).toBe(committedSetups);

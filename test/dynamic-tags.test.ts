@@ -6,7 +6,7 @@ import * as reactCompat from "../src/runtime/react.js";
 import { renderToString } from "../src/runtime/server.js";
 import { hydrate } from "../src/runtime/hydrate.js";
 import "../src/runtime/react-server.js";
-import { build, mount, tick } from "./harness.js";
+import { build, flushEventCheckpoint, mount, tick } from "./harness.js";
 
 /**
  * Dynamic component tags (#44). Two shapes:
@@ -488,6 +488,7 @@ describe("dispatched tags hydrate per arm", () => {
     const el = container.querySelector("#c") as HTMLElement;
     expect(el.textContent).toBe("0");
     el.dispatchEvent(new Event("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(container.querySelector("#c")!.textContent).toBe("1");
     // Adoption, not replacement: the clicked node is still the document's.
     expect(container.querySelector("#c")).toBe(el);

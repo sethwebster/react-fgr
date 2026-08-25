@@ -94,14 +94,26 @@ people learn to skip.
 
 ## Partial — works, with a stated limit
 
-- **Phase 7A urgent event transactions are oracle-frozen but not implemented.**
-  A real Chromium fixture independently serves React 19.2.8 development and
-  production builds with Strict Mode off. Both reproduce the same nine-step
+- **Phase 7A urgent event transactions are partially implemented.** A scripted
+  compiled delegated capture/target/bubble dispatch now shares one entry
+  snapshot and one first-write microtask checkpoint. The immutable React 19.2.8
+  development and production Chromium arms and the compiled arm reproduce the
+  same nine-step
   capture/native-target/throw/bubble/after-dispatch/layout/passive/caller-
-  microtask trace and final DOM for #92's minimized three-handler case. The
-  current compiled runtime still publishes after each generated handler; no
-  scheduling parity claim is made until the same immutable fixture runs against
-  the compiled arm (`test/react-event-transaction-oracle.test.ts`,
+  microtask trace and final DOM twice per build for scripted `dispatchEvent`.
+  A separately frozen trusted `page.click` row proves React and react-fgr both
+  publish capture's `1` before the native target, then bubble's `3`; it is not
+  normalized into the scripted one-checkpoint trace. Trusted rows also preserve
+  the removed native path, refresh a handler replaced by capture's committed
+  state, fire controlled text `onChange` once, and compose a functional updater
+  queued before the first write to one commit at `6`; live spread and React-
+  owned projection controls cover capture handler storage. Separate scripted
+  rows preserve the same removed path but run the original handler before its
+  replacement commits. The full #92 matrix is
+  still open: equality/work attribution, synchronous controlled restoration,
+  propagation, all 13 discrete event types, checkpoint failures, and later-
+  event reuse are not yet claimed (`test/react-event-transaction-oracle.test.ts`,
+  `test/event-transaction.test.ts`,
   `test/differential/fixtures/react-event-transaction-oracle.json`).
 - **Server rendering, hydration and the bridge seam** work together, so a
   compiled tree renders and hydrates on its own *and* inside a React tree.

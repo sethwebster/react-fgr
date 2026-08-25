@@ -6,7 +6,7 @@ import * as reactCompat from "../src/runtime/react.js";
 import { renderToString } from "../src/runtime/server.js";
 import { serverDocument } from "../src/runtime/server-dom.js";
 import { hydrate } from "../src/runtime/hydrate.js";
-import { build, compileModule, mount } from "./harness.js";
+import { build, compileModule, flushEventCheckpoint, mount } from "./harness.js";
 
 /**
  * `createPortal(children, container)` — React-DOM's call form of the runtime's
@@ -241,6 +241,7 @@ describe("createPortal hydration", () => {
 
     // Updates after adoption stay fine-grained on both sides of the portal.
     container.querySelector("button")!.dispatchEvent(new Event("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(container.querySelector("#host")!.textContent).toBe("1");
     expect(target.querySelector("#out")!.textContent).toBe("1");
 

@@ -43,6 +43,216 @@
         ],
         "dom": "3"
       }
+    },
+    "trusted-click-two-checkpoint": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "error-capture:0",
+          "layout:1",
+          "passive:1",
+          "native-target:dom=1",
+          "error-inner:1",
+          "window-error:event-boom",
+          "error-outer:1",
+          "layout:3",
+          "passive:3",
+          "document-bubble:dom=3",
+          "document-bubble-microtask:dom=3"
+        ],
+        "dom": "3"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "error-capture:0",
+          "layout:1",
+          "passive:1",
+          "native-target:dom=1",
+          "error-inner:1",
+          "window-error:event-boom",
+          "error-outer:1",
+          "layout:3",
+          "passive:3",
+          "document-bubble:dom=3",
+          "document-bubble-microtask:dom=3"
+        ],
+        "dom": "3"
+      }
+    },
+    "trusted-input-change": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "change:seed->seedX"
+        ],
+        "dom": "seedX",
+        "input": "seedX"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "change:seed->seedX"
+        ],
+        "dom": "seedX",
+        "input": "seedX"
+      }
+    },
+    "trusted-path-snapshot": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "path-capture:path-outer",
+          "path-target:path-target",
+          "path-bubble:path-parent",
+          "path-bubble:path-outer"
+        ],
+        "dom": "removed"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "path-capture:path-outer",
+          "path-target:path-target",
+          "path-bubble:path-parent",
+          "path-bubble:path-outer"
+        ],
+        "dom": "removed"
+      }
+    },
+    "trusted-handler-snapshot": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "handler-capture:handler-outer",
+          "handler-replacement",
+          "handler-bubble:handler-outer"
+        ],
+        "dom": "replacement"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "handler-capture:handler-outer",
+          "handler-replacement",
+          "handler-bubble:handler-outer"
+        ],
+        "dom": "replacement"
+      }
+    },
+    "trusted-prewrite-microtask": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "queued-layout:6"
+        ],
+        "dom": "6"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "queued-layout:6"
+        ],
+        "dom": "6"
+      }
+    },
+    "scripted-path-snapshot": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "path-capture:path-outer",
+          "path-target:path-target",
+          "path-bubble:path-parent",
+          "path-bubble:path-outer"
+        ],
+        "dom": "removed"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "path-capture:path-outer",
+          "path-target:path-target",
+          "path-bubble:path-parent",
+          "path-bubble:path-outer"
+        ],
+        "dom": "removed"
+      }
+    },
+    "scripted-handler-snapshot": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "handler-capture:handler-outer",
+          "handler-original:dom=original",
+          "handler-bubble:handler-outer"
+        ],
+        "dom": "replacement"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "handler-capture:handler-outer",
+          "handler-original:dom=original",
+          "handler-bubble:handler-outer"
+        ],
+        "dom": "replacement"
+      }
     }
   }
 }

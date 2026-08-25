@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { build, mount, tick } from "./harness.js";
+import { build, flushEventCheckpoint, mount, tick } from "./harness.js";
 import { h } from "../src/runtime/index.js";
 
 const source = readFileSync(join(process.cwd(), "examples/app.tsx"), "utf8");
@@ -56,6 +56,7 @@ describe("the example app", () => {
     // not on the DOM `change` event. `.click()` performs the activation
     // behaviour, so the box toggles and the event carries the new value.
     view.find('li:nth-child(2) input[type="checkbox"]').click();
+    flushEventCheckpoint();
     await tick();
     expect(view.find(".legacy").textContent).toContain("2 left");
     // The island re-renders on a prop change, as a React component does.
@@ -84,6 +85,7 @@ describe("the example app", () => {
     // not on the DOM `change` event. `.click()` performs the activation
     // behaviour, so the box toggles and the event carries the new value.
     view.find('li:nth-child(2) input[type="checkbox"]').click();
+    flushEventCheckpoint();
 
     expect(view.find(".stats").textContent).toBe("2 items left of 4");
     expect([...view.container.querySelectorAll("li")][1]).toBe(rows[1]);
@@ -99,15 +101,18 @@ describe("the example app", () => {
     const filter = view.find(".filter") as HTMLInputElement;
     filter.value = "key";
     filter.dispatchEvent(new Event("input", { bubbles: true }));
+    flushEventCheckpoint();
     expect(view.container.querySelectorAll("li")).toHaveLength(1);
 
     filter.value = "zzz";
     filter.dispatchEvent(new Event("input", { bubbles: true }));
+    flushEventCheckpoint();
     expect(view.container.querySelectorAll("li")).toHaveLength(0);
     expect(view.find(".empty").textContent).toBe('nothing matches "zzz"');
 
     filter.value = "";
     filter.dispatchEvent(new Event("input", { bubbles: true }));
+    flushEventCheckpoint();
     expect(view.container.querySelectorAll("li")).toHaveLength(4);
     view.dispose();
   });
@@ -120,6 +125,7 @@ describe("the example app", () => {
     const draft = view.find(".draft") as HTMLInputElement;
     draft.value = "new thing";
     draft.dispatchEvent(new Event("input", { bubbles: true }));
+    flushEventCheckpoint();
     view.click("button");
 
     expect(view.container.querySelectorAll("li")).toHaveLength(5);
@@ -136,10 +142,12 @@ describe("the example app", () => {
     const filter = view.find(".filter") as HTMLInputElement;
     filter.value = "key";
     filter.dispatchEvent(new Event("input", { bubbles: true }));
+    flushEventCheckpoint();
     // Filtering does not change how many are left.
     expect(document.title).toBe("3 left");
 
     view.find('li input[type="checkbox"]').click();
+    flushEventCheckpoint();
     expect(document.title).toBe("2 left");
     view.dispose();
   });

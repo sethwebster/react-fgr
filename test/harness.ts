@@ -2,6 +2,7 @@ import * as React from "react";
 import { compile, describeGraph, type CompileResult } from "../src/compiler/index.js";
 import * as runtime from "../src/runtime/index.js";
 import * as reactCompat from "../src/runtime/react.js";
+import { __flushEventCheckpointForTests } from "../src/runtime/signal.js";
 
 export interface Compiled extends CompileResult {
   exports: Record<string, any>;
@@ -9,6 +10,11 @@ export interface Compiled extends CompileResult {
 }
 
 const injected = { ...runtime, ...reactCompat, React };
+
+/** Drains #92's pending microtask checkpoint for synchronous legacy tests. */
+export function flushEventCheckpoint(): void {
+  __flushEventCheckpointForTests();
+}
 
 /**
  * Compiles a source string and evaluates it against the real runtime, so tests
@@ -50,6 +56,10 @@ export function mount(component: (props: any) => any, props: Record<string, any>
     },
     click(selector: string) {
       this.find(selector).dispatchEvent(new Event("click", { bubbles: true }));
+      // Most legacy unit tests assert immediately after this convenience call.
+      // Real browser/differential tests dispatch directly and observe #92's
+      // microtask checkpoint; only this synchronous harness drains it early.
+      flushEventCheckpoint();
     },
   };
 }

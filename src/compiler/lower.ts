@@ -393,8 +393,9 @@ function blockOf(body: t.BlockStatement | t.Expression): t.BlockStatement {
 /**
  * An imperative function: params preserved, reactive reads captured at entry,
  * and the body run as one event frame so it and every local function it calls
- * share a single React render snapshot. Writes apply together when the frame
- * ends, and callbacks it defers stay bound to that frame's reads.
+ * share a single React render snapshot. Direct-call writes apply when the frame
+ * ends; delegated urgent event writes join that dispatch's microtask
+ * checkpoint. Callbacks it defers stay bound to the entry frame's reads.
  */
 function emitImperative(
   fn: t.FunctionExpression | t.ArrowFunctionExpression | t.FunctionDeclaration,
@@ -1117,12 +1118,13 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
       case "event":
         statements.push(
           t.expressionStatement(
-            !op.capture && DELEGATABLE_EVENTS.has(op.event)
+            DELEGATABLE_EVENTS.has(op.event)
               ? t.callExpression(e.helper("delegate"), [
                   nodeRef(op.path),
                   t.stringLiteral(op.event),
                   op.handler,
                   t.stringLiteral(op.reactName),
+                  t.booleanLiteral(op.capture),
                 ])
               : t.callExpression(e.helper("listen"), [
                   nodeRef(op.path),

@@ -11,6 +11,7 @@ import {
   Accessor,
   Source,
   batch,
+  beginEventDispatch,
   computed,
   commitEffects,
   commitRef,
@@ -137,7 +138,7 @@ function applyProps(el: Element, props: Record<string, any>) {
     }
     const event = reactEventName(key);
     if (event) {
-      if (!event.capture && DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, value, key);
+      if (DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, value, key, event.capture);
       else listen(el, event.type, value, event.capture, key);
       continue;
     }
@@ -265,7 +266,7 @@ function trackValue(el: Element): void {
 
 /** Whether this native event should reach the target's `onChange`. */
 function firesChange(node: any, type: string): boolean {
-  if (!node.$$onChange) return false;
+  if (!node.$$onChange && !node.$$onChangeCapture) return false;
   const name = node.nodeName;
   if (name === "SELECT" || (name === "INPUT" && node.type === "file")) return type === "change";
   const text = name === "TEXTAREA" || (name === "INPUT" && TEXT_INPUT_TYPES.has(node.type || "text"));
@@ -284,12 +285,17 @@ function changed(node: any, property: string): boolean {
   return true;
 }
 
-export function delegate(el: Element, event: string, handler: unknown, reactName?: string): void {
+export function delegate(el: Element, event: string, handler: unknown, reactName?: string, capture = false): void {
   // `onChange` is stored under its own key, never `$$change`: it is reached
   // only through the target rules below, so a DOM `change` event cannot find it
   // directly and fire a text input a second time after `input` already did.
-  if (typeof (el as any).setReactEvent === "function") (el as any).setReactEvent(event, false, handler, reactName);
-  else (el as any)[event === "change" ? "$$onChange" : `$$${event}`] = handler;
+  if (typeof (el as any).setReactEvent === "function") (el as any).setReactEvent(event, capture, handler, reactName);
+  else {
+    const key = event === "change"
+      ? capture ? "$$onChangeCapture" : "$$onChange"
+      : capture ? `$$${event}Capture` : `$$${event}`;
+    (el as any)[key] = handler;
+  }
   if (event === "change") trackValue(el);
   const document = activeDocument();
   let installed = DELEGATED.get(document);
@@ -297,9 +303,14 @@ export function delegate(el: Element, event: string, handler: unknown, reactName
   // `onChange` is not the DOM `change` event; it listens on three of them and
   // decides per target. Everything else is one listener for one type.
   for (const type of event === "change" ? CHANGE_SOURCES : [event]) {
-    if (installed.has(type)) continue;
-    installed.add(type);
-    document.addEventListener(type, (e: Event) => walk(e));
+    if (!installed.has(`${type}:capture`)) {
+      installed.add(`${type}:capture`);
+      document.addEventListener(type, (e: Event) => captureDispatch(e), true);
+    }
+    if (!installed.has(`${type}:bubble`)) {
+      installed.add(`${type}:bubble`);
+      document.addEventListener(type, (e: Event) => bubbleDispatch(e));
+    }
   }
 }
 
@@ -312,26 +323,127 @@ export function listen(el: Element, event: string, handler: unknown, capture = f
   }
 }
 
-function walk(e: Event): void {
-  let node = e.target as any;
-  let current: Element | null = null;
+interface HandlerEntry {
+  current: EventTarget;
+  handler: (event: Event) => unknown;
+}
+
+interface DispatchEntry {
+  capture: HandlerEntry[];
+  bubble: HandlerEntry[];
+  path: any[];
+  changeNodes: Set<any>;
+  interleaved: boolean;
+  close: () => void;
+}
+
+const DISPATCHES = new WeakMap<Event, DispatchEntry>();
+
+function releaseDispatchEntry(e: Event, entry: DispatchEntry): void {
+  if (DISPATCHES.get(e) === entry) DISPATCHES.delete(e);
+  entry.path.length = 0;
+  entry.changeNodes.clear();
+  entry.capture.length = 0;
+  entry.bubble.length = 0;
+}
+
+function addHandler(queue: HandlerEntry[], current: any, handler: unknown): void {
+  if (typeof handler === "function") queue.push({ current, handler: handler as (event: Event) => unknown });
+}
+
+function bubbleHandlers(path: any[], changeNodes: Set<any>, type: string): HandlerEntry[] {
+  const bubble: HandlerEntry[] = [];
+  for (const node of path) {
+    addHandler(bubble, node, node[`$$${type}`]);
+    if (changeNodes.has(node)) addHandler(bubble, node, node.$$onChange);
+  }
+  return bubble;
+}
+
+function captureHandlers(e: Event): Pick<DispatchEntry, "capture" | "bubble" | "path" | "changeNodes"> {
+  const path: any[] = [];
+  for (let node = e.target as any; node; node = node.parentNode) path.push(node);
+  const capture: HandlerEntry[] = [];
+  const changeNodes = new Set<any>();
+  for (const node of path) if (firesChange(node, e.type)) changeNodes.add(node);
+  for (let index = path.length - 1; index >= 0; index--) {
+    const node = path[index];
+    addHandler(capture, node, node[`$$${e.type}Capture`]);
+    if (changeNodes.has(node)) addHandler(capture, node, node.$$onChangeCapture);
+  }
+  return { capture, bubble: bubbleHandlers(path, changeNodes, e.type), path, changeNodes };
+}
+
+function reportEventError(thrown: unknown): void {
+  const document = activeDocument();
+  const target = document?.defaultView ?? globalThis;
+  const reporter = target?.reportError ?? (globalThis as any).reportError;
+  if (typeof reporter === "function") reporter.call(target, thrown);
+  else queueMicrotask(() => { throw thrown; });
+}
+
+function runHandlers(e: Event, handlers: HandlerEntry[]): void {
+  let current: EventTarget | null = null;
   Object.defineProperty(e, "currentTarget", { configurable: true, get: () => current });
   try {
-    while (node) {
-      // A node can answer twice for one native event: `onInput` and `onChange`
-      // both fire for `input`, and React dispatches both, in that order.
-      const direct = node[`$$${e.type}`];
-      const asChange = firesChange(node, e.type) ? node.$$onChange : null;
-      for (const handlerAt of [direct, asChange]) {
-        if (!handlerAt) continue;
-        current = node;
-        handlerAt(e);
-        if (e.cancelBubble) return;
+    for (const entry of handlers) {
+      current = entry.current;
+      try {
+        entry.handler(e);
+      } catch (thrown) {
+        reportEventError(thrown);
       }
-      node = node.parentNode;
+      if (e.cancelBubble) return;
     }
   } finally {
     delete (e as any).currentTarget;
+  }
+}
+
+function captureDispatch(e: Event): void {
+  const handlers = captureHandlers(e);
+  const entry: DispatchEntry = { ...handlers, interleaved: false, close: beginEventDispatch() };
+  DISPATCHES.set(e, entry);
+  try {
+    runHandlers(e, entry.capture);
+  } catch (thrown) {
+    releaseDispatchEntry(e, entry);
+    entry.close();
+    throw thrown;
+  }
+  if (e.cancelBubble) {
+    DISPATCHES.delete(e);
+    entry.close();
+    return;
+  }
+  // A trusted event reaches a microtask checkpoint before target/bubble. Close
+  // capture's urgent batch there, but retain the weakly-keyed native path and
+  // change classification for the browser's later bubble callback.
+  queueMicrotask(() => {
+    entry.interleaved = true;
+    entry.close();
+    // If a non-compiled listener stops propagation before document bubble, the
+    // weak key may be retained by user code. Release its detached-node path on
+    // the next task; this timer never controls publication or event ordering.
+    if (DISPATCHES.get(e) === entry) {
+      setTimeout(() => releaseDispatchEntry(e, entry), 0);
+    }
+  });
+}
+
+function bubbleDispatch(e: Event): void {
+  const entry = DISPATCHES.get(e);
+  const handlers = entry
+    ? entry.interleaved ? bubbleHandlers(entry.path, entry.changeNodes, e.type) : entry.bubble
+    : captureHandlers(e).bubble;
+  DISPATCHES.delete(e);
+  const close = beginEventDispatch();
+  try {
+    runHandlers(e, handlers);
+  } finally {
+    close();
+    entry?.close();
+    if (entry) releaseDispatchEntry(e, entry);
   }
 }
 
@@ -1011,7 +1123,7 @@ export function spreadProps(
             const handler = handlers.get(key);
             return typeof handler === "function" ? (handler as (...a: unknown[]) => unknown)(...args) : undefined;
           };
-          if (!event.capture && DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, forwarder, key);
+          if (DELEGATABLE_EVENTS.has(event.type)) delegate(el, event.type, forwarder, key, event.capture);
           else listen(el, event.type, forwarder, event.capture, key);
         }
         continue;

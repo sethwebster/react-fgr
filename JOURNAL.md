@@ -3,6 +3,78 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-25 — Urgent dispatch reaches the immutable React checkpoint
+
+Learned: delegating capture handlers is necessary but not sufficient. For a
+scripted dispatch that keeps propagation in one JS stack, the DOM dispatcher
+must capture both phase queues at document capture time; otherwise a capture
+handler that removes a node or replaces a handler changes which target and
+bubble callbacks run. One `WeakMap<Event, DispatchEntry>` carries that captured
+queue through the native target listener to document bubble.
+
+Learned: the document bubble listener's capture-miss branch is not unreachable,
+and it is not specific to mixed React paths. A pure compiled Chromium
+`page.click` reaches a microtask checkpoint after document capture: React and
+react-fgr both publish capture's `1` before the native target, then publish
+bubble's `3`. Scripted `dispatchEvent` keeps the original nine-step single-
+checkpoint trace. Queue lifetime is therefore separate from transaction
+lifetime: the trusted checkpoint seals and commits capture but retains the
+native path and `onChange` classification for bubble's fresh transaction. The
+two trigger shapes stay separate immutable oracle rows rather than being
+normalized into a false one-transaction claim.
+This supersedes the unqualified "one urgent transaction spanning capture,
+target, and bubble" decision in the entry below for trusted browser dispatch.
+
+Learned: React refreshes bubble handler identity after the trusted capture
+checkpoint while preserving the native path. A capture state update changes
+the button's live handler and text to `replacement`; React then invokes that
+replacement even though removing a different target's parent during capture
+still runs the original target, parent, and ancestor path. The dispatcher keeps
+the entry path and change classification, but rebuilds bubble handler entries
+from those nodes only when the inter-listener microtask ran. Scripted dispatch
+continues to use its fully frozen queue.
+
+Learned: `onChange` tracking is destructive evidence: `firesChange()` consumes
+the tracked native value. Calling it independently while constructing capture
+and bubble queues made only the first phase eligible. Each path node is now
+classified once into `changeNodes`, then both queues use that frozen decision,
+including a trusted input whose bubble handler is refreshed after capture.
+
+Learned: a microtask queued before the first state write is still inside React's
+pending discrete update window. The frozen trusted row queues a functional
+increment, then replaces `0` with `5`; React and react-fgr commit once at `6`.
+This supersedes #92's provisional statement that every deferred callback is
+outside Phase 7A. The urgent batch is sealed by its first-write commit, not at
+dispatcher entry; a callback queued after that write remains ordered after it.
+When a previously bound callback joins that queue, only its writes join: its
+original `reads` map remains the closure snapshot rather than being replaced by
+the current event's map.
+
+Decided: event queue lifetime remains weakly keyed but is also task-bounded. If
+a non-compiled listener prevents document bubble, the next task clears the
+retained native path and detached nodes; that cleanup timer never schedules or
+delays source publication.
+
+Deferred: cross-document portal error reporting remains Phase 7C. Handler
+failures currently use `activeDocument().defaultView`; a portal whose event
+belongs to another window may need the event path's `ownerDocument.defaultView`
+instead. The Phase 7A ordinary compiled DOM scope has one document, so changing
+that routing here would claim an untested portal/window surface.
+
+Learned: scripted and trusted handler identity differ exactly where the browser
+checkpoint falls. Scripted React dispatch removes the parent but runs the
+original handler against the original DOM text before committing replacement;
+trusted React preserves the native path but runs the replacement handler after
+capture commits. Both dev/prod rows now bind that distinction independently of
+the internal `$$click` regression control.
+
+Decided: keep the existing synchronous `mount().click()` unit-test convention
+through an explicitly test-only urgent-checkpoint drain. Raw `dispatchEvent`
+tests and the real Chromium compiled arm do not call it and prove the production
+microtask boundary. Converting 270 legacy convenience calls to async would mix a
+mechanical harness migration into the scheduling semantics without adding
+browser evidence.
+
 ## 2026-08-25 — Phase 7 starts at the native-dispatch transaction (#92)
 
 Learned: the `dougbot-agent` collaborator grant existed as a pending repository

@@ -16,9 +16,12 @@ import react from "@vitejs/plugin-react";
 import puppeteer, { type Browser } from "puppeteer";
 import { build as viteBuild, createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import reactFgr from "../src/vite.js";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const oraclePath = join(repositoryRoot, "test/differential/fixtures/react-event-transaction-oracle.json");
+const runtimeModule = join(repositoryRoot, "src/runtime/index.ts");
+const reactCompatModule = join(repositoryRoot, "src/runtime/react.ts");
 
 interface Observation {
   reactVersion: string;
@@ -30,6 +33,12 @@ interface Observation {
   dom: string;
 }
 
+type CompiledObservation = Pick<Observation, "buildMode" | "strictMode" | "trace" | "dom">;
+interface ChangeObservation extends Observation {
+  input: string;
+}
+type CompiledChangeObservation = CompiledObservation & Pick<ChangeObservation, "input">;
+
 interface Oracle {
   schemaVersion: 1;
   sourceCommit: string;
@@ -37,6 +46,13 @@ interface Oracle {
   strictMode: false;
   cases: {
     "three-handler-error-checkpoint": Record<"development" | "production", Observation>;
+    "trusted-click-two-checkpoint": Record<"development" | "production", Observation>;
+    "trusted-input-change": Record<"development" | "production", ChangeObservation>;
+    "trusted-path-snapshot": Record<"development" | "production", Observation>;
+    "trusted-handler-snapshot": Record<"development" | "production", Observation>;
+    "trusted-prewrite-microtask": Record<"development" | "production", Observation>;
+    "scripted-path-snapshot": Record<"development" | "production", Observation>;
+    "scripted-handler-snapshot": Record<"development" | "production", Observation>;
   };
 }
 
@@ -57,11 +73,17 @@ const APP = `
 
   function App() {
     const [n, setN] = useState(0);
+    const [text, setText] = useState("seed");
+    const [replacement, setReplacement] = useState(false);
+    const [queued, setQueued] = useState(0);
+    const incrementQueued = () => setQueued((value) => value + 1);
     const mounted = useRef(false);
 
     useLayoutEffect(() => {
       if (mounted.current) record("layout:" + n);
     }, [n]);
+
+    useLayoutEffect(() => { record("queued-layout:" + queued); }, [queued]);
 
     useEffect(() => {
       if (mounted.current) record("passive:" + n);
@@ -72,6 +94,7 @@ const APP = `
     }, [n]);
 
     return (
+      <main>
       <section
         id="outer"
         onClickCapture={() => {
@@ -92,7 +115,51 @@ const APP = `
           }}
         >dispatch</button>
         <output id="value">{n}</output>
+        <input
+          id="controlled"
+          value={text}
+          onChange={(event) => {
+            record("change:" + text + "->" + event.target.value);
+            setText(event.target.value);
+          }}
+        />
+        <output id="controlled-value">{text}</output>
       </section>
+      <section
+        id="path-outer"
+        onClickCapture={() => {
+          record("path-capture:path-outer");
+          document.getElementById("path-parent").remove();
+        }}
+        onClick={() => record("path-bubble:path-outer")}
+      >
+        <div id="path-parent" onClick={() => record("path-bubble:path-parent")}>
+          <button id="path-target" onClick={() => record("path-target:path-target")}>path</button>
+        </div>
+      </section>
+      <section
+        id="handler-outer"
+        onClickCapture={() => {
+          record("handler-capture:handler-outer");
+          setReplacement(true);
+        }}
+        onClick={() => record("handler-bubble:handler-outer")}
+      >
+        <button
+          id="handler-target"
+          onClick={replacement
+            ? () => record("handler-replacement")
+            : () => record("handler-original:dom=" + document.getElementById("handler-target").textContent)}
+        >{replacement ? "replacement" : "original"}</button>
+      </section>
+      <button
+        id="prewrite-target"
+        onClick={() => {
+          queueMicrotask(incrementQueued);
+          setQueued(5);
+        }}
+      >{queued}</button>
+      </main>
     );
   }
 
@@ -126,6 +193,313 @@ const APP = `
       dom: document.getElementById("value").textContent,
     };
   };
+
+  window.__prepareTrustedEventOracle = () => {
+    if (window.__trustedEventOracleRan) throw new Error("trusted event oracle may run only once per page");
+    window.__trustedEventOracleRan = true;
+    trace.length = 0;
+    const target = document.getElementById("target");
+    target.addEventListener(
+      "click",
+      () => record("native-target:dom=" + document.getElementById("value").textContent),
+      { once: true },
+    );
+    document.addEventListener(
+      "click",
+      () => {
+        record("document-bubble:dom=" + document.getElementById("value").textContent);
+        queueMicrotask(() => record("document-bubble-microtask:dom=" + document.getElementById("value").textContent));
+      },
+      { once: true },
+    );
+  };
+
+  window.__readTrustedEventOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      reactVersion: version,
+      reactDomVersion,
+      reactDevBuild: Object.prototype.hasOwnProperty.call(createElement("div"), "_store"),
+      buildMode: import.meta.env.MODE,
+      strictMode,
+      trace: [...trace],
+      dom: document.getElementById("value").textContent,
+    };
+  };
+
+  window.__prepareTrustedChangeOracle = () => {
+    if (window.__trustedChangeOracleRan) throw new Error("trusted change oracle may run only once per page");
+    window.__trustedChangeOracleRan = true;
+    trace.length = 0;
+  };
+
+  window.__readTrustedChangeOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      reactVersion: version,
+      reactDomVersion,
+      reactDevBuild: Object.prototype.hasOwnProperty.call(createElement("div"), "_store"),
+      buildMode: import.meta.env.MODE,
+      strictMode,
+      trace: [...trace],
+      dom: document.getElementById("controlled-value").textContent,
+      input: document.getElementById("controlled").value,
+    };
+  };
+
+  window.__prepareTrustedPathOracle = () => { trace.length = 0; };
+  window.__readTrustedPathOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      reactVersion: version,
+      reactDomVersion,
+      reactDevBuild: Object.prototype.hasOwnProperty.call(createElement("div"), "_store"),
+      buildMode: import.meta.env.MODE,
+      strictMode,
+      trace: [...trace],
+      dom: document.getElementById("path-target") ? "connected" : "removed",
+    };
+  };
+
+  window.__prepareTrustedHandlerOracle = () => { trace.length = 0; };
+  window.__readTrustedHandlerOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      reactVersion: version,
+      reactDomVersion,
+      reactDevBuild: Object.prototype.hasOwnProperty.call(createElement("div"), "_store"),
+      buildMode: import.meta.env.MODE,
+      strictMode,
+      trace: [...trace],
+      dom: document.getElementById("handler-target").textContent,
+    };
+  };
+
+  window.__prepareTrustedPrewriteOracle = () => { trace.length = 0; };
+  window.__readTrustedPrewriteOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      reactVersion: version,
+      reactDomVersion,
+      reactDevBuild: Object.prototype.hasOwnProperty.call(createElement("div"), "_store"),
+      buildMode: import.meta.env.MODE,
+      strictMode,
+      trace: [...trace],
+      dom: document.getElementById("prewrite-target")?.textContent ?? "missing",
+    };
+  };
+`;
+
+const COMPILED_APP = `
+  import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+  export function App() {
+    const [n, setN] = useState(0);
+    const [text, setText] = useState("seed");
+    const [replacement, setReplacement] = useState(false);
+    const [queued, setQueued] = useState(0);
+    const incrementQueued = () => setQueued((value) => value + 1);
+    const mounted = useRef(false);
+
+    useLayoutEffect(() => {
+      if (mounted.current) window.__record("layout:" + n);
+    }, [n]);
+
+    useLayoutEffect(() => { window.__record("queued-layout:" + queued); }, [queued]);
+
+    useEffect(() => {
+      if (mounted.current) window.__record("passive:" + n);
+      else {
+        mounted.current = true;
+        window.__ready = true;
+      }
+    }, [n]);
+
+    return (
+      <main>
+      <section
+        id="outer"
+        onClickCapture={() => {
+          window.__record("error-capture:" + n);
+          setN(1);
+        }}
+        onClick={() => {
+          window.__record("error-outer:" + n);
+          setN(3);
+        }}
+      >
+        <button
+          id="target"
+          onClick={() => {
+            window.__record("error-inner:" + n);
+            setN(2);
+            throw window.__expectedEventError;
+          }}
+        >dispatch</button>
+        <output id="value">{n}</output>
+        <input
+          id="controlled"
+          value={text}
+          onChange={(event) => {
+            window.__record("change:" + text + "->" + event.target.value);
+            setText(event.target.value);
+          }}
+        />
+        <output id="controlled-value">{text}</output>
+      </section>
+      <section
+        id="path-outer"
+        onClickCapture={() => {
+          window.__record("path-capture:path-outer");
+          document.getElementById("path-parent").remove();
+        }}
+        onClick={() => window.__record("path-bubble:path-outer")}
+      >
+        <div id="path-parent" onClick={() => window.__record("path-bubble:path-parent")}>
+          <button id="path-target" onClick={() => window.__record("path-target:path-target")}>path</button>
+        </div>
+      </section>
+      <section
+        id="handler-outer"
+        onClickCapture={() => {
+          window.__record("handler-capture:handler-outer");
+          setReplacement(true);
+        }}
+        onClick={() => window.__record("handler-bubble:handler-outer")}
+      >
+        <button
+          id="handler-target"
+          onClick={replacement
+            ? () => window.__record("handler-replacement")
+            : () => window.__record("handler-original:dom=" + document.getElementById("handler-target").textContent)}
+        >{replacement ? "replacement" : "original"}</button>
+      </section>
+      <button
+        id="prewrite-target"
+        onClick={() => {
+          queueMicrotask(incrementQueued);
+          setQueued(5);
+        }}
+      >{queued}</button>
+      </main>
+    );
+  }
+`;
+
+const COMPILED_MAIN = `
+  import { render } from ${JSON.stringify(runtimeModule)};
+  import { App } from "./fgr-app";
+
+  const trace = [];
+  const expectedEventError = new Error("event-boom");
+  window.__expectedEventError = expectedEventError;
+  window.__record = (entry) => trace.push(entry);
+  window.addEventListener("error", (event) => {
+    window.__record("window-error:" + (event.error?.message ?? event.message));
+    if (event.error === expectedEventError) event.preventDefault();
+  });
+
+  render(() => App({}), document.getElementById("root"));
+
+  window.__runEventOracle = async () => {
+    if (window.__eventOracleRan) throw new Error("event oracle may run only once per page");
+    window.__eventOracleRan = true;
+    trace.length = 0;
+    const target = document.getElementById("target");
+    const nativeTarget = () => window.__record("native-target:dom=" + document.getElementById("value").textContent);
+    target.addEventListener("click", nativeTarget);
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    target.removeEventListener("click", nativeTarget);
+    window.__record("after-dispatch:dom=" + document.getElementById("value").textContent);
+    await new Promise((resolve) => queueMicrotask(resolve));
+    window.__record("caller-microtask:dom=" + document.getElementById("value").textContent);
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      trace: [...trace],
+      dom: document.getElementById("value").textContent,
+    };
+  };
+
+  window.__prepareTrustedEventOracle = () => {
+    if (window.__trustedEventOracleRan) throw new Error("trusted event oracle may run only once per page");
+    window.__trustedEventOracleRan = true;
+    trace.length = 0;
+    const target = document.getElementById("target");
+    target.addEventListener(
+      "click",
+      () => window.__record("native-target:dom=" + document.getElementById("value").textContent),
+      { once: true },
+    );
+    document.addEventListener(
+      "click",
+      () => {
+        window.__record("document-bubble:dom=" + document.getElementById("value").textContent);
+        queueMicrotask(() => window.__record("document-bubble-microtask:dom=" + document.getElementById("value").textContent));
+      },
+      { once: true },
+    );
+  };
+
+  window.__readTrustedEventOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      trace: [...trace],
+      dom: document.getElementById("value").textContent,
+    };
+  };
+
+  window.__prepareTrustedChangeOracle = () => {
+    if (window.__trustedChangeOracleRan) throw new Error("trusted change oracle may run only once per page");
+    window.__trustedChangeOracleRan = true;
+    trace.length = 0;
+  };
+
+  window.__readTrustedChangeOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      trace: [...trace],
+      dom: document.getElementById("controlled-value").textContent,
+      input: document.getElementById("controlled").value,
+    };
+  };
+
+  window.__prepareTrustedPathOracle = () => { trace.length = 0; };
+  window.__readTrustedPathOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      trace: [...trace],
+      dom: document.getElementById("path-target") ? "connected" : "removed",
+    };
+  };
+
+  window.__prepareTrustedHandlerOracle = () => { trace.length = 0; };
+  window.__readTrustedHandlerOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      trace: [...trace],
+      dom: document.getElementById("handler-target").textContent,
+    };
+  };
+
+  window.__prepareTrustedPrewriteOracle = () => { trace.length = 0; };
+  window.__readTrustedPrewriteOracle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      trace: [...trace],
+      dom: document.getElementById("prewrite-target")?.textContent ?? "missing",
+    };
+  };
 `;
 
 let browser: Browser | undefined;
@@ -142,7 +516,14 @@ beforeAll(async () => {
       '<!doctype html><html><body><link rel="icon" href="data:," /><div id="root"></div>' +
         '<script type="module" src="/src/main.tsx"></script></body></html>',
     ),
+    writeFile(
+      join(fixtureRoot, "fgr.html"),
+      '<!doctype html><html><body><link rel="icon" href="data:," /><div id="root"></div>' +
+        '<script type="module" src="/src/fgr-main.ts"></script></body></html>',
+    ),
     writeFile(join(fixtureRoot, "src/main.tsx"), APP),
+    writeFile(join(fixtureRoot, "src/fgr-app.tsx"), COMPILED_APP),
+    writeFile(join(fixtureRoot, "src/fgr-main.ts"), COMPILED_MAIN),
   ]);
   // The page contains only this checked-in generated fixture and both servers
   // bind loopback. Existing repository Chromium tests use the same CI-safe
@@ -155,7 +536,7 @@ afterAll(async () => {
   if (fixtureRoot) await rm(fixtureRoot, { recursive: true, force: true });
 });
 
-async function observe(origin: string): Promise<Observation> {
+async function observe<T extends Observation | CompiledObservation>(origin: string): Promise<T> {
   const page = await browser!.newPage();
   const pageErrors: string[] = [];
   page.on("pageerror", (error: unknown) => {
@@ -164,7 +545,7 @@ async function observe(origin: string): Promise<Observation> {
   try {
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
-    const result = await page.evaluate(() => (window as any).__runEventOracle() as Promise<Observation>);
+    const result = await page.evaluate(() => (window as any).__runEventOracle() as Promise<T>);
     // Let CDP deliver any pageerror raised during the final microtask before
     // the error channel is asserted and the page is closed.
     await page.evaluate(() => new Promise((resolveTask) => setTimeout(resolveTask, 0)));
@@ -186,21 +567,195 @@ async function observe(origin: string): Promise<Observation> {
   }
 }
 
-async function developmentObservations(): Promise<Observation[]> {
+async function observeTrusted<T extends Observation | CompiledObservation>(origin: string): Promise<T> {
+  const page = await browser!.newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error: unknown) => {
+    pageErrors.push(error instanceof Error ? error.message : String(error));
+  });
+  try {
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await page.evaluate(() => (window as any).__prepareTrustedEventOracle());
+    await page.click("#target");
+    const result = await page.evaluate(() => (window as any).__readTrustedEventOracle() as Promise<T>);
+    expect(pageErrors).toEqual([]);
+    return result;
+  } finally {
+    await page.close();
+  }
+}
+
+async function observeTrustedChange<T extends ChangeObservation | CompiledChangeObservation>(origin: string): Promise<T> {
+  const page = await browser!.newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error: unknown) => {
+    pageErrors.push(error instanceof Error ? error.message : String(error));
+  });
+  try {
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await page.evaluate(() => (window as any).__prepareTrustedChangeOracle());
+    await page.type("#controlled", "X");
+    const result = await page.evaluate(() => (window as any).__readTrustedChangeOracle() as Promise<T>);
+    expect(pageErrors).toEqual([]);
+    return result;
+  } finally {
+    await page.close();
+  }
+}
+
+async function observeTrustedSnapshot<T extends Observation | CompiledObservation>(
+  origin: string,
+  kind: "Path" | "Handler" | "Prewrite",
+  selector: string,
+): Promise<T> {
+  const page = await browser!.newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error: unknown) => {
+    pageErrors.push(error instanceof Error ? error.message : String(error));
+  });
+  try {
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await page.evaluate((caseKind) => (window as any)[`__prepareTrusted${caseKind}Oracle`](), kind);
+    await page.click(selector);
+    const result = await page.evaluate(
+      (caseKind) => (window as any)[`__readTrusted${caseKind}Oracle`]() as Promise<T>,
+      kind,
+    );
+    expect(pageErrors).toEqual([]);
+    return result;
+  } finally {
+    await page.close();
+  }
+}
+
+async function observeScriptedSnapshot<T extends Observation | CompiledObservation>(
+  origin: string,
+  kind: "Path" | "Handler",
+  selector: string,
+): Promise<T> {
+  const page = await browser!.newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error: unknown) => {
+    pageErrors.push(error instanceof Error ? error.message : String(error));
+  });
+  try {
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await page.evaluate((caseKind) => (window as any)[`__prepareTrusted${caseKind}Oracle`](), kind);
+    await page.evaluate((targetSelector) => {
+      document.querySelector(targetSelector)?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    }, selector);
+    const result = await page.evaluate(
+      (caseKind) => (window as any)[`__readTrusted${caseKind}Oracle`]() as Promise<T>,
+      kind,
+    );
+    expect(pageErrors).toEqual([]);
+    return result;
+  } finally {
+    await page.close();
+  }
+}
+
+interface ArmObservations {
+  react: Observation[];
+  compiled: CompiledObservation[];
+  trustedReact: Observation[];
+  trustedCompiled: CompiledObservation[];
+  changeReact: ChangeObservation[];
+  changeCompiled: CompiledChangeObservation[];
+  pathReact: Observation[];
+  pathCompiled: CompiledObservation[];
+  handlerReact: Observation[];
+  handlerCompiled: CompiledObservation[];
+  prewriteReact: Observation[];
+  prewriteCompiled: CompiledObservation[];
+  scriptedPathReact: Observation[];
+  scriptedPathCompiled: CompiledObservation[];
+  scriptedHandlerReact: Observation[];
+  scriptedHandlerCompiled: CompiledObservation[];
+}
+
+async function developmentObservations(): Promise<ArmObservations> {
+  const compiled = /\/src\/fgr-app\.tsx$/;
   const server: ViteDevServer = await createServer({
     root: fixtureRoot!,
     configFile: false,
     logLevel: "silent",
     cacheDir: join(fixtureRoot!, ".vite-development"),
-    plugins: [react()],
-    server: { host: "127.0.0.1", port: 0 },
+    plugins: [
+      reactFgr({ include: (id) => compiled.test(id), runtimeModule, reactCompatModule }),
+      react({ exclude: compiled }),
+    ],
+    server: { host: "127.0.0.1", port: 0, fs: { allow: [fixtureRoot!, repositoryRoot] } },
   });
   await server.listen();
   try {
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("event oracle dev server has no TCP port");
     const origin = `http://127.0.0.1:${address.port}/`;
-    return [await observe(origin), await observe(origin)];
+    return {
+      react: [await observe<Observation>(origin), await observe<Observation>(origin)],
+      compiled: [
+        await observe<CompiledObservation>(`${origin}fgr.html`),
+        await observe<CompiledObservation>(`${origin}fgr.html`),
+      ],
+      trustedReact: [await observeTrusted<Observation>(origin), await observeTrusted<Observation>(origin)],
+      trustedCompiled: [
+        await observeTrusted<CompiledObservation>(`${origin}fgr.html`),
+        await observeTrusted<CompiledObservation>(`${origin}fgr.html`),
+      ],
+      changeReact: [
+        await observeTrustedChange<ChangeObservation>(origin),
+        await observeTrustedChange<ChangeObservation>(origin),
+      ],
+      changeCompiled: [
+        await observeTrustedChange<CompiledChangeObservation>(`${origin}fgr.html`),
+        await observeTrustedChange<CompiledChangeObservation>(`${origin}fgr.html`),
+      ],
+      pathReact: [
+        await observeTrustedSnapshot<Observation>(origin, "Path", "#path-target"),
+        await observeTrustedSnapshot<Observation>(origin, "Path", "#path-target"),
+      ],
+      pathCompiled: [
+        await observeTrustedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Path", "#path-target"),
+        await observeTrustedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Path", "#path-target"),
+      ],
+      handlerReact: [
+        await observeTrustedSnapshot<Observation>(origin, "Handler", "#handler-target"),
+        await observeTrustedSnapshot<Observation>(origin, "Handler", "#handler-target"),
+      ],
+      handlerCompiled: [
+        await observeTrustedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Handler", "#handler-target"),
+        await observeTrustedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Handler", "#handler-target"),
+      ],
+      prewriteReact: [
+        await observeTrustedSnapshot<Observation>(origin, "Prewrite", "#prewrite-target"),
+        await observeTrustedSnapshot<Observation>(origin, "Prewrite", "#prewrite-target"),
+      ],
+      prewriteCompiled: [
+        await observeTrustedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Prewrite", "#prewrite-target"),
+        await observeTrustedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Prewrite", "#prewrite-target"),
+      ],
+      scriptedPathReact: [
+        await observeScriptedSnapshot<Observation>(origin, "Path", "#path-target"),
+        await observeScriptedSnapshot<Observation>(origin, "Path", "#path-target"),
+      ],
+      scriptedPathCompiled: [
+        await observeScriptedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Path", "#path-target"),
+        await observeScriptedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Path", "#path-target"),
+      ],
+      scriptedHandlerReact: [
+        await observeScriptedSnapshot<Observation>(origin, "Handler", "#handler-target"),
+        await observeScriptedSnapshot<Observation>(origin, "Handler", "#handler-target"),
+      ],
+      scriptedHandlerCompiled: [
+        await observeScriptedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Handler", "#handler-target"),
+        await observeScriptedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Handler", "#handler-target"),
+      ],
+    };
   } finally {
     await server.close();
   }
@@ -234,8 +789,9 @@ async function staticServer(root: string): Promise<{ origin: string; server: Htt
   return { origin: `http://127.0.0.1:${address.port}/`, server };
 }
 
-async function productionObservations(): Promise<Observation[]> {
+async function productionObservations(): Promise<ArmObservations> {
   const outDir = join(fixtureRoot!, "dist");
+  const compiled = /\/src\/fgr-app\.tsx$/;
   const previousNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
   try {
@@ -244,8 +800,20 @@ async function productionObservations(): Promise<Observation[]> {
       configFile: false,
       logLevel: "silent",
       cacheDir: join(fixtureRoot!, ".vite-production"),
-      plugins: [react()],
-      build: { outDir, emptyOutDir: true },
+      plugins: [
+        reactFgr({ include: (id) => compiled.test(id), runtimeModule, reactCompatModule }),
+        react({ exclude: compiled }),
+      ],
+      build: {
+        outDir,
+        emptyOutDir: true,
+        rollupOptions: {
+          input: {
+            react: join(fixtureRoot!, "index.html"),
+            compiled: join(fixtureRoot!, "fgr.html"),
+          },
+        },
+      },
     });
   } finally {
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -253,7 +821,69 @@ async function productionObservations(): Promise<Observation[]> {
   }
   const served = await staticServer(outDir);
   try {
-    return [await observe(served.origin), await observe(served.origin)];
+    return {
+      react: [await observe<Observation>(served.origin), await observe<Observation>(served.origin)],
+      compiled: [
+        await observe<CompiledObservation>(`${served.origin}fgr.html`),
+        await observe<CompiledObservation>(`${served.origin}fgr.html`),
+      ],
+      trustedReact: [
+        await observeTrusted<Observation>(served.origin),
+        await observeTrusted<Observation>(served.origin),
+      ],
+      trustedCompiled: [
+        await observeTrusted<CompiledObservation>(`${served.origin}fgr.html`),
+        await observeTrusted<CompiledObservation>(`${served.origin}fgr.html`),
+      ],
+      changeReact: [
+        await observeTrustedChange<ChangeObservation>(served.origin),
+        await observeTrustedChange<ChangeObservation>(served.origin),
+      ],
+      changeCompiled: [
+        await observeTrustedChange<CompiledChangeObservation>(`${served.origin}fgr.html`),
+        await observeTrustedChange<CompiledChangeObservation>(`${served.origin}fgr.html`),
+      ],
+      pathReact: [
+        await observeTrustedSnapshot<Observation>(served.origin, "Path", "#path-target"),
+        await observeTrustedSnapshot<Observation>(served.origin, "Path", "#path-target"),
+      ],
+      pathCompiled: [
+        await observeTrustedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Path", "#path-target"),
+        await observeTrustedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Path", "#path-target"),
+      ],
+      handlerReact: [
+        await observeTrustedSnapshot<Observation>(served.origin, "Handler", "#handler-target"),
+        await observeTrustedSnapshot<Observation>(served.origin, "Handler", "#handler-target"),
+      ],
+      handlerCompiled: [
+        await observeTrustedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Handler", "#handler-target"),
+        await observeTrustedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Handler", "#handler-target"),
+      ],
+      prewriteReact: [
+        await observeTrustedSnapshot<Observation>(served.origin, "Prewrite", "#prewrite-target"),
+        await observeTrustedSnapshot<Observation>(served.origin, "Prewrite", "#prewrite-target"),
+      ],
+      prewriteCompiled: [
+        await observeTrustedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Prewrite", "#prewrite-target"),
+        await observeTrustedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Prewrite", "#prewrite-target"),
+      ],
+      scriptedPathReact: [
+        await observeScriptedSnapshot<Observation>(served.origin, "Path", "#path-target"),
+        await observeScriptedSnapshot<Observation>(served.origin, "Path", "#path-target"),
+      ],
+      scriptedPathCompiled: [
+        await observeScriptedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Path", "#path-target"),
+        await observeScriptedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Path", "#path-target"),
+      ],
+      scriptedHandlerReact: [
+        await observeScriptedSnapshot<Observation>(served.origin, "Handler", "#handler-target"),
+        await observeScriptedSnapshot<Observation>(served.origin, "Handler", "#handler-target"),
+      ],
+      scriptedHandlerCompiled: [
+        await observeScriptedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Handler", "#handler-target"),
+        await observeScriptedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Handler", "#handler-target"),
+      ],
+    };
   } finally {
     served.server.closeAllConnections();
     await new Promise<void>((resolveClose, reject) =>
@@ -287,7 +917,142 @@ describe("React 19.2.8 urgent event transaction oracle (#92)", () => {
       buildMode: "production",
       strictMode: oracle.strictMode,
     });
-    expect(await developmentObservations()).toEqual([expected.development, expected.development]);
-    expect(await productionObservations()).toEqual([expected.production, expected.production]);
-  }, 120_000);
+    const expectedCompiled = (arm: Observation) => ({
+      buildMode: arm.buildMode,
+      strictMode: arm.strictMode,
+      trace: arm.trace,
+      dom: arm.dom,
+    });
+    const development = await developmentObservations();
+    expect(development.react).toEqual([expected.development, expected.development]);
+    expect(development.compiled).toEqual([
+      expectedCompiled(expected.development),
+      expectedCompiled(expected.development),
+    ]);
+    const expectedTrusted = oracle.cases["trusted-click-two-checkpoint"];
+    expect(expectedTrusted.development).toMatchObject({
+      reactVersion: oracle.reactVersion,
+      reactDomVersion: oracle.reactVersion,
+      reactDevBuild: true,
+      buildMode: "development",
+      strictMode: oracle.strictMode,
+    });
+    expect(development.trustedReact).toEqual([
+      expectedTrusted.development,
+      expectedTrusted.development,
+    ]);
+    expect(development.trustedCompiled).toEqual([
+      expectedCompiled(expectedTrusted.development),
+      expectedCompiled(expectedTrusted.development),
+    ]);
+    const expectedChange = oracle.cases["trusted-input-change"];
+    const expectedCompiledChange = (arm: ChangeObservation): CompiledChangeObservation => ({
+      ...expectedCompiled(arm),
+      input: arm.input,
+    });
+    expect(development.changeReact).toEqual([
+      expectedChange.development,
+      expectedChange.development,
+    ]);
+    expect(development.changeCompiled).toEqual([
+      expectedCompiledChange(expectedChange.development),
+      expectedCompiledChange(expectedChange.development),
+    ]);
+    const expectedPath = oracle.cases["trusted-path-snapshot"];
+    const expectedHandler = oracle.cases["trusted-handler-snapshot"];
+    const expectedPrewrite = oracle.cases["trusted-prewrite-microtask"];
+    const expectedScriptedPath = oracle.cases["scripted-path-snapshot"];
+    const expectedScriptedHandler = oracle.cases["scripted-handler-snapshot"];
+    expect(development.pathReact).toEqual([expectedPath.development, expectedPath.development]);
+    expect(development.pathCompiled).toEqual([
+      expectedCompiled(expectedPath.development),
+      expectedCompiled(expectedPath.development),
+    ]);
+    expect(development.handlerReact).toEqual([expectedHandler.development, expectedHandler.development]);
+    expect(development.handlerCompiled).toEqual([
+      expectedCompiled(expectedHandler.development),
+      expectedCompiled(expectedHandler.development),
+    ]);
+    expect(development.prewriteReact).toEqual([expectedPrewrite.development, expectedPrewrite.development]);
+    expect(development.prewriteCompiled).toEqual([
+      expectedCompiled(expectedPrewrite.development),
+      expectedCompiled(expectedPrewrite.development),
+    ]);
+    expect(development.scriptedPathReact).toEqual([
+      expectedScriptedPath.development,
+      expectedScriptedPath.development,
+    ]);
+    expect(development.scriptedPathCompiled).toEqual([
+      expectedCompiled(expectedScriptedPath.development),
+      expectedCompiled(expectedScriptedPath.development),
+    ]);
+    expect(development.scriptedHandlerReact).toEqual([
+      expectedScriptedHandler.development,
+      expectedScriptedHandler.development,
+    ]);
+    expect(development.scriptedHandlerCompiled).toEqual([
+      expectedCompiled(expectedScriptedHandler.development),
+      expectedCompiled(expectedScriptedHandler.development),
+    ]);
+    const production = await productionObservations();
+    expect(production.react).toEqual([expected.production, expected.production]);
+    expect(production.compiled).toEqual([
+      expectedCompiled(expected.production),
+      expectedCompiled(expected.production),
+    ]);
+    expect(expectedTrusted.production).toMatchObject({
+      reactVersion: oracle.reactVersion,
+      reactDomVersion: oracle.reactVersion,
+      reactDevBuild: false,
+      buildMode: "production",
+      strictMode: oracle.strictMode,
+    });
+    expect(production.trustedReact).toEqual([
+      expectedTrusted.production,
+      expectedTrusted.production,
+    ]);
+    expect(production.trustedCompiled).toEqual([
+      expectedCompiled(expectedTrusted.production),
+      expectedCompiled(expectedTrusted.production),
+    ]);
+    expect(production.changeReact).toEqual([
+      expectedChange.production,
+      expectedChange.production,
+    ]);
+    expect(production.changeCompiled).toEqual([
+      expectedCompiledChange(expectedChange.production),
+      expectedCompiledChange(expectedChange.production),
+    ]);
+    expect(production.pathReact).toEqual([expectedPath.production, expectedPath.production]);
+    expect(production.pathCompiled).toEqual([
+      expectedCompiled(expectedPath.production),
+      expectedCompiled(expectedPath.production),
+    ]);
+    expect(production.handlerReact).toEqual([expectedHandler.production, expectedHandler.production]);
+    expect(production.handlerCompiled).toEqual([
+      expectedCompiled(expectedHandler.production),
+      expectedCompiled(expectedHandler.production),
+    ]);
+    expect(production.prewriteReact).toEqual([expectedPrewrite.production, expectedPrewrite.production]);
+    expect(production.prewriteCompiled).toEqual([
+      expectedCompiled(expectedPrewrite.production),
+      expectedCompiled(expectedPrewrite.production),
+    ]);
+    expect(production.scriptedPathReact).toEqual([
+      expectedScriptedPath.production,
+      expectedScriptedPath.production,
+    ]);
+    expect(production.scriptedPathCompiled).toEqual([
+      expectedCompiled(expectedScriptedPath.production),
+      expectedCompiled(expectedScriptedPath.production),
+    ]);
+    expect(production.scriptedHandlerReact).toEqual([
+      expectedScriptedHandler.production,
+      expectedScriptedHandler.production,
+    ]);
+    expect(production.scriptedHandlerCompiled).toEqual([
+      expectedCompiled(expectedScriptedHandler.production),
+      expectedCompiled(expectedScriptedHandler.production),
+    ]);
+  }, 180_000);
 });

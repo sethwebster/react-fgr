@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/compiler/index.js";
 import * as runtime from "../src/runtime/index.js";
 import * as reactCompat from "../src/runtime/react.js";
-import { tick } from "./harness.js";
+import { flushEventCheckpoint, tick } from "./harness.js";
 
 const injected = { ...runtime, ...reactCompat, React };
 
@@ -111,6 +111,7 @@ describe("escaping React-renderable callback results (#51)", () => {
     const dispose = runtime.render(() => exports.App({ prefix: () => "p" }), host);
     const unrelated = host.querySelector("#nested-unrelated");
     host.querySelector("button")?.dispatchEvent(new Event("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(host.querySelector("#nested-unrelated")?.textContent).toBe("1");
     expect(host.querySelector("#nested-unrelated")).toBe(unrelated);
     expect((globalThis as any).__escapingSetups).toEqual({ App: 1, Unrelated: 1 });

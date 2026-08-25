@@ -16,6 +16,7 @@ export {
   commitRef,
   batch,
   runEvent,
+  beginEventDispatch,
   bindFrame,
   untrack,
   onCleanup,

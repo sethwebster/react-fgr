@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { build, compileModule, measure, mount } from "./harness.js";
+import { build, compileModule, flushEventCheckpoint, measure, mount } from "./harness.js";
 import { compileLean } from "../src/compiler/index.js";
 
 describe("compiler result lifetime", () => {
@@ -310,6 +310,7 @@ describe("attributes and events", () => {
     const input = view.find("input") as HTMLInputElement;
     input.value = "typed";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushEventCheckpoint();
     expect(view.find("p").textContent).toBe("typed");
     view.dispose();
   });
@@ -362,9 +363,9 @@ describe("attributes and events", () => {
         );
       }
     `);
-    expect(code).toContain('listen(_$r, "click", a, true, "onClickCapture")');
-    expect(code).toContain('delegate(_$n0, "dblclick", a, "onDoubleClick")');
-    expect(code).toContain('delegate(_$n0, "click", (..._$args) => (readSource(flip) ? b : a)?.(..._$args), "onClick")');
+    expect(code).toContain('delegate(_$r, "click", a, "onClickCapture", true)');
+    expect(code).toContain('delegate(_$n0, "dblclick", a, "onDoubleClick", false)');
+    expect(code).toContain('delegate(_$n0, "click", (..._$args) => (readSource(flip) ? b : a)?.(..._$args), "onClick", false)');
   });
 });
 
@@ -1127,9 +1128,13 @@ describe("performance machinery", () => {
     const view = mount(exports.List);
     const items = () => [...view.container.querySelectorAll("li")];
     items()[1].dispatchEvent(new Event("click", { bubbles: true }));
+    flushEventCheckpoint();
     expect(items().map((li) => li.getAttribute("class"))).toEqual(["", "on", "", "", ""]);
 
-    const { effects } = measure(() => items()[3].dispatchEvent(new Event("click", { bubbles: true })));
+    const { effects } = measure(() => {
+      items()[3].dispatchEvent(new Event("click", { bubbles: true }));
+      flushEventCheckpoint();
+    });
     expect(items().map((li) => li.getAttribute("class"))).toEqual(["", "", "", "on", ""]);
     // The selector effect plus the two rows whose flag flipped — not all five.
     expect(effects).toBeLessThanOrEqual(3);

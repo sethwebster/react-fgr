@@ -121,10 +121,19 @@ type ComputationNode = EffectNode | ComputedNode;
 type OwnerNode = ScopeNode | ComputationNode;
 type Cleanup = () => void;
 
-/** One event handler's React render snapshot: fixed reads, writes held until it returns. */
+/** One React render snapshot: fixed reads and staged source replacements. */
 interface EventFrame {
   reads: Map<ReactiveSource, unknown>;
   writes: Map<SourceNode<any>, unknown>;
+}
+
+/** One urgent transaction shared by synchronous compiled DOM dispatchers. */
+interface UrgentEventBatch {
+  frame: EventFrame;
+  dispatchers: number;
+  scheduled: boolean;
+  accepting: boolean;
+  committed: boolean;
 }
 
 /**
@@ -152,6 +161,12 @@ let stagedBases: Map<SourceNode<any>, unknown> | null = null;
  * function it calls share one React render snapshot.
  */
 let frame: EventFrame | null = null;
+/**
+ * A DOM event remains accepting until its first-write checkpoint enters.
+ * Synchronous calls and a callback queued before that first write can append to
+ * the same replacement queues; callbacks queued after it run after the commit.
+ */
+let urgentEventBatch: UrgentEventBatch | null = null;
 let transitionCommitDepth = 0;
 let transitionThenableTracker: TransitionThenableTracker | null = null;
 const pendingEffects: EffectNode[] = [];
@@ -531,13 +546,85 @@ export function stageWrites<T>(
 
 /**
  * Runs an event handler as one React render snapshot: reads resolve once per
- * frame and writes commit together when the handler returns, so
- * `increment(); increment()` sees the same state twice and applies once.
- * Nested inside an active frame or a Transition Action it is a passthrough.
+ * frame. A delegated urgent DOM event contributes to its pending microtask
+ * checkpoint; a direct call with no active urgent batch commits when the
+ * handler returns. Nested inside an active frame or a Transition Action it is
+ * a passthrough.
  */
 export function runEvent<T>(fn: () => T): T {
   if (frame !== null || stagedWrites !== null) return fn();
+  const urgent = urgentEventBatch;
+  if (urgent?.accepting) return runInFrame(urgent.frame, fn);
   return openFrame(new Map(), fn);
+}
+
+/**
+ * Opens one delegated-listener frame. Capture and bubble callbacks join the
+ * same urgent transaction only when the browser runs them in one synchronous
+ * stack; a trusted inter-listener checkpoint seals capture before bubble.
+ */
+export function beginEventDispatch(): () => void {
+  let urgent = urgentEventBatch;
+  if (!urgent?.accepting) {
+    const created: UrgentEventBatch = {
+      frame: { reads: new Map(), writes: new Map() },
+      dispatchers: 0,
+      scheduled: false,
+      accepting: true,
+      committed: false,
+    };
+    urgent = created;
+    urgentEventBatch = urgent;
+  }
+  urgent.dispatchers++;
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    urgent.dispatchers--;
+    if (urgent.dispatchers === 0 && !urgent.scheduled && urgentEventBatch === urgent) {
+      sealUrgentBatch(urgent);
+    }
+  };
+}
+
+function sealUrgentBatch(urgent: UrgentEventBatch): void {
+  if (!urgent.accepting) return;
+  urgent.accepting = false;
+  if (urgentEventBatch === urgent) urgentEventBatch = null;
+}
+
+function scheduleUrgentCheckpoint(urgent: UrgentEventBatch): void {
+  if (urgent.scheduled) return;
+  urgent.scheduled = true;
+  queueMicrotask(() => commitUrgentCheckpoint(urgent));
+}
+
+function commitUrgentCheckpoint(urgent: UrgentEventBatch): void {
+  if (urgent.committed) return;
+  urgent.committed = true;
+  sealUrgentBatch(urgent);
+  const writes = [...urgent.frame.writes];
+  urgent.frame.writes.clear();
+  batch(() => {
+    for (const [node, value] of writes) writeNode(node, value);
+  });
+}
+
+/** Synchronous legacy-harness drain; generated and production code never calls this. */
+export function __flushEventCheckpointForTests(): void {
+  const urgent = urgentEventBatch;
+  if (urgent?.scheduled) commitUrgentCheckpoint(urgent);
+}
+
+function runInFrame<T>(active: EventFrame, fn: () => T): T {
+  const previous = frame;
+  frame = active;
+  try {
+    return fn();
+  } finally {
+    frame = previous;
+  }
 }
 
 /**
@@ -553,17 +640,20 @@ export function bindFrame<T>(fn: T): T {
   const target = fn as unknown as (...args: unknown[]) => unknown;
   return function (this: unknown, ...args: unknown[]) {
     if (frame !== null || stagedWrites !== null) return target.apply(this, args);
+    const urgent = urgentEventBatch;
+    if (urgent?.accepting) {
+      return runInFrame({ reads, writes: urgent.frame.writes }, () => target.apply(this, args));
+    }
     return openFrame(reads, () => target.apply(this, args));
   } as T;
 }
 
 function openFrame<T>(reads: Map<ReactiveSource, unknown>, fn: () => T): T {
   const writes = new Map<SourceNode<any>, unknown>();
-  frame = { reads, writes };
+  const active = { reads, writes };
   try {
-    return fn();
+    return runInFrame(active, fn);
   } finally {
-    frame = null;
     if (writes.size) {
       batch(() => {
         for (const [node, value] of writes) writeNode(node, value);
@@ -1385,7 +1475,11 @@ function writeNode<T>(node: ReactiveSource<T>, value: T): void {
     const staged = stagedWrites !== null ? stagedWrites : frame !== null ? frame.writes : null;
     if (staged !== null) {
       if (stagedBases !== null && staged === stagedWrites && !stagedBases.has(node)) stagedBases.set(node, node.value);
-      if (!isEqual(node, pendingValue(node), value)) staged.set(node, value);
+      if (!isEqual(node, pendingValue(node), value)) {
+        staged.set(node, value);
+        const urgent = urgentEventBatch;
+        if (urgent?.accepting && staged === urgent.frame.writes) scheduleUrgentCheckpoint(urgent);
+      }
       return;
     }
   }

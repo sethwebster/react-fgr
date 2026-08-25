@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ownSlots, spreadProps } from "../src/runtime/dom.js";
 import { createRoot, disposeOwner, getOwner, scope, signal, source } from "../src/runtime/signal.js";
-import { build, measure, mount, tick } from "./harness.js";
+import { build, flushEventCheckpoint, measure, mount, tick } from "./harness.js";
 
 /**
  * Spread and rest props compile (#41): a rest pattern in unit props becomes a
@@ -18,6 +18,7 @@ const type = (el: HTMLInputElement, text: string) => {
   const proto = Object.getPrototypeOf(el);
   Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, text);
   el.dispatchEvent(new Event("input", { bubbles: true }));
+  flushEventCheckpoint();
 };
 
 describe("spread shapes report native", () => {
@@ -567,6 +568,26 @@ describe("element spread behavior", () => {
     view.click("button");
     view.click("button");
     expect(seen).toEqual(["a", "b"]);
+    view.dispose();
+  });
+
+  it("forwards a delegated capture handler through the spread", () => {
+    const { exports } = build(`
+      function Btn(props) {
+        return <button id="spread-capture" {...props}>capture</button>;
+      }
+      function App({ onLog }) {
+        return (
+          <div onClick={() => onLog("bubble")}>
+            <Btn onClickCapture={() => onLog("capture")} />
+          </div>
+        );
+      }
+    `);
+    const seen: string[] = [];
+    const view = mount(exports.App, { onLog: (entry: string) => seen.push(entry) });
+    view.click("#spread-capture");
+    expect(seen).toEqual(["capture", "bubble"]);
     view.dispose();
   });
 
