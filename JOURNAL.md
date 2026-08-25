@@ -3,6 +3,147 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-25 — Equality needs written dependency identity
+
+Learned: the compiled equality arm initially matched source publication but
+missed React's layout/passive work for a same-shape new object. The effect body
+read only an equal memo projection while its written dependency was the new
+object, and lowering had treated dependency arrays as diagnostics rather than
+runtime identity inputs. Generated Effects now track equality-preserving
+readers for every written dependency in addition to the compiler-inferred body
+reads. A dependency expression such as `count % 2` therefore remains inert when
+its projected value is equal and reruns when parity changes, while `[state]`
+observes a new object even when the effect body's projection is equal. The same
+readers now protect `useMemo` factories that do not themselves read a written
+dependency, so identity cannot disappear one hop before an Effect; an omitted
+factory read reports `memo-deps-inferred`/`compat`, because inferred tracking may
+change the compiled value where React retains a stale memo. Only a direct
+identifier or direct prop member is the same dependency identity: a projection
+such as `[n > 3]` does not cover a factory's direct `n` tracking and therefore
+warns. Effect and
+imperative-handle `[]` arrays instead retain their existing mount-snapshot rule
+and do not track or report omitted reads. A projected Effect dependency still
+reports an inferred direct body read, because compiled Effects rerun on that
+source where React gates on the projection. Effect, memo, callback, and
+imperative-handle spreads refuse with the hook-neutral `deps-shape` diagnostic
+instead of silently dropping entries whose identities cannot be enumerated.
+`useCallback` retains its existing documented stable-identity limit: no
+dependency array, a reactive dependency, or a dependency whose stability
+cannot be proven produces `useCallback-identity`/`compat`, while `[]` has no
+identity divergence. A reactive body read omitted from any written array
+reports `callback-deps-inferred`/`compat`: React retains the mount closure for
+`[]`, and with a nonempty array refreshes the omitted value only when a written
+dependency changes, while compiled callbacks read it live throughout. Only an
+empty array with no omitted reactive read retains the
+`useCallback-redundant` note; a nonempty literal array stays silent rather than
+claiming more stability than the compiler proved. Projected callback entries
+are described as dependency-expression values, not as every reactive source
+the expression reads, so a direct source read in the callback also receives
+the omission warning; a direct prop member is named directly. Sharing the
+dependency resolver also means a callback's
+reassignable, imported, opaque, or spread array now refuses under `deps-shape`
+instead of having its entries ignored.
+
+Learned: the stale-closure warning needs asymmetric React controls, not only
+compiled observations. `test/differential/core-hooks.test.ts` now proves that
+React calls an empty-array callback with the mount value after an unrelated
+state change where compiled code reads the live value, and that a nonempty
+partial array refreshes an omitted capture only after a written dependency
+changes. The same panel found that the synthesized `void 0` used for an array
+hole was classified as unproven identity; that narrow form is now statically
+stable, so `[1, , 2]` stays native and silent.
+
+Learned: dependency identity must have one spelling across all four supported
+hooks. `dependencyEntries()` now resolves direct identifiers and direct prop
+members once for Effect, memo, callback, and imperative handle. Direct tests
+for both value hooks cover unit-local and module-level `const` arrays plus the
+`let`, imported, unresolvable, and non-array refusal branches, matching the
+existing Effect/imperative evidence. This removed
+the prior Effect/imperative shortcut that suppressed every omitted prop read,
+not only a declared one. The compiled equality arm now also returns and asserts
+its eight mount-time setup increments before resetting the per-event counter;
+deleting the setup instrumentation therefore fails instead of leaving the
+zero-reentry assertion vacuously green.
+
+Learned: making `useCallback-identity` a warning correctly changed `[n]` and
+`[id]` units from `native` to `compat`; the first full replay therefore rejected
+nine differential cases whose harness still required every compiled unit to be
+native. Those fixtures already pin the stable-identity divergence. Their
+expected unit and exact `useCallback-identity` warning are now named through the
+differential harness's `compat` option, which rejects an unapproved bailout, a
+silently native unit, and any different or additional warning code.
+
+Learned: Phase 7A's direct-call row must invoke a generated handler, not expose
+the component's raw callback through a global. Only generated handlers own the
+`runEvent` entry contract, so the fixture calls the auxiliary button's compiled
+`$$click` handler directly. The first fixture spelling also made `revert`'s
+auxiliary ID collide with `revert-direct`'s primary ID; distinct `equality-direct-*`
+IDs and an all-ID failure report now prevent that false missing-instance signal.
+
+Learned: dependency-reader locals must include both the memo binding and entry
+index. `Emitter.local()` is intentionally stable per prefix, so a generic
+`_$memoDep` prefix emitted duplicate declarations for `[a, b]`; the compiled
+oracle loaded no module and timed out before `__ready`. `_$memoDep_<binding>_<index>`
+keeps names unique within a component while still reusing safe spellings across
+separate component scopes. The oracle's readiness failure now includes collected
+page errors on every observer, which distinguishes a silent module-load failure
+from an assertion. This depends on two checked implementation contracts:
+`rewrite()` deep-clones its input through `t.cloneNode(node, true, ...)` before
+rewriting either dependency-reader copy, and `Emitter.local()` returns one
+stable unique spelling per binding-and-index prefix in the module.
+
+Learned: dependency readers inherit `computed()`'s default equality. The runtime
+`isEqual()` path uses `Object.is`, not `===`; the compiled equality oracle's NaN
+and minus-zero rows are therefore direct parity controls rather than incidental
+coverage.
+
+Decided: `effect-deps` was too narrow once `useMemo` and `useCallback` shared
+the resolver. The consumer-facing code is now `deps-shape`, the identifier test
+was renamed to `test/deps-shape-identifier.test.ts`, and a repository-wide `rg`
+found no current source, test, README, STATUS, or diagnostic-catalog reference
+to the old code. The sole surviving text is an older journal entry describing
+the historical #46 behavior; this entry supersedes that code name without
+rewriting the diary. There is no advisory-code registry: the only code set in
+`src/compiler/diagnostics.ts` is `FATAL_CODES`, and neither the old nor new
+nonfatal shape diagnostic belongs there.
+
+Learned: the default parallel full suite can turn a nearly full APFS volume into
+dozens of unrelated `ENOSPC` failures because concurrent Vitest/Vite workers
+materialize separate temporary dependency caches. With only 166 MiB initially
+available, the first run failed 44 files; the same HMR test passed alone and the
+first `--maxWorkers=1 --minWorkers=1` replay passed 110 files and 1,086 tests.
+The first panel's controls brought the next corrected replay to 1,089; the
+callback negative control plus memo-omission control brought the second-panel
+candidate to 1,091; the third panel's attribution/scope controls brought its
+complete packet to 1,096; the fourth panel held that count while tightening
+exact-code checks; and the fifth panel's projected-dependency controls brought
+the candidate to 1,098 tests across the same 110 files.
+The sixth panel's callback stale-closure controls brought that candidate to
+1,100 tests without changing the file count; the seventh panel then required
+nonempty omission, opaque-identity, prop-identity, and setup-counter positive
+controls. The corrected candidate passes 1,105 tests across 110 files; the one
+`test/next-store.test.ts` test remains the pre-existing skip.
+The ninth panel added fifteen resolver, array-hole, and React callback controls;
+the corrected candidate passes 1,120 tests across the same 110 files.
+
+Learned: the first full replay after treating opaque callback entries as
+identity-sensitive correctly moved the three throwing-cleanup/ref `Bomb`
+fixtures in `test/differential/async.test.ts` to `compat`; their exact expected
+cause is now `useCallback-identity`, and their React/FGR behavior still matches.
+That replay also hit transient `ENOSPC`, and the next hit a Puppeteer profile
+singleton left by the aborted browser run. No profile or unrelated temp state
+was deleted: the RSC storefront passed alone, then the third sequential replay
+passed all 110 files after the process-owned profile cleared.
+`test/next-store.test.ts` and its one test are the pre-existing skip. The
+sequential gate is the reliable proof under disk pressure; it changes no test
+or runtime behavior.
+
+Learned: the React and compiled equality fixtures contain deliberately parallel
+`useMemo` spellings, so a context-free patch first added instrumentation deps to
+the immutable React producer. The pre-review `git diff HEAD` check caught it;
+the React `APP` block is unchanged, while only `COMPILED_APP` names its stable
+`stats` instrumentation object beside the logical dependency.
+
 ## 2026-08-25 — React equality work is not one equality rule
 
 Learned: React 19.2.8 development and production repeat the same scripted

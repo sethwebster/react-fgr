@@ -68,18 +68,22 @@ const ASYNC = `
 
 describe("differential: event snapshot frames", () => {
   it("local functions called twice in one event share the render snapshot", async () => {
-    const results = await differential(DOUBLE_INCREMENT, async (engine) => {
-      const read = () => engine.find("#n").textContent;
-      await engine.click("#twice");
-      const twice = read();
-      await engine.click("#mixed");
-      const mixed = read();
-      await engine.click("#functional");
-      const functional = read();
-      await engine.click("#local-functional");
-      const localFunctional = read();
-      return { twice, mixed, functional, localFunctional };
-    });
+    const results = await differential(
+      DOUBLE_INCREMENT,
+      async (engine) => {
+        const read = () => engine.find("#n").textContent;
+        await engine.click("#twice");
+        const twice = read();
+        await engine.click("#mixed");
+        const mixed = read();
+        await engine.click("#functional");
+        const functional = read();
+        await engine.click("#local-functional");
+        const localFunctional = read();
+        return { twice, mixed, functional, localFunctional };
+      },
+      { compat: { App: ["useCallback-identity"] } },
+    );
     expect(results.fgr).toEqual(results.react);
     expect(results.react).toEqual({ twice: "1", mixed: "2", functional: "4", localFunctional: "6" });
   });

@@ -73,6 +73,8 @@ export interface DerivedBinding {
   memoized: boolean;
   /** Set when the developer wrote an explicit `useMemo`. */
   explicit: boolean;
+  /** Written `useMemo` dependencies, compared independently before recomputing the value. */
+  dependencies?: t.Expression[] | null;
 }
 
 /** A value with no reactive inputs. Computed once at setup. */
@@ -191,6 +193,8 @@ export interface EffectIR {
   /** Dependencies the compiler inferred, for reporting against the written array. */
   inferred: string[];
   declared: string[] | null;
+  /** Written dependency expressions, evaluated through equality-preserving computed readers. */
+  dependencies: t.Expression[] | null;
 }
 
 /* ------------------------------------------------------------------ */

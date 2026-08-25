@@ -350,7 +350,7 @@ describe("differential: throwing cleanups and refs", () => {
           await engine.click("#off");
           return { trace: trace.take(), failed: engine.query("#failed")?.textContent ?? null, sibling: engine.find("#sibling").textContent };
         },
-        { globals: () => ({ env: { mode } }) },
+        { globals: () => ({ env: { mode } }), compat: { Bomb: ["useCallback-identity"] } },
       );
       expect(results.fgr).toEqual(results.react);
       expect(results.react).toEqual({ trace: [`caught:${mode}-boom`], failed: "failed", sibling: "alive" });
@@ -361,7 +361,7 @@ describe("differential: throwing cleanups and refs", () => {
     const results = await differential(
       THROWING_CLEANUPS,
       async (engine, trace) => ({ trace: trace.take(), failed: engine.query("#failed")?.textContent ?? null, sibling: engine.find("#sibling").textContent }),
-      { globals: () => ({ env: { mode: "ref" } }) },
+      { globals: () => ({ env: { mode: "ref" } }), compat: { Bomb: ["useCallback-identity"] } },
     );
     expect(results.fgr).toEqual(results.react);
     expect(results.react).toEqual({ trace: ["caught:ref-boom"], failed: "failed", sibling: "alive" });

@@ -780,6 +780,137 @@ describe("effects", () => {
     view.dispose();
   });
 
+  it("preserves explicit dependency identity when the effect body reads an equal projection", () => {
+    const seen: string[] = [];
+    (globalThis as any).record = (value: string) => seen.push(value);
+    const { exports } = build(`
+      function Identity() {
+        const [state, setState] = useState({ value: 0 });
+        const label = useMemo(() => "object:" + state.value, [state]);
+        useEffect(() => record(label), [state]);
+        return <button onClick={() => setState({ value: 0 })}>{label}</button>;
+      }
+    `);
+    const view = mount(exports.Identity);
+    expect(seen).toEqual(["object:0"]);
+    view.click("button");
+    expect(seen).toEqual(["object:0", "object:0"]);
+    view.dispose();
+  });
+
+  it("compares an explicit dependency expression by its projected value", () => {
+    let runs = 0;
+    (globalThis as any).record = () => runs++;
+    const { exports } = build(`
+      function Projection() {
+        const [count, setCount] = useState(0);
+        useEffect(() => record(), [count % 2]);
+        return <>
+          <button id="same" onClick={() => setCount(count + 2)}>{count}</button>
+          <button id="change" onClick={() => setCount(count + 1)}>change</button>
+        </>;
+      }
+    `);
+    const view = mount(exports.Projection);
+    expect(runs).toBe(1);
+    view.click("#same");
+    expect(runs).toBe(1);
+    view.click("#change");
+    expect(runs).toBe(2);
+    view.dispose();
+  });
+
+  it("reports and retains an inferred effect source behind a projected dependency", () => {
+    const seen: number[] = [];
+    (globalThis as any).record = (value: number) => seen.push(value);
+    const result = build(`
+      function ProjectionBody() {
+        const [count, setCount] = useState(0);
+        useEffect(() => record(count), [count % 2]);
+        return <button onClick={() => setCount(count + 2)}>{count}</button>;
+      }
+    `);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "deps-inferred", message: expect.stringContaining("omits count") }),
+    );
+    expect(result.report[0].mode).toBe("native");
+    const view = mount(result.exports.ProjectionBody);
+    expect(seen).toEqual([0]);
+    view.click("button");
+    expect(seen).toEqual([0, 2]);
+    view.dispose();
+  });
+
+  it("reports an omitted prop against a different direct prop dependency", () => {
+    const result = build(`
+      function PropIdentity(props) {
+        useEffect(() => record(props.value), [props.id]);
+        return <p>{props.value}</p>;
+      }
+    `);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "deps-inferred", message: expect.stringContaining("omits props.value") }),
+    );
+    expect(result.report[0].mode).toBe("native");
+  });
+
+  it("reads a written dependency outside the effect body's snapshot prelude", () => {
+    const seen: number[] = [];
+    (globalThis as any).record = (value: number) => seen.push(value);
+    const { exports } = build(`
+      function SnapshotDependency() {
+        const [count, setCount] = useState(0);
+        useEffect(() => record(count), [count]);
+        return <button onClick={() => setCount(count + 1)}>{count}</button>;
+      }
+    `);
+    const view = mount(exports.SnapshotDependency);
+    expect(seen).toEqual([0]);
+    view.click("button");
+    expect(seen).toEqual([0, 1]);
+    view.dispose();
+  });
+
+  it("uses a written useMemo dependency even when its factory has no reactive read", () => {
+    let calls = 0;
+    (globalThis as any).makeToken = () => ++calls;
+    const { exports } = build(`
+      function Token() {
+        const [state, setState] = useState({ value: 0 });
+        const token = useMemo(() => makeToken(), [state]);
+        return <button onClick={() => setState({ value: 0 })}>{token}</button>;
+      }
+    `);
+    const view = mount(exports.Token);
+    expect(view.text).toBe("1");
+    view.click("button");
+    expect(view.text).toBe("2");
+    expect(calls).toBe(2);
+    view.dispose();
+  });
+
+  it("refuses a spread dependency instead of silently omitting its entries", () => {
+    for (const body of [
+      "useEffect(() => record(values), [...values]); return <p>effect</p>;",
+      "const result = useMemo(() => record(values), [...values]); return <p>{String(result)}</p>;",
+      "const result = useCallback(() => record(values), [...values]); return <p>{String(result)}</p>;",
+      "useImperativeHandle(handle, () => ({ values }), [...values]); return <p>handle</p>;",
+    ]) {
+      const result = build(`
+        function Spread({ values, handle }) {
+          ${body}
+        }
+      `);
+      expect(result.report[0].mode).toBe("bailout");
+      expect(result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "deps-shape",
+          message: expect.stringContaining("cannot compile a dependency array with a spread"),
+        }),
+      );
+    }
+  });
+
   it("runs a `[]` effect once and keeps its mount snapshot", () => {
     const seen: string[] = [];
     (globalThis as any).record = (value: string) => seen.push(value);
@@ -955,15 +1086,248 @@ describe("useMemo, useCallback and useRef", () => {
     view.dispose();
   });
 
-  it("flags useCallback as redundant", () => {
-    const { diagnostics } = build(`
+  it("reports stable compiled identity for a reactive useCallback dependency", () => {
+    const result = build(`
       function App() {
         const [n, setN] = useState(0);
         const bump = useCallback(() => setN(n + 1), [n]);
         return <button onClick={bump}>{n}</button>;
       }
     `);
-    expect(diagnostics.map((d) => d.code)).toContain("useCallback-redundant");
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics.map((d) => d.code)).not.toContain("useCallback-redundant");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "useCallback-identity",
+        message: expect.stringContaining("dependency values (`n`)"),
+      }),
+    );
+  });
+
+  it("warns even when the callback body does not read its reactive identity dependency", () => {
+    const result = build(`
+      function App() {
+        const [n, setN] = useState(0);
+        const stableBody = useCallback(() => record(), [n]);
+        return <button onClick={() => { stableBody(); setN(n + 1); }}>{n}</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "useCallback-identity",
+        message: expect.stringContaining("dependency values (`n`)"),
+      }),
+    );
+  });
+
+  it("attributes a projected useCallback dependency to its expression value", () => {
+    const result = build(`
+      function App() {
+        const [count] = useState(0);
+        const projected = useCallback(() => record(count), [count % 2]);
+        return <button onClick={projected}>run</button>;
+      }
+    `);
+    const warning = result.diagnostics.find((diagnostic) => diagnostic.code === "useCallback-identity");
+    expect(warning?.message).toContain("a dependency expression");
+    expect(warning?.message).not.toContain("`count`");
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "warning").map((diagnostic) => diagnostic.code)).toEqual([
+      "useCallback-identity",
+      "callback-deps-inferred",
+    ]);
+  });
+
+  it("reports a callback body read omitted from a non-empty dependency array", () => {
+    const result = build(`
+      function App() {
+        const [a] = useState(0);
+        const [b] = useState(0);
+        const callback = useCallback(() => record(a, b), [a]);
+        return <button onClick={callback}>run</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "warning").map((diagnostic) => diagnostic.code)).toEqual([
+      "useCallback-identity",
+      "callback-deps-inferred",
+    ]);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "callback-deps-inferred",
+        message: expect.stringContaining("only when a written dependency changes"),
+      }),
+    );
+  });
+
+  it("attributes a direct useCallback prop dependency by name", () => {
+    const result = build(`
+      function App(props) {
+        const callback = useCallback(() => record(), [props.id]);
+        return <button onClick={callback}>run</button>;
+      }
+    `);
+    const warning = result.diagnostics.find((diagnostic) => diagnostic.code === "useCallback-identity");
+    expect(warning?.message).toContain("`props.id`");
+    expect(warning?.message).not.toContain("a dependency expression");
+  });
+
+  it("reports callback identity without a dependency array and emits no redundant note", () => {
+    const result = build(`
+      function App() {
+        const callback = useCallback(() => record());
+        return <button onClick={callback}>run</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "useCallback-identity",
+        message: expect.stringContaining("no dependency array"),
+      }),
+    );
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("useCallback-redundant");
+  });
+
+  it("keeps an empty useCallback dependency array out of the identity warning", () => {
+    const result = build(`
+      function App() {
+        const stable = useCallback(() => record(), []);
+        return <button onClick={stable}>run</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("native");
+    expect(result.diagnostics.map((d) => d.code)).toContain("useCallback-redundant");
+    expect(result.diagnostics.map((d) => d.code)).not.toContain("useCallback-identity");
+  });
+
+  it("does not claim an opaque written useCallback dependency is stable", () => {
+    const result = build(`
+      let external = 0;
+      function App() {
+        const callback = useCallback(() => record(), [external]);
+        return <button onClick={callback}>run</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === "warning").map((diagnostic) => diagnostic.code)).toEqual([
+      "useCallback-identity",
+    ]);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "useCallback-identity", message: expect.stringContaining("`external`") }),
+    );
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("useCallback-redundant");
+  });
+
+  it("stays silent instead of claiming redundancy for a non-empty stable literal array", () => {
+    const result = build(`
+      function App() {
+        const callback = useCallback(() => record(), [1]);
+        return <button onClick={callback}>run</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("native");
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("useCallback-identity");
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("useCallback-redundant");
+  });
+
+  it("treats dependency-array holes as stable undefined values", () => {
+    const result = build(`
+      function App() {
+        const callback = useCallback(() => record(), [1, , 2]);
+        return <button onClick={callback}>run</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("native");
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("useCallback-identity");
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("useCallback-redundant");
+  });
+
+  it("reports a reactive callback read held stale by an empty dependency array", () => {
+    const seen: number[] = [];
+    (globalThis as any).record = (value: number) => seen.push(value);
+    const result = build(`
+      function App() {
+        const [n, setN] = useState(0);
+        const stale = useCallback(() => record(n), []);
+        return <>
+          <button id="increment" onClick={() => setN(n + 1)}>{n}</button>
+          <button id="run" onClick={stale}>run</button>
+        </>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "callback-deps-inferred", message: expect.stringContaining("reads n live") }),
+    );
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain("useCallback-redundant");
+    const view = mount(result.exports.App);
+    view.click("#increment");
+    view.click("#run");
+    expect(seen).toEqual([1]);
+    view.dispose();
+  });
+
+  it("reports a reactive value omitted from a written useMemo dependency array", () => {
+    const result = build(`
+      function App() {
+        const [a] = useState(1);
+        const [b] = useState(2);
+        const total = useMemo(() => a + b, [a]);
+        return <p>{total}</p>;
+      }
+    `);
+    const note = result.diagnostics.find((diagnostic) => diagnostic.code === "memo-deps-inferred");
+    expect(note?.message).toContain("tracks b directly");
+    expect(note?.message).toContain("can rerun");
+    expect(result.report[0].mode).toBe("compat");
+  });
+
+  it("reports an empty useMemo dependency array when its factory reads reactive values", () => {
+    const result = build(`
+      function App() {
+        const [value] = useState(1);
+        const memo = useMemo(() => value, []);
+        return <p>{memo}</p>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "memo-deps-inferred", message: expect.stringContaining("tracks value directly") }),
+    );
+  });
+
+  it("reports a factory source that a projected useMemo dependency does not gate directly", () => {
+    const result = build(`
+      function App() {
+        const [n, setN] = useState(0);
+        const label = useMemo(() => "n=" + n, [n > 3]);
+        return <button onClick={() => setN(n + 1)}>{label}</button>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "memo-deps-inferred", message: expect.stringContaining("tracks n directly") }),
+    );
+    const view = mount(result.exports.App);
+    expect(view.text).toBe("n=0");
+    view.click("button");
+    expect(view.text).toBe("n=1");
+    view.dispose();
+  });
+
+  it("reports a prop omitted from a useMemo dependency array", () => {
+    const result = build(`
+      function App(props) {
+        const [b] = useState(1);
+        const total = useMemo(() => props.a + b, [b]);
+        return <p>{total}</p>;
+      }
+    `);
+    expect(result.report[0].mode).toBe("compat");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "memo-deps-inferred", message: expect.stringContaining("props.a") }),
+    );
   });
 
   it("keeps useRef outside the graph", () => {

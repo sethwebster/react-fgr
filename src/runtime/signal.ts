@@ -805,9 +805,22 @@ export function isServerRendering(): boolean {
   return serverRendering;
 }
 
-function commitEffect(fn: () => unknown, phase: EffectPhase, tracked: boolean): void {
+function commitEffect(
+  fn: () => unknown,
+  phase: EffectPhase,
+  tracked: boolean,
+  dependencyReaders?: Array<() => unknown>,
+): void {
   if (serverRendering && deferredCommitEffects === null) return;
-  const node = makeEffect(tracked ? fn : () => untrack(fn), phase);
+  const dependencies = dependencyReaders?.map((read) => computed(read));
+  const body = tracked ? fn : () => untrack(fn);
+  const run = dependencies?.length
+    ? () => {
+        for (const read of dependencies) read();
+        return body();
+      }
+    : body;
+  const node = makeEffect(run, phase);
   adopt(node);
   // Created inside a hidden subtree: connects when the boundary reveals.
   if (deferredCommitEffects) deferredCommitEffects.push(node);
@@ -853,16 +866,16 @@ export function prepareCommitEffects<T>(run: () => T): { result: T; commit: () =
 }
 
 /** React commit-phase Effects emitted by the compiler. */
-export function insertionEffect(fn: () => unknown, tracked = true): void {
-  commitEffect(fn, INSERTION, tracked);
+export function insertionEffect(fn: () => unknown, tracked = true, dependencies?: Array<() => unknown>): void {
+  commitEffect(fn, INSERTION, tracked, dependencies);
 }
 
-export function layoutEffect(fn: () => unknown, tracked = true): void {
-  commitEffect(fn, LAYOUT, tracked);
+export function layoutEffect(fn: () => unknown, tracked = true, dependencies?: Array<() => unknown>): void {
+  commitEffect(fn, LAYOUT, tracked, dependencies);
 }
 
-export function passiveEffect(fn: () => unknown, tracked = true): void {
-  commitEffect(fn, PASSIVE, tracked);
+export function passiveEffect(fn: () => unknown, tracked = true, dependencies?: Array<() => unknown>): void {
+  commitEffect(fn, PASSIVE, tracked, dependencies);
 }
 
 /** Defers ref attachment until insertion Effects finish and before layout Effects. */

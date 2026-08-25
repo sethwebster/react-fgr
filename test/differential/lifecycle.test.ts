@@ -39,17 +39,21 @@ const HOOK_ORDER = `
 
 describe("differential: effect phases", () => {
   it("mount, dependency update, and conditional deletion produce React's trace", async () => {
-    const results = await differential(HOOK_ORDER, async (engine, trace) => {
-      const mount = trace.take();
-      await engine.click("#tick");
-      const update = trace.take();
-      await engine.click("#toggle");
-      const deletion = trace.take();
-      const html = engine.html;
-      await engine.click("#toggle");
-      const remount = trace.take();
-      return { mount, update, deletion, html, remount };
-    });
+    const results = await differential(
+      HOOK_ORDER,
+      async (engine, trace) => {
+        const mount = trace.take();
+        await engine.click("#tick");
+        const update = trace.take();
+        await engine.click("#toggle");
+        const deletion = trace.take();
+        const html = engine.html;
+        await engine.click("#toggle");
+        const remount = trace.take();
+        return { mount, update, deletion, html, remount };
+      },
+      { compat: { Child: ["useCallback-identity"] } },
+    );
     expect(results.fgr).toEqual(results.react);
     // Documented contract: layout before passive; refs attach after DOM insertion.
     expect(results.react.mount).toEqual([
@@ -67,11 +71,15 @@ describe("differential: effect phases", () => {
   });
 
   it("root unmount runs deletion cleanup in React's order", async () => {
-    const results = await differential(HOOK_ORDER, async (engine, trace) => {
-      trace.take();
-      await engine.unmount();
-      return trace.take();
-    });
+    const results = await differential(
+      HOOK_ORDER,
+      async (engine, trace) => {
+        trace.take();
+        await engine.unmount();
+        return trace.take();
+      },
+      { compat: { Child: ["useCallback-identity"] } },
+    );
     expect(results.fgr).toEqual(results.react);
   });
 });

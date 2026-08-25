@@ -472,11 +472,37 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "derived": {
-      const body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
+      const dependencyDeclarations: t.VariableDeclaration[] = [];
+      const dependencyReads: t.CallExpression[] = [];
+      for (const [index, dependency] of (binding.dependencies ?? []).entries()) {
+        const reader = t.identifier(e.local(`_$memoDep_${binding.name}_${index}`));
+        dependencyDeclarations.push(
+          t.variableDeclaration("const", [
+            t.variableDeclarator(
+              reader,
+              t.callExpression(e.helper("computed"), [
+                t.arrowFunctionExpression([], expr(dependency, env, e) as t.Expression),
+              ]),
+            ),
+          ]),
+        );
+        dependencyReads.push(t.callExpression(reader, []));
+      }
+      let body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
+      if (dependencyReads.length) {
+        if (body.type === "BlockStatement") {
+          body.body.unshift(...dependencyReads.map((read) => t.expressionStatement(read)));
+        } else {
+          body = t.sequenceExpression([...dependencyReads, body]);
+        }
+      }
       const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
       const value = binding.memoized ? t.callExpression(e.helper("computed"), [fn]) : fn;
       env.accessors.add(binding.name);
-      return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), value)])];
+      return [
+        ...dependencyDeclarations,
+        t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), value)]),
+      ];
     }
 
     case "const":
@@ -576,8 +602,18 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
   body.body.unshift(...prelude);
   const fn = t.arrowFunctionExpression([], body, effect.async);
   const helper = `${effect.phase}Effect`;
+  const args: t.Expression[] = [fn, t.booleanLiteral(effect.timing === "tracked")];
+  if (effect.dependencies?.length) {
+    args.push(
+      t.arrayExpression(
+        effect.dependencies.map((dependency) =>
+          t.arrowFunctionExpression([], expr(dependency, env, e) as t.Expression),
+        ),
+      ),
+    );
+  }
   return t.expressionStatement(
-    t.callExpression(e.helper(helper), [fn, t.booleanLiteral(effect.timing === "tracked")]),
+    t.callExpression(e.helper(helper), args),
   );
 }
 

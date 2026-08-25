@@ -3194,14 +3194,59 @@ function analyzeDeclarator(
         ctx.bail("callback-shape", "`useCallback` must wrap a function literal assigned to an identifier.", declarator);
         return;
       }
+      const depsArg = init.arguments[1];
+      let identityInputs: string[] = [];
+      let staleReads: string[] = [];
+      let dependencyCount: number | null = null;
+      if (depsArg) {
+        const resolved = resolveDepsArray(depsArg, ctx);
+        if (!resolved) return;
+        const entries = dependencyEntries(resolved, ctx, env);
+        if (!entries) return;
+        dependencyCount = entries.expressions.length;
+        identityInputs = [
+          ...new Set(
+            entries.expressions.flatMap((dependency, index) =>
+              reactiveDeps(dependency, env).length || !isStaticallyStableDependency(dependency)
+                ? [entries.declared[index]]
+                : [],
+            ),
+          ),
+        ];
+        const directInputs = new Set(entries.declared.filter((dependency) => dependency !== "<expression>"));
+        staleReads = reactiveDeps(fn, env).filter((dependency) => !directInputs.has(dependency));
+      }
+      const identityDiverges = !depsArg || identityInputs.length > 0;
+      if (identityDiverges) {
+        ctx.warn(
+          "useCallback-identity",
+          depsArg
+            ? `React compares the written dependency values (${identityInputs
+                .map((input) => (input === "<expression>" ? "a dependency expression" : `\`${input}\``))
+                .join(", ")}) with Object.is and changes this callback's identity when one changes; compiled callbacks keep one identity, so identity-sensitive consumers may observe a difference.`
+            : "React creates a new callback on each render when no dependency array is written; compiled callbacks keep one identity, so identity-sensitive consumers may observe a difference.",
+          declarator,
+        );
+      }
+      if (staleReads.length) {
+        ctx.warn(
+          "callback-deps-inferred",
+          dependencyCount === 0
+            ? `The compiled callback reads ${staleReads.join(", ")} live, but React's empty dependency array retains the mount closure and can keep an older value.`
+            : `The compiled callback reads ${staleReads.join(", ")} live, while React refreshes those captured values only when a written dependency changes; between those changes React can retain an older value.`,
+          declarator,
+        );
+      }
       const snap = snapshotTargets(fn, env);
       bindings.push({ kind: "function", name: declarator.id.name, fn, ...snap });
       if (snap.snapshots.length || snap.propSnapshots.length) env.reactiveFunctions.set(declarator.id.name, snap);
-      ctx.note(
-        "useCallback-redundant",
-        "`useCallback` is unnecessary here: handlers are created once, not per render.",
-        declarator,
-      );
+      if (dependencyCount === 0 && !staleReads.length) {
+        ctx.note(
+          "useCallback-redundant",
+          "`useCallback` is redundant for this compiled callback: it is created once, reads reactive values at invocation, and an empty dependency array cannot introduce an identity change.",
+          declarator,
+        );
+      }
       return;
     }
 
@@ -3559,8 +3604,30 @@ function declareMemo(
   const block = fn.body.type === "BlockStatement" ? fn.body : null;
   const expr = block ? t.nullLiteral() : (fn.body as t.Expression);
   const deps = reactiveDeps(block ?? expr, env);
+  const depsArg = init.arguments[1];
+  let declared: string[] | null = null;
+  let dependencies: t.Expression[] | null = null;
+  if (depsArg) {
+    const resolved = resolveDepsArray(depsArg, ctx);
+    if (!resolved) return;
+    const entries = dependencyEntries(resolved, ctx, env);
+    if (!entries) return;
+    declared = entries.declared;
+    dependencies = entries.expressions;
+  }
 
-  bindings.push({ kind: "derived", name, expr, block, deps, memoized: true, explicit: true });
+  if (declared !== null) {
+    const missing = deps.filter((dependency) => !declared!.includes(dependency));
+    if (missing.length) {
+      ctx.warn(
+        "memo-deps-inferred",
+        `The compiled factory tracks ${missing.join(", ")} directly, but the written dependency values do not; it can rerun where React keeps the previous memo.`,
+        declarator,
+      );
+    }
+  }
+
+  bindings.push({ kind: "derived", name, expr, block, deps, memoized: true, explicit: true, dependencies });
   env.accessors.add(name);
 
   if (deps.length && !shouldMemoize(block ?? expr, consumersOf(name, useCounts))) {
@@ -3964,7 +4031,7 @@ function declareHookCall(
 }
 
 /**
- * Resolves an effect's dependency argument to an array literal. An inline
+ * Resolves a hook's dependency argument to an array literal. An inline
  * array is itself; an identifier resolves when it names a `const` declared
  * with an array literal in the unit body or at module level — the extracted-
  * for-reuse (or lint-appeasement) spelling, whose elements are as fixed as an
@@ -3980,7 +4047,7 @@ function resolveDepsArray(depsArg: t.Node, ctx: Ctx): t.ArrayExpression | null {
     if (declaration) {
       if (declaration.kind !== "const") {
         ctx.bail(
-          "effect-deps",
+          "deps-shape",
           `\`${name}\` is declared with \`${declaration.kind}\`, so its elements are not fixed; declare it \`const\` or write the array inline.`,
           depsArg,
         );
@@ -3990,21 +4057,78 @@ function resolveDepsArray(depsArg: t.Node, ctx: Ctx): t.ArrayExpression | null {
     }
     if (ctx.module.imports.has(name)) {
       ctx.bail(
-        "effect-deps",
+        "deps-shape",
         `\`${name}\` is imported, so its elements cannot be seen; declare the dependency array in this module or write it inline.`,
         depsArg,
       );
       return null;
     }
     ctx.bail(
-      "effect-deps",
+      "deps-shape",
       `\`${name}\` does not resolve to a \`const\` declared with an array literal; write the dependency array inline or declare it as one.`,
       depsArg,
     );
     return null;
   }
-  ctx.bail("effect-deps", "The dependency argument must be an array literal or a `const` identifier declared with one.", depsArg);
+  ctx.bail("deps-shape", "The dependency argument must be an array literal or a `const` identifier declared with one.", depsArg);
   return null;
+}
+
+interface DependencyEntries {
+  declared: string[];
+  expressions: t.Expression[];
+}
+
+function dependencyEntries(array: t.ArrayExpression, ctx: Ctx, env: Env): DependencyEntries | null {
+  const declared: string[] = [];
+  const expressions: t.Expression[] = [];
+  for (const element of array.elements) {
+    if (element?.type === "SpreadElement") {
+      ctx.bail(
+        "deps-shape",
+        "react-fgr cannot compile a dependency array with a spread; write each dependency explicitly so its identity can be compared.",
+        element,
+      );
+      return null;
+    }
+    const expression = element ?? t.unaryExpression("void", t.numericLiteral(0), true);
+    declared.push(directDependencyIdentity(expression, env) ?? "<expression>");
+    expressions.push(expression);
+  }
+  return { declared, expressions };
+}
+
+function directDependencyIdentity(expression: t.Expression, env: Env): string | null {
+  if (expression.type === "Identifier") return expression.name;
+  if (
+    (expression.type === "MemberExpression" || expression.type === "OptionalMemberExpression") &&
+    expression.object.type === "Identifier" &&
+    expression.object.name === env.propsName
+  ) {
+    if (!expression.computed && expression.property.type === "Identifier") {
+      return `${env.propsName}.${expression.property.name}`;
+    }
+    if (expression.computed && expression.property.type === "StringLiteral") {
+      return `${env.propsName}.${expression.property.value}`;
+    }
+  }
+  return null;
+}
+
+/** A dependency value React can prove is identical on every component render. */
+function isStaticallyStableDependency(expression: t.Expression): boolean {
+  return (
+    expression.type === "StringLiteral" ||
+    expression.type === "NumericLiteral" ||
+    expression.type === "BooleanLiteral" ||
+    expression.type === "NullLiteral" ||
+    expression.type === "BigIntLiteral" ||
+    (expression.type === "TemplateLiteral" && expression.expressions.length === 0) ||
+    (expression.type === "UnaryExpression" &&
+      expression.operator === "void" &&
+      expression.argument.type === "NumericLiteral" &&
+      expression.argument.value === 0)
+  );
 }
 
 function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
@@ -4035,12 +4159,14 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
 
   const depsArg = expression.arguments[1];
   let declared: string[] | null = null;
+  let dependencies: t.Expression[] | null = null;
   if (depsArg) {
     const resolved = resolveDepsArray(depsArg, ctx);
     if (!resolved) return null;
-    declared = resolved.elements.map((element) =>
-      element && element.type === "Identifier" ? element.name : "<expression>",
-    );
+    const entries = dependencyEntries(resolved, ctx, env);
+    if (!entries) return null;
+    declared = entries.declared;
+    dependencies = entries.expressions;
   }
 
   const snap = snapshotTargets(fn, env);
@@ -4048,7 +4174,7 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   const timing = declared !== null && declared.length === 0 ? "mount" : "tracked";
 
   if (declared !== null && declared.length > 0) {
-    const missing = inferred.filter((dep) => !declared!.includes(dep) && !dep.startsWith(`${env.propsName}.`));
+    const missing = inferred.filter((dep) => !declared!.includes(dep));
     if (missing.length) {
       ctx.note(
         "deps-inferred",
@@ -4084,6 +4210,7 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
     propSnapshots: snap.propSnapshots,
     inferred,
     declared,
+    dependencies,
   };
 }
 
@@ -4100,17 +4227,23 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
   }
   const body = t.callExpression(t.identifier("useImperativeHandle"), [ref as t.Expression, factory as t.Expression]);
   let declared: string[] | null = null;
+  let dependencies: t.Expression[] | null = null;
   if (deps) {
     const resolved = resolveDepsArray(deps, ctx);
     if (!resolved) return null;
-    declared = resolved.elements.map((element) => (element && element.type === "Identifier" ? element.name : "<expression>"));
+    const entries = dependencyEntries(resolved, ctx, env);
+    if (!entries) return null;
+    declared = entries.declared;
+    dependencies = entries.expressions;
   }
   const inferred = reactiveDeps(factory, env);
-  // Same rule as every other effect: dependencies come from the body, and a
-  // written array that omits one is reported, not honored. React would keep a
-  // stale handle there; the tracked re-run keeps it current.
+  // Same union rule as every other effect: inferred factory reads stay live,
+  // and written entries add equality-preserving identity inputs. React would
+  // keep an omitted read stale; the tracked re-run reports and retains it.
+  // An empty array is different: `timing: mount` below preserves React's mount
+  // snapshot and therefore neither reports nor tracks an omitted factory read.
   if (declared !== null && declared.length > 0) {
-    const missing = inferred.filter((dep) => !declared!.includes(dep) && !dep.startsWith(`${env.propsName}.`));
+    const missing = inferred.filter((dep) => !declared!.includes(dep));
     if (missing.length) {
       ctx.note(
         "deps-inferred",
@@ -4131,6 +4264,7 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
     propSnapshots: [],
     inferred,
     declared,
+    dependencies,
   };
 }
 

@@ -54,7 +54,10 @@ describe("differential: React bridge seam", () => {
    * Update, deletion, remount, and root unmount match React exactly.
    */
   it("matches React except that the parent's mount Effects precede the compiled children's", async () => {
-    const results = await differential(SEAM, scenario, { bridged: ["Child"] });
+    const results = await differential(SEAM, scenario, {
+      bridged: ["Child"],
+      compat: { Child: ["useCallback-identity"] },
+    });
     const { react, bridge } = results;
     expect(bridge!.mount).toEqual([...react.mount.filter(isApp), ...react.mount.filter((e) => !isApp(e))]);
     expect(bridge!.update).toEqual(react.update);
@@ -70,8 +73,15 @@ describe("differential: React bridge seam", () => {
    * non-strict run.
    */
   it("under Strict Mode the parent replays and compiled subtrees mount once", async () => {
-    const strict = await differential(SEAM, scenario, { bridged: ["Child"], strict: true });
-    const plain = await differential(SEAM, scenario, { bridged: ["Child"] });
+    const strict = await differential(SEAM, scenario, {
+      bridged: ["Child"],
+      strict: true,
+      compat: { Child: ["useCallback-identity"] },
+    });
+    const plain = await differential(SEAM, scenario, {
+      bridged: ["Child"],
+      compat: { Child: ["useCallback-identity"] },
+    });
     expect(strict.bridge!.mount).toEqual([
       ...strict.react.mount.filter(isApp),
       ...plain.bridge!.mount.filter((e) => !isApp(e)),
@@ -90,7 +100,7 @@ describe("differential: React bridge seam", () => {
         await engine.unmount();
         return trace.take();
       },
-      { bridged: ["Child"] },
+      { bridged: ["Child"], compat: { Child: ["useCallback-identity"] } },
     );
     expect(results.bridge).toEqual(results.react);
   });

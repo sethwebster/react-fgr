@@ -509,6 +509,30 @@ describe("flush failure safety", () => {
   });
 });
 
+describe("explicit effect dependencies", () => {
+  it("tracks dependency readers while keeping an untracked effect body untracked", () => {
+    const dependency = signal(0);
+    const bodySource = signal(0);
+    const seen: number[] = [];
+    createRoot(() => {
+      passiveEffect(
+        () => {
+          seen.push(bodySource());
+        },
+        false,
+        [() => dependency()],
+      );
+    });
+    commitEffects();
+    expect(seen).toEqual([0]);
+
+    bodySource.set(1);
+    expect(seen).toEqual([0]);
+    dependency.set(1);
+    expect(seen).toEqual([0, 1]);
+  });
+});
+
 describe("readInput at a component seam", () => {
   it("reads every representation a seam can hand it", async () => {
     const { readInput, source } = await import("../src/runtime/signal.js");

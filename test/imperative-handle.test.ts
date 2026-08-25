@@ -76,6 +76,19 @@ describe("useImperativeHandle deps", () => {
     expect(result.report[0].mode).toBe("native");
   });
 
+  it("reports an omitted prop against a different direct prop dependency", () => {
+    const result = compileModule(`
+      import { useImperativeHandle } from "react";
+      export function Field(props) {
+        useImperativeHandle(props.handle, () => ({ value: props.value }), [props.id]);
+        return <p>{props.value}</p>;
+      }
+    `);
+    const note = result.diagnostics.find((d) => d.code === "deps-inferred");
+    expect(note?.message).toContain("omits props.value");
+    expect(result.report[0].mode).toBe("native");
+  });
+
   it("refuses a dependency argument that is not an array literal", () => {
     const result = compileModule(`
       import { useImperativeHandle } from "react";
@@ -84,7 +97,7 @@ describe("useImperativeHandle deps", () => {
         return <p>x</p>;
       }
     `);
-    expect(codes(result)).toContain("effect-deps");
+    expect(codes(result)).toContain("deps-shape");
     expect(result.report[0].mode).toBe("bailout");
   });
 

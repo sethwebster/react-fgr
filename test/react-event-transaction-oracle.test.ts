@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import puppeteer, { type Browser } from "puppeteer";
+import puppeteer, { type Browser, type Page } from "puppeteer";
 import { build as viteBuild, createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import reactFgr from "../src/vite.js";
@@ -60,6 +60,14 @@ interface EqualityObservation {
   buildMode: "development" | "production";
   strictMode: boolean;
   cases: EqualityCaseObservation[];
+}
+
+type CompiledEqualityCaseObservation = Omit<EqualityCaseObservation, "renders"> & { renders: 0 };
+interface CompiledEqualityObservation {
+  buildMode: EqualityObservation["buildMode"];
+  strictMode: EqualityObservation["strictMode"];
+  mountSetups: number;
+  cases: CompiledEqualityCaseObservation[];
 }
 
 interface Oracle {
@@ -471,7 +479,91 @@ const APP = `
 `;
 
 const COMPILED_APP = `
-  import { useEffect, useLayoutEffect, useRef, useState } from "react";
+  import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+  function equalityText(value) {
+    if (typeof value === "number" && Object.is(value, -0)) return "-0";
+    if (value && typeof value === "object") return "object:" + value.value;
+    return String(value);
+  }
+
+  function EqualityCase({ name, initial }) {
+    const [value, setValue] = useState(initial);
+    const stats = window.__equalityStats[name];
+    window.__compiledEqualitySetups++;
+    // Stable instrumentation is explicit in this compiled-only dependency set;
+    // the immutable React producer remains unchanged.
+    const derived = useMemo(() => {
+      stats.recomputes++;
+      return equalityText(value);
+    }, [value, stats]);
+    useLayoutEffect(() => {
+      stats.layouts++;
+      window.__record(name + ":layout:" + derived);
+    }, [value]);
+    useEffect(() => {
+      stats.passives++;
+      window.__record(name + ":passive:" + derived);
+    }, [value]);
+
+    const update = () => {
+      window.__record(name + ":handler:" + equalityText(value));
+      if (name === "equal-value") setValue(0);
+      else if (name === "equal-functional") {
+        setValue((previous) => {
+          stats.updaterCalls++;
+          return previous;
+        });
+      } else if (name === "revert" || name === "revert-direct") {
+        setValue(1);
+        setValue(0);
+      } else if (name === "nan") setValue(Number.NaN);
+      else if (name === "minus-zero") setValue(-0);
+      else if (name === "new-object") setValue({ value: 0 });
+    };
+
+    return (
+      <span>
+        <button id={"equality-" + name} onClick={update}><output>{derived}</output></button>
+        <button id={"equality-direct-" + name} onClick={() => {
+          window.__record(name + ":direct:" + equalityText(value));
+          setValue((previous) => {
+            stats.updaterCalls++;
+            return previous + 2;
+          });
+        }}>direct</button>
+      </span>
+    );
+  }
+
+  function TwoSourceEqualityCase() {
+    const name = "two-source";
+    const [a, setA] = useState(0);
+    const [b, setB] = useState(0);
+    const stats = window.__equalityStats[name];
+    window.__compiledEqualitySetups++;
+    // Same stable instrumentation dependency as EqualityCase above.
+    const derived = useMemo(() => {
+      stats.recomputes++;
+      return a + ":" + b;
+    }, [a, b, stats]);
+    useLayoutEffect(() => {
+      stats.layouts++;
+      window.__record(name + ":layout:" + derived);
+    }, [a, b]);
+    useEffect(() => {
+      stats.passives++;
+      window.__record(name + ":passive:" + derived);
+    }, [a, b]);
+    return (
+      <button id="equality-two-source" onClick={() => {
+        window.__record(name + ":handler:" + derived);
+        setA(1);
+        setA(0);
+        setB(1);
+      }}><output>{derived}</output></button>
+    );
+  }
 
   export function App() {
     const [n, setN] = useState(0);
@@ -561,6 +653,14 @@ const COMPILED_APP = `
           setQueued(5);
         }}
       >{queued}</button>
+      <EqualityCase name="equal-value" initial={0} />
+      <EqualityCase name="equal-functional" initial={0} />
+      <EqualityCase name="revert" initial={0} />
+      <EqualityCase name="revert-direct" initial={0} />
+      <EqualityCase name="nan" initial={Number.NaN} />
+      <EqualityCase name="minus-zero" initial={0} />
+      <EqualityCase name="new-object" initial={{ value: 0 }} />
+      <TwoSourceEqualityCase />
       </main>
     );
   }
@@ -572,8 +672,29 @@ const COMPILED_MAIN = `
 
   const trace = [];
   const expectedEventError = new Error("event-boom");
+  const equalityStats = Object.create(null);
+  const equalityCaseNames = [
+    "equal-value",
+    "equal-functional",
+    "revert",
+    "revert-direct",
+    "nan",
+    "minus-zero",
+    "new-object",
+    "two-source",
+  ];
+  for (const name of equalityCaseNames) {
+    equalityStats[name] = {
+      recomputes: 0,
+      layouts: 0,
+      passives: 0,
+      updaterCalls: 0,
+    };
+  }
   window.__expectedEventError = expectedEventError;
   window.__record = (entry) => trace.push(entry);
+  window.__equalityStats = equalityStats;
+  window.__compiledEqualitySetups = 0;
   window.addEventListener("error", (event) => {
     window.__record("window-error:" + (event.error?.message ?? event.message));
     if (event.error === expectedEventError) event.preventDefault();
@@ -680,6 +801,56 @@ const COMPILED_MAIN = `
       dom: document.getElementById("prewrite-target")?.textContent ?? "missing",
     };
   };
+
+  window.__runEqualityOracle = async () => {
+    const cases = [];
+    const mountSetups = window.__compiledEqualitySetups;
+    for (const name of equalityCaseNames) {
+      trace.length = 0;
+      const stats = equalityStats[name];
+      stats.recomputes = 0;
+      stats.layouts = 0;
+      stats.passives = 0;
+      stats.updaterCalls = 0;
+      window.__compiledEqualitySetups = 0;
+      const target = document.getElementById("equality-" + name);
+      const output = target?.querySelector("output");
+      if (!target || !output) {
+        const ids = [...document.querySelectorAll("[id]")].map((element) => element.id).join(",");
+        throw new Error("missing compiled equality target: " + name + "; ids=" + ids);
+      }
+      let mutations = 0;
+      const observer = new MutationObserver((records) => { mutations += records.length; });
+      observer.observe(output, { characterData: true, childList: true, subtree: true });
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      const afterDispatchDom = output.textContent;
+      if (name === "revert-direct") {
+        document.getElementById("equality-direct-revert-direct").$$click(new MouseEvent("click"));
+      }
+      await new Promise((resolve) => queueMicrotask(resolve));
+      await new Promise((resolve) => queueMicrotask(resolve));
+      mutations += observer.takeRecords().length;
+      observer.disconnect();
+      cases.push({
+        name,
+        trace: [...trace],
+        dom: output.textContent,
+        afterDispatchDom,
+        renders: window.__compiledEqualitySetups,
+        recomputes: stats.recomputes,
+        layouts: stats.layouts,
+        passives: stats.passives,
+        mutations,
+        updaterCalls: stats.updaterCalls,
+      });
+    }
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      mountSetups,
+      cases,
+    };
+  };
 `;
 
 let browser: Browser | undefined;
@@ -716,6 +887,16 @@ afterAll(async () => {
   if (fixtureRoot) await rm(fixtureRoot, { recursive: true, force: true });
 });
 
+async function waitForOracleReady(page: Page, label: string, pageErrors: readonly string[]): Promise<void> {
+  try {
+    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+  } catch (error) {
+    throw new Error(`${label} did not become ready; page errors: ${pageErrors.join(" | ") || "none"}`, {
+      cause: error,
+    });
+  }
+}
+
 async function observe<T extends Observation | CompiledObservation>(origin: string): Promise<T> {
   const page = await browser!.newPage();
   const pageErrors: string[] = [];
@@ -724,7 +905,7 @@ async function observe<T extends Observation | CompiledObservation>(origin: stri
   });
   try {
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await waitForOracleReady(page, "event oracle", pageErrors);
     const result = await page.evaluate(() => (window as any).__runEventOracle() as Promise<T>);
     // Let CDP deliver any pageerror raised during the final microtask before
     // the error channel is asserted and the page is closed.
@@ -755,7 +936,7 @@ async function observeTrusted<T extends Observation | CompiledObservation>(origi
   });
   try {
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await waitForOracleReady(page, "trusted event oracle", pageErrors);
     await page.evaluate(() => (window as any).__prepareTrustedEventOracle());
     await page.click("#target");
     const result = await page.evaluate(() => (window as any).__readTrustedEventOracle() as Promise<T>);
@@ -774,7 +955,7 @@ async function observeTrustedChange<T extends ChangeObservation | CompiledChange
   });
   try {
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await waitForOracleReady(page, "trusted change oracle", pageErrors);
     await page.evaluate(() => (window as any).__prepareTrustedChangeOracle());
     await page.type("#controlled", "X");
     const result = await page.evaluate(() => (window as any).__readTrustedChangeOracle() as Promise<T>);
@@ -797,7 +978,7 @@ async function observeTrustedSnapshot<T extends Observation | CompiledObservatio
   });
   try {
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await waitForOracleReady(page, `trusted ${kind.toLowerCase()} oracle`, pageErrors);
     await page.evaluate((caseKind) => (window as any)[`__prepareTrusted${caseKind}Oracle`](), kind);
     await page.click(selector);
     const result = await page.evaluate(
@@ -823,7 +1004,7 @@ async function observeScriptedSnapshot<T extends Observation | CompiledObservati
   });
   try {
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
+    await waitForOracleReady(page, `scripted ${kind.toLowerCase()} oracle`, pageErrors);
     await page.evaluate((caseKind) => (window as any)[`__prepareTrusted${caseKind}Oracle`](), kind);
     await page.evaluate((targetSelector) => {
       document.querySelector(targetSelector)?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -839,7 +1020,7 @@ async function observeScriptedSnapshot<T extends Observation | CompiledObservati
   }
 }
 
-async function observeEquality(origin: string): Promise<EqualityObservation> {
+async function observeEquality<T extends EqualityObservation | CompiledEqualityObservation>(origin: string): Promise<T> {
   const page = await browser!.newPage();
   const pageErrors: string[] = [];
   page.on("pageerror", (error: unknown) => {
@@ -847,8 +1028,8 @@ async function observeEquality(origin: string): Promise<EqualityObservation> {
   });
   try {
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForFunction(() => (window as any).__ready === true, { timeout: 30_000 });
-    const result = await page.evaluate(() => (window as any).__runEqualityOracle() as Promise<EqualityObservation>);
+    await waitForOracleReady(page, "equality oracle", pageErrors);
+    const result = await page.evaluate(() => (window as any).__runEqualityOracle() as Promise<T>);
     expect(pageErrors).toEqual([]);
     return result;
   } finally {
@@ -874,6 +1055,7 @@ interface ArmObservations {
   scriptedHandlerReact: Observation[];
   scriptedHandlerCompiled: CompiledObservation[];
   equalityReact: EqualityObservation[];
+  equalityCompiled: CompiledEqualityObservation[];
 }
 
 async function developmentObservations(): Promise<ArmObservations> {
@@ -953,7 +1135,11 @@ async function developmentObservations(): Promise<ArmObservations> {
         await observeScriptedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Handler", "#handler-target"),
         await observeScriptedSnapshot<CompiledObservation>(`${origin}fgr.html`, "Handler", "#handler-target"),
       ],
-      equalityReact: [await observeEquality(origin), await observeEquality(origin)],
+      equalityReact: [await observeEquality<EqualityObservation>(origin), await observeEquality<EqualityObservation>(origin)],
+      equalityCompiled: [
+        await observeEquality<CompiledEqualityObservation>(`${origin}fgr.html`),
+        await observeEquality<CompiledEqualityObservation>(`${origin}fgr.html`),
+      ],
     };
   } finally {
     await server.close();
@@ -1082,7 +1268,14 @@ async function productionObservations(): Promise<ArmObservations> {
         await observeScriptedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Handler", "#handler-target"),
         await observeScriptedSnapshot<CompiledObservation>(`${served.origin}fgr.html`, "Handler", "#handler-target"),
       ],
-      equalityReact: [await observeEquality(served.origin), await observeEquality(served.origin)],
+      equalityReact: [
+        await observeEquality<EqualityObservation>(served.origin),
+        await observeEquality<EqualityObservation>(served.origin),
+      ],
+      equalityCompiled: [
+        await observeEquality<CompiledEqualityObservation>(`${served.origin}fgr.html`),
+        await observeEquality<CompiledEqualityObservation>(`${served.origin}fgr.html`),
+      ],
     };
   } finally {
     served.server.closeAllConnections();
@@ -1164,6 +1357,12 @@ describe("React 19.2.8 urgent event transaction oracle (#92)", () => {
     const expectedScriptedPath = oracle.cases["scripted-path-snapshot"];
     const expectedScriptedHandler = oracle.cases["scripted-handler-snapshot"];
     const expectedEquality = oracle.cases["scripted-equality-work-attribution"];
+    const expectedCompiledEquality = (arm: EqualityObservation): CompiledEqualityObservation => ({
+      buildMode: arm.buildMode,
+      strictMode: arm.strictMode,
+      mountSetups: 8,
+      cases: arm.cases.map((entry) => ({ ...entry, renders: 0 })),
+    });
     expect(development.pathReact).toEqual([expectedPath.development, expectedPath.development]);
     expect(development.pathCompiled).toEqual([
       expectedCompiled(expectedPath.development),
@@ -1198,6 +1397,10 @@ describe("React 19.2.8 urgent event transaction oracle (#92)", () => {
     expect(development.equalityReact).toEqual([
       expectedEquality.development,
       expectedEquality.development,
+    ]);
+    expect(development.equalityCompiled).toEqual([
+      expectedCompiledEquality(expectedEquality.development),
+      expectedCompiledEquality(expectedEquality.development),
     ]);
     const production = await productionObservations();
     expect(production.react).toEqual([expected.production, expected.production]);
@@ -1262,6 +1465,10 @@ describe("React 19.2.8 urgent event transaction oracle (#92)", () => {
     expect(production.equalityReact).toEqual([
       expectedEquality.production,
       expectedEquality.production,
+    ]);
+    expect(production.equalityCompiled).toEqual([
+      expectedCompiledEquality(expectedEquality.production),
+      expectedCompiledEquality(expectedEquality.production),
     ]);
   }, 180_000);
 });

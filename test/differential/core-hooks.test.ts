@@ -168,15 +168,19 @@ describe("useMemo and useCallback", () => {
   `;
 
   const drive = () =>
-    differential(SOURCE, async (engine, trace) => {
-      const mount = trace.take();
-      await engine.click("#o");
-      const afterOther = trace.take();
-      await engine.click("#n");
-      const afterN = trace.take();
-      await engine.click("#run");
-      return { mount, afterOther, afterN, afterRun: trace.take(), d: engine.find("#d").textContent };
-    });
+    differential(
+      SOURCE,
+      async (engine, trace) => {
+        const mount = trace.take();
+        await engine.click("#o");
+        const afterOther = trace.take();
+        await engine.click("#n");
+        const afterN = trace.take();
+        await engine.click("#run");
+        return { mount, afterOther, afterN, afterRun: trace.take(), d: engine.find("#d").textContent };
+      },
+      { compat: { App: ["useCallback-identity"] } },
+    );
 
   it("recomputes a memo exactly when React does, and not on an unrelated update", async () => {
     const { react, fgr } = await drive();
@@ -212,6 +216,59 @@ describe("useMemo and useCallback", () => {
     // the number of Effect invocations differs, which the README's
     // render-count-agnostic entry already covers.
     expect(fgr.afterRun).toEqual(react.afterRun);
+  });
+
+  it("pins React's mount closure against the compiled live read for []", async () => {
+    const { react, fgr } = await differential(
+      `
+      function App() {
+        const [n, setN] = useState(0);
+        const callback = useCallback(() => record("cb:" + n), []);
+        return <div>
+          <button id="increment" onClick={() => setN(n + 1)}>increment</button>
+          <button id="run" onClick={callback}>run</button>
+        </div>;
+      }
+      `,
+      async (engine, trace) => {
+        trace.take();
+        await engine.click("#increment");
+        await engine.click("#run");
+        return trace.take();
+      },
+      { compat: { App: ["callback-deps-inferred"] } },
+    );
+    expect(react).toEqual(["cb:0"]);
+    expect(fgr).toEqual(["cb:1"]);
+  });
+
+  it("pins React's partial refresh window for a nonempty array with an omitted read", async () => {
+    const { react, fgr } = await differential(
+      `
+      function App() {
+        const [a, setA] = useState(0);
+        const [b, setB] = useState(0);
+        const callback = useCallback(() => record("cb:" + b), [a]);
+        return <div>
+          <button id="a" onClick={() => setA(a + 1)}>a</button>
+          <button id="b" onClick={() => setB(b + 1)}>b</button>
+          <button id="run" onClick={callback}>run</button>
+        </div>;
+      }
+      `,
+      async (engine, trace) => {
+        trace.take();
+        await engine.click("#b");
+        await engine.click("#run");
+        const beforeWrittenChange = trace.take();
+        await engine.click("#a");
+        await engine.click("#run");
+        return { beforeWrittenChange, afterWrittenChange: trace.take() };
+      },
+      { compat: { App: ["callback-deps-inferred", "useCallback-identity"] } },
+    );
+    expect(react).toEqual({ beforeWrittenChange: ["cb:0"], afterWrittenChange: ["cb:1"] });
+    expect(fgr).toEqual({ beforeWrittenChange: ["cb:1"], afterWrittenChange: ["cb:1"] });
   });
 });
 

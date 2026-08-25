@@ -67,10 +67,40 @@ export interface ReactOptions {
    * hosts compiled subtrees at those seams. The engine reports as "bridge".
    */
   bridged?: string[];
+  /** Bridged units and the exact warning codes expected to make each compat. */
+  compat?: Record<string, readonly string[]>;
+}
+
+type CompileResult = ReturnType<typeof build>;
+
+function assertExpectedCompat(
+  result: Pick<CompileResult, "report" | "diagnostics">,
+  expected: Record<string, readonly string[]>,
+  label: string,
+): void {
+  for (const [name, codes] of Object.entries(expected)) {
+    const unit = result.report.find((candidate) => candidate.name === name);
+    if (unit?.mode !== "compat") throw new Error(`${label}: expected ${name} to compile compat`);
+    const actual = [
+      ...new Set(
+        result.diagnostics
+          .filter((diagnostic) => diagnostic.component === name && diagnostic.severity === "warning")
+          .map((diagnostic) => diagnostic.code),
+      ),
+    ].sort();
+    const wanted = [...new Set(codes)].sort();
+    if (JSON.stringify(actual) !== JSON.stringify(wanted)) {
+      throw new Error(`${label}: expected ${name} compat warnings ${wanted.join(",")}; received ${actual.join(",")}`);
+    }
+  }
 }
 
 /** The fixture's exports as plain React components — shared by the client engine and the server-parity leg. */
-export function reactExports(source: string, bridged: string[] = []): Record<string, React.ComponentType<any>> {
+export function reactExports(
+  source: string,
+  bridged: string[] = [],
+  compat: Record<string, readonly string[]> = {},
+): Record<string, React.ComponentType<any>> {
   const { code } = transformSync(source, {
     loader: "jsx",
     jsx: "transform",
@@ -94,9 +124,12 @@ export function reactExports(source: string, bridged: string[] = []): Record<str
   let bridgedComponents: Record<string, React.ComponentType<any>> = {};
   if (bridged.length) {
     const compiled = build(source);
+    assertExpectedCompat(compiled, compat, "bridge");
     for (const name of bridged) {
       const unit = compiled.report.find((u) => u.name === name);
-      if (!unit || unit.mode !== "native") throw new Error(`bridge: ${name} is not a native compiled component`);
+      if (!unit || (unit.mode !== "native" && !(unit.mode === "compat" && Object.hasOwn(compat, name)))) {
+        throw new Error(`bridge: ${name} is not an approved native or compat compiled component`);
+      }
       bridgedComponents[name] = bridge(compiled.exports[name]);
     }
   }
@@ -109,7 +142,7 @@ export async function runReact(
   props: Record<string, unknown> = {},
   options: ReactOptions = {},
 ): Promise<Engine> {
-  const exports = reactExports(source, options.bridged ?? []);
+  const exports = reactExports(source, options.bridged ?? [], options.compat ?? {});
   const bridged = options.bridged ?? [];
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -172,6 +205,8 @@ export interface FgrOptions {
    * where the test says it does.
    */
   islands?: string[];
+  /** Units and the exact warning codes expected to make each compile compat. */
+  compat?: Record<string, readonly string[]>;
 }
 
 export async function runFgr(
@@ -180,9 +215,16 @@ export async function runFgr(
   props: Record<string, unknown> = {},
   options: FgrOptions = {},
 ): Promise<Engine> {
-  const { exports, report } = build(source);
+  const result = build(source);
+  const { exports, report } = result;
   const expected = new Set(options.islands ?? []);
-  const foreign = report.filter((unit) => unit.mode !== "native" && !expected.has(unit.name));
+  const expectedCompat = new Set(Object.keys(options.compat ?? {}));
+  const foreign = report.filter(
+    (unit) =>
+      unit.mode !== "native" &&
+      !expected.has(unit.name) &&
+      !(unit.mode === "compat" && expectedCompat.has(unit.name)),
+  );
   if (foreign.length) {
     throw new Error(`fgr: fixture is not fully native: ${foreign.map((u) => `${u.name}:${u.mode}`).join(", ")}`);
   }
@@ -190,6 +232,7 @@ export async function runFgr(
   if (native.length) {
     throw new Error(`fgr: expected ${native.join(", ")} to island, but they compiled natively`);
   }
+  assertExpectedCompat(result, options.compat ?? {}, "fgr");
   const view = mount(exports[root], props);
   // An island mounts through a React root, which renders asynchronously — so a
   // fixture with one is not on screen when `mount` returns. The React engine
@@ -256,6 +299,7 @@ export async function differential<T>(
     strict?: boolean;
     bridged?: string[];
     islands?: string[];
+    compat?: Record<string, readonly string[]>;
   } = {},
 ): Promise<{ react: T; fgr: T; bridge?: T }> {
   const run = async (engineFactory: () => Promise<Engine>) => {
@@ -269,8 +313,10 @@ export async function differential<T>(
     }
   };
   const react = await run(() => runReact(source, options.root, {}, { strict: options.strict }));
-  const fgr = await run(() => runFgr(source, options.root, {}, { islands: options.islands }));
+  const fgr = await run(() => runFgr(source, options.root, {}, { islands: options.islands, compat: options.compat }));
   if (!options.bridged?.length) return { react, fgr };
-  const bridged = await run(() => runReact(source, options.root, {}, { strict: options.strict, bridged: options.bridged }));
+  const bridged = await run(() =>
+    runReact(source, options.root, {}, { strict: options.strict, bridged: options.bridged, compat: options.compat }),
+  );
   return { react, fgr, bridge: bridged };
 }
