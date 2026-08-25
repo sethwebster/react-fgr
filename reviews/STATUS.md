@@ -109,8 +109,12 @@ people learn to skip.
   queued before the first write to one commit at `6`; live spread and React-
   owned projection controls cover capture handler storage. Separate scripted
   rows preserve the same removed path but run the original handler before its
-  replacement commits. The full #92 matrix is
-  still open: equality/work attribution, synchronous controlled restoration,
+  replacement commits. The immutable React-only development/production row
+  freezes equality/work attribution: inert equal writes, the discarded
+  `1 -> 0` render attempt, synchronous direct-call checkpoint membership,
+  `Object.is` edge values, same-shape object work, and a two-source reversion.
+  Its compiled arm remains the next implementation gate. The full #92 matrix is
+  still open: compiled equality/work attribution, synchronous controlled restoration,
   propagation, all 13 discrete event types, checkpoint failures, and later-
   event reuse are not yet claimed (`test/react-event-transaction-oracle.test.ts`,
   `test/event-transaction.test.ts`,

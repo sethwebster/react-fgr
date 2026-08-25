@@ -3,6 +3,25 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-25 — React equality work is not one equality rule
+
+Learned: React 19.2.8 development and production repeat the same scripted
+event matrix, but source equality and work attribution remain distinct. Direct
+`EqualityCase`'s `setValue(0)` and `setValue(v => v)` at entry `0` perform no
+render, Effect, or mutation while the functional updater still executes once.
+Its `setValue(1); setValue(0)` sequence attempts one component render at `0` but reuses its memo, runs no
+Effect, and mutates no DOM. The compiled equality target is therefore no
+recomputation or publication, not parity with React's discarded render attempt.
+
+Learned: the checkpoint created by `1 -> 0` remains accepting even though its
+final value equals the committed entry. A direct callback invoked synchronously
+after scripted `dispatchEvent` sees the entry closure, composes its functional
+update, and React commits only `2`. `Object.is` is independently visible:
+`NaN -> NaN` is inert, `0 -> -0` commits, and a same-shape new object runs
+memo/layout/passive work without a text mutation. In `TwoSourceEqualityCase`,
+`setA(1); setA(0)` contributes no independent publication while `setB(1)`
+drives one shared recompute, layout/passive pair, and host mutation.
+
 ## 2026-08-25 — Urgent dispatch reaches the immutable React checkpoint
 
 Learned: delegating capture handlers is necessary but not sufficient. For a

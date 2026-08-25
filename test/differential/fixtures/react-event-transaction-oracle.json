@@ -253,6 +253,254 @@
         ],
         "dom": "replacement"
       }
+    },
+    "scripted-equality-work-attribution": {
+      "development": {
+        "sourceCommit": "9e77ed49bd2737c0b3c5ce3e70793a0af1437b9e",
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "cases": [
+          {
+            "name": "equal-value",
+            "trace": ["equal-value:handler:0"],
+            "dom": "0",
+            "afterDispatchDom": "0",
+            "renders": 0,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "equal-functional",
+            "trace": ["equal-functional:handler:0"],
+            "dom": "0",
+            "afterDispatchDom": "0",
+            "renders": 0,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 1
+          },
+          {
+            "name": "revert",
+            "trace": ["revert:handler:0"],
+            "dom": "0",
+            "afterDispatchDom": "0",
+            "renders": 1,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "revert-direct",
+            "trace": [
+              "revert-direct:handler:0",
+              "revert-direct:direct:0",
+              "revert-direct:layout:2",
+              "revert-direct:passive:2"
+            ],
+            "dom": "2",
+            "afterDispatchDom": "0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 1,
+            "updaterCalls": 1
+          },
+          {
+            "name": "nan",
+            "trace": ["nan:handler:NaN"],
+            "dom": "NaN",
+            "afterDispatchDom": "NaN",
+            "renders": 0,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "minus-zero",
+            "trace": [
+              "minus-zero:handler:0",
+              "minus-zero:layout:-0",
+              "minus-zero:passive:-0"
+            ],
+            "dom": "-0",
+            "afterDispatchDom": "0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 1,
+            "updaterCalls": 0
+          },
+          {
+            "name": "new-object",
+            "trace": [
+              "new-object:handler:object:0",
+              "new-object:layout:object:0",
+              "new-object:passive:object:0"
+            ],
+            "dom": "object:0",
+            "afterDispatchDom": "object:0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "two-source",
+            "trace": [
+              "two-source:handler:0:0",
+              "two-source:layout:0:1",
+              "two-source:passive:0:1"
+            ],
+            "dom": "0:1",
+            "afterDispatchDom": "0:0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 1,
+            "updaterCalls": 0
+          }
+        ]
+      },
+      "production": {
+        "sourceCommit": "9e77ed49bd2737c0b3c5ce3e70793a0af1437b9e",
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "cases": [
+          {
+            "name": "equal-value",
+            "trace": ["equal-value:handler:0"],
+            "dom": "0",
+            "afterDispatchDom": "0",
+            "renders": 0,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "equal-functional",
+            "trace": ["equal-functional:handler:0"],
+            "dom": "0",
+            "afterDispatchDom": "0",
+            "renders": 0,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 1
+          },
+          {
+            "name": "revert",
+            "trace": ["revert:handler:0"],
+            "dom": "0",
+            "afterDispatchDom": "0",
+            "renders": 1,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "revert-direct",
+            "trace": [
+              "revert-direct:handler:0",
+              "revert-direct:direct:0",
+              "revert-direct:layout:2",
+              "revert-direct:passive:2"
+            ],
+            "dom": "2",
+            "afterDispatchDom": "0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 1,
+            "updaterCalls": 1
+          },
+          {
+            "name": "nan",
+            "trace": ["nan:handler:NaN"],
+            "dom": "NaN",
+            "afterDispatchDom": "NaN",
+            "renders": 0,
+            "recomputes": 0,
+            "layouts": 0,
+            "passives": 0,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "minus-zero",
+            "trace": [
+              "minus-zero:handler:0",
+              "minus-zero:layout:-0",
+              "minus-zero:passive:-0"
+            ],
+            "dom": "-0",
+            "afterDispatchDom": "0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 1,
+            "updaterCalls": 0
+          },
+          {
+            "name": "new-object",
+            "trace": [
+              "new-object:handler:object:0",
+              "new-object:layout:object:0",
+              "new-object:passive:object:0"
+            ],
+            "dom": "object:0",
+            "afterDispatchDom": "object:0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 0,
+            "updaterCalls": 0
+          },
+          {
+            "name": "two-source",
+            "trace": [
+              "two-source:handler:0:0",
+              "two-source:layout:0:1",
+              "two-source:passive:0:1"
+            ],
+            "dom": "0:1",
+            "afterDispatchDom": "0:0",
+            "renders": 1,
+            "recomputes": 1,
+            "layouts": 1,
+            "passives": 1,
+            "mutations": 1,
+            "updaterCalls": 0
+          }
+        ]
+      }
     }
   }
 }
