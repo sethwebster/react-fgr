@@ -50,11 +50,12 @@
         "test/corpus/chatbot-arm-contract.ts",
         "test/corpus/chatbot-determinism.cjs",
         "test/corpus/chatbot-arm-results.test.ts",
+        "test/corpus/fixtures/chatbot-build-results.json",
         "test/corpus/fixtures/chatbot-arm-manifest.json",
         "test/corpus/fixtures/chatbot-arm-results.json",
         "test/corpus/fixtures/chatbot-next.config.ts.txt"
       ],
-      "artifacts": ["browser-behavior", "failure-signature", "provenance", "recorded-inputs", "server-html", "trace-order"]
+      "artifacts": ["browser-behavior", "failure-signature", "production-builds", "provenance", "recorded-inputs", "server-html", "trace-order"]
     },
     {
       "id": "rsc-storefront",
@@ -150,7 +151,7 @@
       "id": "active-candidate-failure-signature",
       "class": "foundation",
       "status": "passed",
-      "evidence": "test/corpus/fixtures/chatbot-arm-results.json pins active e51c563 candidate HTTP 200 with zero empty slots, a mounted client prompt, an ordered weather turn, and only #80's prop-source error plus #81's key warning"
+      "evidence": "test/corpus/fixtures/chatbot-arm-results.json pins a matching-lock e51c563 predecessor with client-only prompt and active c744187 with the prompt present in server HTML, an interactive input at the first query after settled navigation, zero empty slots, an ordered weather turn, and only #80's prop-source error plus #81's key warning; that timing does not prove DOM identity, which minimized Phase 6 tests carry"
     },
     {
       "id": "frozen-foundation-identities",
@@ -162,8 +163,14 @@
       "id": "chatbot-runtime-arms",
       "class": "consumer",
       "status": "blocked",
-      "blockerIssue": 75,
-      "evidence": "real active-candidate replay mounts the prompt child and completes the ordered weather turn, then exposes #80's body-destructured prop source and #81's reserved-key warning; the server representation still lacks the input under #75"
+      "blockerIssues": [80, 81],
+      "evidence": "real active-candidate replay server-renders the prompt child, finds an interactive input at the first query after settled navigation, and completes the ordered weather turn; that timing does not prove DOM identity, which minimized Phase 6 tests carry; #80's body-destructured prop source and #81's reserved-key warning remain"
+    },
+    {
+      "id": "chatbot-production-builds",
+      "class": "consumer",
+      "status": "passed",
+      "evidence": "test/corpus/fixtures/chatbot-build-results.json pins Turbopack candidate and REACT_FGR=0 control compile, typecheck, and 18-route passes; webpack candidate and control both compile before the identical consumer-owned getStreamContext route-export rejection"
     },
     {
       "id": "production-bundle-byte-attribution",

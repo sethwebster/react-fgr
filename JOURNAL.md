@@ -3,6 +3,74 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-25 — Immutable field replay clears the mixed server boundary (#75)
+
+Learned: a fresh detached `c744187` package and fresh `c2f8235` chatbot
+consumer reproduce the provisional mixed-projection result without overlays.
+Two maintained runs have identical stable fields: HTTP 200, semantic digest
+`9aea41a9…`, prompt present in server HTML with an interactive input at the
+first query after settled navigation, zero empty slots, ordered prompt then
+weather, no error page, and
+only #81's canonical key warning followed by #80's body-props source error.
+The full canonical hash remains intentionally per-run, as the runner's stable
+comparison already records; the semantic digest and every behavioral field
+agree.
+
+Decided: preserve the React, #50, #60, and composed-reference arms verbatim and
+move the cumulative consumer blockers from #75 to #80 and #81. Phase 0B cannot
+pass until both field semantics and later roadmap phases are complete.
+
+Learned: both the immutable candidate and its `REACT_FGR=0` control pass the
+default Next 16 Turbopack production build through TypeScript and 18 routes.
+Webpack is a pinned-consumer
+baseline failure: both `REACT_FGR=1` and `REACT_FGR=0` compile, then Next rejects
+the route's `getStreamContext` export identically. The integration does not
+repair that consumer source.
+
+Learned: the first evidence review correctly challenged the active arm's
+`93c79b…` normalized lock against historical arms at `13dc2b…`. A fresh
+`e51c563` package and fresh consumer installed today also produce `93c79b…`
+and retain semantic digest `ee8deb40…` with `inputInServerHtml: false`.
+`c744187` under that same resolution produces `9aea41a9…` with the input true.
+The current-recipe predecessor arm now makes that causal comparison
+machine-readable; frozen historical arms keep their original lock identities.
+
+Learned: two final maintained-runner replays per same-lock arm preserve every
+stable field. `e51c563` remains `ee8deb40…` with no server input; `c744187`
+remains `9aea41a9…` with an interactive input at the first query after settled
+navigation. Both finish the ordered turn with no empty slot or error page and
+only #81 then #80. The predecessor's final recorded pair differs by one raw
+Fizz byte while every semantic and browser field agrees, so raw bytes and the
+canonical hash remain per-run observations outside the cross-run stability key.
+
+Learned: `test/react-slot-feasibility.test.ts` could see all four expected DOM
+changes while reporting zero observer records in a loaded full-suite run. The
+records were still queued when the test disconnected the observer; draining
+`takeRecords()` first makes the measurement deterministic without changing or
+relaxing the four-mutation contract.
+
+Decided: the matching-lock `e51c563` arm is a `predecessor`, not a stock React
+`control` or immutable `reference`. Its two final observations and the two
+`c744187` observations retain complete server/browser fields; validation
+requires every semantic and browser field to match the canonical arm while
+preserving raw bytes and canonical hashes as per-run observations. Each repeated
+observation carries and validates the consumer lock, package commit, core
+artifact digest, and Next artifact digest. Production evidence is likewise
+bound to the active core and Next artifact digests.
+
+Learned: a document-start diagnostic observer saw the pinned Next development
+page replace the first parsed PromptInput node before `networkidle0`, despite no
+hydration warning and an interactive result at the first post-navigation query. The field evidence
+therefore does not claim DOM identity; minimized bridge/RSC/HMR tests remain the
+Phase 6 identity and setup proof. The runner makes the field boundary explicit
+by allowing a 30-second selector wait only for the client-only predecessor and
+requiring the server arm's input at the first query after settled navigation.
+
+Learned: after a detached Next process group had fully exited, macOS could reuse
+its numeric group id and make the runner's zero-signal probe return `EPERM`.
+Treating that as the original group still being live risks signalling an
+unrelated group; the cleanup now treats `EPERM` like `ESRCH` and stops.
+
 ## 2026-08-24 — Prepared projections publish one isolated graph (#75)
 
 Learned: the first abandoned-render correction used a global statistics

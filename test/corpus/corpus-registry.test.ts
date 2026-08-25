@@ -7,7 +7,7 @@ const text = readFileSync(new URL("./fixtures/corpus.json", import.meta.url), "u
 const registry = JSON.parse(text);
 
 describe("the Phase 0 corpus registry", () => {
-  it("names every runner and immutable reference while keeping the consumer gate blocked", () => {
+  it("names every runner and immutable reference while keeping the cumulative consumer gate blocked", () => {
     const result = validateCorpusRegistry(registry, new URL("../..", import.meta.url));
     expect(result.phase0Foundation).toBe("passed");
     expect(result.consumerGate).toBe("blocked");
@@ -29,10 +29,16 @@ describe("the Phase 0 corpus registry", () => {
         id: "chatbot-runtime-arms",
         class: "consumer",
         status: "blocked",
-        blockerIssue: 75,
-        evidence: "real active-candidate replay mounts the prompt child and completes the ordered weather turn, then exposes #80's body-destructured prop source and #81's reserved-key warning; the server representation still lacks the input under #75",
+        blockerIssues: [80, 81],
+        evidence: "real active-candidate replay server-renders the prompt child, finds an interactive input at the first query after settled navigation, and completes the ordered weather turn; that timing does not prove DOM identity, which minimized Phase 6 tests carry; #80's body-destructured prop source and #81's reserved-key warning remain",
       },
     ]);
+    expect(result.requiredGates.find((gate) => gate.id === "chatbot-production-builds")).toEqual({
+      id: "chatbot-production-builds",
+      class: "consumer",
+      status: "passed",
+      evidence: "test/corpus/fixtures/chatbot-build-results.json pins Turbopack candidate and REACT_FGR=0 control compile, typecheck, and 18-route passes; webpack candidate and control both compile before the identical consumer-owned getStreamContext route-export rejection",
+    });
   });
 
   it("is canonical across discovery order and normalization passes", () => {
@@ -77,8 +83,29 @@ describe("the Phase 0 corpus registry", () => {
       "consumer gate cannot pass while chatbot-runtime-arms is blocked",
     );
 
+    const duplicateBlocker = structuredClone(registry);
+    duplicateBlocker.requiredGates.find((gate: any) => gate.id === "chatbot-runtime-arms").blockerIssues = [80, 80];
+    expect(() => validateCorpusRegistry(duplicateBlocker, new URL("../..", import.meta.url))).toThrow(
+      "chatbot-runtime-arms.blockerIssues contains a duplicate",
+    );
+
+    const obsoleteBlocker = structuredClone(registry);
+    obsoleteBlocker.requiredGates.find((gate: any) => gate.id === "chatbot-runtime-arms").blockerIssue = 80;
+    expect(() => validateCorpusRegistry(obsoleteBlocker, new URL("../..", import.meta.url))).toThrow(
+      "chatbot-runtime-arms.blockerIssue is obsolete; use blockerIssues",
+    );
+
+    const blockerOnPending = structuredClone(registry);
+    blockerOnPending.requiredGates.find((gate: any) => gate.id === "chatbot-runtime-arms").status = "pending";
+    expect(() => validateCorpusRegistry(blockerOnPending, new URL("../..", import.meta.url))).toThrow(
+      "chatbot-runtime-arms.blockerIssues is valid only while blocked",
+    );
+
     for (const gate of falseConsumer.requiredGates) {
-      if (gate.class === "consumer") gate.status = "passed";
+      if (gate.class === "consumer") {
+        gate.status = "passed";
+        delete gate.blockerIssues;
+      }
     }
     expect(() => validateCorpusRegistry(falseConsumer, new URL("../..", import.meta.url))).not.toThrow();
 

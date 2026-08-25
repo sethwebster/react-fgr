@@ -32,8 +32,8 @@ At the `f3cd8ea` evidence checkpoint, the clean, provenance-bound real chatbot a
 
 At the `3d41cd2` checkpoint, the direct-hook role failure was gone and the all-foreign chain remained correct. Mixed compiled bridges still portaled React children from outside provider closures, so the corpus then froze the exact PromptInput and AlertDialog context errors.
 
-Field update (2026-08-24): the audit records `b17b4be` clearing both mixed client provider-context errors. The committed `e51c563` corpus artifact materializes the host-spread prompt child after hydration and completes the ordered weather turn without either error. The later ADR 0002 mixed projection has provisionally included that prompt in server HTML while preserving the turn; immutable evidence waits for its reviewed commit. The next client diagnostics remain #80 and #81.
+Field update (2026-08-25): the audit records `b17b4be` clearing both mixed client provider-context errors. Immutable `c744187` corpus evidence includes the host-spread prompt child in server HTML, finds an interactive input at the first query after settled navigation, and completes the ordered weather turn without either error. It does not claim field DOM identity; minimized bridge/RSC tests carry that proof. The next client diagnostics remain #80 and #81.
 
 ## Limits
 
-This marker remains limited to a stable all-foreign chain. Mixed host elements, sibling and conditional topology, state, effects, and other bindings use ADR 0002's separate object-DOM projection marker rather than broadening `outerComposable`. A bare props-object parameter without an actual child flow is not a carrier. Phase 6D still needs streaming/reveal/error proof and later Flight-payload identity.
+This marker remains limited to a stable all-foreign chain. Mixed host elements, sibling and conditional topology, state, effects, and other bindings use ADR 0002's separate object-DOM projection marker rather than broadening `outerComposable`. A bare props-object parameter without an actual child flow is not a carrier. ADR 0002 carries the completed streaming/reveal/error, later Flight-payload identity, and immutable consumer proof.

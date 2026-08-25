@@ -28,7 +28,7 @@ Module-wide static metadata is conservative: a bridge may read a known context t
 
 Opaque computed context identities, defaulted context props, transitions outside the tested Suspense path, and RSC transport are not claimed. At Phase 4 acceptance the active chatbot was still blocked by #58, so PromptInput field success was B-class; the minimized mixed compiled/React fixture was the Phase 4 behavioral proof.
 
-Field update (2026-08-24): `3d41cd2` cleared the direct-hook `attachments.files` role failure and exposed two provider-context errors. The audit records clean `b17b4be` replay clearing both through the nearest-host client slot path; the committed `e51c563` corpus artifact materializes the prompt child and completes a turn without either error. The field now proves the client context directions through the real PromptInput flow; the input is still absent from server HTML under #75.
+Field update (2026-08-25): `3d41cd2` cleared the direct-hook `attachments.files` role failure and exposed two provider-context errors. The audit records clean `b17b4be` replay clearing both through the nearest-host client slot path; the immutable `c744187` corpus artifact now includes the prompt in server HTML, finds an interactive input at the first query after settled navigation, and completes a turn without either error. The field proves the context directions through the real PromptInput flow; minimized bridge/RSC tests, rather than this field arm, carry hydration identity.
 
 ## Rejected alternatives
 

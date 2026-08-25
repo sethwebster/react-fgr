@@ -20,7 +20,7 @@ export interface CorpusGate {
   class: GateClass;
   status: GateStatus;
   evidence: string;
-  blockerIssue?: number;
+  blockerIssues?: number[];
 }
 
 export interface CorpusRegistry {
@@ -59,6 +59,13 @@ function fullSha(value: unknown, label: string): string {
 function positiveInteger(value: unknown, label: string): number {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new Error(`${label} must be a positive integer`);
   return value as number;
+}
+
+function positiveIntegers(value: unknown, label: string): number[] {
+  if (!Array.isArray(value) || value.length === 0) throw new Error(`${label} must be a non-empty array`);
+  const result = value.map((item, index) => positiveInteger(item, `${label}[${index}]`));
+  if (new Set(result).size !== result.length) throw new Error(`${label} contains a duplicate`);
+  return result.sort((left, right) => left - right);
 }
 
 function normalizeRegistry(input: unknown): CorpusRegistry {
@@ -125,10 +132,14 @@ function normalizeRegistry(input: unknown): CorpusRegistry {
     }
     const status = gate.status as GateStatus;
     const evidence = nonBlank(gate.evidence, `${id}.evidence`);
-    const blockerIssue = status === "blocked"
-      ? positiveInteger(gate.blockerIssue, `${id}.blockerIssue`)
+    if ("blockerIssue" in gate) throw new Error(`${id}.blockerIssue is obsolete; use blockerIssues`);
+    const blockerIssues = status === "blocked"
+      ? positiveIntegers(gate.blockerIssues, `${id}.blockerIssues`)
       : undefined;
-    return { id, class: gateClass, status, ...(blockerIssue ? { blockerIssue } : {}), evidence };
+    if (status !== "blocked" && gate.blockerIssues !== undefined) {
+      throw new Error(`${id}.blockerIssues is valid only while blocked`);
+    }
+    return { id, class: gateClass, status, ...(blockerIssues ? { blockerIssues } : {}), evidence };
   });
   requiredGates.sort((left, right) => byCodeUnit(left.id, right.id));
 

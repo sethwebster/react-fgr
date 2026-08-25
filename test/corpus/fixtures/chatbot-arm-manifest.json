@@ -41,11 +41,22 @@
     {
       "id": "active-candidate",
       "kind": "candidate",
-      "expected": "prop-source-failure",
+      "expected": "server-prop-source-failure",
       "reactFgr": "1",
       "references": ["d8a5a777e2806287fe4dd21c7a0ec7fe04847b92"],
       "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
-      "consumerLockSha256": "13dc2bf65dcd2caf5ef247efb9a1d7513500ba16bd25bf1a2ef306096916b4f8",
+      "consumerLockSha256": "93c79b9bb0da05e39ae317d52551da1f13b085b3f5ce66f00aac321bedc969fc",
+      "packageCommit": "c744187c728ac064d8e910bec0d60755a1acd131",
+      "packageOverlays": []
+    },
+    {
+      "id": "phase6-predecessor-control",
+      "kind": "predecessor",
+      "expected": "prop-source-failure",
+      "reactFgr": "1",
+      "references": [],
+      "consumerPackageSha256": "5cc3190e7bef9f518ba3b444c2ca419c56614ee23b8a6dc764e6e8bc0cf8a548",
+      "consumerLockSha256": "93c79b9bb0da05e39ae317d52551da1f13b085b3f5ce66f00aac321bedc969fc",
       "packageCommit": "e51c5634d4f2d6315cbcdbe0e72657435018aaa5",
       "packageOverlays": []
     },

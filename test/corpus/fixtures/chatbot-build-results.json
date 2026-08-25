@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "consumerCommit": "c2f8235e1f3ea903ad8b7f61447c4f74164b5c58",
+  "packageCommit": "c744187c728ac064d8e910bec0d60755a1acd131",
+  "configSha256": "e7fce44b838821c4483120ed555e06b9a456e0244344b17a20c9c4761455b9d7",
+  "consumerLockSha256": "93c79b9bb0da05e39ae317d52551da1f13b085b3f5ce66f00aac321bedc969fc",
+  "coreArtifactsSha256": "dced29a6880bb4a5d8f09afcfb89df69a63d357aa92188929388afd951e5a027",
+  "nextArtifactsSha256": "91de49d793b2f2d06f54ae3239a0dc0fef2c207deef57d3b9aa4c5204520c247",
+  "turbopack": {
+    "candidate": {
+      "reactFgr": "1",
+      "compiled": true,
+      "typechecked": true,
+      "generatedRoutes": 18,
+      "outcome": "pass"
+    },
+    "control": {
+      "reactFgr": "0",
+      "compiled": true,
+      "typechecked": true,
+      "generatedRoutes": 18,
+      "outcome": "pass"
+    }
+  },
+  "webpack": {
+    "candidate": {
+      "reactFgr": "1",
+      "compiled": true,
+      "typechecked": false,
+      "outcome": "baseline-failure",
+      "error": "app/(chat)/api/chat/route.ts: getStreamContext is not a valid Route export field"
+    },
+    "control": {
+      "reactFgr": "0",
+      "compiled": true,
+      "typechecked": false,
+      "outcome": "baseline-failure",
+      "error": "app/(chat)/api/chat/route.ts: getStreamContext is not a valid Route export field"
+    }
+  }
+}

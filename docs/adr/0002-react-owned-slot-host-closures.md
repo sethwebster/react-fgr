@@ -1,6 +1,6 @@
 # Keep slot-bearing host closures React-owned
 
-Status: Accepted. Phase 6B–6D implement mixed outer composition, hydration, streaming, errors/retries, and later payloads. Immutable consumer evidence remains open.
+Status: Accepted. Phase 6B–6D implement mixed outer composition, hydration, streaming, errors/retries, and later payloads. Immutable `c744187` consumer evidence passes; cumulative Phase 0B remains open.
 
 ## Context
 
@@ -24,7 +24,7 @@ The earlier Phase 6C client portal remains the fallback for an unmarked child po
 
 Compiled placement must resolve under a `REACT_HOST`. If code asks for a bridge child slot outside that owner, the runtime throws `react-fgr: a bridge child slot was placed outside its React host`. It does not create a detached root or silently drop provider scope.
 
-Field update (2026-08-24): the audit records a clean `b17b4be` replay clearing the PromptInput and AlertDialog provider-context errors, and committed `e51c563` evidence materializes the prompt on the client. Two later provisional dirty-package runs of the mixed projection include the input in server HTML, hydrate it live, and complete the ordered weather turn with only #80/#81 remaining. Those runs are diagnostic rather than canonical; immutable post-commit replay is still required.
+Field update (2026-08-25): `b17b4be` first cleared the mixed client provider errors and `e51c563` committed the host-spread prompt child while its server representation remained absent. A fresh `e51c563` predecessor arm and fresh `c744187` candidate now share the current pnpm-normalized consumer lock `93c79b…`; only `c744187` includes the prompt in server HTML. Two clean `c744187` runs find an interactive browser input at the first query after settled navigation and complete the ordered weather turn with zero empty slots or error page. The field arm does not claim DOM identity; the minimized bridge/RSC/HMR proofs below cover hydration identity and setup. The stable fields are identical and only #80/#81 remain. The frozen React, #50, #60, and composed-reference arms are unchanged.
 
 Phase 6D update (2026-08-24): one prepared client graph now supplies both the hydration snapshot and the committed live graph, so a projected component records one setup. Fizz streams an opaque fallback after the mixed shell and reveals the opaque child later; a rejected opaque thenable reports through Fizz's own error path. A React error boundary retries without replacing the shell. The Vite RSC storefront preserves the server shell node, local compiled state, and one setup across four later payloads while its RSC children change.
 
@@ -42,7 +42,7 @@ The ownership-plan edge strategy is `react-owned-slot`. It does not imply React 
 
 React performs DOM work inside the narrow closure, so that region does not receive fine-grained DOM mutation. Computation outside and behind the published snapshot remains compiled. This is a localized ownership transfer, not a component or module bailout.
 
-Phase 4 uses the closure to expose a real React context provider at a compiled-provider to React-consumer edge. Phase 6B–6D preserve compiled and package provider scope through outer server composition, hydration, streaming, retries, and later RSC payloads, with no FGR host or slot inside the projected closure. Tests cover exact server topology, zero hydration recovery, Strict Mode, provider and child updates, controlled input, refs/effects/cleanup, raw HTML, deletion, retained identity, compatible HMR, Fizz fallback/reveal/error order, and later-payload state/identity. Immutable consumer and Phase 0B evidence remain open under #75.
+Phase 4 uses the closure to expose a real React context provider at a compiled-provider to React-consumer edge. Phase 6B–6D preserve compiled and package provider scope through outer server composition, hydration, streaming, retries, and later RSC payloads, with no FGR host or slot inside the projected closure. Tests cover exact server topology, zero hydration recovery, Strict Mode, provider and child updates, controlled input, refs/effects/cleanup, raw HTML, deletion, retained identity, compatible HMR, Fizz fallback/reveal/error order, and later-payload state/identity. Immutable consumer evidence closes #75's boundary; cumulative Phase 0B remains open on #80/#81 and later roadmap phases.
 
 ## Rejected alternatives
 

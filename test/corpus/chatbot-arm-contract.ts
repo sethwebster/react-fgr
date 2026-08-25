@@ -1,14 +1,15 @@
-type ArmKind = "control" | "candidate" | "reference" | "composed-reference";
+type ArmKind = "control" | "candidate" | "predecessor" | "reference" | "composed-reference";
 export const EXPECTED_OUTCOMES = [
   "pass",
   "empty-ssr",
   "context-failure",
   "context-failure-uncaught",
-  "prop-source-failure", // Active e51c563 field outcome.
+  "prop-source-failure", // e51c563: ordered client-only turn with #80/#81.
+  "server-prop-source-failure", // c744187: the same turn after server rendering and hydration.
   "renderable-failure",
 ] as const;
 
-type ExpectedOutcome = (typeof EXPECTED_OUTCOMES)[number];
+export type ExpectedOutcome = (typeof EXPECTED_OUTCOMES)[number];
 
 export interface PackageOverlay {
   path: string;
@@ -101,6 +102,35 @@ export interface ChatbotArmResults {
   consumer: { repo: string; commit: string; configSha256: string };
   inputIdentity: string;
   arms: Array<{ kind: ArmKind; references: string[]; run: ChatbotRunResult }>;
+  repeatEvidence: Array<{
+    arm: string;
+    runs: Array<{
+      provenance: Pick<ChatbotRunResult["provenance"], "consumerLockSha256" | "packageCommit" | "coreArtifactsSha256" | "nextArtifactsSha256">;
+      server: ChatbotRunResult["server"];
+      browser: ChatbotRunResult["browser"];
+    }>;
+  }>;
+}
+
+interface ChatbotBuildArm {
+  reactFgr: "0" | "1";
+  compiled: boolean;
+  typechecked: boolean;
+  outcome: "pass" | "baseline-failure";
+  generatedRoutes?: number;
+  error?: string;
+}
+
+export interface ChatbotBuildResults {
+  schemaVersion: 1;
+  consumerCommit: string;
+  packageCommit: string;
+  configSha256: string;
+  consumerLockSha256: string;
+  coreArtifactsSha256: string;
+  nextArtifactsSha256: string;
+  turbopack: { candidate: ChatbotBuildArm; control: ChatbotBuildArm };
+  webpack: { candidate: ChatbotBuildArm; control: ChatbotBuildArm };
 }
 
 const byCodeUnit = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
@@ -134,6 +164,11 @@ function bool(value: unknown, label: string): boolean {
 function integer(value: unknown, label: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`${label} must be a non-negative safe integer`);
   return value as number;
+}
+
+function reactFgr(value: unknown, label: string): "0" | "1" {
+  if (value !== "0" && value !== "1") throw new Error(`${label} must be 0 or 1`);
+  return value;
 }
 
 function strings(value: unknown, label: string): string[] {
@@ -173,7 +208,7 @@ export function validateChatbotArmManifest(value: unknown): ChatbotArmManifest {
     const id = text(item.id, `arm manifest arms[${index}].id`);
     if (ids.has(id)) throw new Error(`duplicate arm ${id}`);
     ids.add(id);
-    if (!(["control", "candidate", "reference", "composed-reference"] as unknown[]).includes(item.kind)) throw new Error(`${id} has unknown kind`);
+    if (!(["control", "candidate", "predecessor", "reference", "composed-reference"] as unknown[]).includes(item.kind)) throw new Error(`${id} has unknown kind`);
     if (!(EXPECTED_OUTCOMES as readonly unknown[]).includes(item.expected)) throw new Error(`${id} has unknown expected outcome`);
     if (item.reactFgr !== "0" && item.reactFgr !== "1") throw new Error(`${id} has unknown REACT_FGR mode`);
     return {
@@ -188,7 +223,7 @@ export function validateChatbotArmManifest(value: unknown): ChatbotArmManifest {
       packageOverlays: overlays(item.packageOverlays, `${id}.packageOverlays`),
     };
   });
-  const requiredIds = ["active-candidate", "react-control", "reference-50", "reference-50-plus-60", "reference-60"];
+  const requiredIds = ["active-candidate", "phase6-predecessor-control", "react-control", "reference-50", "reference-50-plus-60", "reference-60"];
   same([...ids].sort(byCodeUnit), requiredIds, "arm manifest arm set");
   return {
     schemaVersion: 1,
@@ -222,8 +257,101 @@ export function validateChatbotArmManifest(value: unknown): ChatbotArmManifest {
   };
 }
 
+function buildArm(value: unknown, label: string): ChatbotBuildArm {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label} must be an object`);
+  const raw = value as Record<string, unknown>;
+  const outcome = raw.outcome;
+  if (outcome !== "pass" && outcome !== "baseline-failure") {
+    throw new Error(`${label}.outcome is invalid`);
+  }
+  const hasRoutes = "generatedRoutes" in raw;
+  const keys = [
+    "reactFgr",
+    "compiled",
+    "typechecked",
+    "outcome",
+    ...(hasRoutes ? ["generatedRoutes"] : []),
+    ...(outcome === "baseline-failure" ? ["error"] : []),
+  ];
+  const item = record(value, keys, label);
+  const result: ChatbotBuildArm = {
+    reactFgr: reactFgr(item.reactFgr, `${label}.reactFgr`),
+    compiled: bool(item.compiled, `${label}.compiled`),
+    typechecked: bool(item.typechecked, `${label}.typechecked`),
+    outcome,
+    ...(hasRoutes ? { generatedRoutes: integer(item.generatedRoutes, `${label}.generatedRoutes`) } : {}),
+    ...(outcome === "baseline-failure" ? { error: text(item.error, `${label}.error`) } : {}),
+  };
+  if (outcome === "pass" && (!result.compiled || !result.typechecked)) {
+    throw new Error(`${label} cannot pass without compile and typecheck`);
+  }
+  return result;
+}
+
+export function validateChatbotBuildResults(value: unknown, active: ChatbotRunResult): ChatbotBuildResults {
+  const root = record(value, [
+    "schemaVersion",
+    "consumerCommit",
+    "packageCommit",
+    "configSha256",
+    "consumerLockSha256",
+    "coreArtifactsSha256",
+    "nextArtifactsSha256",
+    "turbopack",
+    "webpack",
+  ], "chatbot build results");
+  if (root.schemaVersion !== 1) throw new Error("chatbot build results schemaVersion must be 1");
+  const turbopackArms = record(root.turbopack, ["candidate", "control"], "chatbot build results turbopack");
+  const webpackArms = record(root.webpack, ["candidate", "control"], "chatbot build results webpack");
+  const turbopack = {
+    candidate: buildArm(turbopackArms.candidate, "chatbot build results turbopack.candidate"),
+    control: buildArm(turbopackArms.control, "chatbot build results turbopack.control"),
+  };
+  const webpack = {
+    candidate: buildArm(webpackArms.candidate, "chatbot build results webpack.candidate"),
+    control: buildArm(webpackArms.control, "chatbot build results webpack.control"),
+  };
+  const result: ChatbotBuildResults = {
+    schemaVersion: 1,
+    consumerCommit: sha(root.consumerCommit, 40, "chatbot build results consumerCommit"),
+    packageCommit: sha(root.packageCommit, 40, "chatbot build results packageCommit"),
+    configSha256: sha(root.configSha256, 64, "chatbot build results configSha256"),
+    consumerLockSha256: sha(root.consumerLockSha256, 64, "chatbot build results consumerLockSha256"),
+    coreArtifactsSha256: sha(root.coreArtifactsSha256, 64, "chatbot build results coreArtifactsSha256"),
+    nextArtifactsSha256: sha(root.nextArtifactsSha256, 64, "chatbot build results nextArtifactsSha256"),
+    turbopack,
+    webpack,
+  };
+  same({
+    consumerCommit: result.consumerCommit,
+    packageCommit: result.packageCommit,
+    configSha256: result.configSha256,
+    consumerLockSha256: result.consumerLockSha256,
+    coreArtifactsSha256: result.coreArtifactsSha256,
+    nextArtifactsSha256: result.nextArtifactsSha256,
+  }, {
+    consumerCommit: active.provenance.consumerCommit,
+    packageCommit: active.provenance.packageCommit,
+    configSha256: active.provenance.configSha256,
+    consumerLockSha256: active.provenance.consumerLockSha256,
+    coreArtifactsSha256: active.provenance.coreArtifactsSha256,
+    nextArtifactsSha256: active.provenance.nextArtifactsSha256,
+  }, "chatbot build results active artifacts");
+  for (const [bundler, arms] of Object.entries({ turbopack, webpack })) {
+    if (arms.candidate.reactFgr !== "1" || arms.control.reactFgr !== "0") {
+      throw new Error(`chatbot build results ${bundler} must bind candidate/control to REACT_FGR=1/0`);
+    }
+    if (arms.candidate.outcome !== "baseline-failure") continue;
+    if (arms.control.outcome !== "baseline-failure") {
+      throw new Error(`chatbot build results ${bundler} candidate baseline-failure requires a failing control`);
+    }
+    same(arms.candidate.error, arms.control.error, `chatbot build results ${bundler} matched error`);
+  }
+  return result;
+}
+
 export function validateChatbotArmResults(value: unknown, manifest: ChatbotArmManifest): ChatbotArmResults {
-  const root = record(value, ["schemaVersion", "consumer", "inputIdentity", "arms"], "arm results");
+  const root = record(value, ["schemaVersion", "consumer", "inputIdentity", "arms", "repeatEvidence"], "arm results");
   if (root.schemaVersion !== 1) throw new Error("arm results schemaVersion must be 1");
   const consumer = record(root.consumer, ["repo", "commit", "configSha256"], "arm results consumer");
   const normalizedConsumer = {
@@ -321,5 +449,81 @@ export function validateChatbotArmResults(value: unknown, manifest: ChatbotArmMa
     return { kind: expectedArm.kind, references: expectedArm.references, run: result };
   });
   same([...ids].sort(byCodeUnit), manifest.arms.map((arm) => arm.id).sort(byCodeUnit), "arm results arm set");
-  return { schemaVersion: 1, consumer: normalizedConsumer, inputIdentity, arms };
+  if (!Array.isArray(root.repeatEvidence)) throw new Error("arm results repeatEvidence must be an array");
+  const repeatIds = new Set<string>();
+  const repeatEvidence = root.repeatEvidence.map((value, index) => {
+    const item = record(value, ["arm", "runs"], `arm results repeatEvidence[${index}]`);
+    const id = text(item.arm, `arm results repeatEvidence[${index}].arm`);
+    if (repeatIds.has(id)) throw new Error(`duplicate repeat evidence ${id}`);
+    repeatIds.add(id);
+    const canonical = arms.find((artifact) => artifact.run.arm === id)?.run;
+    if (!canonical) throw new Error(`unknown repeat evidence ${id}`);
+    if (!Array.isArray(item.runs) || item.runs.length !== 2) throw new Error(`${id}.repeatEvidence must contain exactly two runs`);
+    const runs = item.runs.map((value, runIndex) => {
+      const observation = record(value, ["provenance", "server", "browser"], `${id}.repeatEvidence.runs[${runIndex}]`);
+      const provenance = record(observation.provenance, ["consumerLockSha256", "packageCommit", "coreArtifactsSha256", "nextArtifactsSha256"], `${id}.repeatEvidence.runs[${runIndex}].provenance`);
+      const canonicalProvenance = {
+        consumerLockSha256: canonical.provenance.consumerLockSha256,
+        packageCommit: canonical.provenance.packageCommit,
+        coreArtifactsSha256: canonical.provenance.coreArtifactsSha256,
+        nextArtifactsSha256: canonical.provenance.nextArtifactsSha256,
+      };
+      const observedProvenance = {
+        consumerLockSha256: sha(provenance.consumerLockSha256, 64, `${id}.repeatEvidence.runs[${runIndex}].provenance.consumerLockSha256`),
+        packageCommit: sha(provenance.packageCommit, 40, `${id}.repeatEvidence.runs[${runIndex}].provenance.packageCommit`),
+        coreArtifactsSha256: sha(provenance.coreArtifactsSha256, 64, `${id}.repeatEvidence.runs[${runIndex}].provenance.coreArtifactsSha256`),
+        nextArtifactsSha256: sha(provenance.nextArtifactsSha256, 64, `${id}.repeatEvidence.runs[${runIndex}].provenance.nextArtifactsSha256`),
+      };
+      same(observedProvenance, canonicalProvenance, `${id}.repeatEvidence.runs[${runIndex}] provenance`);
+      const server = record(observation.server, ["status", "path", "chatRoute", "bytes", "canonicalSha256", "semanticSha256", "emptySlotSignature", "inputInServerHtml"], `${id}.repeatEvidence.runs[${runIndex}].server`);
+      const browser = record(observation.browser, ["input", "promptSubmitted", "promptObserved", "weather", "weatherInitiallyAbsent", "promptBeforeWeather", "errorObserved", "errorAfterWeather", "contextFailure", "errors", "errorPage"], `${id}.repeatEvidence.runs[${runIndex}].browser`);
+      const run = {
+        provenance: observedProvenance,
+        server: {
+          status: integer(server.status, `${id}.repeatEvidence.runs[${runIndex}].server.status`),
+          path: text(server.path, `${id}.repeatEvidence.runs[${runIndex}].server.path`),
+          chatRoute: bool(server.chatRoute, `${id}.repeatEvidence.runs[${runIndex}].server.chatRoute`),
+          bytes: integer(server.bytes, `${id}.repeatEvidence.runs[${runIndex}].server.bytes`),
+          canonicalSha256: sha(server.canonicalSha256, 64, `${id}.repeatEvidence.runs[${runIndex}].server.canonicalSha256`),
+          semanticSha256: sha(server.semanticSha256, 64, `${id}.repeatEvidence.runs[${runIndex}].server.semanticSha256`),
+          emptySlotSignature: strings(server.emptySlotSignature, `${id}.repeatEvidence.runs[${runIndex}].server.emptySlotSignature`),
+          inputInServerHtml: bool(server.inputInServerHtml, `${id}.repeatEvidence.runs[${runIndex}].server.inputInServerHtml`),
+        },
+        browser: {
+          input: bool(browser.input, `${id}.repeatEvidence.runs[${runIndex}].browser.input`),
+          promptSubmitted: bool(browser.promptSubmitted, `${id}.repeatEvidence.runs[${runIndex}].browser.promptSubmitted`),
+          promptObserved: bool(browser.promptObserved, `${id}.repeatEvidence.runs[${runIndex}].browser.promptObserved`),
+          weather: bool(browser.weather, `${id}.repeatEvidence.runs[${runIndex}].browser.weather`),
+          weatherInitiallyAbsent: bool(browser.weatherInitiallyAbsent, `${id}.repeatEvidence.runs[${runIndex}].browser.weatherInitiallyAbsent`),
+          promptBeforeWeather: bool(browser.promptBeforeWeather, `${id}.repeatEvidence.runs[${runIndex}].browser.promptBeforeWeather`),
+          errorObserved: bool(browser.errorObserved, `${id}.repeatEvidence.runs[${runIndex}].browser.errorObserved`),
+          errorAfterWeather: bool(browser.errorAfterWeather, `${id}.repeatEvidence.runs[${runIndex}].browser.errorAfterWeather`),
+          contextFailure: bool(browser.contextFailure, `${id}.repeatEvidence.runs[${runIndex}].browser.contextFailure`),
+          errors: strings(browser.errors, `${id}.repeatEvidence.runs[${runIndex}].browser.errors`),
+          errorPage: bool(browser.errorPage, `${id}.repeatEvidence.runs[${runIndex}].browser.errorPage`),
+        },
+      };
+      const { bytes: _canonicalBytes, canonicalSha256: _canonicalHash, ...canonicalStableServer } = canonical.server;
+      const { bytes: _observedBytes, canonicalSha256: _observedHash, ...observedStableServer } = run.server;
+      same(
+        { server: observedStableServer, browser: run.browser },
+        { server: canonicalStableServer, browser: canonical.browser },
+        `${id}.repeatEvidence.runs[${runIndex}] stable fields`,
+      );
+      return run;
+    });
+    same(runs[0], {
+      provenance: {
+        consumerLockSha256: canonical.provenance.consumerLockSha256,
+        packageCommit: canonical.provenance.packageCommit,
+        coreArtifactsSha256: canonical.provenance.coreArtifactsSha256,
+        nextArtifactsSha256: canonical.provenance.nextArtifactsSha256,
+      },
+      server: canonical.server,
+      browser: canonical.browser,
+    }, `${id}.repeatEvidence canonical observation`);
+    return { arm: id, runs };
+  });
+  same([...repeatIds].sort(byCodeUnit), ["active-candidate", "phase6-predecessor-control"], "arm results repeat evidence set");
+  return { schemaVersion: 1, consumer: normalizedConsumer, inputIdentity, arms, repeatEvidence };
 }

@@ -174,6 +174,7 @@ describe("Phase 3 public React-owned slot feasibility", () => {
       clientModel.update({ count: 2, childFirst: true });
     });
     await Promise.resolve();
+    mutations.push(...observer.takeRecords());
     observer.disconnect();
     clientModel.counters.reactDomMutations = mutations.length;
     clientModel.counters.retainedChildIdentity = container.querySelector("#opaque-child") === serverChild;

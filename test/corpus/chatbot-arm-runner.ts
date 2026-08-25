@@ -6,7 +6,7 @@ import { dirname, join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import puppeteer, { type Browser } from "puppeteer";
-import { validateChatbotArmManifest, validateChatbotArmResults, type ChatbotArm, type ChatbotRunResult, type PackageOverlay } from "./chatbot-arm-contract.js";
+import { validateChatbotArmManifest, validateChatbotArmResults, type ChatbotArm, type ChatbotRunResult, type ExpectedOutcome, type PackageOverlay } from "./chatbot-arm-contract.js";
 import { canonicalServerHtml, canonicalServerStructure } from "./canonical-artifacts.js";
 import { canonicalRecordedInputs, recordedInputsIdentity } from "./recorded-inputs.js";
 
@@ -50,6 +50,15 @@ const propSourceErrors = [
   keyWarning,
   "react-fgr: an internal signal source reached the `data-type` prop; a value crossed a compiled seam without being read. This is a react-fgr bug — please report it.",
 ];
+const inputWaitByOutcome: Record<ExpectedOutcome, number> = {
+  pass: 0,
+  "empty-ssr": 0,
+  "context-failure": 0,
+  "context-failure-uncaught": 0,
+  "prop-source-failure": 30_000,
+  "server-prop-source-failure": 0,
+  "renderable-failure": 0,
+};
 
 function assertNeverOutcome(outcome: never): never {
   throw new Error(`chatbot runner has no gate for outcome ${String(outcome)}`);
@@ -251,7 +260,11 @@ function processGroupExists(pid: number): boolean {
     process.kill(-pid, 0);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    // A detached child's numeric process-group id can be reused after every
+    // member exits. EPERM then identifies an unrelated group that this runner
+    // must neither wait on nor signal.
+    if (code === "ESRCH" || code === "EPERM") return false;
     throw error;
   }
 }
@@ -397,7 +410,7 @@ try {
     window.__fgrTrace = trace;
   })()`);
   let input = await page.$('[data-testid="multimodal-input"]');
-  const inputWait = arm.expected === "prop-source-failure" ? 30_000 : 0;
+  const inputWait = inputWaitByOutcome[arm.expected];
   if (!input && inputWait) {
     input = await page.waitForSelector('[data-testid="multimodal-input"]', { timeout: inputWait }).catch(() => null);
   }
@@ -406,7 +419,7 @@ try {
   if (input) {
     await input.type(prompt);
     await page.click('[data-testid="send-button"]');
-    if (arm.expected === "pass" || arm.expected === "prop-source-failure") {
+    if (arm.expected === "pass" || arm.expected === "prop-source-failure" || arm.expected === "server-prop-source-failure") {
       await page.waitForFunction(
         (expectedPrompt, expectedWeather) => {
           const text = document.body.innerText;
@@ -465,6 +478,11 @@ try {
     case "prop-source-failure":
       if (inputInServerHtml || !input || !promptSubmitted || !promptObserved || !weather || !weatherInitiallyAbsent || !promptBeforeWeather || errorObserved || errorAfterWeather || contextFailure || !exactPropSourceErrors || errorPage || emptySlots.length !== 0) {
         throw new Error(`${arm.id}: expected the ordered client-only weather trace plus only the body-props source failure and key warning, got serverInput=${inputInServerHtml} input=${!!input} promptSubmitted=${promptSubmitted} promptObserved=${promptObserved} weather=${weather} weatherInitiallyAbsent=${weatherInitiallyAbsent} promptBeforeWeather=${promptBeforeWeather} errorObserved=${errorObserved} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);
+      }
+      break;
+    case "server-prop-source-failure":
+      if (!inputInServerHtml || !input || !promptSubmitted || !promptObserved || !weather || !weatherInitiallyAbsent || !promptBeforeWeather || errorObserved || errorAfterWeather || contextFailure || !exactPropSourceErrors || errorPage || emptySlots.length !== 0) {
+        throw new Error(`${arm.id}: expected the ordered server-input weather trace with an interactive input at the first query after settled navigation plus only the body-props source failure and key warning, got serverInput=${inputInServerHtml} input=${!!input} promptSubmitted=${promptSubmitted} promptObserved=${promptObserved} weather=${weather} weatherInitiallyAbsent=${weatherInitiallyAbsent} promptBeforeWeather=${promptBeforeWeather} errorObserved=${errorObserved} errorPage=${errorPage} emptySlots=${emptySlots.length} errors=${browserErrors.join(" | ")}`);
       }
       break;
     case "renderable-failure":
