@@ -3,6 +3,41 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-25 — Phase 7 starts at the native-dispatch transaction (#92)
+
+Learned: the `dougbot-agent` collaborator grant existed as a pending repository
+invitation, so Git/SSH could still read and push the branch while every `gh
+issue` query returned `Could not resolve to a Repository`. Accepting invitation
+`330439069` restored write/triage issue access; this supersedes the transfer
+blocker without changing repository credentials.
+
+Decided: Phase 7 begins with one urgent transaction spanning the compiled
+capture/target/bubble path, not by extending the existing per-handler
+`runEvent` frame. React 19.2.8 observes one entry snapshot and one microtask
+commit for the minimized three-handler event, whereas `413f732` publishes after
+each handler. Consensus-vetted child #92 freezes the 13 discrete delegated event
+types, equality and controlled-value exceptions, error routing, nested dispatch,
+and the Phase 7B/7C limits before runtime implementation begins.
+
+Learned: separate dev-server and production-build launch paths are not enough
+to make an oracle provenance claim. The browser observation now carries the
+actual `react` export version, Vite's statically replaced build mode, the
+`react-dom` export version that owns dispatch/commit, and the same boolean that
+structurally selects the Strict Mode wrapper. React's own dev-only element
+`_store` marker independently distinguishes the loaded development and
+production branches instead of trusting the app module's Vite mode. That check
+immediately found the first production fixture was still executing React's
+development branch after the dev server ran in the same Vitest process;
+`productionObservation` now scopes and restores `NODE_ENV=production` around
+the build. The caller
+microtask remains the asserted boundary rather than a DOM-stability wait:
+waiting for the DOM would erase the very checkpoint ordering #92 must prove.
+
+Decided: #75 is complete at immutable evidence commit `413f732`; #60 remains a
+comparison arm and Phase 0B remains open. The tracker closure records the paired
+candidate/control production results and does not promote the matching webpack
+consumer failure into a package pass.
+
 ## 2026-08-25 — Immutable field replay clears the mixed server boundary (#75)
 
 Learned: a fresh detached `c744187` package and fresh `c2f8235` chatbot

@@ -94,6 +94,15 @@ people learn to skip.
 
 ## Partial — works, with a stated limit
 
+- **Phase 7A urgent event transactions are oracle-frozen but not implemented.**
+  A real Chromium fixture independently serves React 19.2.8 development and
+  production builds with Strict Mode off. Both reproduce the same nine-step
+  capture/native-target/throw/bubble/after-dispatch/layout/passive/caller-
+  microtask trace and final DOM for #92's minimized three-handler case. The
+  current compiled runtime still publishes after each generated handler; no
+  scheduling parity claim is made until the same immutable fixture runs against
+  the compiled arm (`test/react-event-transaction-oracle.test.ts`,
+  `test/differential/fixtures/react-event-transaction-oracle.json`).
 - **Server rendering, hydration and the bridge seam** work together, so a
   compiled tree renders and hydrates on its own *and* inside a React tree.
   What is missing around them: nothing named. Streaming works — a compiled

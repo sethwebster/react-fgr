@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "413f732ac5fda8a3a64b40a274c78ca74f6645da",
+  "reactVersion": "19.2.8",
+  "strictMode": false,
+  "cases": {
+    "three-handler-error-checkpoint": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "error-capture:0",
+          "native-target:dom=0",
+          "error-inner:0",
+          "window-error:event-boom",
+          "error-outer:0",
+          "after-dispatch:dom=0",
+          "layout:3",
+          "passive:3",
+          "caller-microtask:dom=3"
+        ],
+        "dom": "3"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+        "trace": [
+          "error-capture:0",
+          "native-target:dom=0",
+          "error-inner:0",
+          "window-error:event-boom",
+          "error-outer:0",
+          "after-dispatch:dom=0",
+          "layout:3",
+          "passive:3",
+          "caller-microtask:dom=3"
+        ],
+        "dom": "3"
+      }
+    }
+  }
+}
