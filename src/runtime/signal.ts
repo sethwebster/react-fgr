@@ -131,6 +131,7 @@ interface EventFrame {
 interface UrgentEventBatch {
   frame: EventFrame;
   dispatchers: number;
+  writeVersion: number;
   scheduled: boolean;
   accepting: boolean;
   committed: boolean;
@@ -569,6 +570,7 @@ export function beginEventDispatch(): () => void {
     const created: UrgentEventBatch = {
       frame: { reads: new Map(), writes: new Map() },
       dispatchers: 0,
+      writeVersion: 0,
       scheduled: false,
       accepting: true,
       committed: false,
@@ -609,6 +611,23 @@ function commitUrgentCheckpoint(urgent: UrgentEventBatch): void {
   batch(() => {
     for (const [node, value] of writes) writeNode(node, value);
   });
+}
+
+/** Flushes the accepting batch only when this controlled event appended work. */
+export function captureControlledEventCheckpoint(): (
+  flushPending?: boolean,
+  flushWrites?: boolean,
+) => boolean {
+  const urgent = urgentEventBatch;
+  const writeVersion = urgent?.writeVersion;
+  return (flushPending = true, flushWrites = true) => {
+    if (!urgent) return false;
+    const wrote = urgent.writeVersion !== writeVersion;
+    if (!urgent.committed && urgent.scheduled) {
+      if (flushPending || (flushWrites && wrote)) commitUrgentCheckpoint(urgent);
+    }
+    return wrote;
+  };
 }
 
 /** Synchronous legacy-harness drain; generated and production code never calls this. */
@@ -1491,7 +1510,10 @@ function writeNode<T>(node: ReactiveSource<T>, value: T): void {
       if (!isEqual(node, pendingValue(node), value)) {
         staged.set(node, value);
         const urgent = urgentEventBatch;
-        if (urgent?.accepting && staged === urgent.frame.writes) scheduleUrgentCheckpoint(urgent);
+        if (urgent?.accepting && staged === urgent.frame.writes) {
+          urgent.writeVersion++;
+          scheduleUrgentCheckpoint(urgent);
+        }
       }
       return;
     }

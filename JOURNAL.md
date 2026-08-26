@@ -3,6 +3,119 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-25 — Controlled input restoration closes synchronously
+
+Learned: #92's provisional controlled-value wording was too narrow. In repeated
+real-Chromium React 19.2.8 development runs, an `input` event whose `onChange`
+queues `typed.toUpperCase()` has already committed `TYPED`, its output mutation,
+layout Effect, and passive Effect when `dispatchEvent` returns; it does not
+briefly expose the old `seed` state at that caller boundary. A write-free
+controlled event separately restores the committed `fixed` value before return.
+Production and compiled repetitions now pin both cases, handler order, one
+`onInput` plus one semantic `onChange`, one output mutation, and no later
+microtask replay. Entering the same write-free value twice remains observable
+twice because restoration uses the tracked property setter, and removing a
+spread `value` prop deletes the committed-value record so the same host becomes
+uncontrolled. The runtime therefore flushes only a scheduled controlled-text
+event checkpoint before restoring from that record. Both immutable browser
+arms now run the existing three-handler click afterward and retain its old DOM
+until the microtask; focused caught layout/passive and uncaught layout failures
+also retire before a later ordinary click.
+
+Learned: a controlled-input checkpoint cannot key off a process-global pending
+batch. Back-to-back dispatches can put an ordinary click's work in that batch
+before a write-free controlled event runs; flushing merely because work is
+scheduled would pull the click across its React-observed microtask boundary.
+The controlled event now snapshots the urgent batch's write version and a
+write-free event does not flush it.
+
+Learned: this supersedes the stronger event-isolation wording above. A new
+React 19.2.8 development/production arm queues an ordinary scripted click and
+then dispatches a writing controlled input before the microtask. React flushes
+the whole accepting batch: both DOM values and both pairs of Effects are done
+before the input dispatch returns. The compiled arm preserves that behavior;
+only the write-free case leaves the earlier click pending. A later document
+listener on a trusted input also sees the newly committed controlled DOM,
+which requires recapturing the checkpoint when trusted capture and bubble use
+different batches. Restoration runs in `finally`; focused caught-failure tests
+retain the batch-retirement control, while real-browser checkpoint-failure
+delivery remains deferred and is not a roadmap claim. Removing `value`
+preserves the live host value while deleting react-fgr's ownership record.
+
+Learned: delegated handlers normally report their own throws and continue, but
+the reporter can itself throw. That exceptional capture exit used to discard
+the saved controlled checkpoint before bubble and therefore restored stale
+text. Capture now finishes the checkpoint before closing and rethrowing; a
+focused control makes the reporter throw, observes the committed `BOOM` value,
+and proves a later ordinary event still uses a fresh batch. Ordinary events use
+a shared no-op checkpoint rather than allocating a closure on the click path.
+
+Learned: trusted controlled capture has its own React boundary. When native
+`onInputCapture` writes unrelated state, React commits `CAPTURED`, restores the
+typed host from `seedX` to its committed `seed`, and therefore suppresses the
+semantic `onChange` before a later document listener. react-fgr must finish the
+capture checkpoint and reclassify `onChange` before trusted bubble to match;
+merely recapturing the bubble batch leaves the user edit live. The same focused
+candidate dispatches a second writing input immediately after the first
+synchronous commit, proving the sealed batch cannot orphan later work. A guard
+that fails during derived publication still observes `BOOM` on the detached
+input because controlled host sinks publish before the routed failure; the map
+therefore records the new committed value. This supersedes the earlier
+uncaught-failure wording: no real-browser checkpoint-failure channel is claimed.
+
+Learned: the happy-dom write-free interleaving initially froze the wrong React
+rule. A new immutable development/production arm queues an ordinary click,
+then dispatches a write-free controlled input before the microtask. React
+flushes the earlier click's DOM and Effects before the input dispatch returns,
+then restores `fixed`; react-fgr now does the same. The checkpoint therefore
+uses this event's write version only to decide whether trusted capture needs an
+early restoration, not whether final semantic text handling flushes already
+pending work. An uncontrolled text `onChange` also receives that synchronous
+semantic flush. A separate trusted write-free row proves capture does not
+restore early when it wrote nothing: `onInput`/`onChange` see `fixedX`, and the
+later document listener sees restored `fixed`. This supersedes every earlier
+statement in this entry and the audit that a write-free controlled event leaves
+an earlier accepting batch pending.
+
+Learned: trusted capture's microtask finisher needs its own exceptional-exit
+guard even though ordinary scheduled publication normally precedes it. A
+direct controlled-host regression forces that finisher's flush to throw and
+proves restoration still runs; the microtask now also closes its dispatcher in
+`finally`. Claude's separate concern that the immutable later error row had not
+run was disproved by both Chromium development and production repetitions:
+`window-error:event-boom` was recorded while `pageErrors` stayed empty because
+the frozen listener prevented the expected error's default handling.
+
+Learned: replacing the original trusted `onChange` arm with the capture-write
+arm removed proof of the common trusted bubble-only controlled path. A distinct
+`#trusted-bubble-controlled` input now keeps those questions independent: real
+React development and production transform `seedX` to `SEEDX` in semantic
+bubble, and the document listener sees both committed output and restored host
+as `SEEDX`; the compiled repetitions match. Scripted controlled cases cannot
+stand in for this arm because their capture microtask has not interleaved before
+document bubble.
+
+Learned: controlled ownership alone does not justify a synchronous flush. When
+an ordinary click is pending and a scripted `input` event arrives without any
+native value change, React fires `onInput` but not semantic `onChange`, leaves
+the click's DOM at `0` through dispatch return, and publishes it at the original
+microtask. The development/production compiled arm now matches by passing the
+event's `semanticChange` classification into final checkpoint flushing; host
+restoration still runs independently. This narrows, rather than contradicts,
+the changed write-free arm where semantic `onChange` does flush the pending
+click.
+
+Learned: the non-semantic arm also needs a handler write to separate two
+conditions hidden by the earlier evidence. React leaves both that new write and
+the earlier click pending; only trusted capture may force its own write at the
+midpoint. The checkpoint therefore takes a second `flushWrites` decision:
+semantic final handling ignores `wrote`, trusted capture uses it. Also, a
+capture microtask queued by scripted dispatch is obsolete once document bubble
+deleted its entry; letting it run restored over an imperative value write made
+after dispatch returned. The live-entry guard now makes that callback a no-op.
+Uncontrolled controls now put an earlier click on both sides, proving semantic
+change flushes it and unchanged input does not.
+
 ## 2026-08-25 — Equality needs written dependency identity
 
 Learned: the compiled equality arm initially matched source publication but

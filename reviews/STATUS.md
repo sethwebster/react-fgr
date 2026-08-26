@@ -150,9 +150,43 @@ people learn to skip.
   Dependency shapes shared by Effects, memo, callback, and imperative handle
   refuse under the hook-neutral `deps-shape` code, including callback arrays
   that are reassignable, imported, opaque, or spread. The full #92 matrix is
-  still open: synchronous controlled restoration,
-  propagation, all 13 discrete event types, checkpoint failures, and later-
-  event reuse are not yet claimed (`test/react-event-transaction-oracle.test.ts`,
+  still open: propagation, all 13 discrete event types, checkpoint failures
+  outside the controlled-text row, and general later-event reuse are not yet
+  claimed. Controlled text input now
+  has a separate immutable scripted row: write-free `onInput` + semantic
+  `onChange` restores the committed value synchronously, while a queued
+  transformed value, its one observed output mutation record, and
+  layout/passive work commit
+  before `dispatchEvent` returns in React 19.2.8 development and production.
+  The compiled arm repeats both cases twice, invokes the writing handlers once
+  and the same write-free value's handlers twice, leaves no queued replay, and
+  matches the immutable later three-handler click. The trusted input row now
+  writes `CAPTURED` from native capture; React restores the controlled `seed`
+  at that checkpoint, suppresses semantic `onChange`, and a later document
+  listener observes both committed values. The same immutable trusted row has
+  an ordinary controlled input with no capture write: its bubble-only semantic
+  handler transforms `seedX` to `SEEDX`, and the document listener observes
+  both the committed output and restored host as `SEEDX` in React and compiled
+  development/production arms. A
+  separate immutable interleaving proves that a writing controlled event
+  flushes its own replacement with an earlier pending click; a second immutable
+  interleaving proves that a write-free controlled event also flushes the
+  earlier click before restoring `fixed`. The trusted row additionally records
+  write-free handlers seeing `fixedX` before the document listener sees the
+  restored `fixed`. A distinct immutable scripted arm dispatches `input`
+  without changing that controlled host: native `onInput` fires, semantic
+  `onChange` does not, its own unrelated handler write and the earlier click
+  both remain pending until the original microtask, and React/compiled
+  development/production runs match. Scripted restoration also proves a native
+  value write made after dispatch return survives the obsolete capture
+  microtask. Removing a
+  spread `value` prop releases
+  the same host from restoration. Focused runtime tests cover caught
+  layout/passive failure retirement; uncontrolled semantic change flushes an
+  earlier click while an unchanged uncontrolled input leaves it pending. The
+  real-browser checkpoint-failure
+  channel remains open and is not claimed
+  (`test/react-event-transaction-oracle.test.ts`,
   `test/event-transaction.test.ts`,
   `test/differential/fixtures/react-event-transaction-oracle.json`).
 - **Server rendering, hydration and the bridge seam** work together, so a

@@ -12,6 +12,7 @@ import {
   Source,
   batch,
   beginEventDispatch,
+  captureControlledEventCheckpoint,
   computed,
   commitEffects,
   commitRef,
@@ -240,6 +241,10 @@ const TEXT_INPUT_TYPES = new Set([
 
 const TRACKED = Symbol("tracked-value");
 
+/** Last committed value of a controlled text field, for event restoration. */
+const CONTROLLED_TEXT_VALUES = new WeakMap<Element, string>();
+const NO_CONTROLLED_EVENT_CHECKPOINT = () => false;
+
 /**
  * React only dispatches `onChange` when the value really changed, so a click
  * that toggles nothing stays quiet. Following that needs the value *before* the
@@ -283,6 +288,58 @@ function changed(node: any, property: string): boolean {
   if (node[TRACKED] === current) return false;
   node[TRACKED] = current;
   return true;
+}
+
+function controlledTextInput(el: Element): el is HTMLInputElement | HTMLTextAreaElement {
+  return el.nodeName === "TEXTAREA" ||
+    (el.nodeName === "INPUT" && TEXT_INPUT_TYPES.has((el as HTMLInputElement).type || "text"));
+}
+
+function rememberControlledTextValue(el: Element, key: string, value: unknown): void {
+  if (key === "value" && controlledTextInput(el) && value != null) {
+    CONTROLLED_TEXT_VALUES.set(el, (el as HTMLInputElement | HTMLTextAreaElement).value);
+  }
+}
+
+/** @internal Exported only for direct exceptional-checkpoint regression coverage. */
+export function finishControlledTextEvent(
+  e: Event,
+  flush: (flushPending?: boolean, flushWrites?: boolean) => boolean,
+  semanticChange: boolean,
+  requireWrite = false,
+): boolean {
+  if (e.type !== "input" && e.type !== "change") return false;
+  const target = e.target;
+  if (!target || (target as Node).nodeType !== 1) return false;
+  const element = target as HTMLInputElement | HTMLTextAreaElement;
+  const controlled = CONTROLLED_TEXT_VALUES.has(element);
+  // `type` can change without re-running the stable `value` sink. A remembered
+  // text value must never restore onto the same host while it is non-text.
+  if (!controlledTextInput(element) || (!controlled && !semanticChange)) return false;
+  // React's controlled restoration closes this otherwise-synchronous exception
+  // by committing a queued replacement before native dispatch returns. With no
+  // queued write, the last committed DOM value is restored instead.
+  let wrote = false;
+  let flushReturned = false;
+  try {
+    wrote = flush(requireWrite ? false : semanticChange, requireWrite);
+    flushReturned = true;
+    if (requireWrite && !wrote) return false;
+  } finally {
+    // A throwing capture checkpoint necessarily entered publication. Restore
+    // even though it could not return its write classification; the caller's
+    // outer finally still retires that capture dispatcher.
+    if (!requireWrite || !flushReturned || wrote) {
+      // The map changes only when the host `value` sink commits. If publication
+      // fails before that sink, restoring its old entry is the controlled-host
+      // rollback; if the sink ran first, this observes and preserves the new one.
+      const committed = CONTROLLED_TEXT_VALUES.get(element);
+      // This intentionally enters trackValue's own property setter so TRACKED is
+      // re-armed when the user enters the same text again after restoration.
+      if (committed !== undefined && element.value !== committed) element.value = committed;
+    }
+  }
+  return wrote;
 }
 
 export function delegate(el: Element, event: string, handler: unknown, reactName?: string, capture = false): void {
@@ -335,6 +392,7 @@ interface DispatchEntry {
   changeNodes: Set<any>;
   interleaved: boolean;
   close: () => void;
+  finishControlled: (flushPending?: boolean) => boolean;
 }
 
 const DISPATCHES = new WeakMap<Event, DispatchEntry>();
@@ -360,12 +418,17 @@ function bubbleHandlers(path: any[], changeNodes: Set<any>, type: string): Handl
   return bubble;
 }
 
+function changedNodes(path: any[], type: string): Set<any> {
+  const changeNodes = new Set<any>();
+  for (const node of path) if (firesChange(node, type)) changeNodes.add(node);
+  return changeNodes;
+}
+
 function captureHandlers(e: Event): Pick<DispatchEntry, "capture" | "bubble" | "path" | "changeNodes"> {
   const path: any[] = [];
   for (let node = e.target as any; node; node = node.parentNode) path.push(node);
   const capture: HandlerEntry[] = [];
-  const changeNodes = new Set<any>();
-  for (const node of path) if (firesChange(node, e.type)) changeNodes.add(node);
+  const changeNodes = changedNodes(path, e.type);
   for (let index = path.length - 1; index >= 0; index--) {
     const node = path[index];
     addHandler(capture, node, node[`$$${e.type}Capture`]);
@@ -402,48 +465,95 @@ function runHandlers(e: Event, handlers: HandlerEntry[]): void {
 
 function captureDispatch(e: Event): void {
   const handlers = captureHandlers(e);
-  const entry: DispatchEntry = { ...handlers, interleaved: false, close: beginEventDispatch() };
+  const close = beginEventDispatch();
+  const entry: DispatchEntry = {
+    ...handlers,
+    interleaved: false,
+    close,
+    finishControlled: e.type === "input" || e.type === "change"
+      ? captureControlledEventCheckpoint()
+      : NO_CONTROLLED_EVENT_CHECKPOINT,
+  };
   DISPATCHES.set(e, entry);
   try {
     runHandlers(e, entry.capture);
   } catch (thrown) {
+    const semanticChange = entry.changeNodes.has(e.target);
     releaseDispatchEntry(e, entry);
-    entry.close();
+    try {
+      finishControlledTextEvent(e, entry.finishControlled, semanticChange);
+    } finally {
+      entry.close();
+    }
     throw thrown;
   }
   if (e.cancelBubble) {
     DISPATCHES.delete(e);
-    entry.close();
+    try {
+      finishControlledTextEvent(e, entry.finishControlled, entry.changeNodes.has(e.target));
+    } finally {
+      entry.close();
+    }
     return;
   }
   // A trusted event reaches a microtask checkpoint before target/bubble. Close
   // capture's urgent batch there, but retain the weakly-keyed native path and
   // change classification for the browser's later bubble callback.
   queueMicrotask(() => {
+    // Scripted dispatch already reached document bubble in the same stack.
+    // Its restoration is complete; this capture microtask must not reach into
+    // later imperative writes made after dispatch returned.
+    if (DISPATCHES.get(e) !== entry) return;
     entry.interleaved = true;
-    entry.close();
-    // If a non-compiled listener stops propagation before document bubble, the
-    // weak key may be retained by user code. Release its detached-node path on
-    // the next task; this timer never controls publication or event ordering.
-    if (DISPATCHES.get(e) === entry) {
-      setTimeout(() => releaseDispatchEntry(e, entry), 0);
+    try {
+      // A trusted capture update makes React restore a controlled text host at
+      // this checkpoint. Reclassify semantic onChange after that restoration;
+      // the original user edit may no longer be the live tracked value.
+      if (finishControlledTextEvent(
+        e,
+        entry.finishControlled,
+        entry.changeNodes.has(e.target),
+        true,
+      )) {
+        entry.changeNodes = changedNodes(entry.path, e.type);
+      }
+    } finally {
+      entry.close();
+      // If a non-compiled listener stops propagation before document bubble,
+      // the weak key may be retained by user code. Release its detached-node
+      // path on the next task; this timer never controls publication or event
+      // ordering.
+      if (DISPATCHES.get(e) === entry) {
+        setTimeout(() => releaseDispatchEntry(e, entry), 0);
+      }
     }
   });
 }
 
 function bubbleDispatch(e: Event): void {
   const entry = DISPATCHES.get(e);
+  const captured = entry ? undefined : captureHandlers(e);
+  const changeNodes = entry?.changeNodes ?? captured!.changeNodes;
   const handlers = entry
     ? entry.interleaved ? bubbleHandlers(entry.path, entry.changeNodes, e.type) : entry.bubble
-    : captureHandlers(e).bubble;
+    : captured!.bubble;
   DISPATCHES.delete(e);
   const close = beginEventDispatch();
+  const finishControlled = entry && !entry.interleaved
+    ? entry.finishControlled
+    : e.type === "input" || e.type === "change"
+      ? captureControlledEventCheckpoint()
+      : NO_CONTROLLED_EVENT_CHECKPOINT;
   try {
     runHandlers(e, handlers);
   } finally {
-    close();
-    entry?.close();
-    if (entry) releaseDispatchEntry(e, entry);
+    try {
+      finishControlledTextEvent(e, finishControlled, changeNodes.has(e.target));
+    } finally {
+      close();
+      entry?.close();
+      if (entry) releaseDispatchEntry(e, entry);
+    }
   }
 }
 
@@ -783,7 +893,15 @@ function setProp(el: Element, key: string, value: any) {
     return;
   }
   if (PROPERTY_PROPS.has(key)) {
+    // Removing `value` releases controlled ownership without rewriting the
+    // live value. React leaves that host value in place when an input becomes
+    // uncontrolled; the next user edit owns it.
+    if (key === "value" && value == null && controlledTextInput(el)) {
+      CONTROLLED_TEXT_VALUES.delete(el);
+      return;
+    }
     if ((el as any)[key] !== value) (el as any)[key] = value;
+    rememberControlledTextValue(el, key, value);
     return;
   }
   // An HTML attribute name is case-insensitive, so writing the React spelling

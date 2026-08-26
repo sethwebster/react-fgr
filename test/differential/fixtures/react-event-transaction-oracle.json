@@ -95,11 +95,118 @@
         "reactDevBuild": true,
         "buildMode": "development",
         "strictMode": false,
-        "trace": [
-          "change:seed->seedX"
+      "trace": [
+        "input-capture:idle",
+        "trusted-input-document:dom=seed:input=seed:capture=CAPTURED",
+        "trusted-bubble-change:seed->seedX",
+        "trusted-bubble-document:dom=SEEDX:input=SEEDX",
+        "restoration-write-free-input:fixedX",
+          "restoration-write-free-change:fixedX",
+          "trusted-write-free-document:input=fixed"
         ],
-        "dom": "seedX",
-        "input": "seedX"
+      "dom": "seed",
+      "input": "seed",
+      "bubbleDom": "SEEDX",
+      "bubbleInput": "SEEDX",
+      "writeFreeInput": "fixed"
+      },
+      "production": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": false,
+        "buildMode": "production",
+        "strictMode": false,
+      "trace": [
+        "input-capture:idle",
+        "trusted-input-document:dom=seed:input=seed:capture=CAPTURED",
+        "trusted-bubble-change:seed->seedX",
+        "trusted-bubble-document:dom=SEEDX:input=SEEDX",
+        "restoration-write-free-input:fixedX",
+          "restoration-write-free-change:fixedX",
+          "trusted-write-free-document:input=fixed"
+        ],
+      "dom": "seed",
+      "input": "seed",
+      "bubbleDom": "SEEDX",
+      "bubbleInput": "SEEDX",
+      "writeFreeInput": "fixed"
+      }
+    },
+    "scripted-controlled-restoration": {
+      "development": {
+        "reactVersion": "19.2.8",
+        "reactDomVersion": "19.2.8",
+        "reactDevBuild": true,
+        "buildMode": "development",
+        "strictMode": false,
+        "trace": [
+          "restoration-input:seed->typed",
+          "restoration-change:seed->typed",
+          "restoration-layout:TYPED",
+          "restoration-passive:TYPED",
+          "restoration-write-free-input:typed",
+          "restoration-write-free-change:typed",
+          "restoration-write-free-input:typed",
+          "restoration-write-free-change:typed"
+        ],
+        "immediateDom": "TYPED",
+        "immediateInput": "TYPED",
+        "writeFreeInput": "fixed",
+        "dom": "TYPED",
+        "input": "TYPED",
+        "mutations": 1,
+        "inputInvocations": 1,
+        "changeInvocations": 1,
+        "writeFreeInputInvocations": 2,
+        "writeFreeChangeInvocations": 2,
+        "laterTrace": [
+          "error-capture:0",
+          "error-inner:0",
+          "window-error:event-boom",
+          "error-outer:0",
+          "layout:3",
+          "passive:3"
+        ],
+        "laterImmediateDom": "0",
+        "laterDom": "3",
+        "interleavedTrace": [
+          "interleaved-click:0",
+          "interleaved-input:seed->typed",
+          "interleaved-change:seed->typed",
+          "interleaved-pending-layout:1",
+          "interleaved-controlled-layout:TYPED",
+          "interleaved-pending-passive:1",
+          "interleaved-controlled-passive:TYPED"
+        ],
+        "interleavedImmediatePendingDom": "1",
+        "interleavedImmediateControlledDom": "TYPED",
+        "interleavedImmediateInput": "TYPED",
+        "interleavedPendingDom": "1",
+        "interleavedControlledDom": "TYPED",
+        "interleavedInput": "TYPED",
+        "writeFreeInterleavedTrace": [
+          "write-free-pending-click:0",
+          "write-free-interleaved-input:typed",
+          "write-free-interleaved-change:typed",
+          "write-free-pending-layout:1",
+          "write-free-pending-passive:1"
+        ],
+        "writeFreeInterleavedImmediatePendingDom": "1",
+      "writeFreeInterleavedImmediateInput": "fixed",
+      "writeFreeInterleavedPendingDom": "1",
+      "writeFreeInterleavedInput": "fixed",
+      "unchangedInterleavedTrace": [
+        "unchanged-pending-click:0",
+        "write-free-interleaved-input:fixed",
+        "unchanged-pending-layout:1",
+        "unchanged-pending-passive:1"
+      ],
+      "unchangedInterleavedImmediatePendingDom": "0",
+      "unchangedInterleavedImmediateInput": "fixed",
+      "unchangedInterleavedImmediateWriteDom": "1",
+      "unchangedInterleavedPendingDom": "1",
+      "unchangedInterleavedInput": "fixed",
+      "unchangedInterleavedWriteDom": "2"
       },
       "production": {
         "reactVersion": "19.2.8",
@@ -108,10 +215,73 @@
         "buildMode": "production",
         "strictMode": false,
         "trace": [
-          "change:seed->seedX"
+          "restoration-input:seed->typed",
+          "restoration-change:seed->typed",
+          "restoration-layout:TYPED",
+          "restoration-passive:TYPED",
+          "restoration-write-free-input:typed",
+          "restoration-write-free-change:typed",
+          "restoration-write-free-input:typed",
+          "restoration-write-free-change:typed"
         ],
-        "dom": "seedX",
-        "input": "seedX"
+        "immediateDom": "TYPED",
+        "immediateInput": "TYPED",
+        "writeFreeInput": "fixed",
+        "dom": "TYPED",
+        "input": "TYPED",
+        "mutations": 1,
+        "inputInvocations": 1,
+        "changeInvocations": 1,
+        "writeFreeInputInvocations": 2,
+        "writeFreeChangeInvocations": 2,
+        "laterTrace": [
+          "error-capture:0",
+          "error-inner:0",
+          "window-error:event-boom",
+          "error-outer:0",
+          "layout:3",
+          "passive:3"
+        ],
+        "laterImmediateDom": "0",
+        "laterDom": "3",
+        "interleavedTrace": [
+          "interleaved-click:0",
+          "interleaved-input:seed->typed",
+          "interleaved-change:seed->typed",
+          "interleaved-pending-layout:1",
+          "interleaved-controlled-layout:TYPED",
+          "interleaved-pending-passive:1",
+          "interleaved-controlled-passive:TYPED"
+        ],
+        "interleavedImmediatePendingDom": "1",
+        "interleavedImmediateControlledDom": "TYPED",
+        "interleavedImmediateInput": "TYPED",
+        "interleavedPendingDom": "1",
+        "interleavedControlledDom": "TYPED",
+        "interleavedInput": "TYPED",
+        "writeFreeInterleavedTrace": [
+          "write-free-pending-click:0",
+          "write-free-interleaved-input:typed",
+          "write-free-interleaved-change:typed",
+          "write-free-pending-layout:1",
+          "write-free-pending-passive:1"
+        ],
+        "writeFreeInterleavedImmediatePendingDom": "1",
+      "writeFreeInterleavedImmediateInput": "fixed",
+      "writeFreeInterleavedPendingDom": "1",
+      "writeFreeInterleavedInput": "fixed",
+      "unchangedInterleavedTrace": [
+        "unchanged-pending-click:0",
+        "write-free-interleaved-input:fixed",
+        "unchanged-pending-layout:1",
+        "unchanged-pending-passive:1"
+      ],
+      "unchangedInterleavedImmediatePendingDom": "0",
+      "unchangedInterleavedImmediateInput": "fixed",
+      "unchangedInterleavedImmediateWriteDom": "1",
+      "unchangedInterleavedPendingDom": "1",
+      "unchangedInterleavedInput": "fixed",
+      "unchangedInterleavedWriteDom": "2"
       }
     },
     "trusted-path-snapshot": {

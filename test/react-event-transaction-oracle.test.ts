@@ -36,8 +36,53 @@ interface Observation {
 type CompiledObservation = Pick<Observation, "buildMode" | "strictMode" | "trace" | "dom">;
 interface ChangeObservation extends Observation {
   input: string;
+  bubbleDom: string;
+  bubbleInput: string;
+  writeFreeInput: string;
 }
-type CompiledChangeObservation = CompiledObservation & Pick<ChangeObservation, "input">;
+type CompiledChangeObservation = CompiledObservation & Pick<
+  ChangeObservation,
+  "input" | "bubbleDom" | "bubbleInput" | "writeFreeInput"
+>;
+
+interface ControlledRestorationObservation extends Observation {
+  input: string;
+  immediateDom: string;
+  immediateInput: string;
+  writeFreeInput: string;
+  writeFreeInputInvocations: number;
+  writeFreeChangeInvocations: number;
+  mutations: number;
+  inputInvocations: number;
+  changeInvocations: number;
+  laterTrace: string[];
+  laterImmediateDom: string;
+  laterDom: string;
+  interleavedTrace: string[];
+  interleavedImmediatePendingDom: string;
+  interleavedImmediateControlledDom: string;
+  interleavedImmediateInput: string;
+  interleavedPendingDom: string;
+  interleavedControlledDom: string;
+  interleavedInput: string;
+  writeFreeInterleavedTrace: string[];
+  writeFreeInterleavedImmediatePendingDom: string;
+  writeFreeInterleavedImmediateInput: string;
+  writeFreeInterleavedPendingDom: string;
+  writeFreeInterleavedInput: string;
+  unchangedInterleavedTrace: string[];
+  unchangedInterleavedImmediatePendingDom: string;
+  unchangedInterleavedImmediateInput: string;
+  unchangedInterleavedImmediateWriteDom: string;
+  unchangedInterleavedPendingDom: string;
+  unchangedInterleavedInput: string;
+  unchangedInterleavedWriteDom: string;
+}
+
+type CompiledControlledRestorationObservation = Omit<
+  ControlledRestorationObservation,
+  "reactVersion" | "reactDomVersion" | "reactDevBuild"
+>;
 
 interface EqualityCaseObservation {
   name: string;
@@ -79,6 +124,7 @@ interface Oracle {
     "three-handler-error-checkpoint": Record<"development" | "production", Observation>;
     "trusted-click-two-checkpoint": Record<"development" | "production", Observation>;
     "trusted-input-change": Record<"development" | "production", ChangeObservation>;
+    "scripted-controlled-restoration": Record<"development" | "production", ControlledRestorationObservation>;
     "trusted-path-snapshot": Record<"development" | "production", Observation>;
     "trusted-handler-snapshot": Record<"development" | "production", Observation>;
     "trusted-prewrite-microtask": Record<"development" | "production", Observation>;
@@ -207,8 +253,16 @@ const APP = `
   function App() {
     const [n, setN] = useState(0);
     const [text, setText] = useState("seed");
+    const [trustedCapture, setTrustedCapture] = useState("idle");
+    const [bubbleText, setBubbleText] = useState("seed");
+    const [restored, setRestored] = useState("seed");
     const [replacement, setReplacement] = useState(false);
     const [queued, setQueued] = useState(0);
+    const [interleavedPending, setInterleavedPending] = useState(0);
+    const [interleavedText, setInterleavedText] = useState("seed");
+    const [writeFreePending, setWriteFreePending] = useState(0);
+    const [unchangedPending, setUnchangedPending] = useState(0);
+    const [nonsemanticWrite, setNonsemanticWrite] = useState(0);
     const incrementQueued = () => setQueued((value) => value + 1);
     const mounted = useRef(false);
 
@@ -217,6 +271,17 @@ const APP = `
     }, [n]);
 
     useLayoutEffect(() => { record("queued-layout:" + queued); }, [queued]);
+
+    useLayoutEffect(() => { record("restoration-layout:" + restored); }, [restored]);
+    useEffect(() => { record("restoration-passive:" + restored); }, [restored]);
+    useLayoutEffect(() => { record("interleaved-pending-layout:" + interleavedPending); }, [interleavedPending]);
+    useLayoutEffect(() => { record("interleaved-controlled-layout:" + interleavedText); }, [interleavedText]);
+    useEffect(() => { record("interleaved-pending-passive:" + interleavedPending); }, [interleavedPending]);
+    useEffect(() => { record("interleaved-controlled-passive:" + interleavedText); }, [interleavedText]);
+    useLayoutEffect(() => { record("write-free-pending-layout:" + writeFreePending); }, [writeFreePending]);
+    useEffect(() => { record("write-free-pending-passive:" + writeFreePending); }, [writeFreePending]);
+    useLayoutEffect(() => { record("unchanged-pending-layout:" + unchangedPending); }, [unchangedPending]);
+    useEffect(() => { record("unchanged-pending-passive:" + unchangedPending); }, [unchangedPending]);
 
     useEffect(() => {
       if (mounted.current) record("passive:" + n);
@@ -251,12 +316,79 @@ const APP = `
         <input
           id="controlled"
           value={text}
+          onInputCapture={() => {
+            record("input-capture:" + trustedCapture);
+            setTrustedCapture("CAPTURED");
+          }}
           onChange={(event) => {
             record("change:" + text + "->" + event.target.value);
-            setText(event.target.value);
+            setText(event.target.value.toUpperCase());
           }}
         />
         <output id="controlled-value">{text}</output>
+        <output id="trusted-capture-value">{trustedCapture}</output>
+        <input
+          id="trusted-bubble-controlled"
+          value={bubbleText}
+          onChange={(event) => {
+            record("trusted-bubble-change:" + bubbleText + "->" + event.target.value);
+            setBubbleText(event.target.value.toUpperCase());
+          }}
+        />
+        <output id="trusted-bubble-value">{bubbleText}</output>
+        <input
+          id="restoration-controlled"
+          value={restored}
+          onInput={(event) => record("restoration-input:" + restored + "->" + event.target.value)}
+          onChange={(event) => {
+            record("restoration-change:" + restored + "->" + event.target.value);
+            setRestored(event.target.value.toUpperCase());
+          }}
+        />
+        <output id="restoration-value">{restored}</output>
+        <input
+          id="restoration-write-free"
+          value="fixed"
+          onInput={(event) => record("restoration-write-free-input:" + event.target.value)}
+          onChange={(event) => record("restoration-write-free-change:" + event.target.value)}
+        />
+      </section>
+      <section id="interleaved-controls">
+        <button id="interleaved-pending" onClick={() => {
+          record("interleaved-click:" + interleavedPending);
+          setInterleavedPending(1);
+        }}>interleaved</button>
+        <output id="interleaved-pending-value">{interleavedPending}</output>
+        <input
+          id="interleaved-controlled"
+          value={interleavedText}
+          onInput={(event) => record("interleaved-input:" + interleavedText + "->" + event.target.value)}
+          onChange={(event) => {
+            record("interleaved-change:" + interleavedText + "->" + event.target.value);
+            setInterleavedText(event.target.value.toUpperCase());
+          }}
+        />
+        <output id="interleaved-controlled-value">{interleavedText}</output>
+        <button id="write-free-pending" onClick={() => {
+          record("write-free-pending-click:" + writeFreePending);
+          setWriteFreePending(1);
+        }}>write-free pending</button>
+        <output id="write-free-pending-value">{writeFreePending}</output>
+        <button id="unchanged-pending" onClick={() => {
+          record("unchanged-pending-click:" + unchangedPending);
+          setUnchangedPending(1);
+        }}>unchanged pending</button>
+        <output id="unchanged-pending-value">{unchangedPending}</output>
+        <input
+          id="write-free-interleaved"
+          value="fixed"
+          onInput={(event) => {
+            record("write-free-interleaved-input:" + event.target.value);
+            setNonsemanticWrite(nonsemanticWrite + 1);
+          }}
+          onChange={(event) => record("write-free-interleaved-change:" + event.target.value)}
+        />
+        <output id="nonsemantic-write-value">{nonsemanticWrite}</output>
       </section>
       <section
         id="path-outer"
@@ -374,6 +506,18 @@ const APP = `
     if (window.__trustedChangeOracleRan) throw new Error("trusted change oracle may run only once per page");
     window.__trustedChangeOracleRan = true;
     trace.length = 0;
+    document.addEventListener("input", (event) => {
+      if (event.target.id === "controlled") {
+        record("trusted-input-document:dom=" + document.getElementById("controlled-value").textContent +
+          ":input=" + document.getElementById("controlled").value +
+          ":capture=" + document.getElementById("trusted-capture-value").textContent);
+      } else if (event.target.id === "trusted-bubble-controlled") {
+        record("trusted-bubble-document:dom=" + document.getElementById("trusted-bubble-value").textContent +
+          ":input=" + event.target.value);
+      } else if (event.target.id === "restoration-write-free") {
+        record("trusted-write-free-document:input=" + event.target.value);
+      }
+    });
   };
 
   window.__readTrustedChangeOracle = async () => {
@@ -387,6 +531,132 @@ const APP = `
       trace: [...trace],
       dom: document.getElementById("controlled-value").textContent,
       input: document.getElementById("controlled").value,
+      bubbleDom: document.getElementById("trusted-bubble-value").textContent,
+      bubbleInput: document.getElementById("trusted-bubble-controlled").value,
+      writeFreeInput: document.getElementById("restoration-write-free").value,
+    };
+  };
+
+  window.__runControlledRestorationOracle = async () => {
+    trace.length = 0;
+    const input = document.getElementById("restoration-controlled");
+    const output = document.getElementById("restoration-value");
+    let mutations = 0;
+    const observer = new MutationObserver((records) => { mutations += records.length; });
+    observer.observe(output, { characterData: true, childList: true, subtree: true });
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, "typed");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const immediateInput = input.value;
+    const immediateDom = output.textContent;
+    const writeFree = document.getElementById("restoration-write-free");
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(writeFree), "value").set.call(writeFree, "typed");
+    writeFree.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(writeFree), "value").set.call(writeFree, "typed");
+    writeFree.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const writeFreeInput = writeFree.value;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    mutations += observer.takeRecords().length;
+    observer.disconnect();
+    const controlledTrace = [...trace];
+    trace.length = 0;
+    // Deliberately reuse the frozen error-producing ordinary row: after the
+    // controlled checkpoint it proves both fresh scheduling and the unchanged
+    // browser error channel in one exact later dispatch.
+    const laterTarget = document.getElementById("target");
+    const laterOutput = document.getElementById("value");
+    if (!laterTarget || !laterOutput) {
+      throw new Error("missing later target: " + [...document.querySelectorAll("[id]")].map((node) => node.id).join(","));
+    }
+    laterTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    const laterImmediateDom = laterOutput.textContent;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const laterTrace = [...trace];
+    const laterDom = laterOutput.textContent;
+    trace.length = 0;
+    const interleavedPending = document.getElementById("interleaved-pending");
+    const interleavedPendingOutput = document.getElementById("interleaved-pending-value");
+    const interleavedInput = document.getElementById("interleaved-controlled");
+    const interleavedOutput = document.getElementById("interleaved-controlled-value");
+    interleavedPending.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(interleavedInput), "value").set.call(interleavedInput, "typed");
+    interleavedInput.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const interleavedImmediatePendingDom = interleavedPendingOutput.textContent;
+    const interleavedImmediateControlledDom = interleavedOutput.textContent;
+    const interleavedImmediateInput = interleavedInput.value;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const interleavedTrace = [...trace];
+    const interleavedPendingDom = interleavedPendingOutput.textContent;
+    const interleavedControlledDom = interleavedOutput.textContent;
+    const interleavedFinalInput = interleavedInput.value;
+    trace.length = 0;
+    const writeFreePending = document.getElementById("write-free-pending");
+    const writeFreePendingOutput = document.getElementById("write-free-pending-value");
+    const writeFreeInterleavedElement = document.getElementById("write-free-interleaved");
+    writeFreePending.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(writeFreeInterleavedElement), "value").set.call(writeFreeInterleavedElement, "typed");
+    writeFreeInterleavedElement.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const writeFreeInterleavedImmediatePendingDom = writeFreePendingOutput.textContent;
+    const writeFreeInterleavedImmediateInput = writeFreeInterleavedElement.value;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const writeFreeInterleavedTrace = [...trace];
+    const writeFreeInterleavedPendingDom = writeFreePendingOutput.textContent;
+    const writeFreeInterleavedInput = writeFreeInterleavedElement.value;
+    trace.length = 0;
+    const unchangedPending = document.getElementById("unchanged-pending");
+    const unchangedPendingOutput = document.getElementById("unchanged-pending-value");
+    const nonsemanticWriteOutput = document.getElementById("nonsemantic-write-value");
+    unchangedPending.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    // No native value write: React's tracker classifies this as non-semantic,
+    // so this input event must not pull the earlier click across its checkpoint.
+    writeFreeInterleavedElement.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true }));
+    const unchangedInterleavedImmediatePendingDom = unchangedPendingOutput.textContent;
+    const unchangedInterleavedImmediateInput = writeFreeInterleavedElement.value;
+    const unchangedInterleavedImmediateWriteDom = nonsemanticWriteOutput.textContent;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    return {
+      reactVersion: version,
+      reactDomVersion,
+      reactDevBuild: Object.prototype.hasOwnProperty.call(createElement("div"), "_store"),
+      buildMode: import.meta.env.MODE,
+      strictMode,
+      trace: controlledTrace,
+      immediateDom,
+      immediateInput,
+      writeFreeInput,
+      dom: output.textContent,
+      input: input.value,
+      mutations,
+      inputInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-input:")).length,
+      changeInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-change:")).length,
+      writeFreeInputInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-write-free-input:")).length,
+      writeFreeChangeInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-write-free-change:")).length,
+      laterTrace,
+      laterImmediateDom,
+      laterDom,
+      interleavedTrace,
+      interleavedImmediatePendingDom,
+      interleavedImmediateControlledDom,
+      interleavedImmediateInput,
+      interleavedPendingDom,
+      interleavedControlledDom,
+      interleavedInput: interleavedFinalInput,
+      writeFreeInterleavedTrace,
+      writeFreeInterleavedImmediatePendingDom,
+      writeFreeInterleavedImmediateInput,
+      writeFreeInterleavedPendingDom,
+      writeFreeInterleavedInput,
+      unchangedInterleavedTrace: [...trace],
+      unchangedInterleavedImmediatePendingDom,
+      unchangedInterleavedImmediateInput,
+      unchangedInterleavedImmediateWriteDom,
+      unchangedInterleavedPendingDom: unchangedPendingOutput.textContent,
+      unchangedInterleavedInput: writeFreeInterleavedElement.value,
+      unchangedInterleavedWriteDom: nonsemanticWriteOutput.textContent,
     };
   };
 
@@ -568,8 +838,16 @@ const COMPILED_APP = `
   export function App() {
     const [n, setN] = useState(0);
     const [text, setText] = useState("seed");
+    const [trustedCapture, setTrustedCapture] = useState("idle");
+    const [bubbleText, setBubbleText] = useState("seed");
+    const [restored, setRestored] = useState("seed");
     const [replacement, setReplacement] = useState(false);
     const [queued, setQueued] = useState(0);
+    const [interleavedPending, setInterleavedPending] = useState(0);
+    const [interleavedText, setInterleavedText] = useState("seed");
+    const [writeFreePending, setWriteFreePending] = useState(0);
+    const [unchangedPending, setUnchangedPending] = useState(0);
+    const [nonsemanticWrite, setNonsemanticWrite] = useState(0);
     const incrementQueued = () => setQueued((value) => value + 1);
     const mounted = useRef(false);
 
@@ -578,6 +856,17 @@ const COMPILED_APP = `
     }, [n]);
 
     useLayoutEffect(() => { window.__record("queued-layout:" + queued); }, [queued]);
+
+    useLayoutEffect(() => { window.__record("restoration-layout:" + restored); }, [restored]);
+    useEffect(() => { window.__record("restoration-passive:" + restored); }, [restored]);
+    useLayoutEffect(() => { window.__record("interleaved-pending-layout:" + interleavedPending); }, [interleavedPending]);
+    useLayoutEffect(() => { window.__record("interleaved-controlled-layout:" + interleavedText); }, [interleavedText]);
+    useEffect(() => { window.__record("interleaved-pending-passive:" + interleavedPending); }, [interleavedPending]);
+    useEffect(() => { window.__record("interleaved-controlled-passive:" + interleavedText); }, [interleavedText]);
+    useLayoutEffect(() => { window.__record("write-free-pending-layout:" + writeFreePending); }, [writeFreePending]);
+    useEffect(() => { window.__record("write-free-pending-passive:" + writeFreePending); }, [writeFreePending]);
+    useLayoutEffect(() => { window.__record("unchanged-pending-layout:" + unchangedPending); }, [unchangedPending]);
+    useEffect(() => { window.__record("unchanged-pending-passive:" + unchangedPending); }, [unchangedPending]);
 
     useEffect(() => {
       if (mounted.current) window.__record("passive:" + n);
@@ -612,12 +901,79 @@ const COMPILED_APP = `
         <input
           id="controlled"
           value={text}
+          onInputCapture={() => {
+            window.__record("input-capture:" + trustedCapture);
+            setTrustedCapture("CAPTURED");
+          }}
           onChange={(event) => {
             window.__record("change:" + text + "->" + event.target.value);
-            setText(event.target.value);
+            setText(event.target.value.toUpperCase());
           }}
         />
         <output id="controlled-value">{text}</output>
+        <output id="trusted-capture-value">{trustedCapture}</output>
+        <input
+          id="trusted-bubble-controlled"
+          value={bubbleText}
+          onChange={(event) => {
+            window.__record("trusted-bubble-change:" + bubbleText + "->" + event.target.value);
+            setBubbleText(event.target.value.toUpperCase());
+          }}
+        />
+        <output id="trusted-bubble-value">{bubbleText}</output>
+        <input
+          id="restoration-controlled"
+          value={restored}
+          onInput={(event) => window.__record("restoration-input:" + restored + "->" + event.target.value)}
+          onChange={(event) => {
+            window.__record("restoration-change:" + restored + "->" + event.target.value);
+            setRestored(event.target.value.toUpperCase());
+          }}
+        />
+        <output id="restoration-value">{restored}</output>
+        <input
+          id="restoration-write-free"
+          value="fixed"
+          onInput={(event) => window.__record("restoration-write-free-input:" + event.target.value)}
+          onChange={(event) => window.__record("restoration-write-free-change:" + event.target.value)}
+        />
+      </section>
+      <section id="interleaved-controls">
+        <button id="interleaved-pending" onClick={() => {
+          window.__record("interleaved-click:" + interleavedPending);
+          setInterleavedPending(1);
+        }}>interleaved</button>
+        <output id="interleaved-pending-value">{interleavedPending}</output>
+        <input
+          id="interleaved-controlled"
+          value={interleavedText}
+          onInput={(event) => window.__record("interleaved-input:" + interleavedText + "->" + event.target.value)}
+          onChange={(event) => {
+            window.__record("interleaved-change:" + interleavedText + "->" + event.target.value);
+            setInterleavedText(event.target.value.toUpperCase());
+          }}
+        />
+        <output id="interleaved-controlled-value">{interleavedText}</output>
+        <button id="write-free-pending" onClick={() => {
+          window.__record("write-free-pending-click:" + writeFreePending);
+          setWriteFreePending(1);
+        }}>write-free pending</button>
+        <output id="write-free-pending-value">{writeFreePending}</output>
+        <button id="unchanged-pending" onClick={() => {
+          window.__record("unchanged-pending-click:" + unchangedPending);
+          setUnchangedPending(1);
+        }}>unchanged pending</button>
+        <output id="unchanged-pending-value">{unchangedPending}</output>
+        <input
+          id="write-free-interleaved"
+          value="fixed"
+          onInput={(event) => {
+            window.__record("write-free-interleaved-input:" + event.target.value);
+            setNonsemanticWrite(nonsemanticWrite + 1);
+          }}
+          onChange={(event) => window.__record("write-free-interleaved-change:" + event.target.value)}
+        />
+        <output id="nonsemantic-write-value">{nonsemanticWrite}</output>
       </section>
       <section
         id="path-outer"
@@ -756,6 +1112,18 @@ const COMPILED_MAIN = `
     if (window.__trustedChangeOracleRan) throw new Error("trusted change oracle may run only once per page");
     window.__trustedChangeOracleRan = true;
     trace.length = 0;
+    document.addEventListener("input", (event) => {
+      if (event.target.id === "controlled") {
+        window.__record("trusted-input-document:dom=" + document.getElementById("controlled-value").textContent +
+          ":input=" + document.getElementById("controlled").value +
+          ":capture=" + document.getElementById("trusted-capture-value").textContent);
+      } else if (event.target.id === "trusted-bubble-controlled") {
+        window.__record("trusted-bubble-document:dom=" + document.getElementById("trusted-bubble-value").textContent +
+          ":input=" + event.target.value);
+      } else if (event.target.id === "restoration-write-free") {
+        window.__record("trusted-write-free-document:input=" + event.target.value);
+      }
+    });
   };
 
   window.__readTrustedChangeOracle = async () => {
@@ -766,6 +1134,127 @@ const COMPILED_MAIN = `
       trace: [...trace],
       dom: document.getElementById("controlled-value").textContent,
       input: document.getElementById("controlled").value,
+      bubbleDom: document.getElementById("trusted-bubble-value").textContent,
+      bubbleInput: document.getElementById("trusted-bubble-controlled").value,
+      writeFreeInput: document.getElementById("restoration-write-free").value,
+    };
+  };
+
+  window.__runControlledRestorationOracle = async () => {
+    trace.length = 0;
+    const input = document.getElementById("restoration-controlled");
+    const output = document.getElementById("restoration-value");
+    let mutations = 0;
+    const observer = new MutationObserver((records) => { mutations += records.length; });
+    observer.observe(output, { characterData: true, childList: true, subtree: true });
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, "typed");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const immediateInput = input.value;
+    const immediateDom = output.textContent;
+    const writeFree = document.getElementById("restoration-write-free");
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(writeFree), "value").set.call(writeFree, "typed");
+    writeFree.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(writeFree), "value").set.call(writeFree, "typed");
+    writeFree.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const writeFreeInput = writeFree.value;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    mutations += observer.takeRecords().length;
+    observer.disconnect();
+    const controlledTrace = [...trace];
+    trace.length = 0;
+    // Deliberately reuse the frozen error-producing ordinary row: after the
+    // controlled checkpoint it proves both fresh scheduling and the unchanged
+    // browser error channel in one exact later dispatch.
+    const laterTarget = document.getElementById("target");
+    const laterOutput = document.getElementById("value");
+    if (!laterTarget || !laterOutput) {
+      throw new Error("missing later target: " + [...document.querySelectorAll("[id]")].map((node) => node.id).join(","));
+    }
+    laterTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    const laterImmediateDom = laterOutput.textContent;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const laterTrace = [...trace];
+    const laterDom = laterOutput.textContent;
+    trace.length = 0;
+    const interleavedPending = document.getElementById("interleaved-pending");
+    const interleavedPendingOutput = document.getElementById("interleaved-pending-value");
+    const interleavedInput = document.getElementById("interleaved-controlled");
+    const interleavedOutput = document.getElementById("interleaved-controlled-value");
+    interleavedPending.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(interleavedInput), "value").set.call(interleavedInput, "typed");
+    interleavedInput.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const interleavedImmediatePendingDom = interleavedPendingOutput.textContent;
+    const interleavedImmediateControlledDom = interleavedOutput.textContent;
+    const interleavedImmediateInput = interleavedInput.value;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const interleavedTrace = [...trace];
+    const interleavedPendingDom = interleavedPendingOutput.textContent;
+    const interleavedControlledDom = interleavedOutput.textContent;
+    const interleavedFinalInput = interleavedInput.value;
+    trace.length = 0;
+    const writeFreePending = document.getElementById("write-free-pending");
+    const writeFreePendingOutput = document.getElementById("write-free-pending-value");
+    const writeFreeInterleavedElement = document.getElementById("write-free-interleaved");
+    writeFreePending.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(writeFreeInterleavedElement), "value").set.call(writeFreeInterleavedElement, "typed");
+    writeFreeInterleavedElement.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true, data: "typed" }));
+    const writeFreeInterleavedImmediatePendingDom = writeFreePendingOutput.textContent;
+    const writeFreeInterleavedImmediateInput = writeFreeInterleavedElement.value;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const writeFreeInterleavedTrace = [...trace];
+    const writeFreeInterleavedPendingDom = writeFreePendingOutput.textContent;
+    const writeFreeInterleavedInput = writeFreeInterleavedElement.value;
+    trace.length = 0;
+    const unchangedPending = document.getElementById("unchanged-pending");
+    const unchangedPendingOutput = document.getElementById("unchanged-pending-value");
+    const nonsemanticWriteOutput = document.getElementById("nonsemantic-write-value");
+    unchangedPending.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    writeFreeInterleavedElement.dispatchEvent(new InputEvent("input", { bubbles: true, cancelable: true }));
+    const unchangedInterleavedImmediatePendingDom = unchangedPendingOutput.textContent;
+    const unchangedInterleavedImmediateInput = writeFreeInterleavedElement.value;
+    const unchangedInterleavedImmediateWriteDom = nonsemanticWriteOutput.textContent;
+    await new Promise((resolve) => queueMicrotask(resolve));
+    await new Promise((resolve) => queueMicrotask(resolve));
+    return {
+      buildMode: import.meta.env.MODE,
+      strictMode: false,
+      trace: controlledTrace,
+      immediateDom,
+      immediateInput,
+      writeFreeInput,
+      dom: output.textContent,
+      input: input.value,
+      mutations,
+      inputInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-input:")).length,
+      changeInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-change:")).length,
+      writeFreeInputInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-write-free-input:")).length,
+      writeFreeChangeInvocations: controlledTrace.filter((entry) => entry.startsWith("restoration-write-free-change:")).length,
+      laterTrace,
+      laterImmediateDom,
+      laterDom,
+      interleavedTrace,
+      interleavedImmediatePendingDom,
+      interleavedImmediateControlledDom,
+      interleavedImmediateInput,
+      interleavedPendingDom,
+      interleavedControlledDom,
+      interleavedInput: interleavedFinalInput,
+      writeFreeInterleavedTrace,
+      writeFreeInterleavedImmediatePendingDom,
+      writeFreeInterleavedImmediateInput,
+      writeFreeInterleavedPendingDom,
+      writeFreeInterleavedInput,
+      unchangedInterleavedTrace: [...trace],
+      unchangedInterleavedImmediatePendingDom,
+      unchangedInterleavedImmediateInput,
+      unchangedInterleavedImmediateWriteDom,
+      unchangedInterleavedPendingDom: unchangedPendingOutput.textContent,
+      unchangedInterleavedInput: writeFreeInterleavedElement.value,
+      unchangedInterleavedWriteDom: nonsemanticWriteOutput.textContent,
     };
   };
 
@@ -958,7 +1447,30 @@ async function observeTrustedChange<T extends ChangeObservation | CompiledChange
     await waitForOracleReady(page, "trusted change oracle", pageErrors);
     await page.evaluate(() => (window as any).__prepareTrustedChangeOracle());
     await page.type("#controlled", "X");
+    await page.type("#trusted-bubble-controlled", "X");
+    await page.type("#restoration-write-free", "X");
     const result = await page.evaluate(() => (window as any).__readTrustedChangeOracle() as Promise<T>);
+    expect(pageErrors).toEqual([]);
+    return result;
+  } finally {
+    await page.close();
+  }
+}
+
+async function observeControlledRestoration<
+  T extends ControlledRestorationObservation | CompiledControlledRestorationObservation,
+>(origin: string): Promise<T> {
+  const page = await browser!.newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error: unknown) => {
+    pageErrors.push(error instanceof Error ? error.message : String(error));
+  });
+  try {
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await waitForOracleReady(page, "controlled restoration oracle", pageErrors);
+    const result = await page.evaluate(
+      () => (window as any).__runControlledRestorationOracle() as Promise<T>,
+    );
     expect(pageErrors).toEqual([]);
     return result;
   } finally {
@@ -1044,6 +1556,8 @@ interface ArmObservations {
   trustedCompiled: CompiledObservation[];
   changeReact: ChangeObservation[];
   changeCompiled: CompiledChangeObservation[];
+  restorationReact: ControlledRestorationObservation[];
+  restorationCompiled: CompiledControlledRestorationObservation[];
   pathReact: Observation[];
   pathCompiled: CompiledObservation[];
   handlerReact: Observation[];
@@ -1094,6 +1608,14 @@ async function developmentObservations(): Promise<ArmObservations> {
       changeCompiled: [
         await observeTrustedChange<CompiledChangeObservation>(`${origin}fgr.html`),
         await observeTrustedChange<CompiledChangeObservation>(`${origin}fgr.html`),
+      ],
+      restorationReact: [
+        await observeControlledRestoration<ControlledRestorationObservation>(origin),
+        await observeControlledRestoration<ControlledRestorationObservation>(origin),
+      ],
+      restorationCompiled: [
+        await observeControlledRestoration<CompiledControlledRestorationObservation>(`${origin}fgr.html`),
+        await observeControlledRestoration<CompiledControlledRestorationObservation>(`${origin}fgr.html`),
       ],
       pathReact: [
         await observeTrustedSnapshot<Observation>(origin, "Path", "#path-target"),
@@ -1228,6 +1750,14 @@ async function productionObservations(): Promise<ArmObservations> {
         await observeTrustedChange<CompiledChangeObservation>(`${served.origin}fgr.html`),
         await observeTrustedChange<CompiledChangeObservation>(`${served.origin}fgr.html`),
       ],
+      restorationReact: [
+        await observeControlledRestoration<ControlledRestorationObservation>(served.origin),
+        await observeControlledRestoration<ControlledRestorationObservation>(served.origin),
+      ],
+      restorationCompiled: [
+        await observeControlledRestoration<CompiledControlledRestorationObservation>(`${served.origin}fgr.html`),
+        await observeControlledRestoration<CompiledControlledRestorationObservation>(`${served.origin}fgr.html`),
+      ],
       pathReact: [
         await observeTrustedSnapshot<Observation>(served.origin, "Path", "#path-target"),
         await observeTrustedSnapshot<Observation>(served.origin, "Path", "#path-target"),
@@ -1342,6 +1872,9 @@ describe("React 19.2.8 urgent event transaction oracle (#92)", () => {
     const expectedCompiledChange = (arm: ChangeObservation): CompiledChangeObservation => ({
       ...expectedCompiled(arm),
       input: arm.input,
+      bubbleDom: arm.bubbleDom,
+      bubbleInput: arm.bubbleInput,
+      writeFreeInput: arm.writeFreeInput,
     });
     expect(development.changeReact).toEqual([
       expectedChange.development,
@@ -1350,6 +1883,54 @@ describe("React 19.2.8 urgent event transaction oracle (#92)", () => {
     expect(development.changeCompiled).toEqual([
       expectedCompiledChange(expectedChange.development),
       expectedCompiledChange(expectedChange.development),
+    ]);
+    const expectedRestoration = oracle.cases["scripted-controlled-restoration"];
+    const expectedCompiledRestoration = (
+      arm: ControlledRestorationObservation,
+    ): CompiledControlledRestorationObservation => ({
+      buildMode: arm.buildMode,
+      strictMode: arm.strictMode,
+      trace: arm.trace,
+      dom: arm.dom,
+      input: arm.input,
+      immediateDom: arm.immediateDom,
+      immediateInput: arm.immediateInput,
+      writeFreeInput: arm.writeFreeInput,
+      writeFreeInputInvocations: arm.writeFreeInputInvocations,
+      writeFreeChangeInvocations: arm.writeFreeChangeInvocations,
+      mutations: arm.mutations,
+      inputInvocations: arm.inputInvocations,
+      changeInvocations: arm.changeInvocations,
+      laterTrace: arm.laterTrace,
+      laterImmediateDom: arm.laterImmediateDom,
+      laterDom: arm.laterDom,
+      interleavedTrace: arm.interleavedTrace,
+      interleavedImmediatePendingDom: arm.interleavedImmediatePendingDom,
+      interleavedImmediateControlledDom: arm.interleavedImmediateControlledDom,
+      interleavedImmediateInput: arm.interleavedImmediateInput,
+      interleavedPendingDom: arm.interleavedPendingDom,
+      interleavedControlledDom: arm.interleavedControlledDom,
+      interleavedInput: arm.interleavedInput,
+      writeFreeInterleavedTrace: arm.writeFreeInterleavedTrace,
+      writeFreeInterleavedImmediatePendingDom: arm.writeFreeInterleavedImmediatePendingDom,
+      writeFreeInterleavedImmediateInput: arm.writeFreeInterleavedImmediateInput,
+      writeFreeInterleavedPendingDom: arm.writeFreeInterleavedPendingDom,
+      writeFreeInterleavedInput: arm.writeFreeInterleavedInput,
+      unchangedInterleavedTrace: arm.unchangedInterleavedTrace,
+      unchangedInterleavedImmediatePendingDom: arm.unchangedInterleavedImmediatePendingDom,
+      unchangedInterleavedImmediateInput: arm.unchangedInterleavedImmediateInput,
+      unchangedInterleavedImmediateWriteDom: arm.unchangedInterleavedImmediateWriteDom,
+      unchangedInterleavedPendingDom: arm.unchangedInterleavedPendingDom,
+      unchangedInterleavedInput: arm.unchangedInterleavedInput,
+      unchangedInterleavedWriteDom: arm.unchangedInterleavedWriteDom,
+    });
+    expect(development.restorationReact).toEqual([
+      expectedRestoration.development,
+      expectedRestoration.development,
+    ]);
+    expect(development.restorationCompiled).toEqual([
+      expectedCompiledRestoration(expectedRestoration.development),
+      expectedCompiledRestoration(expectedRestoration.development),
     ]);
     const expectedPath = oracle.cases["trusted-path-snapshot"];
     const expectedHandler = oracle.cases["trusted-handler-snapshot"];
@@ -1430,6 +2011,14 @@ describe("React 19.2.8 urgent event transaction oracle (#92)", () => {
     expect(production.changeCompiled).toEqual([
       expectedCompiledChange(expectedChange.production),
       expectedCompiledChange(expectedChange.production),
+    ]);
+    expect(production.restorationReact).toEqual([
+      expectedRestoration.production,
+      expectedRestoration.production,
+    ]);
+    expect(production.restorationCompiled).toEqual([
+      expectedCompiledRestoration(expectedRestoration.production),
+      expectedCompiledRestoration(expectedRestoration.production),
     ]);
     expect(production.pathReact).toEqual([expectedPath.production, expectedPath.production]);
     expect(production.pathCompiled).toEqual([
