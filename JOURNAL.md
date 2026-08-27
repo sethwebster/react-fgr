@@ -3,6 +3,22 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-27 — Crew exposes two independent v0.2.24 field regressions
+
+Learned: a valid React composition guard in Crew reads
+`event.nativeEvent.isComposing`, but compiled handlers supplied only the native
+event plus a temporary `currentTarget`. The throw occurs before
+`requestSubmit()`. A React/FGR differential now covers the `nativeEvent`
+surface for both a delegated keyboard event and a directly bound load event;
+the minimal runtime compatibility shape is a persistent, non-enumerable alias
+to the underlying event rather than a second event wrapper.
+
+Deferred: Crew's separate optimistic-message failure comes from a compiler
+scope loss while recursively rewriting a setter argument: a handler-local name
+that shadows component state can be rewritten as the outer source. It receives
+its own regression, fix, verification, and Consensus commit so the two causes
+remain independently bisectable.
+
 ## 2026-08-26 — v0.2.24 packages the roadmap candidate for field trials
 
 Decided: the user requested a new pinned GitHub release after the agent guide

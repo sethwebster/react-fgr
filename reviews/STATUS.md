@@ -189,6 +189,12 @@ people learn to skip.
   (`test/react-event-transaction-oracle.test.ts`,
   `test/event-transaction.test.ts`,
   `test/differential/fixtures/react-event-transaction-oracle.json`).
+- **The SyntheticEvent surface remains partial.** Compiled delegated and direct
+  DOM handlers now expose the underlying browser event through
+  `event.nativeEvent`, including composition state, with React 19 differential
+  evidence in `test/differential/dom.test.ts`. This closes the v0.2.24 Crew
+  submission failure without claiming the rest of Phase 7C's event-object,
+  mixed-boundary, portal, passive-table, or priority semantics.
 - **Server rendering, hydration and the bridge seam** work together, so a
   compiled tree renders and hydrates on its own *and* inside a React tree.
   What is missing around them: nothing named. Streaming works — a compiled

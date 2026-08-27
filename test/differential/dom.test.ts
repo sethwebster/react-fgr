@@ -88,6 +88,39 @@ describe("differential: DOM lowering", () => {
     expect(results.react).toEqual(["inner:inner:inner", "outer:outer:inner"]);
   });
 
+  it("exposes the underlying native event through React's nativeEvent field", async () => {
+    const results = await differential(
+      `
+      function App() {
+        return (
+          <section>
+            <input
+              id="composer"
+              onKeyDown={(event) => record(
+                event.nativeEvent.type + ":" +
+                event.nativeEvent.isComposing
+              )}
+            />
+            <img id="asset" onLoad={(event) => record(event.nativeEvent.type)} />
+          </section>
+        );
+      }
+      `,
+      async (engine, trace) => {
+        await engine.act(() => {
+          engine.find("#composer").dispatchEvent(new KeyboardEvent("keydown", {
+            bubbles: true,
+            isComposing: true,
+          }));
+          engine.find("#asset").dispatchEvent(new Event("load"));
+        });
+        return trace.take();
+      },
+    );
+    expect(results.fgr).toEqual(results.react);
+    expect(results.react).toEqual(["keydown:true", "load"]);
+  });
+
   it("re-reads a reactive handler selection on every event", async () => {
     const results = await differential(
       `

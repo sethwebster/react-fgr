@@ -376,7 +376,10 @@ export function listen(el: Element, event: string, handler: unknown, capture = f
   if (typeof (el as any).setReactEvent === "function") {
     (el as any).setReactEvent(event, capture, handler, reactName);
   } else {
-    el.addEventListener(event, handler as EventListener, capture);
+    el.addEventListener(event, (nativeEvent) => {
+      exposeNativeEvent(nativeEvent);
+      (handler as EventListener).call(el, nativeEvent);
+    }, capture);
   }
 }
 
@@ -445,8 +448,16 @@ function reportEventError(thrown: unknown): void {
   else queueMicrotask(() => { throw thrown; });
 }
 
+/** React handlers expose their underlying browser event as `nativeEvent`. */
+function exposeNativeEvent(event: Event): void {
+  if (!("nativeEvent" in event)) {
+    Object.defineProperty(event, "nativeEvent", { configurable: true, value: event, writable: true });
+  }
+}
+
 function runHandlers(e: Event, handlers: HandlerEntry[]): void {
   let current: EventTarget | null = null;
+  exposeNativeEvent(e);
   Object.defineProperty(e, "currentTarget", { configurable: true, get: () => current });
   try {
     for (const entry of handlers) {
