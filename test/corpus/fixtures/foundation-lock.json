@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "corpusSha256": "c8acf794bda3e68cfd512bcc263fb09090fb0d16c5f971ac960bab127992432b",
-  "packageJsonSha256": "8907eac62a3c20b7bd9bdccfe34c122e4b0aff54151ae86e238a03dcc98a94cf",
-  "packageLockSha256": "ed2e023f8946f835d364e1b4f9b736e59c7e754866621e826d50d517ba54d373",
+  "packageJsonSha256": "4b884d1a8610fa1f7aab206b6d77d8e079d07df580a4b60948b0da1d4ba71306",
+  "packageLockSha256": "fc81be87f29f320af874b93cd6f3001fe7c26019ff55c662d091329a0c0db63a",
   "runtimeWorkSourceSha256": "ae854968ec17ce05be1bda144209664cf63106d25aeda62e11b9923c2108b7a1",
   "normalizerSourceSha256": "3b9d266e7534dd50106c2916df30be0f6fbf4b0f35b8c4875917bfe232ef1c4a",
   "recordedInputsSourceSha256": "04ebbbd233c5e212c4f4a6f50187d7bea9e0e7dd5704796228fd78f419623e3f",

@@ -3,6 +3,19 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-26 — v0.2.24 packages the roadmap candidate for field trials
+
+Decided: the user requested a new pinned GitHub release after the agent guide
+landed, superseding that guide's temporary `25ad9a8` candidate pin. `v0.2.24`
+contains the same reviewed runtime plus the guide, and bumps the materially
+changed Next adapter to `0.1.13`; the prior release's unchanged-adapter pattern
+is not valid because `packages/next` changed by 402 lines since `v0.2.23`.
+
+Decided: the release notes and agent prompt continue to name #92's open Phase
+7A gates. Packaging a field-trial build does not convert partial propagation,
+event-matrix, failure-retirement, reuse, or benchmark evidence into a roadmap
+completion claim.
+
 ## 2026-08-26 — Agent installs distinguish the root and Next workspace
 
 Learned: npm can clone and prepare the repository root as the `react-fgr`

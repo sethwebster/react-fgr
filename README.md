@@ -65,20 +65,20 @@ npx rfx examples/app.tsx --graph
 
 ## For agents
 
-The current roadmap candidate is the private Git commit
-`25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b`. It includes the completed Phase 6
-React-owned slot work and the proven portion of Phase 7A through controlled
-event-value restoration. It is not a release: propagation, the complete
-13-event matrix, failure retirement, and the final Phase 7A benchmark remain
-open under [#92](https://github.com/sethwebster/react-fgr/issues/92). Pin this
-exact commit when evaluating the candidate; do not depend on a moving branch.
+The current pinned integration build is the private GitHub release `v0.2.24`.
+It includes the completed Phase 6 React-owned slot work and the proven portion
+of Phase 7A through controlled event-value restoration. The wider roadmap is
+not complete: propagation, the complete 13-event matrix, failure retirement,
+and the final Phase 7A benchmark remain open under
+[#92](https://github.com/sethwebster/react-fgr/issues/92). Pin this exact tag
+when evaluating the build; do not depend on a moving branch.
 
 For a Vite React consumer, first authenticate an SSH key that can read the
 private repository, then let npm clone and build the pinned package:
 
 ```bash
 git ls-remote git@github.com:sethwebster/react-fgr.git HEAD
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.24"
 npm ls react-fgr
 ```
 
@@ -95,14 +95,14 @@ then install both local artifacts without saving them:
 REACT_FGR_SOURCE_DIR=$(mktemp -d)
 REACT_FGR_PACK_DIR=$(mktemp -d)
 git clone --filter=blob:none git@github.com:sethwebster/react-fgr.git "$REACT_FGR_SOURCE_DIR"
-git -C "$REACT_FGR_SOURCE_DIR" checkout --detach 25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b
+git -C "$REACT_FGR_SOURCE_DIR" checkout --detach v0.2.24
 npm ci --prefix "$REACT_FGR_SOURCE_DIR"
 npm run build --prefix "$REACT_FGR_SOURCE_DIR"
 (cd "$REACT_FGR_SOURCE_DIR" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
 (cd "$REACT_FGR_SOURCE_DIR/packages/next" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
 npm install --no-save \
-  "$REACT_FGR_PACK_DIR/react-fgr-0.2.23.tgz" \
-  "$REACT_FGR_PACK_DIR/react-fgr-next-0.1.12.tgz"
+  "$REACT_FGR_PACK_DIR/react-fgr-0.2.24.tgz" \
+  "$REACT_FGR_PACK_DIR/react-fgr-next-0.1.13.tgz"
 npm ls react-fgr @react-fgr/next
 ```
 
@@ -112,10 +112,10 @@ unchanged into an agent working at the consumer repository; replace only the
 bracketed target.
 
 ```text
-Integrate the private react-fgr roadmap candidate at immutable Git commit
-25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b into this existing application.
-Use [COMPONENT_OR_ROUTE] as the first fine-grained boundary. This is an
-evaluation of an unreleased candidate, not an upgrade to a published package.
+Integrate the private react-fgr GitHub release v0.2.24 into this existing
+application. Use [COMPONENT_OR_ROUTE] as the first fine-grained boundary. This
+is an evaluation of an experimental private release, not an npm-registry
+package.
 
 Read every applicable AGENTS.md before acting. Preserve the consumer's package
 manager, lockfile conventions, Strict Mode setting, existing React root,
@@ -138,10 +138,10 @@ and other frameworks are unsupported. Stop with the smallest concrete reason
 if the application is unsupported or ownership cannot be made unambiguous.
 
 For a Vite consumer, install exactly:
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.24"
 Never run npm install react-fgr. For a disposable evaluation, add --no-save.
 After installation, run npm ls react-fgr and confirm package-lock.json resolves
-the full commit, not a branch or abbreviated ref.
+the immutable v0.2.24 tag's commit, not a branch.
 
 For a Next consumer, npm cannot select packages/next from a Git dependency.
 Create a temporary detached checkout at the exact commit, run npm ci and npm
