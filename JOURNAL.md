@@ -3,6 +3,19 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-27 — Setter rewrites retain the enclosing lexical scope
+
+Learned: the Crew optimistic-message failure did not come from async lowering
+itself. When `rewriteNode` recognized a state setter, it recursively walked each
+argument with a fresh `ScopeChain`; that discarded the named handler and block
+frames already surrounding the call. A same-named handler local could therefore
+be rewritten as the component's outer reactive accessor. Passing a cloned
+enclosing scope into the recursive walk fixes the binding-identity error for the
+shared setter path. The named async handler fixture in `test/compile.test.ts`
+fails on v0.2.24's `readSource(now)` output and now preserves the local ISO
+string at compile time and runtime. This supersedes the compiler deferral in the
+entry below.
+
 ## 2026-08-27 — Crew exposes two independent v0.2.24 field regressions
 
 Learned: a valid React composition guard in Crew reads

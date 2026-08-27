@@ -951,6 +951,34 @@ describe("effects", () => {
 });
 
 describe("snapshot semantics", () => {
+  it("keeps a named async handler's local shadow distinct from outer state", async () => {
+    const { code, exports, report } = build(`
+      function Composer() {
+        const [now] = useState(() => "outer");
+        const [optimistic, setOptimistic] = useState(null);
+        const submitMessage = async (event) => {
+          event.preventDefault();
+          const now = "2026-08-27T07:56:48.568Z";
+          setOptimistic({ text: "hello", at: now });
+        };
+        return (
+          <form id="composer" onSubmit={submitMessage}>
+            <output>{optimistic?.at ?? now}</output>
+          </form>
+        );
+      }
+    `);
+    expect(report).toEqual([{ name: "Composer", kind: "component", mode: "native" }]);
+    expect(code).toContain('at: now');
+    expect(code).not.toContain('at: readSource(now)');
+
+    const view = mount(exports.Composer);
+    view.find("#composer").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flushEventCheckpoint();
+    expect(view.text).toBe("2026-08-27T07:56:48.568Z");
+    view.dispose();
+  });
+
   it("a deferred read sees the value from when the handler ran, as React does", async () => {
     const seen: number[] = [];
     (globalThis as any).record = (value: number) => seen.push(value);

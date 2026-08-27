@@ -18,6 +18,12 @@ interface Visitor {
 export class ScopeChain {
   private frames: Set<string>[] = [new Set()];
 
+  clone(): ScopeChain {
+    const copy = new ScopeChain();
+    copy.frames = this.frames.map((frame) => new Set(frame));
+    return copy;
+  }
+
   push(names: Iterable<string>) {
     this.frames.push(new Set(names));
   }
@@ -114,8 +120,8 @@ function scopeNamesFor(node: t.Node): string[] | null {
   return null;
 }
 
-export function walk(root: t.Node, visitor: Visitor, replaceRoot?: Replace): void {
-  const scope = new ScopeChain();
+export function walk(root: t.Node, visitor: Visitor, replaceRoot?: Replace, outerScope?: ScopeChain): void {
+  const scope = outerScope?.clone() ?? new ScopeChain();
 
   function visit(node: t.Node, parent: t.Node | null, key: string, replace: Replace) {
     const result = visitor.enter(node, parent, key, replace, scope);
@@ -301,7 +307,7 @@ export function setKeepLocations(on: boolean): void {
   keepLocations = on;
 }
 
-function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean): T {
+function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean, outerScope?: ScopeChain): T {
   // Recursive setter arguments are already inside that clone and are therefore
   // rewritten in place.
   let result = (clone ? t.cloneNode(node, true, !keepLocations) : node) as T;
@@ -376,7 +382,7 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
         const target = env.setterTarget(current.callee.name);
         if (target) {
           const args = current.arguments.map((arg) =>
-            rewriteNode(arg as t.Node, env, false),
+            rewriteNode(arg as t.Node, env, false, scope),
           ) as t.CallExpression["arguments"];
           replace(
             env.isSource?.(target)
@@ -431,7 +437,7 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean)
     },
   }, (next) => {
     result = next as T;
-  });
+  }, outerScope);
   return result;
 }
 

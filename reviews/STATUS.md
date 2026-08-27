@@ -195,6 +195,13 @@ people learn to skip.
   evidence in `test/differential/dom.test.ts`. This closes the v0.2.24 Crew
   submission failure without claiming the rest of Phase 7C's event-object,
   mixed-boundary, portal, passive-table, or priority semantics.
+- **Field coverage still does not close Phase 8.** Setter-argument lowering now
+  carries the active lexical scope into its recursive rewrite, so a local in a
+  named async handler that shadows component state remains the local value
+  instead of becoming an outer `readSource` call. `test/compile.test.ts` pins
+  both the v0.2.24 emitted-code failure and the committed runtime value. This
+  closes the Crew `Invalid Date` and stale optimistic-copy cause, not the
+  remaining #79, #80, or #81 field gates.
 - **Server rendering, hydration and the bridge seam** work together, so a
   compiled tree renders and hydrates on its own *and* inside a React tree.
   What is missing around them: nothing named. Streaming works — a compiled
