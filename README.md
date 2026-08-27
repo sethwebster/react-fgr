@@ -63,6 +63,163 @@ npm run bench:demo  # switchable browser stress lab with live framework telemetr
 npx rfx examples/app.tsx --graph
 ```
 
+## For agents
+
+The current roadmap candidate is the private Git commit
+`25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b`. It includes the completed Phase 6
+React-owned slot work and the proven portion of Phase 7A through controlled
+event-value restoration. It is not a release: propagation, the complete
+13-event matrix, failure retirement, and the final Phase 7A benchmark remain
+open under [#92](https://github.com/sethwebster/react-fgr/issues/92). Pin this
+exact commit when evaluating the candidate; do not depend on a moving branch.
+
+For a Vite React consumer, first authenticate an SSH key that can read the
+private repository, then let npm clone and build the pinned package:
+
+```bash
+git ls-remote git@github.com:sethwebster/react-fgr.git HEAD
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b"
+npm ls react-fgr
+```
+
+Use `--no-save` before the Git URL for a disposable evaluation. The unqualified
+`npm install react-fgr` command is always wrong because there is no registry
+package.
+
+`@react-fgr/next` is a separate workspace package, and npm cannot address a
+workspace subdirectory inside a Git dependency. For a disposable Next App
+Router evaluation, build and pack both packages from one detached checkout,
+then install both local artifacts without saving them:
+
+```bash
+REACT_FGR_SOURCE_DIR=$(mktemp -d)
+REACT_FGR_PACK_DIR=$(mktemp -d)
+git clone --filter=blob:none git@github.com:sethwebster/react-fgr.git "$REACT_FGR_SOURCE_DIR"
+git -C "$REACT_FGR_SOURCE_DIR" checkout --detach 25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b
+npm ci --prefix "$REACT_FGR_SOURCE_DIR"
+npm run build --prefix "$REACT_FGR_SOURCE_DIR"
+(cd "$REACT_FGR_SOURCE_DIR" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
+(cd "$REACT_FGR_SOURCE_DIR/packages/next" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
+npm install --no-save \
+  "$REACT_FGR_PACK_DIR/react-fgr-0.2.23.tgz" \
+  "$REACT_FGR_PACK_DIR/react-fgr-next-0.1.12.tgz"
+npm ls react-fgr @react-fgr/next
+```
+
+Keep the detached checkout and tarballs outside the consumer repository. Do
+not add them to source control. The following prompt is intended to be pasted
+unchanged into an agent working at the consumer repository; replace only the
+bracketed target.
+
+```text
+Integrate the private react-fgr roadmap candidate at immutable Git commit
+25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b into this existing application.
+Use [COMPONENT_OR_ROUTE] as the first fine-grained boundary. This is an
+evaluation of an unreleased candidate, not an upgrade to a published package.
+
+Read every applicable AGENTS.md before acting. Preserve the consumer's package
+manager, lockfile conventions, Strict Mode setting, existing React root,
+router, providers, unrelated plugins, and unrelated working-tree changes. Do
+not edit, build from, or depend on a moving react-fgr branch.
+
+Before editing, identify and report:
+- the package manager and lockfile;
+- React, framework, Vite or Next, and JSX-transform versions;
+- the Vite or Next config, root entry, runtime, and SSR/hydration/RSC shape;
+- typecheck, lint, test, build, and browser-test commands and their baselines;
+- the selected component's complete relative component/custom-hook dependency
+  closure and every ordinary React importer of that closure;
+- whether the private sethwebster/react-fgr repository is accessible.
+
+Supported consumers are Vite React applications (client-only, SSR, hydration,
+or RSC through @vitejs/plugin-rsc or waku) and Next 15+ App Router applications
+through @react-fgr/next under webpack or Turbopack. Pages Router, edge runtime,
+and other frameworks are unsupported. Stop with the smallest concrete reason
+if the application is unsupported or ownership cannot be made unambiguous.
+
+For a Vite consumer, install exactly:
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#25ad9a8242a8759b04ebd8f1b84c0ac521d92f3b"
+Never run npm install react-fgr. For a disposable evaluation, add --no-save.
+After installation, run npm ls react-fgr and confirm package-lock.json resolves
+the full commit, not a branch or abbreviated ref.
+
+For a Next consumer, npm cannot select packages/next from a Git dependency.
+Create a temporary detached checkout at the exact commit, run npm ci and npm
+run build there, npm pack the repository root and packages/next into a temporary
+directory, and install both generated tarballs with --no-save. Confirm npm ls
+react-fgr @react-fgr/next. Keep the checkout and tarballs outside this consumer
+and never commit them. Do not substitute a registry package or a moving branch.
+
+Choose one small dependency-closed leaf. Follow every relative .js, .jsx, .ts,
+.tsx, index, and barrel import recursively when it defines, wraps, or
+re-exports a component or custom hook. Plain framework-free utilities may stay
+outside. A compiled custom hook must not remain directly consumed by ordinary
+React code: expand the closure, split adapters around a shared plain utility,
+choose another boundary, or stop for a boundary decision. Never compile
+node_modules.
+
+For Vite, give every file exactly one JSX owner. Put reactFgr() before the React
+plugin, use one include predicate for the dependency-closed set, and exclude
+the identical set from @vitejs/plugin-react and every Babel, SWC, MDX, React
+Compiler, or other JSX transform. Preserve unrelated plugins. Do not copy this
+repository's demo-only runtimeModule or reactCompatModule overrides.
+
+Keep source as idiomatic React and preserve public APIs, defaults, keys, refs,
+events, controlled values, Effects and cleanup, context, stores, errors,
+loading states, and accessibility. Do not rewrite components to signals,
+accessors, h(), manual DOM operations, or internal runtime primitives. Do not
+remove Strict Mode, suppress diagnostics, or broaden compiler coverage or a
+bailout merely to hide a failure.
+
+At an ordinary React-to-compiled seam, export the raw compiled component and
+create bridge(RawComponent) exactly once at module scope in a React-owned
+parent or seam module. React renders only the bridged wrapper. Compiled parents
+import and call the raw compiled component. Never render the raw component
+directly from React, use a bridge inside a compiled tree, or bridge a
+third-party React component.
+
+Temporarily enable logGraph and inspect every selected unit. Require the chosen
+leaf and its local hooks to be native, or name and test every accepted compat,
+bailout, foreign-component, hook-island, or diagnostic. An application-local
+foreign component or cross-module-hook normally means the closure or ownership
+predicate is incomplete. Disable logGraph after the audit; leave diagnostics
+enabled.
+
+After the boundary change, run the consumer's baseline typecheck, lint, tests,
+and production build. Exercise every applicable behavior in a real browser:
+local and derived state, controlled input, parent-to-child props,
+child-to-parent callbacks, keyed lists, Effects and cleanup, context, external
+stores, routing, errors, loading, SSR/hydration/RSC, and accepted islands. Under
+Strict Mode, confirm one committed bridged subtree. Prove local updates preserve
+DOM node identity and do not rerun component setup.
+
+While the Vite development server is running, make and revert one visible edit
+inside the compiled leaf. Confirm HMR updates that subtree without refreshing
+its React parent, siblings, or an unrelated compiled root and leaves no
+duplicate DOM. Compiled component-local state may reset; surrounding React
+state must remain intact.
+
+For a Next App Router evaluation, preserve the existing config and wrap it with
+withReactFgr from @react-fgr/next. Use the narrowest serializable include policy
+that owns the selected dependency closure. Run both the repository's normal
+production bundler gate and the other supported bundler when practical. Keep a
+stock React control using the same source and consumer configuration.
+
+The candidate's Phase 7A work is incomplete. Do not claim general event parity
+from controlled-input or unit-test success: propagation, all 13 frozen discrete
+event types, checkpoint-failure retirement, later-event reuse, and the Phase 7A
+performance comparison are still open in react-fgr issue #92. If the selected
+boundary depends on one of those semantics, retain the React control, freeze a
+minimal reproduction, and report it instead of widening a bailout.
+
+Report the exact installed commit, changed files, raw and bridged exports,
+compiled file boundary, mode and diagnostics of every selected unit, accepted
+islands or bailouts, commands and baselines, production results, browser
+behaviors, DOM/setup/HMR evidence, and any stop condition. Do not migrate the
+whole root until the first boundary passes. Never mount React and react-fgr
+into the same DOM root.
+```
+
 ## Early integration testing
 
 > [!IMPORTANT]
@@ -98,52 +255,6 @@ Do not run `npm install react-fgr`: no package is published under that name in
 the npm registry. The package is marked `private` and has a failing
 `prepublishOnly` guard so an accidental `npm publish` cannot create a registry
 listing.
-
-### Copy-paste prompt for a coding agent
-
-Replace the bracketed component name, then paste this into an agent working in
-the consumer application:
-
-```text
-Integrate the private react-fgr v0.2.12 release into this existing Vite React app
-and convert [COMPONENT_OR_ROUTE] as the first fine-grained boundary.
-
-Before editing, inspect the package manager, Vite config, React root,
-SSR/hydration usage, and the selected component's complete relative component
-and custom-hook dependency closure. Stop and explain if this is not a
-client-rendered Vite app or if SSR/hydration is required.
-
-Install the pinned private release. For a disposable test, use `gh release
-download v0.2.12 --repo sethwebster/react-fgr --pattern
-react-fgr-0.2.12.tgz` followed by `npm install --no-save <downloaded-tarball>`.
-For a persistent dependency, use `npm install
-"git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.12"`. Never install
-`react-fgr` from the npm registry.
-
-Keep the existing React root. Configure `react-fgr/vite` before
-`@vitejs/plugin-react`, include only a dedicated dependency-closed file set,
-and exclude that exact set from every other JSX transform. Keep component
-source as ordinary React. Create `bridge(CompiledComponent)` once at module
-scope in a React-owned parent or seam module; React parents render the bridge,
-while compiled parents import the original compiled component. Include every
-relative component and custom-hook dependency, but never compile node_modules.
-A compiled custom hook may return `{ ...base, extra }` when `base` is a
-reactive object binding; the spread's fields stay live through the accessor
-protocol. A spread of a non-reactive value still needs an explicit property
-list.
-
-Temporarily enable `logGraph`. Require the selected component and local hooks to
-report `native`, or document every accepted compat, bailout, component island,
-or hook island. Run the app's typecheck, lint, tests, and production build.
-Exercise local state, parent/child callbacks, controlled inputs, lists, context,
-external stores, and cleanup as applicable. Under React Strict Mode, confirm
-there is only one committed bridged subtree; local updates must preserve its DOM
-nodes and must not rerun component setup. Report changed files, the exact
-boundary, diagnostics, and checks. Disable `logGraph` after the audit.
-
-Do not migrate the whole root until this leaf is verified. Never mount React
-and react-fgr into the same DOM root.
-```
 
 ### Start with one bridged leaf
 

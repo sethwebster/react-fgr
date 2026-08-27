@@ -3,6 +3,21 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-26 — Agent installs distinguish the root and Next workspace
+
+Learned: npm can clone and prepare the repository root as the `react-fgr`
+package from an immutable private Git SHA, but it cannot select
+`packages/next` as `@react-fgr/next` from that same Git dependency. A disposable
+Next evaluation therefore needs one detached checkout and separately packed
+root and adapter artifacts; those artifacts stay outside the consumer and its
+lockfile.
+
+Decided: README agent instructions pin the last fully reviewed candidate
+`25ad9a8` rather than the moving issue branch and name #92's still-open
+propagation, event-matrix, failure-retirement, reuse, and benchmark gates. This
+prevents a field trial from turning the partial Phase 7A evidence into a general
+event-parity claim.
+
 ## 2026-08-25 — Controlled input restoration closes synchronously
 
 Learned: #92's provisional controlled-value wording was too narrow. In repeated
