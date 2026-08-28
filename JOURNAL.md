@@ -3,6 +3,14 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-28 — v0.2.25 pins the three field corrections
+
+Decided: the root package advances to `0.2.25`; `@react-fgr/next` remains
+`0.1.13` because its package did not change after v0.2.24. The release contains
+`nativeEvent`, setter lexical-scope, and guarded body-data-prop corrections from
+the v0.2.24 successor line. The unfinished fgr-native spike is outside this
+worktree and outside the tag.
+
 ## 2026-08-28 — body-level props destructuring keeps input semantics
 
 Learned: a component taking a plain `props` parameter could still leak compiled
