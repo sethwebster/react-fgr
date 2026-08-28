@@ -95,6 +95,260 @@ describe("guard ladders in components", () => {
     expect(view.find("#hi").textContent).toBe("ADA");
     view.dispose();
   });
+
+  it("unwraps an in-body props destructure and keeps later derivation behind the guard", () => {
+    const source = `
+      function ShareDialog(props) {
+        const { bot, shares } = props;
+        if (!bot) return null;
+        const botShares = shares.filter((share) => share.bot === bot.slug);
+        return <output id="count">{botShares.length}</output>;
+      }
+      function App() {
+        const [bot, setBot] = useState(null);
+        const [shares, setShares] = useState([{ bot: "ada" }, { bot: "grace" }]);
+        return (
+          <div>
+            <button id="open" onClick={() => setBot({ slug: "ada" })}>open</button>
+            <button id="add" onClick={() => setShares([...shares, { bot: "ada" }])}>add</button>
+            <ShareDialog bot={bot} shares={shares} />
+          </div>
+        );
+      }
+    `;
+    const { exports, report, diagnostics, code } = build(source);
+    expect(report).toContainEqual({ name: "ShareDialog", kind: "component", mode: "native" });
+    expect(diagnostics.filter((diagnostic) => diagnostic.component === "ShareDialog")).toEqual([]);
+    expect(code).not.toMatch(/\bshares\.filter/);
+    const compiled = compile(source, { inject: true });
+    expect(compiled.report).toContainEqual({ name: "ShareDialog", kind: "component", mode: "native" });
+    expect(compiled.code).not.toMatch(/\bshares\.filter/);
+    expect(compiled.code).toContain("computed(() => shares().filter");
+
+    // Both values arrive as compiled inputs. The null guard must win before
+    // `.filter()` or `bot.slug` can execute.
+    const view = mount(exports.App);
+    expect(view.container.querySelector("#count")).toBeNull();
+    view.click("#open");
+    expect(view.find("#count").textContent).toBe("1");
+    view.click("#add");
+    expect(view.find("#count").textContent).toBe("2");
+    view.dispose();
+  });
+
+  it("bails explicitly when an in-body props destructure cannot preserve the record shape", () => {
+    const unsupported = [
+      "const { value, ...rest } = props; return <div>{value}:{rest.label}</div>",
+      "const { value = record('eager') } = props; return <div>{value}</div>",
+      "let { value } = props; return <div>{value}</div>",
+      "const input = props; return <div>{input.value}</div>",
+      "const { value: { label } } = props; return <div>{label}</div>",
+      "const key = 'value'; const { [key]: value } = props; return <div>{value}</div>",
+      "const { value } = props ?? {}; return <div>{value}</div>",
+      "const { value } = { ...props }; return <div>{value}</div>",
+      "const input = true ? props : props; const { value } = input; return <div>{value}</div>",
+      "let value; ({ value } = props); return <div>{value}</div>",
+      "{ const { value } = props; return <div>{value}</div> }",
+      "const { onPick } = props; return <div>{onPick === undefined ? 'missing' : 'present'}</div>",
+      "const key = 'value'; return <div>{props[key]}</div>",
+      "var props = { value: 'local' }; const { value } = props; return <div>{value}</div>",
+      "{ var props = { value: 'local' }; } return <div>{props.value}</div>",
+      "for (var props of []) {} return <div>{props.value}</div>",
+      "return <div {...(props as { value: string })}>{props.value}</div>",
+      "const { children } = props; return <section>{children}</section>",
+      "return <button onClick={() => { props.value = 1; }}>set</button>",
+      "return <button onClick={() => { props.value++; }}>increment</button>",
+      "return <button onClick={() => { delete props.value; }}>delete</button>",
+      "const next = {}; ({ value: props.value } = next); return <div>{props.value}</div>",
+      "[props] = [{ value: 'local' }]; return <div>{props.value}</div>",
+      "[props = { value: 'local' }] = []; return <div>{props.value}</div>",
+      "[...props] = []; return <div>{props.value}</div>",
+      "for ([props] of []) {} return <div>{props.value}</div>",
+      "for (props.value of []) {} return <div>{props.value}</div>",
+      "const input = arguments[0]; return <div>{typeof input.value}</div>",
+      "const { value } = arguments[0]; return <div>{typeof value}</div>",
+      "eval('props.value'); return <div>{props.value}</div>",
+      "function read() { return eval('props.value'); } return <div>{read()}</div>",
+      "const obj = { [consume(props)](props) {} }; return <div>{obj ? props.value : ''}</div>",
+      "class Box { [consume(props)](props) {} } return <div>{Box ? props.value : ''}</div>",
+      "const obj = { [(() => arguments[0])()](props) {} }; return <div>{obj ? props.value : ''}</div>",
+      "function leak(x = consume(props)) { let props; return x; } return <div>{leak()}</div>",
+      "const leak = (x = consume(props)) => { let props; return x; }; return <div>{leak()}</div>",
+      "const obj = { leak(x = consume(props)) { let props; return x; } }; return <div>{obj.leak()}</div>",
+      "class Box { leak(x = consume(props)) { let props; return x; } } return <div>{new Box().leak()}</div>",
+      "function read() { function useValue(input) { return input; } return useValue(props).value; } return <div>{read()}</div>",
+    ];
+    for (const body of unsupported) {
+      const result = compile(`function Panel(props) { ${body} }`);
+      expect(result.report).toEqual([{ name: "Panel", kind: "component", mode: "bailout" }]);
+      expect(result.diagnostics).toContainEqual(expect.objectContaining({
+        component: "Panel",
+        code: "props-destructure",
+        severity: "error",
+      }));
+    }
+  });
+
+  it("keeps aliases and syntax-only TypeScript wrappers on the per-key input path", () => {
+    const result = compile(`
+      function List(props: { items: string[] }) {
+        type PropsSnapshot = typeof props;
+        const { items: values } = props as typeof props;
+        return <output>{values.filter(Boolean).length}</output>;
+      }
+    `, { inject: true });
+    expect(result.report).toEqual([{ name: "List", kind: "component", mode: "native" }]);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.code).not.toMatch(/\bvalues\.filter/);
+    expect(result.code).toContain("values().filter");
+  });
+
+  it("does not treat class-local bindings as component props", () => {
+    const { exports, report, diagnostics, code } = build(`
+      function Panel(props) {
+        class Box {
+          static { if (false) var props = {}; void props; }
+          #method() { if (false) var props = {}; return consume(props); }
+        }
+        const Named = class props {
+          static value = () => "local";
+          static result = props.value;
+        };
+        return <output>{Box ? typeof Named.result : ""}:{props.value}</output>;
+      }
+      function App() { return <Panel value="outer" />; }
+    `);
+    expect(report).toEqual([
+      { name: "Panel", kind: "component", mode: "native" },
+      { name: "App", kind: "component", mode: "native" },
+    ]);
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain("static result = props.value");
+    const view = mount(exports.App);
+    expect(view.container.textContent).toBe("function:outer");
+    view.dispose();
+
+    const typed = compile(`
+      function TypedPanel(props: { value: string }) {
+        class Box {
+          constructor(private props: object) { void this.props; }
+        }
+        return <output>{Box ? props.value : ""}</output>;
+      }
+    `);
+    expect(typed.report).toEqual([{ name: "TypedPanel", kind: "component", mode: "native" }]);
+    expect(typed.diagnostics).toEqual([]);
+  });
+
+  it("keeps a switch-case lexical props binding local to the switch", () => {
+    const result = compile(`
+      function Panel(props) {
+        switch (props.kind) {
+          case "local":
+            const props = { value: "inner" };
+            const result = identity(props);
+            return <output>{result.value}</output>;
+          default:
+            return <output>fallback</output>;
+        }
+      }
+    `);
+    expect(result.report).toEqual([{ name: "Panel", kind: "component", mode: "native" }]);
+    expect(result.diagnostics).toEqual([]);
+
+    const escaped = compile(`
+      function Panel(props) {
+        switch (consume(props)) {
+          case 1:
+            const props = { value: "inner" };
+            return <output>one</output>;
+          default:
+            return <output>fallback</output>;
+        }
+      }
+    `);
+    expect(escaped.report).toEqual([{ name: "Panel", kind: "component", mode: "bailout" }]);
+    expect(escaped.diagnostics).toContainEqual(expect.objectContaining({
+      component: "Panel",
+      code: "props-destructure",
+      severity: "error",
+    }));
+  });
+
+  it("leaves established bare record conventions and direct handler calls available", () => {
+    const result = compile(`
+      function useValue(input) { return input.value; }
+      function Panel(props) {
+        const value = useValue(props);
+        return <button {...props} onClick={() => props.onPick()}>{value}</button>;
+      }
+    `);
+    expect(result.report).toEqual([
+      { name: "useValue", kind: "hook", mode: "native" },
+      { name: "Panel", kind: "component", mode: "native" },
+    ]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("forwards the whole record only to hooks proven to use the compiled convention", () => {
+    const source = `
+      import { useThing } from "hook-lib";
+      function Panel(props) {
+        const value = useThing(props);
+        return <output>{value}</output>;
+      }
+    `;
+    const opaque = compile(source);
+    expect(opaque.report).toEqual([{ name: "Panel", kind: "component", mode: "bailout" }]);
+    expect(opaque.diagnostics).toContainEqual(expect.objectContaining({
+      component: "Panel",
+      code: "props-destructure",
+      severity: "error",
+    }));
+
+    const compiled = compile(source, {
+      manifests: {
+        "hook-lib": {
+          hooks: {
+            useThing: { shape: "value", fields: { value: "accessor" }, runtime: "compiled" },
+          },
+        },
+      },
+    });
+    expect(compiled.report).toEqual([{ name: "Panel", kind: "component", mode: "native" }]);
+    expect(compiled.diagnostics).toEqual([]);
+
+    const mismatched = compile(source.replace('"hook-lib"', '"./hook-lib"'), {
+      manifests: {
+        "./hook-lib": {
+          abi: 999,
+          hooks: {
+            useThing: { shape: "value", fields: { value: "accessor" }, runtime: "compiled" },
+          },
+        },
+      },
+    });
+    expect(mismatched.report).toEqual([{ name: "Panel", kind: "component", mode: "bailout" }]);
+    expect(mismatched.diagnostics).toContainEqual(expect.objectContaining({
+      component: "Panel",
+      code: "manifest-abi",
+      severity: "error",
+    }));
+  });
+
+  it("bails when a component declares parameters native code generation would drop", () => {
+    const result = compile(`
+      function Panel(props, snapshot = props.value) {
+        return <output>{snapshot}</output>;
+      }
+    `);
+    expect(result.report).toEqual([{ name: "Panel", kind: "component", mode: "bailout" }]);
+    expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      component: "Panel",
+      code: "props-pattern",
+      severity: "error",
+    }));
+  });
 });
 
 describe("branch-local computation", () => {

@@ -3340,6 +3340,36 @@ function analyzeDeclarator(
     env.reactValues.set(declarator.id.name, { uses: 0 });
   }
 
+  // `const { value } = props` is semantically the same input read as a
+  // destructured component parameter. The props record itself is deliberately
+  // plain, so generic dependency discovery cannot identify this declaration
+  // as reactive; leaving it raw hands the body's `value` binding an accessor
+  // and later code calls methods on that function. Bind each supported field
+  // as a lazy per-key read before classifying declarations below a guard.
+  if (
+    env.usesPropsObject &&
+    propsObjectIdentifier(init, env.propsName) !== null
+  ) {
+    if (declarator.id.type === "Identifier") {
+      ctx.bail(
+        "props-destructure",
+        "Aliasing the whole props object inside a compiled component is not supported; read fields through the original props parameter.",
+        declarator,
+      );
+      return;
+    }
+    if (kind !== "const" || declarator.id.type !== "ObjectPattern") {
+      ctx.bail(
+        "props-destructure",
+        "An in-body props destructure must be a const object pattern with flat, statically named fields.",
+        declarator,
+      );
+      return;
+    }
+    declarePropsObjectDestructure(declarator.id, bindings, ctx, useCounts);
+    return;
+  }
+
   const deps = reactiveDeps(init, env);
   if (deps.length === 0) {
     bindings.push({
@@ -3366,6 +3396,98 @@ function analyzeDeclarator(
   }
 
   declareDestructuredDerived(declarator, init, deps, bindings, ctx, useCounts);
+}
+
+/** The original props object through syntax-only TypeScript/Flow wrappers. */
+function propsObjectIdentifier(written: t.Expression, propsName: string): t.Identifier | null {
+  let expression = written;
+  while (
+    expression.type === "ParenthesizedExpression" ||
+    expression.type === "TSAsExpression" ||
+    expression.type === "TSNonNullExpression" ||
+    expression.type === "TSSatisfiesExpression" ||
+    expression.type === "TSTypeAssertion" ||
+    expression.type === "TypeCastExpression"
+  ) {
+    expression = expression.expression;
+  }
+  return expression.type === "Identifier" && expression.name === propsName ? expression : null;
+}
+
+/** A flat body-level `const { field } = props`, preserving the component input convention. */
+function declarePropsObjectDestructure(
+  pattern: t.ObjectPattern,
+  bindings: Binding[],
+  ctx: Ctx,
+  useCounts: Map<string, number>,
+) {
+  const env = ctx.env;
+  const fields: Array<{ key: string; local: string }> = [];
+  for (const property of pattern.properties) {
+    if (
+      property.type !== "ObjectProperty" ||
+      property.computed ||
+      (property.key.type !== "Identifier" && property.key.type !== "StringLiteral")
+    ) {
+      ctx.bail(
+        "props-destructure",
+        "An in-body props destructure supports flat, statically named fields only; destructure the field by name or read it through the props object.",
+        property,
+      );
+      return;
+    }
+    const key = property.key.type === "Identifier" ? property.key.name : property.key.value;
+    if (key === "children") {
+      ctx.bail(
+        "props-destructure",
+        "An in-body children destructure cannot yet preserve React-owned slot topology; destructure children in the component parameter or keep this component on React.",
+        property,
+      );
+      return;
+    }
+    if (isHandlerProp(key)) {
+      ctx.bail(
+        "props-destructure",
+        "An in-body handler prop has bridge-presence semantics that native lowering cannot yet preserve; read it through props only in a callback position or keep this component on React.",
+        property,
+      );
+      return;
+    }
+    const target = property.value;
+    if (target.type !== "Identifier") {
+      ctx.bail(
+        "props-destructure",
+        target.type === "AssignmentPattern"
+          ? "An in-body props default has eager source-order semantics that native lowering cannot yet preserve; keep this component on React or read the prop explicitly."
+          : "An in-body props destructure supports flat fields and aliases only; nested and rest patterns must stay on React or be read through the props object.",
+        property,
+      );
+      return;
+    }
+    fields.push({
+      key,
+      local: target.name,
+    });
+  }
+
+  for (const { key, local } of fields) {
+    const identifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key);
+    const access = t.memberExpression(
+      t.identifier(env.propsName),
+      identifier ? t.identifier(key) : t.stringLiteral(key),
+      !identifier,
+    );
+    bindings.push({
+      kind: "derived",
+      name: local,
+      expr: access,
+      block: null,
+      deps: [`${env.propsName}.${key}`],
+      memoized: shouldMemoize(access, consumersOf(local, useCounts)),
+      explicit: false,
+    });
+    env.accessors.add(local);
+  }
 }
 
 /** `const { a, b } = reactiveExpr` becomes one derived accessor per bound name. */
@@ -3885,11 +4007,18 @@ function resolveCustomHookCall(hook: string, node: t.Node, ctx: Ctx): ResolvedCu
       // user manifest keyed by the specifier works too. Only when neither
       // knows the hook do we refuse.
       const exportName = ctx.module.importedAs.get(hook) ?? hook;
-      const local =
-        ctx.module.resolveLocalHook?.(exportName, source) ??
-        (ctx.module.manifests?.[source]?.hooks?.[exportName]
-          ? resolveExternalHook(exportName, source, ctx.module.manifests)?.signature ?? null
-          : null);
+      const sibling = ctx.module.resolveLocalHook?.(exportName, source) ?? null;
+      const external = ctx.module.manifests?.[source]?.hooks?.[exportName]
+        ? resolveExternalHook(exportName, source, ctx.module.manifests)
+        : null;
+      if (!sibling && external?.runtime === "compiled") {
+        const mismatch = abiMismatch(source, ctx.module.manifests?.[source]);
+        if (mismatch) {
+          ctx.bail("manifest-abi", mismatch, node);
+          return null;
+        }
+      }
+      const local = sibling ?? external?.signature ?? null;
       if (!local) {
         ctx.bail(
           "cross-module-hook",
@@ -3946,6 +4075,24 @@ function resolveCustomHookCall(hook: string, node: t.Node, ctx: Ctx): ResolvedCu
   }
 
   return { signature, island };
+}
+
+/** Whether an imported/local custom hook is proven to speak the compiled argument convention. */
+function isCompiledCustomHook(hook: string, ctx: Ctx): boolean {
+  if (ctx.hooks.has(hook)) return true;
+  const source = ctx.module.imports.get(hook);
+  if (!source) return false;
+  const exportName = ctx.module.importedAs.get(hook) ?? hook;
+  if (source.startsWith(".") || source.startsWith("/")) {
+    if (ctx.module.resolveLocalHook?.(exportName, source)) return true;
+    return (
+      resolveExternalHook(exportName, source, ctx.module.manifests)?.runtime === "compiled" &&
+      abiMismatch(source, ctx.module.manifests?.[source]) === null
+    );
+  }
+  if (ctx.module.resolveLocalHook?.(hook, source)) return true;
+  const external = resolveExternalHook(exportName, source, ctx.module.manifests);
+  return external?.runtime === "compiled" && abiMismatch(source, ctx.module.manifests?.[source]) === null;
 }
 
 function declareHookCall(
@@ -4274,6 +4421,13 @@ function analyzeImperativeHandle(expression: t.Expression, ctx: Ctx): EffectIR |
 
 function readParams(fn: t.Function, ctx: Ctx, env: Env) {
   const defaults: Record<string, t.Expression> = {};
+  if (fn.params.length > 1) {
+    ctx.bail(
+      "props-pattern",
+      "A compiled component accepts one props parameter; additional parameters or defaults would be dropped by native code generation, so keep this component on React.",
+      fn.params[1],
+    );
+  }
   const param = fn.params[0];
   if (!param) {
     env.destructured = new Set();
@@ -4690,6 +4844,7 @@ function analyzeComponent(
   const source = bodyOf(fn, ctx);
   const normalized = rest && source ? normalizeRestReads(source, ctx, env, rest.local, rest.excluded) : null;
   const body = normalized ?? source;
+  if (body && env.usesPropsObject) validateWholePropsObjectUses(body, ctx, env);
   const result = body
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
@@ -4789,6 +4944,318 @@ function analyzeComponent(
     contextPropKeys: contextDependencies.propKeys,
     node: fn,
   };
+}
+
+/**
+ * The props record contains per-key input sources, so handing the record to
+ * ordinary JavaScript can leak those sources exactly like an unlowered body
+ * destructure. Admit only positions with an explicit record convention:
+ * direct member reads, JSX spreads, custom-hook arguments, and the top-level
+ * flat const destructure normalized by `analyzeDeclarator`.
+ */
+function validateWholePropsObjectUses(body: t.BlockStatement, ctx: Ctx, env: Env): void {
+  const allowed = new Set<t.Identifier>();
+
+  // Generated components receive the compiled props record as their first
+  // argument. Reading it back through `arguments` bypasses every named-input
+  // rewrite. Arrow functions retain the component's arguments object;
+  // ordinary nested functions and methods own a different one.
+  let hiddenArgumentsRead: t.Node | null = null;
+  walk(body, {
+    enter(node, parent, key, _replace, scope) {
+      if (hiddenArgumentsRead) return false;
+      if (isTypeSpaceSubtree(node, key)) return false;
+      if (
+        node.type === "FunctionDeclaration" ||
+        node.type === "FunctionExpression" ||
+        node.type === "ObjectMethod" ||
+        node.type === "ClassMethod" ||
+        node.type === "ClassPrivateMethod"
+      ) {
+        return false;
+      }
+      if (
+        node.type === "Identifier" &&
+        node.name === "arguments" &&
+        !scope.has("arguments") &&
+        isReferencePosition(node, parent, key)
+      ) {
+        hiddenArgumentsRead = node;
+        return false;
+      }
+    },
+  });
+  if (hiddenArgumentsRead) {
+    ctx.bail(
+      "props-destructure",
+      "A compiled props record cannot be read through arguments; use statically named props fields or keep this component on React.",
+      hiddenArgumentsRead,
+    );
+    return;
+  }
+
+  // A direct eval can name the component's props parameter without leaving an
+  // AST reference for the record validator. It is safe only below a lexical
+  // binding that shadows that parameter.
+  let directEval: t.CallExpression | null = null;
+  walk(body, {
+    enter(node, _parent, key, _replace, scope) {
+      if (directEval) return false;
+      if (isTypeSpaceSubtree(node, key)) return false;
+      if (
+        node.type === "CallExpression" &&
+        node.callee.type === "Identifier" &&
+        node.callee.name === "eval" &&
+        !scope.has("eval") &&
+        !scope.has(env.propsName)
+      ) {
+        directEval = node;
+        return false;
+      }
+    },
+  });
+  if (directEval) {
+    ctx.bail(
+      "props-destructure",
+      "Direct eval can read the compiled props record without a statically visible reference; use ordinary expressions or keep this component on React.",
+      directEval,
+    );
+    return;
+  }
+
+  // A method's computed key evaluates outside its parameter scope. The shared
+  // walker enters that scope before visiting the key, so reject any props use
+  // there rather than letting a same-named method parameter hide an outer
+  // whole-record escape from this validator.
+  let computedMethodPropsUse: t.Node | null = null;
+  walk(body, {
+    enter(node, _parent, _key, _replace, scope) {
+      if (computedMethodPropsUse) return false;
+      if (
+        (node.type !== "ObjectMethod" && node.type !== "ClassMethod" && node.type !== "ClassPrivateMethod") ||
+        !node.computed
+      ) {
+        return;
+      }
+      walk(node.key, {
+        enter(keyNode, keyParent, keyKey, _keyReplace, keyScope) {
+          if (isTypeSpaceSubtree(keyNode, keyKey)) return false;
+          if (
+            keyNode.type === "CallExpression" &&
+            keyNode.callee.type === "Identifier" &&
+            keyNode.callee.name === "eval" &&
+            !keyScope.has("eval")
+          ) {
+            computedMethodPropsUse = keyNode;
+            return false;
+          }
+          if (
+            keyNode.type === "Identifier" &&
+            (keyNode.name === env.propsName || keyNode.name === "arguments") &&
+            !keyScope.has(keyNode.name) &&
+            isReferencePosition(keyNode, keyParent, keyKey)
+          ) {
+            computedMethodPropsUse = keyNode;
+            return false;
+          }
+        },
+      }, undefined, scope);
+    },
+  });
+  if (computedMethodPropsUse) {
+    ctx.bail(
+      "props-destructure",
+      "A computed method key cannot consume the compiled props record safely; compute it from statically named fields or keep this component on React.",
+      computedMethodPropsUse,
+    );
+    return;
+  }
+
+  // Props are inputs. A write target must never travel through the ordinary
+  // reactive-read and handler-snapshot paths, which would rewrite the target
+  // into a generated local and either throw or emit invalid module code.
+  let propsWrite: t.Node | null = null;
+  walk(body, {
+    enter(node, _parent, _key, _replace, scope) {
+      if (propsWrite) return false;
+      const target =
+        node.type === "AssignmentExpression"
+          ? node.left
+          : node.type === "UpdateExpression"
+            ? node.argument
+            : node.type === "UnaryExpression" && node.operator === "delete"
+              ? node.argument
+              : (node.type === "ForInStatement" || node.type === "ForOfStatement") &&
+                  node.left.type !== "VariableDeclaration"
+                ? node.left
+                : null;
+      if (!target) return;
+      let writesProps = false;
+      walk(target, {
+        enter(targetNode, targetParent, targetKey, _targetReplace, targetScope) {
+          if (isTypeSpaceSubtree(targetNode, targetKey)) return false;
+          if (
+            targetNode.type === "Identifier" &&
+            targetNode.name === env.propsName &&
+            !targetScope.has(env.propsName) &&
+            !(
+              (targetParent?.type === "MemberExpression" || targetParent?.type === "OptionalMemberExpression") &&
+              targetKey === "property" &&
+              !targetParent.computed
+            ) &&
+            !(
+              targetParent?.type === "ObjectProperty" &&
+              targetKey === "key" &&
+              !targetParent.computed
+            )
+          ) {
+            writesProps = true;
+            return false;
+          }
+        },
+      }, undefined, scope);
+      if (writesProps) {
+        propsWrite = node;
+        return false;
+      }
+    },
+  });
+  if (propsWrite) {
+    ctx.bail(
+      "props-destructure",
+      "Writing to a compiled props field is not supported; treat props as read-only or keep this component on React.",
+      propsWrite,
+    );
+    return;
+  }
+
+  // `var` is function-scoped even when written in a nested block or loop. Do
+  // not let traversal scope make that redeclaration look like an unrelated
+  // nested binding; the component input name is ambiguous everywhere.
+  let varShadow: t.VariableDeclaration | null = null;
+  walk(body, {
+    enter(node) {
+      if (
+        node !== body &&
+        (node.type === "FunctionDeclaration" ||
+          node.type === "FunctionExpression" ||
+          node.type === "ArrowFunctionExpression" ||
+          node.type === "ObjectMethod" ||
+          node.type === "ClassMethod" ||
+          node.type === "ClassPrivateMethod" ||
+          node.type === "ClassDeclaration" ||
+          node.type === "ClassExpression")
+      ) {
+        return false;
+      }
+      if (
+        node.type === "VariableDeclaration" &&
+        node.kind === "var" &&
+        node.declarations.some((declarator) => patternNames(declarator.id).includes(env.propsName))
+      ) {
+        varShadow = node;
+        return false;
+      }
+    },
+  });
+  if (varShadow) {
+    ctx.bail(
+      "props-destructure",
+      "A function-scoped var shadows the props parameter, so native input ownership is ambiguous; rename the local binding or keep this component on React.",
+      varShadow,
+    );
+    return;
+  }
+
+  // A function parameter may legally be redeclared with `var`/`function`.
+  // The body analyzer tracks inputs by the parameter's name, so compiling that
+  // shadow would mistake an ordinary local object for the input record.
+  for (const statement of body.body) {
+    const shadows =
+      statement.type === "VariableDeclaration"
+        ? statement.declarations.some((declarator) => patternNames(declarator.id).includes(env.propsName))
+        : (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") &&
+          statement.id?.name === env.propsName;
+    if (shadows) {
+      ctx.bail(
+        "props-destructure",
+        "A body binding shadows the props parameter, so native input ownership is ambiguous; rename the local binding or keep this component on React.",
+        statement,
+      );
+      return;
+    }
+  }
+
+  // Only top-level declarators reach the ordinary binding analyzer. A
+  // destructure hidden in another statement would otherwise survive as raw JS.
+  for (const statement of body.body) {
+    if (statement.type !== "VariableDeclaration" || statement.kind !== "const") continue;
+    for (const declarator of statement.declarations) {
+      if (declarator.id.type !== "ObjectPattern" || !declarator.init) continue;
+      const identifier = propsObjectIdentifier(declarator.init as t.Expression, env.propsName);
+      if (identifier) allowed.add(identifier);
+    }
+  }
+
+  walk(body, {
+    enter(node, _parent, _key, _replace, scope) {
+      if (node.type === "JSXSpreadAttribute") {
+        if (
+          node.argument.type === "Identifier" &&
+          node.argument.name === env.propsName &&
+          !scope.has(env.propsName)
+        ) {
+          allowed.add(node.argument);
+        }
+        return;
+      }
+      if (node.type === "CallExpression") {
+        const hook = hookNameOf(node.callee, ctx.module);
+        if (
+          !hook ||
+          hook.react ||
+          node.callee.type !== "Identifier" ||
+          scope.has(node.callee.name) ||
+          scope.has(env.propsName) ||
+          !isCompiledCustomHook(hook.name, ctx)
+        ) {
+          return;
+        }
+        for (const argument of node.arguments) {
+          if (argument.type === "SpreadElement" || argument.type === "ArgumentPlaceholder") continue;
+          if (argument.type === "Identifier" && argument.name === env.propsName) allowed.add(argument);
+        }
+      }
+    },
+  });
+
+  let reported = false;
+  walk(body, {
+    enter(node, parent, key, _replace, scope) {
+      if (isTypeSpaceSubtree(node, key)) return false;
+      if (
+        reported ||
+        node.type !== "Identifier" ||
+        node.name !== env.propsName ||
+        scope.has(env.propsName) ||
+        !isReferencePosition(node, parent, key) ||
+        allowed.has(node)
+      ) {
+        return;
+      }
+      if ((parent?.type === "MemberExpression" || parent?.type === "OptionalMemberExpression") && key === "object") {
+        const prop = propsKeyOf(parent, env.propsName, scope);
+        if (prop !== null) return;
+      }
+      reported = true;
+      ctx.bail(
+        "props-destructure",
+        "The whole props object escapes into ordinary JavaScript, where compiled per-key inputs would leak as source functions; use direct props fields, a JSX spread, or a direct custom-hook argument.",
+        node,
+      );
+      return false;
+    },
+  });
 }
 
 function viewCarriesIncomingChildren(
@@ -5351,11 +5818,10 @@ function contextDependenciesOf(
       if (!context || context.type === "SpreadElement" || context.type === "ArgumentPlaceholder") return;
       if (context.type === "Identifier" && scope.has(context.name)) {
         const aliased = aliases.get(context.name);
-        // The walker represents a function body's direct declarations in both
-        // its function frame and block frame. Exactly two bindings therefore
-        // means this direct immutable alias; a nested parameter/block shadow
-        // adds another frame and must not inherit the outer identity.
-        if (aliased && scope.count(context.name) === 2) {
+        // A direct body declaration lives in the body block frame. A nested
+        // parameter/block shadow adds another frame and must not inherit the
+        // outer immutable context identity.
+        if (aliased && scope.count(context.name) === 1) {
           contexts.set(keyOf(aliased), aliased);
           return;
         }
@@ -5570,6 +6036,16 @@ const TYPE_SPACE_KEYS = new Set(["typeAnnotation", "typeParameters", "superTypeP
 /** Whole statements that live entirely in type space. */
 const TYPE_SPACE_NODES = new Set(["TSTypeAliasDeclaration", "TSInterfaceDeclaration", "TSTypeQuery", "TSImportType", "TSDeclareFunction"]);
 
+/** A subtree erased by TypeScript or Flow rather than evaluated as JavaScript. */
+function isTypeSpaceSubtree(node: t.Node, key: string): boolean {
+  return (
+    TYPE_SPACE_KEYS.has(key) ||
+    TYPE_SPACE_NODES.has(node.type) ||
+    t.isTSType(node) ||
+    (t.isFlow(node) && node.type !== "TypeCastExpression")
+  );
+}
+
 /**
  * True when `local` is referenced anywhere in value space. A name used only in
  * type positions (annotations, generics, interfaces, `typeof` queries) is
@@ -5584,7 +6060,7 @@ function usedAsValue(program: t.Program, local: string): boolean {
     walk(statement, {
       enter(current, parent, key, _replace, scope) {
         if (found) return false;
-        if (TYPE_SPACE_KEYS.has(key) || TYPE_SPACE_NODES.has(current.type)) return false;
+        if (isTypeSpaceSubtree(current, key)) return false;
         if (current.type === "Identifier" && current.name === local) {
           if (isReferencePosition(current, parent, key) && !scope.has(local)) found = true;
         } else if (current.type === "JSXIdentifier" && current.name === local) {

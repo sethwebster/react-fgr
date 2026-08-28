@@ -3,6 +3,87 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-28 — body-level props destructuring keeps input semantics
+
+Learned: a component taking a plain `props` parameter could still leak compiled
+input sources through `const { bot, shares } = props`. The props record is
+deliberately not reactive as a whole, so generic dependency discovery emitted
+the destructure unchanged; `if (!bot)` then tested a truthy source function and
+`shares.filter(...)` called a value method on that function. The real-project
+parent/child reproduction now lives in `test/control-flow.test.ts` and fails on
+the old output before the child can mount.
+
+Learned: guard lowering was not a second independent fault. Once the destructured
+fields become lazy per-key reads, the existing derived binding is a `computed`
+and does not execute until the selected `when` branch reads it. The regression
+starts with `bot = null`, proves no guarded filter runs, then populates `bot` and
+updates `shares` to render 1 then 2 matches.
+
+Decided: top-level flat, statically named in-body data fields and aliases use
+the same input roles as parameter destructuring. Defaults stay on React because
+their eager source-order semantics are not preserved by a lazy derived binding;
+handler fields stay there because a bridge forwarder cannot represent prop
+absence. A whole-body check admits only direct member reads, JSX spreads,
+custom-hook arguments, and the normalized top-level destructure. Every other
+whole-props escape plus defaults, mutable bindings, rest, nested, and computed
+patterns now bails explicitly under `props-destructure`. Dynamic member keys,
+syntax-wrapped record spreads/hook arguments, `children` slot bindings, props
+writes, hidden reads through `arguments`/direct eval, computed method keys, and
+a body binding that shadows the props parameter (including a nested
+function-scoped `var`) fail closed for the same reason. Existing static handler
+member calls and the established bare
+whole-props-to-custom-hook convention remain unchanged; #80 stays open for
+their wider bridge/consumption semantics and the default/rest acceptance not
+proved by this correction.
+
+Learned: fail-closed whole-record validation also has to distinguish erased
+type space and nested JavaScript ownership. `typeof props` in a TypeScript/Flow
+type is not an escape, and a `var props` inside a class static block or private
+method cannot shadow the component parameter. Conversely, component
+`arguments[0]`, direct eval, a computed method key, or a props write can bypass
+ordinary per-key read analysis. `test/control-flow.test.ts` now keeps both the
+accepted type/class cases and the refusal cases in the same matrix.
+
+Learned: lexical scope has two more record-ownership edges. Function body
+bindings do not exist while parameter defaults evaluate, and a named class
+expression owns its name throughout the class body. Whole-props hook forwarding
+also requires a resolved, unshadowed module hook; spelling a nested ordinary
+helper `useValue` is not a calling convention. Scope-aware regressions now pin
+all three distinctions.
+
+Learned: a bare imported `useX` is not proof of the compiled calling convention;
+an unknown package hook is a React island and must not receive the source-backed
+record. Whole-record forwarding now requires a local signature, a compiled
+sibling resolution, or a compatible compiled manifest. Nested `var` hoisting
+and TypeScript parameter properties are also represented in `ScopeChain`, so
+class-local `props` remains local without hiding real component-record escapes.
+
+Learned: mutation-target patterns need binding-position analysis rather than
+read-position analysis: `[props] = value` and `for ([props] of values)` are
+writes even though their identifiers are not reads. Relative compiled manifests
+need the same ABI gate as package manifests, and a second component parameter
+cannot be accepted because native code generation emits only the props input.
+All three now fail closed with dedicated regressions.
+
+Learned: switch cases share one lexical scope even though they are stored as
+separate consequent arrays in the AST. `ScopeChain` now collects their direct
+bindings at the `SwitchStatement`, preventing a safe case-local `const props`
+from being mistaken for the component input record.
+
+Learned: the switch discriminant evaluates before that shared case scope is
+entered. `walk` now visits the discriminant first, then pushes case bindings for
+case tests and consequents; otherwise `switch (consume(props))` could hide a
+real record escape behind a later case-local `const props`.
+
+Learned: context-alias metadata had encoded the walker's old duplicate
+function/body representation as `scope.count(alias) === 2`. Parameter-default
+correctness removed that duplicate frame; direct aliases now count once and a
+nested shadow counts twice. `test/foreign-context.test.ts` pins both outcomes.
+
+Decided: v0.2.25 is cut from the v0.2.24 successor line so it includes the two
+post-release Crew corrections and this #80 slice, while excluding the unfinished
+fgr-native spike on `t3code/validate-fgr-native-plan`.
+
 ## 2026-08-27 — Setter rewrites retain the enclosing lexical scope
 
 Learned: the Crew optimistic-message failure did not come from async lowering

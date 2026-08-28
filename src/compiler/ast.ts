@@ -67,6 +67,9 @@ export function patternNames(node: t.Node | null | undefined, out: string[] = []
     case "RestElement":
       patternNames(node.argument, out);
       break;
+    case "TSParameterProperty":
+      patternNames(node.parameter, out);
+      break;
   }
   return out;
 }
@@ -77,7 +80,8 @@ function isFunctionNode(node: t.Node): node is t.Function {
     node.type === "FunctionExpression" ||
     node.type === "ArrowFunctionExpression" ||
     node.type === "ObjectMethod" ||
-    node.type === "ClassMethod"
+    node.type === "ClassMethod" ||
+    node.type === "ClassPrivateMethod"
   );
 }
 
@@ -93,6 +97,32 @@ function blockNames(body: t.Statement[]): string[] {
       names.push(statement.id.name);
     }
   }
+  // `var` belongs to the nearest function or static block even when written
+  // below an if/loop/block. Collect those nested declarations into every
+  // enclosing statement-list frame, stopping at constructs with their own var
+  // scope. Direct declarations may repeat here; ScopeChain stores a Set.
+  const collectVars = (node: t.Node) => {
+    if (
+      isFunctionNode(node) ||
+      node.type === "ClassDeclaration" ||
+      node.type === "ClassExpression" ||
+      node.type === "StaticBlock"
+    ) {
+      return;
+    }
+    if (node.type === "VariableDeclaration" && node.kind === "var") {
+      for (const declarator of node.declarations) patternNames(declarator.id, names);
+    }
+    for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[node.type] || []) {
+      const child = (node as unknown as Record<string, unknown>)[key];
+      if (Array.isArray(child)) {
+        for (const entry of child) if (entry && typeof (entry as t.Node).type === "string") collectVars(entry as t.Node);
+      } else if (child && typeof (child as t.Node).type === "string") {
+        collectVars(child as t.Node);
+      }
+    }
+  };
+  for (const statement of body) collectVars(statement);
   return names;
 }
 
@@ -103,10 +133,13 @@ function scopeNamesFor(node: t.Node): string[] | null {
     if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") {
       if (node.id) names.push(node.id.name);
     }
-    if (node.body.type === "BlockStatement") names.push(...blockNames(node.body.body));
+    if (node.type !== "ArrowFunctionExpression") names.push("arguments");
     return names;
   }
+  if (node.type === "ClassExpression" && node.id) return [node.id.name];
   if (node.type === "BlockStatement") return blockNames(node.body);
+  if (node.type === "StaticBlock") return blockNames(node.body);
+  if (node.type === "SwitchStatement") return blockNames(node.cases.flatMap((entry) => entry.consequent));
   if (node.type === "CatchClause") return patternNames(node.param);
   if (node.type === "ForStatement" || node.type === "ForOfStatement" || node.type === "ForInStatement") {
     const init = node.type === "ForStatement" ? node.init : node.left;
@@ -126,6 +159,24 @@ export function walk(root: t.Node, visitor: Visitor, replaceRoot?: Replace, oute
   function visit(node: t.Node, parent: t.Node | null, key: string, replace: Replace) {
     const result = visitor.enter(node, parent, key, replace, scope);
     if (result === false) return;
+
+    // The switch discriminant evaluates before the shared case lexical
+    // environment exists. Case tests and consequents run inside it. A generic
+    // node-wide scope would let a case-local name incorrectly shadow a value
+    // read by the discriminant.
+    if (node.type === "SwitchStatement") {
+      visit(node.discriminant, node, "discriminant", (next) => {
+        node.discriminant = next as t.Expression;
+      });
+      scope.push(scopeNamesFor(node) ?? []);
+      for (let i = 0; i < node.cases.length; i++) {
+        visit(node.cases[i], node, "cases", (next) => {
+          node.cases[i] = next as t.SwitchCase;
+        });
+      }
+      scope.pop();
+      return;
+    }
 
     const names = scopeNamesFor(node);
     if (names) scope.push(names);
@@ -174,6 +225,7 @@ export function isReferencePosition(node: t.Identifier, parent: t.Node | null, k
       return key !== "key" || parent.computed;
     case "ObjectMethod":
     case "ClassMethod":
+    case "ClassPrivateMethod":
     case "ClassProperty":
       return key !== "key" || (parent as any).computed;
     case "VariableDeclarator":
@@ -195,6 +247,8 @@ export function isReferencePosition(node: t.Identifier, parent: t.Node | null, k
       return false;
     case "AssignmentPattern":
       return key !== "left";
+    case "TSParameterProperty":
+      return key !== "parameter";
     case "RestElement":
     case "ArrayPattern":
     case "ObjectPattern":

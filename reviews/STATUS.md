@@ -1,7 +1,7 @@
 # Status: what is defensible, what is partial, what is next
 
-Living document. Last revised 2026-08-23, against `7f08166` plus the #57 change.
-Living document. Last revised 2026-08-23, against `5028955` plus the #43 and #55 changes.
+Living document. Last revised 2026-08-28, against the body-level props
+destructuring regression and the v0.2.25 release candidate.
 
 **The rule for this file:** a capability is *ready* only if something in the
 repository proves it — a test, a benchmark run, or a browser pass — and the
@@ -93,6 +93,31 @@ people learn to skip.
 | Dynamic component tags (#44): a computed tag whose value set is statically enumerable (`const Tag = cond ? A : "button"`, nested chains, tag aliases, the guarded-`let` idiom) lowers to a branch of the ordinary per-value lowerings — string → element (full element semantics, incl. svg namespace), compiled local → direct call, foreign import → island — with no runtime dispatch; a tag arriving as data (`{ as: Tag = "div" }`, defaults applied) lowers to the runtime `dynamicTag` dispatch: string values render as claimed elements reconciled through `spreadProps` (events, controlled values, `...rest` composition), any other value mounts as a React island under the `dynamic-tag-island` warning (compat). Tag identity change replaces the DOM node and runs unmount/mount effect order, while the component holding the state does not remount — asserted against React 19. Both shapes hydrate by adoption per arm. Refusals name the accepted evidence: opaque calls, member-expression initializers, and reassignable bindings keep `unknown-component` with the rewrite spelled out | `test/dynamic-tags.test.ts` (25 tests: arm taxonomy, refusals, remount traces, roundTrips incl. the island arm), `test/differential/dynamic-tags.test.ts` (React as oracle for tag switching and `as` identity change) |
 
 ## Partial — works, with a stated limit
+
+- **Body-level props destructuring (#80) now covers the reported guarded
+  derivation crash, not the whole ticket.** A flat
+  `const { bot, shares } = props` becomes lazy per-key input reads, so a
+  compiled parent can pass accessors, the null guard wins, and
+  `shares.filter(...)` runs only after `bot` is populated. The exact mounted
+  parent/child reproduction reports the child `native`, renders nothing while
+  `bot` is null, then renders 1 and 2 as the parent updates. Unsupported rest,
+  defaults, handlers, mutable bindings, whole-props aliases/copies/assignments,
+  rest, nested, computed, nested-statement, dynamic-member, syntax-wrapped
+  record-spread/hook-argument, `children`, props writes, hidden `arguments` or
+  direct-eval reads, computed-method-key escapes, and props-shadowing body
+  patterns bail under `props-destructure` rather than emitting
+  accessor-as-value code. A whole-body
+  check still admits established static member, bare JSX-spread, and bare
+  custom-hook conventions. Static handler member presence across a bridge is an
+  existing #80 limit and is not claimed fixed here.
+  Type-only references and class-local `var props` bindings remain native; they
+  neither consume nor shadow the runtime props record.
+  Bare whole-props forwarding to a custom hook remains limited to hook bodies
+  whose own supported member/destructuring analysis preserves the record; #80
+  still owns opaque enumeration or escape from that hook parameter.
+  `test/control-flow.test.ts` pins the supported path, transparent TypeScript
+  wrappers, aliases, and the refusal matrix. #80 remains open for its wider
+  bridge, default/rest, reserved-prop, and consumption-position matrix.
 
 - **Phase 7A urgent event transactions are partially implemented.** A scripted
   compiled delegated capture/target/bubble dispatch now shares one entry
