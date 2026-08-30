@@ -3,6 +3,65 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-29 — #93 ships the selector-transparency warning
+
+Learned: the ecosystem demo showed the entry below undercounted the hosts —
+islands nest their compiled children as `fgr-island > fgr-children`, so a
+defeated child combinator can cross *two* `display: contents` elements, and
+`fgr-children` (a bridge's compiled subtree host) defeats selectors with no
+island involved at all. `src/runtime/selector-transparency.ts` therefore admits
+up to two host hops per combinator across all three host tags, and the check
+runs from four sites: `mountIsland`, the portal island, the bridge slot, and
+the bridge's `attachHost`.
+
+Decided: the check is exact, not heuristic — a rule is reported only when a
+variant with hosts admitted at its child combinators matches an element under
+the checked host that the original misses; the warning prints that matching
+variant. Sibling combinators and structural pseudo-classes have no equivalent
+rewrite and stay unreported (noted in the module header and README limits).
+Gated by `process.env.NODE_ENV !== "production"` inside try/catch — the first
+env-conditional branch in the runtime; an environment with neither bundler
+replacement nor a `process` global stays quiet, which is the production
+behavior.
+
+Learned: browser-verified against the ecosystem demo — zero warnings on the
+untouched app; a probe rule `main > section` produced exactly one warning
+(dedup across the four call sites) naming the rule and the two-hop rewrite,
+which matched when applied. Unit coverage in
+`test/selector-transparency.test.ts`; false-positive guard: a rule broken by a
+non-host element does not warn.
+
+Learned: the 5 `test/next-loader.test.ts` "ownership-plan tracer" failures on a
+fresh checkout of this line are a stale `@react-fgr/next` dist, not a
+regression — `npm run build` clears them. `test/hmr.test.ts` times out
+intermittently under parallel load on a busy machine and passes serially and in
+isolation. `test/next-store.test.ts` is different: its purchase-flow census
+asserts `15 native, 1 compat` but reports `14 native, 1 compat, 1 bailout`
+deterministically — in isolation and on a clean checkout of the v0.2.25 commit
+itself — so the drift predates #93 and shipped with v0.2.25 (filed as #94).
+
+## 2026-08-29 — Island host is layout-transparent but not selector-transparent (#93)
+
+Learned: from FleetView/CrewApp feedback — `<fgr-island style="display:contents">`
+passes layout through but stays in the DOM tree, so `main > header` never
+matches a header hosted inside it. The consumer's thread header sat at browser
+defaults silently; a class selector fixed it. Sibling combinators and
+`:nth-child`-style pseudos are also off wherever an island occupies a child
+slot. Filed as #93 with a dev-mode warning design (relax `>` to descendant,
+compare `matches()` results at island mount).
+
+Decided: wrapperless hosting rejected — the host is React's root/hydration
+container, portal target, and claim marker (`mountIsland`,
+`src/runtime/react.ts`); ReactDOM has no fragment-range mount, and a
+node-relocation shim breaks React's insert/remove bookkeeping.
+
+Learned: positive composition evidence from the same consumer — module-level
+JSX constants, a plain React hook defined in a non-compiled module and called
+from a compiled component, and props/state threading through a compiled root
+all worked with no compiler workarounds. Also, the effect-flush AggregateError's
+`writeSource` attribution correctly pointed at an app-side bug (Vite SPA
+fallback serving `index.html` as 200 for an API route), not at fgr.
+
 ## 2026-08-28 — v0.2.25 pins the three field corrections
 
 Decided: the root package advances to `0.2.25`; `@react-fgr/next` remains

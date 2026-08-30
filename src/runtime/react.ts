@@ -15,6 +15,7 @@ import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
 import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
+import { warnOpaqueSelectors } from "./selector-transparency.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
   isReactProjecting,
@@ -329,6 +330,13 @@ function isIslandDescriptor(value: unknown): value is IslandDescriptor {
   return !!value && typeof value === "object" && (value as any)[REACT_ISLAND] === true;
 }
 
+/** How the selector-transparency warning names an island (#93). */
+function islandLabel(descriptor: IslandDescriptor): string {
+  const component = descriptor.Component as any;
+  const name = component?.displayName ?? component?.name ?? (typeof component === "string" ? component : "");
+  return name ? `the \`${name}\` island` : "a React island";
+}
+
 /** Mark the one opaque React child carried through a linear all-foreign descriptor tree. */
 function markOuterComposableChildren(value: unknown): void {
   if (Array.isArray(value)) {
@@ -494,6 +502,7 @@ export function mountIsland(descriptor: IslandDescriptor): HTMLElement {
   // React hydrates that rather than building a second copy over it.
   const claimed = claimHost("fgr-island") as HTMLElement | null;
   const container = claimed ?? host("fgr-island");
+  warnOpaqueSelectors(container, islandLabel(descriptor));
   let root: Root | null = null;
 
   onCleanup(() => {
@@ -565,6 +574,7 @@ registerIslandMount((value) => {
   // removes the server copy in that same commit, pre-paint.
   const claimed = claimHost("fgr-island") as HTMLElement | null;
   const placeholder = claimed ?? host("fgr-island");
+  warnOpaqueSelectors(placeholder, islandLabel(value));
   const owner = value.owner;
   let unmount = () => {};
   // Reactive props re-render just this portal.
@@ -730,7 +740,10 @@ function ReactiveChildren({
       node.replaceChildren(...retained.childNodes);
     }
     ref.current = node;
-    if (node) retainedContainer.current = node;
+    if (node) {
+      retainedContainer.current = node;
+      warnOpaqueSelectors(node, "a bridged compiled subtree");
+    }
   }, []);
   const [nested, setNested] = React.useState<Nested[]>([]);
   const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
@@ -1293,6 +1306,7 @@ function createBridgeState<P extends Record<string, any>>(props: P): BridgeState
         // the host is fresh.
         const claimed = claimHost("fgr-slot") as HTMLElement | null;
         childHost = claimed ?? host("fgr-slot");
+        warnOpaqueSelectors(childHost, "a bridge's React children");
         if (claimed) state.adopted = [...claimed.childNodes];
         if (state.serverChildren !== undefined) {
           const render = islandHtml();
