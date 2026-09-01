@@ -2037,6 +2037,16 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     compiled: linked,
     requireBridge: e.requireBridge,
     reactExportOf: (name) => reactExportOf(name, scope),
+    // A sibling module's compiled component rendered from React-side code needs
+    // the same bridge a local one does; only React call sites consult this, so
+    // native units in this module keep calling the raw import directly (#96).
+    compiledImportOf: (name) => {
+      if (!options.resolveLocalComponent) return false;
+      const specifier = scope.imports.get(name);
+      if (!specifier) return false;
+      const mode = options.resolveLocalComponent(scope.importedAs.get(name) ?? name, specifier);
+      return mode === "native" || mode === "compat";
+    },
     compiledHookOf: (name) => {
       if (!options.resolveLocalHook) return null;
       const specifier = scope.imports.get(name);

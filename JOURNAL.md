@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-01 — #96 bailout renders raw native sibling import
+
+Learned: a bailed-out component rendering a *sibling module's* native
+component emitted `React.createElement(Modal, ...)` with the raw compiled
+function — React invokes it and gets a DOM node ("Objects are not valid as a
+React child (found: [object HTMLDialogElement])"). `lowerModule` built
+`compatContext.compiled` from local lowered + lazy units only; imported
+siblings that `resolveLocalComponent` reports native/compat never entered it,
+so `targetOf` (react-compat.ts) skipped `requireBridge`. Found by a Crew
+integration; minimal topology in test/bailout-sibling-bridge.test.ts.
+
+Decided: added `CompatContext.compiledImportOf` consulted only at React-side
+JSX call sites (mirrors `compiledHookOf`), bridging native *and* compat
+siblings; rejected widening the `linked` set itself, which would leak into
+client-boundary export bridging and alias propagation. Native units in the
+same module keep the raw direct call (asserted in the test).
+
+Learned: test/next-store.test.ts fails on pristine v0.2.27 — the census pin
+"15 native, 1 compat" is stale because Expandable's in-body
+`const { children } = props` now bails under `props-destructure`
+(react-owned-slot topology). Verified identical failure with the fix stashed;
+not caused by #96. Deferred: re-pin or graduate Expandable separately.
+
+Deferred: a bailout rendering a *manifest-native package* component (bare
+specifier with a react-fgr manifest) has the same raw-call shape;
+`compiledImportOf` only consults `resolveLocalComponent`, so that path still
+emits the raw import. Needs manifest data in lower options. Filed as #97.
+
 ## 2026-08-31 — #95 nested early returns fold inside guard branches
 
 Learned: customer feedback attributed a `control-flow` bailout ("branch that

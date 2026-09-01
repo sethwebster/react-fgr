@@ -22,6 +22,13 @@ export interface CompatContext {
    */
   reactExportOf(name: string): string | null;
   /**
+   * True when a free module-level name is bound to a sibling module's compiled
+   * (native or compat) component export. React rendering one must go through a
+   * bridge, exactly like a locally compiled component — the raw export returns
+   * a DOM value, not a React element.
+   */
+  compiledImportOf?(name: string): boolean;
+  /**
    * The manifest shape of a sibling-compiled hook this free name is bound to,
    * or null. A React-side unit calling one must go through the runtime's
    * `useCompiledHook` adapter — the raw export takes and returns accessors,
@@ -81,7 +88,9 @@ function targetOf(
 ): t.Expression {
   if (node.type === "JSXIdentifier") {
     if (/^[a-z]/.test(node.name) && !node.name.includes(".")) return t.stringLiteral(node.name);
-    if (ctx.compiled.has(node.name)) return t.identifier(ctx.requireBridge(node.name));
+    if (ctx.compiled.has(node.name) || ctx.compiledImportOf?.(node.name)) {
+      return t.identifier(ctx.requireBridge(node.name));
+    }
     const exported = ctx.reactExportOf(node.name);
     if (exported && REACT_NAMESPACED.has(exported)) return t.memberExpression(t.identifier(REACT), t.identifier(exported));
     return t.identifier(node.name);

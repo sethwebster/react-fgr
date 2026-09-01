@@ -88,9 +88,12 @@ export function measure<T>(fn: () => T): { result: T; computations: number; effe
 export async function buildWithModules(
   source: string,
   modules: Record<string, Record<string, any>>,
-  options: { manifests?: import("../src/compiler/index.js").ManifestSet } = {},
+  options: Pick<
+    import("../src/compiler/index.js").CompileOptions,
+    "manifests" | "resolveLocalComponent" | "resolveLocalHook"
+  > = {},
 ): Promise<Compiled> {
-  const result = compile(source, { inject: true, manifests: options.manifests });
+  const result = compile(source, { inject: true, ...options });
   const names = topLevelNames(result);
 
   // Recover the import bindings the compiler saw and bind them from the module map.
