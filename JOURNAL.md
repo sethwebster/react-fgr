@@ -3,6 +3,33 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-08-31 — #95 nested early returns fold inside guard branches
+
+Learned: customer feedback attributed a `control-flow` bailout ("branch that
+returns … contains an IfStatement") to *React Compiler* — our
+`branchStatementMessage` doesn't name react-fgr. The shape was the common
+`if (!ready) { if (error) return A; return B; }`. `guardBranch`
+(src/compiler/analyze.ts) required the branch tail to be exactly one `return`
+after plain consts; it now folds a tail of `return`s and fully-returning `if`s
+into one conditional expression (`foldReturnTail`), so the whole family lowers
+onto the existing guard-tree `when`/`match` machinery with no lowering change.
+All three callers (body walker, inline-IIFE guards, switch cases) get it free.
+
+Decided: null-vs-blocked semantics preserved via `branchTerminates` — a branch
+control can fall out of still answers null so callers keep trying the inverted
+else-guard and narrowing readings; only terminating-but-unfoldable branches
+block. Deferred (noted on #95): consts *inside* a nested arm stay blocked —
+they need their own lazy scope, which an expression cannot hold, and hoisting
+them to branch bindings would evaluate them when the nested test is false
+(observable via throw; see the lazy-const test). Also deferred: `throw` guards
+inside branches, and branding diagnostics so consumers stop misattributing
+them.
+
+Learned: baseline `npm test` on this machine fails 6 files (puppeteer can't
+find Chrome ver. 152 in ~/.cache/puppeteer) — identical set before and after
+the change; not a regression signal. Coverage added in
+test/control-flow.test.ts ("nested early returns inside a guard branch").
+
 ## 2026-08-29 — #93 ships the selector-transparency warning
 
 Learned: the ecosystem demo showed the entry below undercounted the hosts —

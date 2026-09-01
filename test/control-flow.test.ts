@@ -1231,3 +1231,133 @@ describe("guard ladders hydrate by adoption", () => {
     dispose();
   });
 });
+
+describe("nested early returns inside a guard branch (#95)", () => {
+  const source = `
+    function FileBody({ file }) {
+      if (!file.ready) {
+        if (file.error) return <p id="err">{file.error}</p>;
+        return <p id="spin">loading</p>;
+      }
+      return <p id="body">{file.text}</p>;
+    }
+    function App() {
+      const [file, setFile] = useState({ ready: false, error: null, text: "" });
+      return (
+        <div>
+          <button id="fail" onClick={() => setFile({ ready: false, error: "boom", text: "" })}>f</button>
+          <button id="load" onClick={() => setFile({ ready: true, error: null, text: "hello" })}>l</button>
+          <FileBody file={file} />
+        </div>
+      );
+    }
+  `;
+
+  it("compiles native and folds the nested guard into a conditional", () => {
+    const { report, diagnostics } = build(source);
+    expect(report).toContainEqual({ name: "FileBody", kind: "component", mode: "native" });
+    expect(diagnostics.filter((d) => d.component === "FileBody")).toEqual([]);
+  });
+
+  it("selects among all three arms as the value changes", () => {
+    const { exports } = build(source);
+    const view = mount(exports.App);
+    expect(view.find("#spin").textContent).toBe("loading");
+    view.click("#fail");
+    expect(view.find("#err").textContent).toBe("boom");
+    expect(view.container.querySelector("#spin")).toBeNull();
+    view.click("#load");
+    expect(view.find("#body").textContent).toBe("hello");
+    view.dispose();
+  });
+
+  it("keeps branch consts lazy ahead of the nested guard", () => {
+    const { exports, report } = build(`
+      function Gate({ user }) {
+        if (!user.ready) {
+          const label = user.pending.name.toUpperCase();
+          if (user.pending.vip) return <p id="vip">{label}</p>;
+          return <p id="wait">{label}</p>;
+        }
+        return <p id="in">in</p>;
+      }
+      function App() {
+        const [user, setUser] = useState({ ready: true, pending: null });
+        return <div><button onClick={() => setUser({ ready: false, pending: { name: "ada", vip: true } })}>x</button><Gate user={user} /></div>;
+      }
+    `);
+    expect(report).toContainEqual({ name: "Gate", kind: "component", mode: "native" });
+    const view = mount(exports.App);
+    // user.pending is null while ready: the branch const must not evaluate.
+    expect(view.find("#in").textContent).toBe("in");
+    view.click("button");
+    expect(view.find("#vip").textContent).toBe("ADA");
+    view.dispose();
+  });
+
+  it("folds an if/else chain that returns on every path, with no trailing return", () => {
+    const { exports, report } = build(`
+      function Tri({ n }) {
+        if (n !== 0) {
+          if (n > 0) return <p id="pos">+</p>;
+          else return <p id="neg">-</p>;
+        }
+        return <p id="zero">0</p>;
+      }
+      function App() {
+        const [n, setN] = useState(0);
+        return <div><button id="up" onClick={() => setN(1)}>u</button><button id="dn" onClick={() => setN(-1)}>d</button><Tri n={n} /></div>;
+      }
+    `);
+    expect(report).toContainEqual({ name: "Tri", kind: "component", mode: "native" });
+    const view = mount(exports.App);
+    expect(view.find("#zero").textContent).toBe("0");
+    view.click("#up");
+    expect(view.find("#pos").textContent).toBe("+");
+    view.click("#dn");
+    expect(view.find("#neg").textContent).toBe("-");
+    view.dispose();
+  });
+
+  it("still refuses a nested if with a non-returning arm, naming the innermost statement", () => {
+    const { report, diagnostics } = build(`
+      function Gate({ file, log }) {
+        if (!file.ready) {
+          if (file.error) log(file.error);
+          return <p>loading</p>;
+        }
+        return <p>{file.text}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain("a side-effecting statement");
+  });
+
+  it("still refuses a nested if whose arm falls through with nothing to lower", () => {
+    const { report, diagnostics } = build(`
+      function Gate({ file }) {
+        if (!file.ready) {
+          if (file.error) {}
+          return <p>loading</p>;
+        }
+        return <p>{file.text}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "control-flow")?.message).toContain("must itself return on every path");
+  });
+
+  it("still refuses a hook call inside the nested guard, as conditional-hook", () => {
+    const { report, diagnostics } = build(`
+      function Gate({ ready }) {
+        if (!ready) {
+          if (useContext(Ctx)) return <p>ctx</p>;
+          return <p>loading</p>;
+        }
+        return <p>in</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("bailout");
+    expect(diagnostics.find((d) => d.code === "conditional-hook")).toBeTruthy();
+  });
+});

@@ -2009,9 +2009,11 @@ type BranchResult = { branch: GuardBranch } | BlockedBranch | null;
 
 /**
  * Reads a statement as a terminating guard branch: simple `const` declarations
- * followed by a `return`. Null when the statement does not end in a return (it
- * is not a guard); a blocked record when it does but a statement in it cannot
- * scope to the branch — the caller names the refusal.
+ * followed by a returning tail — a `return`, or nested `if`s whose every path
+ * ends in one, folded into a single conditional expression (#95). Null when
+ * control can fall out of the statement (it is not a guard); a blocked record
+ * when it terminates but a statement in it cannot scope to the branch — the
+ * caller names the refusal.
  */
 function guardBranch(node: t.Statement, env: Env): BranchResult {
   if (node.type === "ReturnStatement") {
@@ -2020,14 +2022,16 @@ function guardBranch(node: t.Statement, env: Env): BranchResult {
   }
   if (node.type !== "BlockStatement" || !node.body.length) return null;
   const statements = foldGuardedLets(node.body);
-  const last = statements[statements.length - 1];
-  if (last.type !== "ReturnStatement") return null;
+  if (!branchTerminates(statements[statements.length - 1])) return null;
 
   const branchEnv = env.fork([]);
   const bindings: BranchBinding[] = [];
-  for (const statement of statements.slice(0, -1)) {
+  let index = 0;
+  for (; index < statements.length; index++) {
+    const statement = statements[index];
+    if (statement.type !== "VariableDeclaration") break;
     if (callsAHook(statement)) return { blocked: statement, hook: true };
-    if (statement.type !== "VariableDeclaration" || statement.kind === "var") return { blocked: statement, hook: false };
+    if (statement.kind === "var") return { blocked: statement, hook: false };
     for (const declarator of statement.declarations) {
       if (declarator.id.type !== "Identifier" || !declarator.init) return { blocked: statement, hook: false };
       const reactive = isReactive(declarator.init, branchEnv);
@@ -2037,8 +2041,53 @@ function guardBranch(node: t.Statement, env: Env): BranchResult {
       else branchEnv.accessors.delete(declarator.id.name);
     }
   }
-  if (callsAHook(last)) return { blocked: last, hook: true };
-  return { branch: { bindings, value: (last.argument as t.Expression) ?? t.nullLiteral() } };
+  const folded = foldReturnTail(statements.slice(index));
+  if (!folded) return null;
+  if ("blocked" in folded) return folded;
+  return { branch: { bindings, value: folded.expr } };
+}
+
+/**
+ * Whether every path through this statement ends in a `return` — the gate that
+ * keeps guardBranch answering null (not a guard) for a branch control can fall
+ * out of, so callers still try the else-side or the narrowing reading.
+ */
+function branchTerminates(statement: t.Statement): boolean {
+  if (statement.type === "ReturnStatement") return true;
+  if (statement.type === "BlockStatement")
+    return statement.body.length > 0 && branchTerminates(statement.body[statement.body.length - 1]);
+  if (statement.type === "IfStatement")
+    return statement.alternate != null && branchTerminates(statement.consequent) && branchTerminates(statement.alternate);
+  return false;
+}
+
+/**
+ * A guard branch's returning tail folded into one expression: a `return`, or
+ * an `if` whose taken arm folds and whose other side is its `else` or the rest
+ * of the tail. Nested arms may hold only further `return`s and `if`s — a
+ * declaration there would need its own scope, which an expression cannot hold.
+ */
+function foldReturnTail(statements: t.Statement[]): { expr: t.Expression } | BlockedBranch | null {
+  const [head, ...rest] = statements;
+  if (!head) return null;
+  if (head.type === "ReturnStatement") {
+    if (callsAHook(head)) return { blocked: head, hook: true };
+    return { expr: (head.argument as t.Expression) ?? t.nullLiteral() };
+  }
+  if (head.type !== "IfStatement") return { blocked: head, hook: callsAHook(head) };
+  if (callsAHook(head.test)) return { blocked: head, hook: true };
+  const consequent = foldReturnArm(head.consequent);
+  if (!consequent) return { blocked: head, hook: false };
+  if ("blocked" in consequent) return consequent;
+  const alternate = head.alternate ? foldReturnArm(head.alternate) : foldReturnTail(rest);
+  if (!alternate) return { blocked: head, hook: false };
+  if ("blocked" in alternate) return alternate;
+  return { expr: t.conditionalExpression(head.test, consequent.expr, alternate.expr) };
+}
+
+/** One arm of a nested guard `if`, unwrapped from its block if it has one. */
+function foldReturnArm(node: t.Statement): { expr: t.Expression } | BlockedBranch | null {
+  return foldReturnTail(node.type === "BlockStatement" ? node.body : [node]);
 }
 
 /** The message for a hook call in a position React's rules of hooks forbid. */
@@ -2049,6 +2098,13 @@ const CONDITIONAL_HOOK_MESSAGE =
 
 /** Refusal message for a branch statement that cannot scope to the branch. */
 function branchStatementMessage(statement: t.Statement): string {
+  if (statement.type === "IfStatement") {
+    return (
+      "A nested `if` inside a branch that returns must itself return on every path, holding only `return`s and " +
+      "further such `if`s; this one has an arm that declares, does something else, or falls through. " +
+      "Make every arm return, or move the logic into a child component."
+    );
+  }
   const shape =
     statement.type === "VariableDeclaration"
       ? "a declaration that is not a plain `const name = value`"
