@@ -65,7 +65,7 @@ npx rfx examples/app.tsx --graph
 
 ## For agents
 
-The current pinned integration build is the private GitHub release `v0.2.26`.
+The current pinned integration build is the private GitHub release `v0.2.27`.
 It includes the completed Phase 6 React-owned slot work and the proven portion
 of Phase 7A through controlled event-value restoration, plus field fixes for
 `nativeEvent`, setter lexical scope, and guarded body-level data-prop
@@ -79,7 +79,7 @@ private repository, then let npm clone and build the pinned package:
 
 ```bash
 git ls-remote git@github.com:sethwebster/react-fgr.git HEAD
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.26"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.27"
 npm ls react-fgr
 ```
 
@@ -96,13 +96,13 @@ then install both local artifacts without saving them:
 REACT_FGR_SOURCE_DIR=$(mktemp -d)
 REACT_FGR_PACK_DIR=$(mktemp -d)
 git clone --filter=blob:none git@github.com:sethwebster/react-fgr.git "$REACT_FGR_SOURCE_DIR"
-git -C "$REACT_FGR_SOURCE_DIR" checkout --detach v0.2.26
+git -C "$REACT_FGR_SOURCE_DIR" checkout --detach v0.2.27
 npm ci --prefix "$REACT_FGR_SOURCE_DIR"
 npm run build --prefix "$REACT_FGR_SOURCE_DIR"
 (cd "$REACT_FGR_SOURCE_DIR" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
 (cd "$REACT_FGR_SOURCE_DIR/packages/next" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
 npm install --no-save \
-  "$REACT_FGR_PACK_DIR/react-fgr-0.2.26.tgz" \
+  "$REACT_FGR_PACK_DIR/react-fgr-0.2.27.tgz" \
   "$REACT_FGR_PACK_DIR/react-fgr-next-0.1.13.tgz"
 npm ls react-fgr @react-fgr/next
 ```
@@ -113,7 +113,7 @@ unchanged into an agent working at the consumer repository; replace only the
 bracketed target.
 
 ```text
-Integrate the private react-fgr GitHub release v0.2.26 into this existing
+Integrate the private react-fgr GitHub release v0.2.27 into this existing
 application. Use [COMPONENT_OR_ROUTE] as the first fine-grained boundary. This
 is an evaluation of an experimental private release, not an npm-registry
 package.
@@ -139,10 +139,10 @@ and other frameworks are unsupported. Stop with the smallest concrete reason
 if the application is unsupported or ownership cannot be made unambiguous.
 
 For a Vite consumer, install exactly:
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.26"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.27"
 Never run npm install react-fgr. For a disposable evaluation, add --no-save.
 After installation, run npm ls react-fgr and confirm package-lock.json resolves
-the immutable v0.2.26 tag's commit, not a branch.
+the immutable v0.2.27 tag's commit, not a branch.
 
 For a Next consumer, npm cannot select packages/next from a Git dependency.
 Create a temporary detached checkout at the exact commit, run npm ci and npm
@@ -237,11 +237,11 @@ a persistent dependency to the application:
 ```bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.2.26 \
+gh release download v0.2.27 \
   --repo sethwebster/react-fgr \
   --pattern "*.tgz" \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.26.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.27.tgz"
 npm ls react-fgr
 ```
 
@@ -249,7 +249,7 @@ For a persistent dependency, install the tagged private repository over SSH.
 The package's `prepare` script builds `dist` after npm clones it:
 
 ```bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.26"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.27"
 ```
 
 Do not run `npm install react-fgr`: no package is published under that name in
@@ -1010,8 +1010,8 @@ server actions — on both of Next's bundlers, Turbopack (the default) and
 webpack. Install from the pinned release (two commands, no clone):
 
 ```bash
-gh release download v0.2.26 --repo sethwebster/react-fgr --pattern "*.tgz" --dir /tmp/fgr
-npm install --no-save /tmp/fgr/react-fgr-0.2.26.tgz /tmp/fgr/react-fgr-next-0.1.13.tgz
+gh release download v0.2.27 --repo sethwebster/react-fgr --pattern "*.tgz" --dir /tmp/fgr
+npm install --no-save /tmp/fgr/react-fgr-0.2.27.tgz /tmp/fgr/react-fgr-next-0.1.13.tgz
 ```
 
 Then one wrapper in `next.config.mjs` — the only change the app needs:
