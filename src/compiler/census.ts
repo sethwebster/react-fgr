@@ -32,6 +32,12 @@ export interface CensusRecord {
   units: CensusUnit[];
   diagnostics: Diagnostic[];
   /**
+   * Files this module calls an imported hook from, already resolved to paths.
+   * A specifier that resolves to no local file (a bare package) is not an
+   * edge: ownership only travels across hooks the pipeline could compile.
+   */
+  hookEdges?: string[];
+  /**
    * Set when the whole module was left on React (hook-island rule, adapted
    * module holding a bailout). Without this the fallback would read as
    * "no deopts" — the opposite of the truth.
@@ -42,6 +48,7 @@ export interface CensusRecord {
 interface ModuleEntry {
   units: Record<string, { kind: "component" | "hook"; mode: string }>;
   islands: Record<string, string[]>;
+  hookEdges?: string[];
   fallback?: { code: string; message: string };
   deopts: Array<{ code: string; unit?: string; message: string }>;
 }
@@ -50,6 +57,8 @@ export interface CensusJson {
   version: 1;
   totals: { native: number; compat: number; bailout: number; plain: number; fallbackModules: number };
   islands: Record<string, string[]>;
+  /** Modules a hook edge binds together; see `hookGroupsOf`. Singletons omitted. */
+  hookGroups: string[][];
   modules: Record<string, ModuleEntry>;
 }
 
@@ -82,8 +91,46 @@ export interface Census {
   fingerprint(): string;
 }
 
-/** Totals and islands recomputed from a modules map — shared by `toJSON` and cross-process merges. */
-function foldModules(modules: Record<string, ModuleEntry>): Pick<CensusJson, "totals" | "islands"> {
+/**
+ * Modules a hook import binds together, as connected components (issue #48).
+ *
+ * A compiled hook takes and returns accessors, so ordinary React code cannot
+ * call one and compiled code cannot call React's. Ownership therefore travels
+ * across a hook edge in *both* directions: the unit a consumer can include or
+ * exclude is a connected component of this graph, not a file. In `vercel/chatbot`
+ * one component covered 21 of 57 client modules. Deriving that by hand costs one
+ * silent runtime failure per edge, so the census states it. A module no hook
+ * edge touches moves alone and is left out.
+ */
+function hookGroupsOf(modules: Record<string, ModuleEntry>): string[][] {
+  const parent = new Map<string, string>();
+  const find = (node: string): string => {
+    const seen = parent.get(node);
+    if (seen === undefined || seen === node) {
+      parent.set(node, node);
+      return node;
+    }
+    const root = find(seen);
+    parent.set(node, root);
+    return root;
+  };
+  for (const [file, entry] of Object.entries(modules)) {
+    // An edge target the build never recorded is still a node — that is the
+    // excluded module a compiled importer needs, which is the whole question.
+    for (const target of entry.hookEdges ?? []) parent.set(find(file), find(target));
+  }
+  const groups = new Map<string, string[]>();
+  for (const node of [...parent.keys()].sort()) {
+    const root = find(node);
+    const group = groups.get(root) ?? [];
+    group.push(node);
+    groups.set(root, group);
+  }
+  return [...groups.values()].filter((group) => group.length > 1).sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+/** Totals, islands and hook groups recomputed from a modules map — shared by `toJSON` and cross-process merges. */
+function foldModules(modules: Record<string, ModuleEntry>): Pick<CensusJson, "totals" | "islands" | "hookGroups"> {
   const totals = { native: 0, compat: 0, bailout: 0, plain: 0, fallbackModules: 0 };
   const islands: Record<string, string[]> = {};
   for (const entry of Object.values(modules)) {
@@ -97,7 +144,7 @@ function foldModules(modules: Record<string, ModuleEntry>): Pick<CensusJson, "to
       }
     }
   }
-  return { totals, islands };
+  return { totals, islands, hookGroups: hookGroupsOf(modules) };
 }
 
 /**
@@ -169,8 +216,9 @@ export function createCensus(): Census {
   };
 
   return {
-    record({ file, units, diagnostics, fallback }) {
+    record({ file, units, diagnostics, fallback, hookEdges }) {
       const entry: ModuleEntry = { units: {}, islands: {}, deopts: [] };
+      if (hookEdges?.length) entry.hookEdges = [...hookEdges];
       for (const unit of units) {
         // A fallback module's units run as plain React regardless of what
         // they would have compiled to.
@@ -199,7 +247,9 @@ export function createCensus(): Census {
     toJSON(root) {
       const out: Record<string, ModuleEntry> = {};
       for (const [file, entry] of [...modules].sort(([a], [b]) => a.localeCompare(b))) {
-        out[relativize(file, root)] = entry;
+        out[relativize(file, root)] = entry.hookEdges
+          ? { ...entry, hookEdges: entry.hookEdges.map((edge) => relativize(edge, root)).sort() }
+          : entry;
       }
       return { version: 1, ...foldModules(out), modules: out };
     },

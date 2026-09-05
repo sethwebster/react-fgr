@@ -3,6 +3,44 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-04 — cross-module-hook is a bailout, and #48's third bullet
+
+Learned: `cross-module-hook` is never a compile-order problem. The message said
+the sibling "has not been compiled yet … resolves automatically once compiled",
+which reads as a race and sends readers looking for one; `manifestFor`
+(compiler/manifest.ts) reads and analyzes a relative sibling on demand, so the
+only gates are `include(path)`, a missing file or export, and an import cycle.
+An agent reading the old text concluded "the React compiler forbids
+cross-module hooks" and started deriving which modules *must* compile — the
+wording earned that. Reworded, and pinned in test/external-hooks.test.ts.
+
+Learned: a hook import cycle bails only when the return shape cannot be
+recovered through it. The resolver registers a module empty before analyzing
+it, so the innermost repeat reads `{hooks:{},components:{}}` — a cycle over
+scalar-returning hooks still compiles `native` (both members recover a scalar
+from nothing), while hooks whose object shape is built from each other's fields
+bail. First fixture I wrote asserted the wrong one and passed clean.
+
+Decided: implemented #48's third bullet rather than only rewording. #71 closed
+#48 having threaded `include` through resolution, but nothing surfaced the
+hook-edge connected component, so a consumer still derives the include set one
+runtime failure at a time (21 of 57 client modules in `vercel/chatbot`). The
+census now carries `hookEdges` per module and folds `hookGroups`; both Next
+refusals that demand "the complete shared-hook closure" now name it. Rejected
+adding groups to the summary line — it would churn every pinned summary string
+for a fact only a consumer mid-boundary-decision needs.
+
+Learned: `SiblingResolver.fileFor` is the one resolver that answers for
+*excluded* modules. Every other one is gated by `include`, which is right for
+compilation and wrong for the graph: the excluded sibling a compiled module
+takes a hook from is precisely the file the consumer has to decide about, so it
+has to be a node.
+
+Deferred: no Next-side test for the `hookEdges` wiring — the three record sites
+are one-line and the Vite end-to-end test in test/census.test.ts covers the
+fold. test/next-store.test.ts still fails as the 2026-09-01 entry describes;
+verified unchanged with this work stashed.
+
 ## 2026-09-01 — #96 bailout renders raw native sibling import
 
 Learned: a bailed-out component rendering a *sibling module's* native

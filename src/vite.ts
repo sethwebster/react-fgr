@@ -294,6 +294,22 @@ export default function reactFgr(options: PluginOptions = {}) {
     },
   });
 
+  /**
+   * The local modules a file calls an imported hook from. A compiled hook takes
+   * and returns accessors, so ownership travels across one of these edges in
+   * both directions; the census folds them into groups a consumer can include or
+   * exclude whole instead of discovering the closure one runtime failure at a
+   * time (issue #48).
+   */
+  const hookEdgesOf = (importer: string, references: readonly { specifier: string }[]): string[] => {
+    const files = new Set<string>();
+    for (const reference of references) {
+      const file = siblings.fileFor(importer, reference.specifier);
+      if (file && file !== importer) files.add(file);
+    }
+    return [...files];
+  };
+
   return {
     name: "react-fgr",
     enforce: "pre" as const,
@@ -449,7 +465,12 @@ export default function reactFgr(options: PluginOptions = {}) {
       // else is a per-component outcome that still runs (natively or on React).
       const fatal = result.diagnostics.filter(isFatal);
       if (fatal.length) this.error(fatal.map((diagnostic) => formatDiagnostic(diagnostic, filename)).join("\n"));
-      census.record({ file: filename, units: result.report as never, diagnostics: result.diagnostics });
+      census.record({
+        file: filename,
+        units: result.report as never,
+        diagnostics: result.diagnostics,
+        hookEdges: hookEdgesOf(filename, result.localHookReferences),
+      });
       // Once per file *content*, not once per compile: a multi-environment
       // build meets the same module two or three times, and each pass used to
       // reprint identical warnings.

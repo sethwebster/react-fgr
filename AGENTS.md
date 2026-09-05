@@ -185,8 +185,15 @@ Enable logGraph during the initial audit and inspect every selected unit:
 - foreign-component: a bare-package component runs as a React island.
 - hook-island: an external hook with unknown shape runs in React and publishes
   its result reactively.
-- cross-module-hook: usually means the custom-hook closure or include predicate
-  is incomplete.
+- cross-module-hook: the imported hook's shape is not visible — its module is
+  outside the include predicate, does not export it, or sits in an import
+  cycle. A bailout with four resolutions, not a prohibition: include that
+  module, pass its manifest, call it through useReactHook(), or accept the
+  bailout. Compile order is never the cause. The one direction that is a hard
+  refusal is the opposite one — ordinary React code calling a compiled hook,
+  which takes and returns accessors. Its closure is a connected component of
+  the hook-import graph, not a file; read `hookGroups` in the census artifact
+  rather than deriving it by hand.
 - hook-return: rewrite only to an equivalent explicit return shape, or choose a
   different boundary.
 - An application-local foreign or unknown component usually indicates import

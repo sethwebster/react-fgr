@@ -4078,7 +4078,7 @@ function resolveCustomHookCall(hook: string, node: t.Node, ctx: Ctx): ResolvedCu
       if (!local) {
         ctx.bail(
           "cross-module-hook",
-          `\`${hook}\` is imported from "${source}", which has not been compiled yet (or does not export it). Under the Vite plugin, sibling modules resolve automatically once compiled; otherwise emit its manifest with \`rfx --emit-manifest\` and pass it, or wrap the call in useReactHook().`,
+          `\`${hook}\`'s reactive shape is not visible through "${source}": that module is outside the include predicate, does not export \`${exportName}\`, or is reached through an import cycle. Compile order is never the cause — a relative sibling is analyzed on demand. Add it to the include predicate, emit its manifest with \`rfx --emit-manifest\` and pass it, or wrap the call in useReactHook() to island it on purpose.`,
           node,
         );
         return null;

@@ -6,7 +6,7 @@
  * "no deopts"), the summary line, the regression gate, and the Vite plugin's
  * wiring end to end at the hook level.
  */
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -177,5 +177,68 @@ describe("the Vite plugin census wiring", () => {
       `,
     });
     expect(() => plugin.buildEnd.call(context)).toThrow(/regressed from native/);
+  });
+
+  /**
+   * The edge that matters points *out* of the include set: a compiled module
+   * calling a hook in a module the build does not compile. Vite only transforms
+   * included files, so the excluded module is named by resolution, not by a
+   * record of its own — and it still has to appear in the group, because it is
+   * the file the consumer has to decide about.
+   */
+  it("names the excluded module a compiled file takes a hook from", () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const dir = mkdtempSync(join(tmpdir(), "fgr-hookgraph-"));
+    const hook = join(dir, "use-thing.ts");
+    const panel = join(dir, "panel.tsx");
+    const censusPath = join(dir, "census.json");
+    writeFileSync(
+      hook,
+      `import { useState } from "react";
+       export function useThing() {
+         const [n, setN] = useState(0);
+         return { n, inc: () => setN(n + 1) };
+       }`,
+    );
+    const panelSource = `import { useThing } from "./use-thing";
+       export function Panel() { const t = useThing(); return <button onClick={t.inc}>{t.n}</button>; }`;
+    writeFileSync(panel, panelSource);
+
+    const plugin: any = reactFgr({ include: (id) => id.endsWith(".tsx"), census: censusPath, diagnostics: "inline" });
+    const { context } = drive(plugin, { [panel]: panelSource });
+    plugin.buildEnd.call(context);
+
+    const json = JSON.parse(readFileSync(censusPath, "utf8"));
+    expect(json.modules[panel].hookEdges).toEqual([hook]);
+    expect(json.hookGroups).toEqual([[hook, panel].sort()]);
+  });
+});
+
+describe("the hook-edge graph (#48)", () => {
+  it("folds edges into one group per connected component", () => {
+    const census = createCensus();
+    census.record({ file: "/app/a.tsx", units: [unit("A", "native")], diagnostics: [], hookEdges: ["/app/hooks.ts"] });
+    census.record({ file: "/app/b.tsx", units: [unit("B", "native")], diagnostics: [], hookEdges: ["/app/hooks.ts"] });
+    census.record({ file: "/app/c.tsx", units: [unit("C", "native")], diagnostics: [], hookEdges: ["/app/other.ts"] });
+    // a and b are joined only through the hook they share — the transitive
+    // step a consumer gets wrong by hand.
+    expect(census.toJSON().hookGroups).toEqual([
+      ["/app/a.tsx", "/app/b.tsx", "/app/hooks.ts"],
+      ["/app/c.tsx", "/app/other.ts"],
+    ]);
+  });
+
+  it("leaves out a module no hook edge touches", () => {
+    const census = createCensus();
+    census.record({ file: "/app/alone.tsx", units: [unit("Alone", "native")], diagnostics: [] });
+    const json = census.toJSON();
+    expect(json.hookGroups).toEqual([]);
+    expect(json.modules["/app/alone.tsx"].hookEdges).toBeUndefined();
+  });
+
+  it("relativizes edges with the build root, like every other path", () => {
+    const census = createCensus();
+    census.record({ file: "/app/a.tsx", units: [unit("A", "native")], diagnostics: [], hookEdges: ["/app/hooks.ts"] });
+    expect(census.toJSON("/app").hookGroups).toEqual([["a.tsx", "hooks.ts"]]);
   });
 });

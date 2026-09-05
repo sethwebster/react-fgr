@@ -433,6 +433,85 @@ describe("manifest generation", () => {
     expect(d.message).toContain("--emit-manifest");
     expect(d.message).toContain("useReactHook");
   });
+
+  /**
+   * The message used to say the sibling "has not been compiled yet", which
+   * reads as a compile-order race and sent readers looking for one. There is
+   * none: `manifestFor` analyzes a relative sibling on demand. The gate is the
+   * include predicate, and the message has to say so — agents follow this text
+   * literally, and "not compiled yet" invites waiting instead of including.
+   */
+  it("blames the include predicate, never compile order", async () => {
+    const { compile } = await import("../src/compiler/index.js");
+    const app = compile(`
+      import { useThing } from "./hooks";
+      function App() {
+        const value = useThing();
+        return <p>{value}</p>;
+      }
+    `);
+    const d = app.diagnostics.find((x) => x.code === "cross-module-hook")!;
+    expect(d.message).toContain("include predicate");
+    expect(d.message).toContain("analyzed on demand");
+    expect(d.message).not.toContain("has not been compiled yet");
+  });
+
+  /**
+   * The third cause the message names. `createSiblingResolver` registers a
+   * module empty before analyzing it, so a cycle terminates instead of
+   * recursing — and the innermost repeat reads that empty manifest. Whether
+   * the outer hook survives depends on its return shape: a cycle over scalar
+   * returns still recovers (they need nothing from the empty manifest), while
+   * a hook whose object shape is built from the other's fields cannot, and
+   * bails. The object shape is the one that fails, so it is the one pinned.
+   */
+  it("reports a hook reached through an import cycle as cross-module-hook", async () => {
+    const { compile, createSiblingResolver, parseModule, analyzeModule, moduleManifestOf } = await import(
+      "../src/compiler/index.js"
+    );
+    const { dirname, resolve: resolvePath } = await import("node:path");
+    const files: Record<string, string> = {
+      "/app/a.ts": `
+        import { useState } from "react";
+        import { useB } from "./b";
+        export function useA() {
+          const [n, setN] = useState(0);
+          const b = useB();
+          return { n, m: b.m, inc: () => setN(n + 1) };
+        }
+      `,
+      "/app/b.ts": `
+        import { useState } from "react";
+        import { useA } from "./a";
+        export function useB() {
+          const [m, setM] = useState(0);
+          const a = useA();
+          return { m, n: a.n, bump: () => setM(m + 1) };
+        }
+      `,
+    };
+    const siblings = createSiblingResolver({
+      readFile: (path) => files[path] ?? null,
+      resolvePath: (importer, specifier) => resolvePath(dirname(importer), specifier),
+      analyze: (source, path, resolvers) => {
+        const program = parseModule(source, path).program;
+        return moduleManifestOf(
+          program,
+          analyzeModule(program, {
+            resolveLocalHook: resolvers.hooks,
+            resolveLocalComponent: resolvers.components,
+            resolveLocalBoundary: resolvers.boundary,
+          }),
+          false,
+        );
+      },
+    });
+    const app = compile(files["/app/a.ts"], {
+      filename: "/app/a.ts",
+      resolveLocalHook: siblings.forImporter("/app/a.ts"),
+    });
+    expect(app.diagnostics.map((d) => d.code)).toContain("cross-module-hook");
+  });
 });
 
 describe("inline reactive hook returns", () => {
