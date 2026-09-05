@@ -1598,6 +1598,43 @@ describe("performance machinery", () => {
     view.dispose();
   });
 
+  it("moves a keyed component row when a causal message appears before it", () => {
+    const { exports } = build(`
+      function LiveTurn({ entry }) {
+        return <article data-id={entry.id}>{entry.label}</article>;
+      }
+      function TimelineItem({ entry }) {
+        return <article data-id={entry.id}>{entry.label}</article>;
+      }
+      function ProjectedTurn({ entry }) {
+        if (entry.type === "live") return <LiveTurn entry={entry} />;
+        return <TimelineItem entry={entry} />;
+      }
+      function Messages() {
+        const first = { type: "timeline", id: "message-1", label: "First" };
+        const causal = { type: "timeline", id: "message-2", label: "Causal" };
+        const live = { type: "live", id: "live-1", label: "Working" };
+        const [entries, setEntries] = useState([first, live]);
+        return <div>
+          <button onClick={() => setEntries([first, causal, live])}>observe message</button>
+          <section>{entries.map(entry => <ProjectedTurn key={entry.id} entry={entry} />)}</section>
+        </div>;
+      }
+    `);
+    const view = mount(exports.Messages);
+
+    const before = [...view.container.querySelectorAll("article")];
+    const live = before[1];
+    expect(before.map((node) => node.dataset.id))
+      .toEqual(["message-1", "live-1"]);
+    view.click("button");
+    const after = [...view.container.querySelectorAll("article")];
+    expect(after.map((node) => node.dataset.id))
+      .toEqual(["message-1", "message-2", "live-1"]);
+    expect(after[2]).toBe(live);
+    view.dispose();
+  });
+
   it("delegates bubbling events through the document", () => {
     const { code, exports } = build(`
       function App() {
