@@ -3,6 +3,24 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-05 — Keyed rows need stable DOM boundaries
+
+Learned: a keyed row whose compiled component returns a dynamic child slot is
+initially represented by that slot's end comment. Its rendered nodes sit before
+the comment, so moving only the comment leaves the row behind; multi-node rows
+whose endpoints later change can instead hit `keyed row range became
+discontinuous`. The Crew-shaped regression in `test/compile.test.ts` inserts a
+causal message before an existing live-turn component row.
+
+Decided: `packRowNodes` now brackets dynamic-comment and multi-node rows with
+stable comments. Single concrete-node rows keep the compact direct-node form.
+This preserves current row membership across nested reactive updates; retaining
+the endpoint-only representation was rejected because its continuity assumption
+is invalid once a nested owner updates the DOM.
+
+Decided: ship the correction as `v0.2.30`. `@react-fgr/next` remains at
+`0.1.14` because this change affects only the root runtime package.
+
 ## 2026-09-05 — Verify has been red since August, in `npm ci`
 
 Learned: every Verify run on main since at least 2026-08-23 failed, always

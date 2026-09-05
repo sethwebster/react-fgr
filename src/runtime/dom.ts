@@ -2006,10 +2006,14 @@ function forEachRowNode(nodes: RowNodes, visit: (node: Node) => void): void {
 
 function packRowNodes(nodes: Node[]): RowNodes {
   if (nodes.length === 0) return null;
-  if (nodes.length === 1) return nodes[0];
+  if (nodes.length === 1 && nodes[0].nodeType !== 8) return nodes[0];
   const fragment = activeDocument().createDocumentFragment();
+  const first = activeDocument().createComment("");
+  const last = nodes.length === 1 ? nodes[0] : activeDocument().createComment("");
+  fragment.appendChild(first);
   for (const node of nodes) fragment.appendChild(node);
-  return { first: nodes[0], last: nodes[nodes.length - 1] };
+  if (nodes.length > 1) fragment.appendChild(last);
+  return { first, last };
 }
 
 /**
