@@ -3,6 +3,34 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-05 — Verify has been red since August, in `npm ci`
+
+Learned: every Verify run on main since at least 2026-08-23 failed, always
+before the first check, always `npm ci` with `Missing: webpack@5.110.3 from
+lock file`. `react-server-dom-webpack` was an unused devDependency — nothing in
+the repo imports it, `@vitejs/plugin-rsc` marks it an *optional* peer and
+vendors its own copy under `dist/vendor/react-server-dom/` — and its `webpack`
+peer is absent from the lock. Whether that is fatal depends on the npm: 11.9.0
+(Node 24.14) accepts it, the npm in Node 24.20 does not, and `node-version: 24`
+floats. A clean-room `npm ci --dry-run` over just package.json and the lock is
+the way to reproduce it; the same command in a populated tree does not.
+
+Decided: removed the dependency rather than pinning `node-version` to an npm
+that declines to enforce the peer, or passing `--legacy-peer-deps`. Both would
+leave `npm ci` broken for anyone on current Node. `npm run demo:rsc:build` and
+the suite are unaffected. The stale comment in verify.yml that described this
+trap as npm 10's overreach is rewritten.
+
+Learned: test/next-store.test.ts is `skipIf(!installed)` on
+`examples/next-store/node_modules/next`, which CI never installs — so its stale
+census pin ("15 native, 1 compat") has never gated Verify and only fails for
+someone with the store installed locally. The 2026-09-01 deferral stands.
+
+Learned: re-pinning `packageJsonSha256` / `packageLockSha256` in
+test/corpus/fixtures/foundation-lock.json is routine, not evidence tampering —
+every version bump since v0.2.24 does it. Worth knowing before treating that
+test's failure as a reason not to touch package.json.
+
 ## 2026-09-04 — cross-module-hook is a bailout, and #48's third bullet
 
 Learned: `cross-module-hook` is never a compile-order problem. The message said

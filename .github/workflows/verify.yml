@@ -23,8 +23,11 @@ jobs:
         uses: actions/checkout@v7
 
       # 24, because that is what the project is developed and benchmarked on.
-      # npm 10 (bundled with Node 22) fails `npm ci` here on an *optional* peer
-      # dependency vite never loads — a check npm 11 is right not to enforce.
+      # The `npm ci` peer trap this comment used to describe is gone rather than
+      # worked around: react-server-dom-webpack was an unused devDependency, and
+      # newer npm insists its own `webpack` peer appear in the lock. Every npm
+      # that ships with a 24.x release agrees on the tree now, so the version
+      # does not have to be pinned to one that declines to enforce it.
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
