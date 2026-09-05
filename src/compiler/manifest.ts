@@ -268,6 +268,13 @@ export interface SiblingResolver {
   boundaryFor(importer: string): LocalComponentResolver;
   /** The whole manifest of the module a specifier resolves to — for re-export barrels. */
   moduleFor(importer: string, specifier: string): PackageManifest | null;
+  /**
+   * The file a specifier resolves to, whether or not it is included. Unlike
+   * every other resolver here this answers for excluded modules too, because
+   * the census's hook graph has to name the module an importer needs but the
+   * build does not compile.
+   */
+  fileFor(importer: string, specifier: string): string | null;
   /** Records a compiled module's manifest (a transform already produced it). */
   register(path: string, manifest: PackageManifest, source?: string): void;
   /** Every module seen, keyed by absolute path. */
@@ -349,6 +356,13 @@ export function createSiblingResolver(deps: {
     return null;
   };
 
+  const fileFor = (importer: string, specifier: string): string | null => {
+    for (const candidate of candidatesOf(importer, specifier)) {
+      if (deps.readFile(candidate) !== null) return candidate;
+    }
+    return null;
+  };
+
   const moduleFor = (importer: string, specifier: string): PackageManifest | null => {
     for (const candidate of candidatesOf(importer, specifier)) {
       const manifest = manifestFor(candidate);
@@ -378,6 +392,7 @@ export function createSiblingResolver(deps: {
     componentsFor,
     boundaryFor,
     moduleFor,
+    fileFor,
     register: (path, manifest, source) => {
       registry.set(path, manifest);
       if (source === undefined) sources.delete(path);

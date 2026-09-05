@@ -183,7 +183,12 @@ Temporarily enable logGraph and inspect every selected unit. Require the chosen
 leaf and its local hooks to be native, or name and test every accepted compat,
 bailout, foreign-component, hook-island, or diagnostic. An application-local
 foreign component or cross-module-hook normally means the closure or ownership
-predicate is incomplete. Disable logGraph after the audit; leave diagnostics
+predicate is incomplete; both are bailouts with named escapes — include the
+module, pass its manifest, or useReactHook() — not prohibitions. The one hard
+refusal runs the other way: ordinary React code cannot call a compiled hook,
+because a compiled hook takes and returns accessors. Its closure is a connected
+component of the hook-import graph; the census artifact's `hookGroups` names
+each one. Disable logGraph after the audit; leave diagnostics
 enabled.
 
 After the boundary change, run the consumer's baseline typecheck, lint, tests,
@@ -623,13 +628,27 @@ react-fgr: 11 native, 1 compat · 1 island
 
 Set `census` to also write the JSON artifact — counts by mode, islands keyed
 by import specifier, React-fallback modules each with the diagnostic that
-caused it, and the per-module unit list:
+caused it, the per-module unit list, and `hookGroups`:
 
 ~~~js
 // next.config.mjs
 export default withReactFgr(config, { census: "react-fgr-census.json" });
 // vite.config.ts
 reactFgr({ include: ..., census: "react-fgr-census.json" })
+~~~
+
+`hookGroups` answers the question that otherwise costs one silent runtime
+failure per edge: **which modules have to be included or excluded together.**
+A compiled hook takes and returns accessors, so ordinary React code cannot call
+one and compiled code cannot call React's — ownership travels across a hook
+import in both directions. The unit you can move is therefore a connected
+component of the hook-import graph, not a file, and each module's `hookEdges`
+records the local modules it takes a hook from. A group names modules the build
+never compiled too: an excluded sibling a compiled module needs is exactly the
+file you have to decide about.
+
+~~~json
+{ "hookGroups": [["app/panel.tsx", "app/use-thing.ts"]] }
 ~~~
 
 For CI, commit a known-good artifact and point `censusBaseline` at it. The

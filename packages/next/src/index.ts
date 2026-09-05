@@ -307,6 +307,24 @@ const siblings = createSiblingResolver({
 });
 
 /**
+ * The local modules a file calls an imported hook from. A compiled hook takes
+ * and returns accessors, so ownership travels across one of these edges in both
+ * directions — which is why the refusals below talk about a closure rather than
+ * a file. The census folds these edges into groups a consumer can include or
+ * exclude whole instead of finding the closure one runtime failure at a time
+ * (issue #48). Every client module reaches the loader here, so unlike Vite both
+ * directions of an edge are recorded.
+ */
+function hookEdgesOf(importer: string, references: readonly { specifier: string }[]): string[] {
+  const files = new Set<string>();
+  for (const reference of references) {
+    const file = siblings.fileFor(importer, reference.specifier);
+    if (file && file !== importer) files.add(file);
+  }
+  return [...files];
+}
+
+/**
  * The census folds every compile in this process — all layers, both graphs —
  * by file, and flushes once things go quiet (and at process exit, which is
  * what a production build sees). Loaders have no build-end hook, least of all
@@ -503,7 +521,8 @@ export function transformForNext(
         throw new Error(
           `react-fgr: ${input.filename} stays on React (explicit-exclude), but it imports a compiled hook from ` +
             `${hookPlan.compiledTargets.join(", ")}. Ordinary React code cannot call a compiled hook. ` +
-            "Include/exclude the complete shared-hook convention closure.",
+            "Include or exclude the complete shared-hook closure — the census artifact's `hookGroups` " +
+            "names the group this file belongs to, so it does not have to be derived by hand.",
         );
       }
       return { code: null, map: null, warnings: [], dependencies: [...reads], plan: plan.canonical() };
@@ -640,7 +659,8 @@ function compileForNext(
     throw new Error(
       `react-fgr: ${input.filename} stays on React (${fallbackCause}), but it imports a compiled hook from ` +
         `${planned.compiledHookTargets.join(", ")}. Ordinary React code cannot call a compiled hook. ` +
-        "Move compatibility to that hook edge, or include/exclude the complete shared-hook convention closure.",
+        "Move compatibility to that hook edge, or include/exclude the complete shared-hook closure — the " +
+        "census artifact's `hookGroups` names the group this file belongs to.",
     );
   }
 
@@ -670,7 +690,13 @@ function compileForNext(
       code: "adapted-bailout",
       message: "uses next/navigation but a unit in it bails out to React, so the whole module stays on React",
     };
-    census.record({ file: input.filename, units: result.report as never, diagnostics: result.diagnostics, fallback: cause });
+    census.record({
+      file: input.filename,
+      units: result.report as never,
+      diagnostics: result.diagnostics,
+      fallback: cause,
+      hookEdges: hookEdgesOf(input.filename, result.localHookReferences),
+    });
     return {
       code: null,
       map: null,
@@ -696,6 +722,7 @@ function compileForNext(
       units: result.report as never,
       diagnostics: result.diagnostics,
       fallback: { code: "hook-island", message: islandDiagnostic.message },
+      hookEdges: hookEdgesOf(input.filename, result.localHookReferences),
     });
     const islandLines = result.diagnostics
       .filter((diagnostic) => diagnostic.code === "hook-island")
@@ -716,7 +743,12 @@ function compileForNext(
   // 3. The compiled path. Diagnostics print once per file *content* — Next
   // compiles each client module once per layer, and each layer used to
   // reprint identical warnings.
-  census.record({ file: input.filename, units: result.report as never, diagnostics: result.diagnostics });
+  census.record({
+    file: input.filename,
+    units: result.report as never,
+    diagnostics: result.diagnostics,
+    hookEdges: hookEdgesOf(input.filename, result.localHookReferences),
+  });
   const warnings = emitAdvisory(
     input,
     source,
