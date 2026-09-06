@@ -968,11 +968,15 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
   const portal = analyzePortalCall(expression, ctx, env);
   if (portal) return portal;
 
-  // A direct call of a claimed view function in view position: the call
-  // returns a view the slot materializes, so the reference is a claimed use.
+  // Direct local-helper calls mount once with live arguments. Keep validating
+  // the expression below so JSX or portals in arguments still get refused.
+  let localHelper = false;
   if (expression.type === "CallExpression" && expression.callee.type === "Identifier") {
     const viewFn = env.viewFunctions.get(expression.callee.name);
-    if (viewFn) viewFn.uses++;
+    if (viewFn) {
+      viewFn.uses++;
+      localHelper = true;
+    }
   }
 
   const directReactValue =
@@ -1023,7 +1027,11 @@ function analyzeChildExpression(expression: t.Expression, ctx: Ctx, env: Env): V
       expression,
     );
   }
-  return { kind: "dynamic", expr: expression, deps, reactive: deps.length > 0, ...(reactValue ? { reactValue: true } : {}) };
+  return {
+    kind: "dynamic", expr: expression, deps, reactive: !localHelper && deps.length > 0,
+    ...(reactValue ? { reactValue: true } : {}),
+    ...(localHelper ? { localHelper: true } : {}),
+  };
 }
 
 /**
@@ -1311,20 +1319,25 @@ function verifyScopedViews(scoped: ScopedView[], consumers: t.Node[], ctx: Ctx):
 
 /**
  * A function whose return is a view: a render prop, or a local JSX-returning
- * helper. Parameters bind plain per-invocation values — the callee re-invokes
- * the function when they change, re-materializing the result like a
- * when-branch — while reads of the unit's own reactive bindings stay live, so
- * the produced view updates fine-grained without re-invocation. The body is a
- * list-row shape: leading `const`s, then one trailing return of a view.
+ * helper. Render props bind plain per-invocation values. Local helpers bind
+ * live parameters so their existing views can update without re-invocation.
+ * Both read the unit's reactive bindings live. The body is a list-row shape:
+ * leading declarations, then one trailing return of a view.
  */
 function analyzeViewCallback(
   fn: t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration,
   ctx: Ctx,
   env: Env,
   what: string,
+  liveParams = false,
 ): ViewCallback | null {
   const inner = env.fork([]);
-  for (const param of fn.params) for (const name of patternNames(param)) inner.unbind(name);
+  for (const param of fn.params) {
+    for (const name of patternNames(param)) {
+      inner.unbind(name);
+      if (liveParams) inner.accessors.add(name);
+    }
+  }
 
   let leading: t.Statement[] = [];
   let returned: t.Expression;
@@ -1394,7 +1407,7 @@ function analyzeViewCallback(
 
   const view = viewFromExpression(returned, ctx, inner);
   verifyScopedViews(scoped, [returned, ...bindings.map((binding) => binding.expr)], ctx);
-  return { params: fn.params, bindings, view };
+  return { params: fn.params, bindings, view, ...(liveParams ? { liveParams: true } : {}) };
 }
 
 /**
@@ -3030,7 +3043,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
     if (binding.kind !== "view-function") continue;
     const record = env.viewFunctions.get(binding.name);
     if (record) record.analyzing = true;
-    const callback = analyzeViewCallback(binding.fn, ctx, env, "JSX-returning helper");
+    const callback = analyzeViewCallback(binding.fn, ctx, env, "JSX-returning helper", true);
     if (record) record.analyzing = false;
     if (callback) binding.callback = callback;
   }

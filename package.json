@@ -1,6 +1,6 @@
 {
   "name": "react-fgr",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "private": true,
   "description": "Compile idiomatic React source into fine-grained reactive execution.",
   "type": "module",

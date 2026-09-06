@@ -264,3 +264,38 @@ describe("claim order inside a component's children array", () => {
     dispose();
   });
 });
+
+describe("local helpers keep their adopted subtree (#101)", () => {
+  it("claims a helper after a lazy sibling and retains its image on refresh", async () => {
+    const exports = build(`
+      function Avatar({ item }) { return <img src={item.url} alt={item.label} />; }
+      function App() {
+        const [item, setItem] = useState({ url: "/avatar.png", label: "A" });
+        const contents = (item, show = true) => <>{show && <b>{item.label}</b>}<Avatar item={item} /></>;
+        return <div>
+          <button onClick={() => setItem({ ...item, label: "B" })}>refresh</button>
+          {item.label && <i>before</i>}
+          {contents(item)}
+          <em>after</em>
+        </div>;
+      }
+    `);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = renderToString(() => exports.App({}));
+    const image = container.querySelector("img");
+    const dispose = hydrate(() => exports.App({}), container);
+    try {
+      expect(container.querySelector("img")).toBe(image);
+      container.querySelector("button")!.dispatchEvent(new Event("click", { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(container.querySelector("img")).toBe(image);
+      expect(image?.getAttribute("alt")).toBe("B");
+      expect(container.querySelector("b")?.textContent).toBe("B");
+      expect(container.querySelector("em")?.textContent).toBe("after");
+    } finally {
+      dispose();
+      container.remove();
+    }
+  });
+});

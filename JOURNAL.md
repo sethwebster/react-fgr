@@ -3,6 +3,42 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-06 — Ship the local-helper compiler fix as v0.2.31
+
+Decided: release the direct-local-helper calling-convention fix in `react-fgr`
+0.2.31. Keep `@react-fgr/next` at 0.1.14 because its integration code is
+unchanged. The private release includes both packages built from the release
+commit; render props crossing another component keep their existing convention.
+
+## 2026-09-06 — Local-helper arguments can update without rebuilding views
+
+Learned: passing one live argument tuple to a generated helper implementation
+fixes #101 without runtime changes. Resolving the original parameter list in a
+computed preserves destructuring, rest and defaults referring to earlier
+parameters. Keep the original-name `renderProp` adapter for plain-value callers.
+
+Learned: Vitest's `NODE_ENV=test` also affects programmatic Vite builds. The
+production regression must select both production React and `jsxDev: false`;
+changing only React's define leaves a `jsxDEV is not a function` startup error.
+React development StrictMode can replay effects on keyed reordering, so the
+differential test measures refresh cleanup separately from reorder cleanup.
+
+Deferred: argument-driven rematerialization for render props crossing other
+components remains unchanged. #101's direct local call has known compiler
+ownership; expanding the calling convention across that other boundary needs
+separate design and compatibility coverage.
+
+## 2026-09-06 — Local view helpers replace keyed descendants (#101)
+
+Learned: `test/local-helper-refresh.test.ts` reproduces #101 in 640 ms: the
+keyed row survives an equivalent object refresh, but its identical image does
+not. `test/render-props.test.ts` explicitly expected this rematerialization for
+render-prop arguments, so that coverage could not detect the local-helper bug.
+
+Decided: investigate a stable local-helper invocation with live arguments.
+Keep the plain-value calling convention for render props handed to other
+components, where the caller does not know the helper's compiler ownership.
+
 ## 2026-09-05 — Keyed rows need stable DOM boundaries
 
 Learned: a keyed row whose compiled component returns a dynamic child slot is

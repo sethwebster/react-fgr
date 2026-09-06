@@ -111,11 +111,13 @@ export interface ViewFunctionBinding {
 
 /**
  * A function whose return is a view: a render prop, or a local JSX-returning
- * helper. Params bind plain per-invocation values; `bindings` are the leading
- * `const`s of a block body, scoped like a list row's.
+ * helper. Params bind plain values for render props and live values for local
+ * helpers. `bindings` are the leading declarations, scoped like a list row's.
  */
 export interface ViewCallback {
   params: t.Function["params"];
+  /** Local helpers receive live argument tuples at compiler-owned call sites. */
+  liveParams?: boolean;
   bindings: BranchBinding[];
   view: View;
 }
@@ -356,6 +358,8 @@ export interface DynamicView {
   reactive: boolean;
   /** This expression calls an ordinary module function that returns React JSX. */
   reactValue?: boolean;
+  /** Direct call of a local JSX helper, mounted once with live arguments. */
+  localHelper?: boolean;
 }
 
 export interface WhenView {
