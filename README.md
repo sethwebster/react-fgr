@@ -65,7 +65,7 @@ npx rfx examples/app.tsx --graph
 
 ## For agents
 
-The current pinned integration build is the private GitHub release `v0.2.31`.
+The current pinned integration build is the private GitHub release `v0.2.32`.
 It includes the completed Phase 6 React-owned slot work and the proven portion
 of Phase 7A through controlled event-value restoration, plus field fixes for
 `nativeEvent`, setter lexical scope, and guarded body-level data-prop
@@ -79,7 +79,7 @@ private repository, then let npm clone and build the pinned package:
 
 ```bash
 git ls-remote git@github.com:sethwebster/react-fgr.git HEAD
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.31"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.32"
 npm ls react-fgr
 ```
 
@@ -96,13 +96,13 @@ then install both local artifacts without saving them:
 REACT_FGR_SOURCE_DIR=$(mktemp -d)
 REACT_FGR_PACK_DIR=$(mktemp -d)
 git clone --filter=blob:none git@github.com:sethwebster/react-fgr.git "$REACT_FGR_SOURCE_DIR"
-git -C "$REACT_FGR_SOURCE_DIR" checkout --detach v0.2.31
+git -C "$REACT_FGR_SOURCE_DIR" checkout --detach v0.2.32
 npm ci --prefix "$REACT_FGR_SOURCE_DIR"
 npm run build --prefix "$REACT_FGR_SOURCE_DIR"
 (cd "$REACT_FGR_SOURCE_DIR" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
 (cd "$REACT_FGR_SOURCE_DIR/packages/next" && npm pack --pack-destination "$REACT_FGR_PACK_DIR")
 npm install --no-save \
-  "$REACT_FGR_PACK_DIR/react-fgr-0.2.31.tgz" \
+  "$REACT_FGR_PACK_DIR/react-fgr-0.2.32.tgz" \
   "$REACT_FGR_PACK_DIR/react-fgr-next-0.1.14.tgz"
 npm ls react-fgr @react-fgr/next
 ```
@@ -113,7 +113,7 @@ unchanged into an agent working at the consumer repository; replace only the
 bracketed target.
 
 ```text
-Integrate the private react-fgr GitHub release v0.2.31 into this existing
+Integrate the private react-fgr GitHub release v0.2.32 into this existing
 application. Use [COMPONENT_OR_ROUTE] as the first fine-grained boundary. This
 is an evaluation of an experimental private release, not an npm-registry
 package.
@@ -139,10 +139,10 @@ and other frameworks are unsupported. Stop with the smallest concrete reason
 if the application is unsupported or ownership cannot be made unambiguous.
 
 For a Vite consumer, install exactly:
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.31"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.32"
 Never run npm install react-fgr. For a disposable evaluation, add --no-save.
 After installation, run npm ls react-fgr and confirm package-lock.json resolves
-the immutable v0.2.31 tag's commit, not a branch.
+the immutable v0.2.32 tag's commit, not a branch.
 
 For a Next consumer, npm cannot select packages/next from a Git dependency.
 Create a temporary detached checkout at the exact commit, run npm ci and npm
@@ -172,12 +172,10 @@ accessors, h(), manual DOM operations, or internal runtime primitives. Do not
 remove Strict Mode, suppress diagnostics, or broaden compiler coverage or a
 bailout merely to hide a failure.
 
-At an ordinary React-to-compiled seam, export the raw compiled component and
-create bridge(RawComponent) exactly once at module scope in a React-owned
-parent or seam module. React renders only the bridged wrapper. Compiled parents
-import and call the raw compiled component. Never render the raw component
-directly from React, use a bridge inside a compiled tree, or bridge a
-third-party React component.
+At an ordinary React-to-compiled seam, keep the existing direct JSX import and
+component name. The Vite plugin inserts the module-scope bridge in generated
+code before the React plugin runs. Consumer source must not import `bridge`,
+rename the component for a wrapper, or bridge a third-party React component.
 
 Temporarily enable logGraph and inspect every selected unit. Require the chosen
 leaf and its local hooks to be native, or name and test every accepted compat,
@@ -242,11 +240,11 @@ a persistent dependency to the application:
 ```bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.2.31 \
+gh release download v0.2.32 \
   --repo sethwebster/react-fgr \
   --pattern "*.tgz" \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.31.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.32.tgz"
 npm ls react-fgr
 ```
 
@@ -254,7 +252,7 @@ For a persistent dependency, install the tagged private repository over SSH.
 The package's `prepare` script builds `dist` after npm clones it:
 
 ```bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.31"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.32"
 ```
 
 Do not run `npm install react-fgr`: no package is published under that name in
@@ -311,32 +309,33 @@ export function FastCounter({ initial = 0, onChange }) {
 }
 ```
 
-Create the wrapper once at module scope in a React-owned parent or seam module.
-The wrapper converts ordinary React props to reactive inputs and keeps handler
-identities stable across parent renders. Render only that wrapper from React:
+Import and render the compiled leaf normally from the React-owned parent. The
+Vite plugin creates the wrapper in generated code, converts ordinary React
+props to reactive inputs, and keeps handler identities stable across parent
+renders:
 
 ```jsx
 // ExistingPage.jsx — still runs on React
 import { useState } from "react";
-import { bridge } from "react-fgr/runtime/react";
 import { FastCounter } from "./fgr/FastCounter.jsx";
-
-const FastCounterForReact = bridge(FastCounter);
 
 export function ExistingPage() {
   const [reported, setReported] = useState(10);
 
   return (
     <section>
-      <FastCounterForReact initial={10} onChange={setReported} />
+      <FastCounter initial={10} onChange={setReported} />
       <p>React parent saw: {reported}</p>
     </section>
   );
 }
 ```
 
-Do not render `FastCounter` directly from React. Its compiled return value is a
-DOM value, not a React element.
+The source stays ordinary React. At build time, react-fgr aliases the raw
+compiled import and binds `FastCounter` to the internal bridge. An imported
+component that bails remains React. Direct named imports and default imports
+are supported; namespace and member-expression JSX imports are outside this
+linker.
 
 Every relative component or custom-hook module used by a compiled leaf must
 also match the plugin's `include` predicate. Relative imports are assumed to
@@ -1029,8 +1028,8 @@ server actions — on both of Next's bundlers, Turbopack (the default) and
 webpack. Install from the pinned release (two commands, no clone):
 
 ```bash
-gh release download v0.2.31 --repo sethwebster/react-fgr --pattern "*.tgz" --dir /tmp/fgr
-npm install --no-save /tmp/fgr/react-fgr-0.2.31.tgz /tmp/fgr/react-fgr-next-0.1.14.tgz
+gh release download v0.2.32 --repo sethwebster/react-fgr --pattern "*.tgz" --dir /tmp/fgr
+npm install --no-save /tmp/fgr/react-fgr-0.2.32.tgz /tmp/fgr/react-fgr-next-0.1.14.tgz
 ```
 
 Then one wrapper in `next.config.mjs` — the only change the app needs:

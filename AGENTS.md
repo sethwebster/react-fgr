@@ -43,11 +43,11 @@ For a disposable integration copy, install the private Release asset:
 ~~~bash
 REACT_FGR_RELEASE_DIR=$(mktemp -d)
 gh auth status
-gh release download v0.2.12 \
+gh release download v0.2.32 \
   --repo sethwebster/react-fgr \
   --pattern "*.tgz" \
   --dir "$REACT_FGR_RELEASE_DIR"
-npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.12.tgz"
+npm install --no-save "$REACT_FGR_RELEASE_DIR/react-fgr-0.2.32.tgz"
 # A Next consumer installs both:
 # npm install --no-save "$REACT_FGR_RELEASE_DIR"/*.tgz
 npm ls react-fgr
@@ -57,7 +57,7 @@ For a dependency that should remain in package.json and the lockfile, use the
 exact private Git tag:
 
 ~~~bash
-npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.12"
+npm install "git+ssh://git@github.com/sethwebster/react-fgr.git#v0.2.32"
 ~~~
 
 Do not depend on main or another moving branch.
@@ -134,44 +134,42 @@ operations, or internal runtime primitives. Do not remove Strict Mode to hide a
 development failure. Do not broaden compiler coverage merely to remove a
 diagnostic.
 
-Custom hooks must return an analyzable shape. v0.2.12 supports a plain object
-with explicit properties, an array, or a single value. An object spread in the
+Custom hooks must return an analyzable shape. The current release supports a
+plain object with explicit properties, an array, or a single value. An object spread in the
 returned object produces a hook-return bailout. Expand a spread to an explicit,
 behavior-equivalent property list only after checking its full type and runtime
 shape.
 
-## Bridge only from React into compiled code
+## Keep React-to-compiled bridges generated
 
-Export the raw component from the compiled set. Create its bridge once, at
-module scope, in an ordinary React parent or a dedicated React-owned seam:
+Export the component normally from the compiled set. An ordinary React parent
+imports and renders it with its existing name:
 
 ~~~tsx
 // ExistingPage.tsx — owned by @vitejs/plugin-react
-import { bridge } from "react-fgr/runtime/react";
 import { FastCounter } from "./fgr/FastCounter";
 
-const FastCounterForReact = bridge(FastCounter);
-
 export function ExistingPage() {
-  return <FastCounterForReact initial={10} />;
+  return <FastCounter initial={10} />;
 }
 ~~~
 
+The Vite plugin links this import edge before the React plugin runs. Generated
+code aliases the raw compiled export and creates its bridge once at module
+scope. A component that bails remains React. Consumer source must not import
+`bridge` or rename the component.
+
 The ownership rules are:
 
-- An ordinary React parent renders only the bridged wrapper.
+- An ordinary React parent renders the component through a direct relative JSX
+  import. The generated module renders its bridged wrapper.
 - A compiled parent imports and calls the original compiled component.
-- Use one bridge at the outer React-to-compiled seam, not one per descendant.
-- Never use a bridged wrapper inside a compiled tree.
-- Do not render a raw compiled component directly from React; it returns a DOM
-  value rather than a React element.
+- The generated code creates one bridge at the outer React-to-compiled seam.
+- A compiled tree always calls the raw compiled export.
 - Do not bridge third-party React components. The compiler creates React
   compatibility islands for them.
-- If both React and compiled consumers need the component, keep the raw export
-  for compiled callers and expose a distinctly named React seam.
-
-Keeping bridge() in a React-owned module also avoids common Fast Refresh rules
-that reject non-component exports beside a compiled component.
+- Namespace and member-expression JSX imports are not linkable. Use a direct
+  named or default import so the generated linker can own the seam.
 
 ## Treat diagnostics as execution decisions
 
@@ -230,10 +228,10 @@ After each boundary change:
    duplicate DOM. Compiled component-local state currently resets on HMR;
    surrounding React state must remain intact.
 
-Report the exact file boundary, raw and bridged exports, mode of every selected
-unit, accepted islands or bailouts, changed files, commands run, and browser
-behaviors verified. Do not expand the include set while behavior, diagnostics,
-or the production build is unresolved.
+Report the exact file boundary, generated React import adapters, mode of every
+selected unit, accepted islands or bailouts, changed files, commands run, and
+browser behaviors verified. Do not expand the include set while behavior,
+diagnostics, or the production build is unresolved.
 
 ## Whole-root migration is a later, explicit step
 

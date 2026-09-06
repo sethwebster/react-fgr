@@ -42,6 +42,7 @@ people learn to skip.
 | React interop both directions: React component inside compiled code (island), compiled component inside React (bridge), including reactive children and presence changes | `test/react-island.test.ts`, `test/differential/bridge.test.ts` |
 | Real ecosystem libraries end to end — zustand, jotai, valtio, Redux Toolkit, immer, TanStack Query/Table, SWR, react-hook-form, react-router, react-select, Radix, react-hot-toast, framer-motion (incl. `AnimatePresence` exit animations), react-use, usehooks-ts, react-i18next, date-fns | `test/ecosystem-*.test.ts` |
 | Cross-module compilation: relative hooks and components resolve by analysis, in any transform order | `test/cross-module.test.ts` |
+| Vite links direct named imports and default JSX imports from ordinary React modules to compiled exports in explicitly included files. The sibling manifest decides per export, so a component bailout stays React. The generated module owns the bridge; consumer source stays unchanged, including under Strict Mode and reactive prop updates | `test/vite-react-import-link.test.ts` (production Vite build and Chromium) |
 | Vite plugin with HMR that updates a compiled leaf without refreshing its React parent | `test/hmr.test.ts` (real Vite + Chromium) |
 | The composite demo app works in a real browser and compiled components run once | `test/ecosystem-demo.test.ts` (real Vite + Chromium) |
 | Performance against React 19 at v0.2.8: five significant wins (swap-rows 0.37×, select-row-10k 0.22×, remove-row 0.71×, append-1k 0.79×, partial-update-10k 0.87×), no significant losses, DOM-equivalence gate passing; create/replace at statistical parity under that run's conditions | `bench/results/2026-08-22T14-56-50-415Z` (M4 Pro; paired A/A `…T15-24-12-111Z-aa` passing) · prior baseline `…2026-08-17T21-20-11-078Z` |
@@ -313,8 +314,10 @@ people learn to skip.
   component, not the subtree.
 - **Transparent integration** (claiming relative dependencies automatically) is
   behind `experimentalTransparentIntegration` and backed only by the spike in
-  `prototype/transparent-integration`, whose own VERDICT says the linker is not
-  production shape yet.
+  `prototype/transparent-integration`, whose own VERDICT says automatic
+  ownership claiming is not production shape yet. Direct React import linking
+  for components already selected by an explicit include predicate is stable
+  and always enabled.
 - **Vite is the supported integration**, and the only one with HMR and the
   `react-fgr` resolve condition. The plugin also runs under Rollup unchanged and
   under esbuild through a small adapter (Phase 7). Both the Vite transform and

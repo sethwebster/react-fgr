@@ -3,6 +3,30 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-06 — Ship automatic explicit-edge linking as v0.2.32
+
+Decided: release the Vite linker correction in `react-fgr` 0.2.32. Keep
+`@react-fgr/next` at 0.1.14 because the failure and repair are in the Vite
+plugin. App source keeps its direct component imports; `bridge()` remains a
+generated implementation detail at those edges.
+
+## 2026-09-06 — Explicit include edges need automatic React linking
+
+Learned: `linkReactModule` already implements the no-source-change contract,
+but `src/vite.ts` ran it only with `experimentalTransparentIntegration`. Crew
+main at `a087fd2` supplied an explicit include predicate, so its React-owned
+`conversation-viewport.jsx` imported compiled children without generated
+adapters. Its production bundle reproduced React error #31 with an
+`HTMLButtonElement` from `AsyncButton`.
+
+Decided: run React import linking for every ordinary JSX/TSX module that imports
+a compiled export from a file selected by the explicit include predicate. Ask
+the sibling manifest for each imported export's mode so a bailout remains a
+plain React component. Keep automatic dependency claiming behind
+`experimentalTransparentIntegration`; known export ownership does not need
+that experiment. The abandoned Crew workaround added four source-level
+`bridge()` calls and was closed as PR #480.
+
 ## 2026-09-06 — Ship the local-helper compiler fix as v0.2.31
 
 Decided: release the direct-local-helper calling-convention fix in `react-fgr`
