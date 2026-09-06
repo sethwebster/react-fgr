@@ -159,6 +159,8 @@ class Emitter {
 /** Lowering-time mirror of the analyzer's environment. */
 interface LEnv {
   accessors: Set<string>;
+  /** Local view helper name -> implementation accepting a live argument tuple. */
+  viewFunctions: Map<string, string>;
   /** Reactive bindings represented by compact source records, not functions. */
   sources: Set<string>;
   /** Component prop locals that may be an accessor or compact source. */
@@ -176,20 +178,22 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
+  return { accessors: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const accessors = new Set(env.accessors);
   const sources = new Set(env.sources);
   const inputs = new Set(env.inputs);
+  const viewFunctions = new Map(env.viewFunctions);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
     sources.delete(name);
     inputs.delete(name);
+    viewFunctions.delete(name);
   }
-  return { ...env, accessors, sources, inputs };
+  return { ...env, accessors, sources, inputs, viewFunctions };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
@@ -262,17 +266,39 @@ function scopeDeclarations(
 
 /**
  * A view-returning function: a render prop, or a local JSX-returning helper.
- * Parameters bind plain per-invocation values, so they shadow any reactive
- * outer binding of the same name; leading `const`s scope like a list row's
- * (reactive ones as thunks that recompute per read). The produced view reads
- * the unit's reactive bindings live, so it updates fine-grained; the caller
- * re-invokes only when the arguments themselves change.
+ * Parameters shadow outer bindings. Local helpers accept a live argument tuple
+ * and resolve parameter patterns reactively; render props take plain values.
+ * Leading declarations scope like a list row's, with reactive values emitted
+ * as thunks. A local call site's produced view survives argument updates.
  */
 function emitViewCallback(callback: ViewCallback, env: LEnv, e: Emitter): t.ArrowFunctionExpression {
   const names = callback.params.flatMap((param) => patternNames(param));
   const inner = fork(env, [], names);
-  const params = callback.params.map((param) => expr(param as t.Node, inner, e)) as t.ArrowFunctionExpression["params"];
+  let params = callback.params.map((param) => expr(param as t.Node, inner, e)) as t.ArrowFunctionExpression["params"];
   const declarations: t.Statement[] = [];
+  if (callback.liveParams) {
+    const args = t.identifier(e.fresh("_$args"));
+    const values = t.identifier(e.fresh("_$params"));
+    // Resolve the original parameter patterns together. This retains defaults
+    // referring to earlier parameters, destructuring, rest, and function values.
+    const resolve = t.arrowFunctionExpression(params, t.arrayExpression(names.map((name) => t.identifier(name))));
+    const resolved = t.callExpression(resolve, [t.spreadElement(t.callExpression(args, []))]);
+    declarations.push(
+      t.variableDeclaration("const", [
+        t.variableDeclarator(values, t.callExpression(e.helper("computed"), [thunk(resolved)])),
+      ]),
+    );
+    params = [args];
+    for (const [index, name] of names.entries()) {
+      declarations.push(
+        t.variableDeclaration("const", [
+          t.variableDeclarator(t.identifier(name),
+            thunk(t.memberExpression(t.callExpression(values, []), t.numericLiteral(index), true))),
+        ]),
+      );
+      inner.accessors.add(name);
+    }
+  }
   for (const binding of callback.bindings) {
     const value = expr(binding.expr, inner, e);
     declarations.push(
@@ -524,11 +550,17 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "view-function": {
-      // Marked with `renderProp`, so a React island receiving it by name can
-      // wrap it into an element-producing callback; compiled callers just
-      // call it and materialize the returned view.
-      const fn = t.callExpression(e.helper("renderProp"), [emitViewCallback(binding.callback!, env, e)]);
-      return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
+      // Direct local calls use the live implementation. A render prop handed
+      // to another component retains the plain-value convention and marker.
+      const implementation = t.identifier(env.viewFunctions.get(binding.name)!);
+      const args = t.identifier(e.fresh("_$values"));
+      const fn = t.callExpression(e.helper("renderProp"), [
+        t.arrowFunctionExpression([t.restElement(args)], t.callExpression(implementation, [thunk(args)])),
+      ]);
+      return [
+        t.variableDeclaration("const", [t.variableDeclarator(implementation, emitViewCallback(binding.callback!, env, e))]),
+        t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)]),
+      ];
     }
 
     case "ref": {
@@ -1445,6 +1477,11 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       return t.stringLiteral(view.value);
 
     case "dynamic": {
+      if (view.localHelper && view.expr.type === "CallExpression" && view.expr.callee.type === "Identifier") {
+        const implementation = env.viewFunctions.get(view.expr.callee.name)!;
+        const args = view.expr.arguments.map((arg) => expr(arg, env, e)) as (t.Expression | t.SpreadElement)[];
+        return t.callExpression(t.identifier(implementation), [thunk(t.arrayExpression(args))]);
+      }
       const value = expr(view.expr, env, e);
       if (view.reactValue) return t.callExpression(e.compatHelper("reactValue"), [accessor(value, env)]);
       return view.reactive ? accessor(value, env) : value;
@@ -1830,6 +1867,9 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
 /** Bindings and effects must be emitted before the tail, so the env is complete when it runs. */
 function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   const statements: t.Statement[] = [];
+  for (const binding of ir.bindings) {
+    if (binding.kind === "view-function") env.viewFunctions.set(binding.name, e.fresh(`_$${binding.name}`));
+  }
   for (const binding of ir.bindings) statements.push(...emitBinding(binding, env, e, compactSources));
   for (const effect of ir.effects) statements.push(emitEffect(effect, env, e));
   return statements;
