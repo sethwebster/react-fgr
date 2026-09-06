@@ -172,8 +172,8 @@ export interface PluginOptions {
    */
   clientBoundary?: boolean;
   /**
-   * Prototype only: link React import edges automatically, claim relative
-   * component/hook dependencies, and enable accessor-backed hook spreads.
+   * Prototype only: claim relative component/hook dependencies automatically
+   * and enable accessor-backed hook spreads.
    * This is intentionally opt-in until ownership is tracked per export ABI.
    */
   experimentalTransparentIntegration?: boolean;
@@ -426,18 +426,20 @@ export default function reactFgr(options: PluginOptions = {}) {
 
       const [filename] = id.split("?");
       if (!isCompiled(filename)) {
-        if (!transparent || !/\.[jt]sx$/.test(filename) || filename.includes("node_modules")) return null;
+        if (!/\.[jt]sx$/.test(filename) || filename.includes("node_modules")) return null;
         const linked = linkReactModule(code, {
           filename,
           reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
-          isCompiledImport: (specifier) => {
+          isCompiledImport: (name, specifier) => {
             const target = resolveLocal(filename, specifier);
-            return target ? isCompiled(target) : false;
+            if (!target || !isCompiled(target)) return false;
+            const mode = siblings.componentsFor(filename)(name, specifier);
+            return mode !== null && mode !== "bailout";
           },
         });
         if (!linked) return null;
         if (options.logGraph) console.log(`\n${filename}\nreact adapters  ${linked.bridged.join(", ")}\n`);
-        return { code: linked.code, map: null };
+        return { code: linked.code, map: linked.map };
       }
 
       const compileOptions = {

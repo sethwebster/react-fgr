@@ -11,6 +11,7 @@ import { parse } from "@babel/parser";
 import generatorExports from "@babel/generator";
 import * as t from "@babel/types";
 import { identifierNames, uniqueName } from "./ast.js";
+import type { RawSourceMap } from "./index.js";
 
 // @babel/generator ships CJS; the default export lands one level deep under ESM.
 const generate = (generatorExports as unknown as { default?: typeof generatorExports }).default ?? generatorExports;
@@ -18,12 +19,13 @@ const generate = (generatorExports as unknown as { default?: typeof generatorExp
 export interface LinkReactModuleOptions {
   filename: string;
   reactCompatModule: string;
-  /** True when this import resolves to a module owned by react-fgr. */
-  isCompiledImport: (specifier: string) => boolean;
+  /** True when this imported component has the compiled calling convention. */
+  isCompiledImport: (name: string, specifier: string) => boolean;
 }
 
 export interface LinkReactModuleResult {
   code: string;
+  map: RawSourceMap;
   /** Local component names whose React interface was restored. */
   bridged: string[];
 }
@@ -58,7 +60,6 @@ export function linkReactModule(source: string, options: LinkReactModuleOptions)
 
   for (const statement of file.program.body) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue;
-    if (!options.isCompiledImport(statement.source.value)) continue;
 
     for (const specifier of statement.specifiers) {
       if (specifier.type === "ImportNamespaceSpecifier") continue;
@@ -66,6 +67,13 @@ export function linkReactModule(source: string, options: LinkReactModuleOptions)
 
       const publicName = specifier.local.name;
       if (!jsxTags.has(publicName)) continue;
+      const importedName =
+        specifier.type === "ImportDefaultSpecifier"
+          ? "default"
+          : specifier.imported.type === "Identifier"
+            ? specifier.imported.name
+            : specifier.imported.value;
+      if (!options.isCompiledImport(importedName, statement.source.value)) continue;
 
       const rawName = uniqueName(`_$fgr_raw_${publicName}`, occupied);
       specifier.local = t.identifier(rawName);
@@ -95,8 +103,14 @@ export function linkReactModule(source: string, options: LinkReactModuleOptions)
     t.variableDeclaration("const", declarations),
   );
 
-  const { code } = generate(file, { jsescOption: { minimal: true }, retainLines: false });
-  return { code, bridged };
+  const generated = generate(
+    file,
+    { jsescOption: { minimal: true }, retainLines: false, sourceMaps: true, sourceFileName: options.filename },
+    source,
+  );
+  const map = generated.map as RawSourceMap;
+  map.sourcesContent = map.sources.map(() => source);
+  return { code: generated.code, map, bridged };
 }
 
 /** Direct identifier tags only. Namespace/member imports remain an explicit prototype limit. */
