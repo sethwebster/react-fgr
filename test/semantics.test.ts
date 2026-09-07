@@ -1004,12 +1004,12 @@ describe("Suspense", () => {
     const view = mount(exports.App);
     expect(view.text).toBe("...");
 
-    // The loaded module is itself compiled: it receives accessor props.
-    load({ default: (props: any) => {
-      const el = document.createElement("b");
-      el.textContent = props.label();
-      return el;
-    }});
+    // The loaded module is itself compiled: it receives accessor props, and
+    // carries the mark the runtime dispatches on (#107).
+    const loaded = build(`
+      export function Widget({ label }) { return <b>{label}</b>; }
+    `);
+    load({ default: loaded.exports.Widget });
     await tick();
     expect(view.find("b").textContent).toBe("here");
     view.dispose();
@@ -1329,5 +1329,53 @@ describe("soundness", () => {
     `);
     expect(diagnostics.map((d) => d.code)).toContain("ref-in-view");
     expect(report[0].mode).toBe("compat");
+  });
+});
+
+// #107: what `lazy` loads decides how it runs. A compiled target is called;
+// a React one is islanded so its hooks run inside a React render.
+describe("lazy under a compiled parent, loading a React component", () => {
+  it("islands a bailout target with plain props and live updates", async () => {
+    const React = await import("react");
+    let load!: (mod: any) => void;
+    (globalThis as any).loadPanel = () => new Promise((r) => (load = r));
+    const { exports, code } = build(`
+      const Panel = lazy(loadPanel);
+      function App() {
+        const [count, setCount] = useState(1);
+        return (
+          <div>
+            <button id="bump" onClick={() => setCount(count + 1)}>bump</button>
+            <Suspense fallback={<p id="wait">...</p>}><Panel count={count} /></Suspense>
+          </div>
+        );
+      }
+    `);
+    expect(code).toContain('App[Symbol.for("react-fgr.compiled")] = true');
+    const view = mount(exports.App);
+    expect(view.find("#wait").textContent).toBe("...");
+
+    // An ordinary React component: it bailed, or was never compiled at all.
+    load({
+      default: function Panel({ count }: { count: number }) {
+        const [clicks, setClicks] = React.useState(0);
+        return React.createElement(
+          "p",
+          { id: "panel", onClick: () => setClicks(clicks + 1) },
+          `count ${count} clicks ${clicks}`,
+        );
+      },
+    });
+    await tick(3);
+    expect(view.container.querySelector("#wait")).toBeNull();
+    expect(view.find("#panel").textContent).toBe("count 1 clicks 0");
+
+    view.click("#bump");
+    await tick(3);
+    expect(view.find("#panel").textContent).toBe("count 2 clicks 0");
+    view.click("#panel");
+    await tick(3);
+    expect(view.find("#panel").textContent).toBe("count 2 clicks 1");
+    view.dispose();
   });
 });

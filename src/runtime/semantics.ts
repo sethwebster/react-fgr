@@ -62,8 +62,12 @@ import {
   claimDeferFirstRun,
   claimsActive,
   comment,
+  COMPILED,
   hostSlot,
   insert,
+  isCompiled,
+  island,
+  islandsMountable,
   ownSlots,
   setNodeHidden,
 } from "./dom.js";
@@ -941,15 +945,32 @@ export function Suspense(props: SuspenseProps): Child {
 
 type ComponentFn = (props: Record<string, unknown>) => Child;
 
-/** A lazily-loaded compiled component; suspends until the module arrives. */
+/**
+ * A lazily-loaded component in the compiled calling convention; suspends
+ * until the module arrives. What arrives decides how it runs: a compiled
+ * target is called, and a React one — a bailout, or a module outside the
+ * include set — is islanded, so its hooks run inside a React render (#107).
+ * The caller's props are one record in the compiled input convention either
+ * way; the island reads them to plain values as it renders.
+ */
 export function lazy(loader: () => PromiseLike<{ default: ComponentFn } | ComponentFn>): ComponentFn {
   let promise: PromiseLike<{ default: ComponentFn } | ComponentFn> | null = null;
-  return (props) => {
+  const component: ComponentFn = (props) => {
     promise ||= loader();
     const loaded = use(promise);
-    const component = (loaded as { default?: ComponentFn }).default ?? (loaded as ComponentFn);
-    return component(props);
+    const target = (loaded as { default?: ComponentFn }).default ?? (loaded as ComponentFn);
+    if (isCompiled(target)) return target(props);
+    if (!islandsMountable()) {
+      throw new Error(
+        `react-fgr: \`lazy\` loaded \`${(target as { name?: string }).name || "a component"}\`, which is a React component, ` +
+          "but no React compatibility runtime is loaded to render it. Compile that module (add it to the include predicate) " +
+          'or import "react-fgr/runtime/react" once so React islands can mount.',
+      );
+    }
+    return island(target, props) as unknown as Child;
   };
+  (component as any)[COMPILED] = true;
+  return component;
 }
 
 /* ------------------------------------------------------------------ */

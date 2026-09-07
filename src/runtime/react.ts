@@ -14,7 +14,7 @@
 import * as React from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
-import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
+import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, island, type IslandDescriptor, isIslandDescriptor, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
 import { warnOpaqueSelectors } from "./selector-transparency.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
@@ -310,32 +310,10 @@ const host = hostElement;
  * and are read inside an effect, so the island re-renders exactly when one of
  * the values it was given changes — which is what a React component expects.
  */
-/**
- * A foreign React component reference in compiled output. Rendered as one
- * coherent React element tree: nested foreign components stay React elements
- * (so libraries that introspect children — Routes, Radix, React.Children —
- * see what they expect), and compiled leaves are bridged in. Only the
- * outermost boundary mounts a React root.
- */
-const REACT_ISLAND = Symbol("react-island");
-
-interface IslandDescriptor {
-  [REACT_ISLAND]: true;
-  Component: React.ElementType;
-  props: Record<string, any>;
-  /**
-   * Where in the owner tree the descriptor was created — which is where its
-   * compiled context providers are. A provider's scope is open only while its
-   * children are being *produced*; by the time the descriptor is mounted it has
-   * closed, so the owner has to travel with the descriptor rather than be read
-   * at the mount point.
-   */
-  owner: unknown;
-}
-
-function isIslandDescriptor(value: unknown): value is IslandDescriptor {
-  return !!value && typeof value === "object" && (value as any)[REACT_ISLAND] === true;
-}
+// The descriptor itself lives in the DOM layer so the runtime's `lazy` can
+// island a React component it loaded without pulling React in; this module
+// is what knows how to render one.
+export { island };
 
 /** How the selector-transparency warning names an island (#93). */
 function islandLabel(descriptor: IslandDescriptor): string {
@@ -403,7 +381,8 @@ function toReactNode(value: unknown, owner: unknown): React.ReactNode {
 }
 
 function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.ReactElement {
-  const { Component, props } = descriptor;
+  const Component = descriptor.Component as React.ElementType;
+  const { props } = descriptor;
   const resolved: Record<string, any> = {};
   for (const key in props) {
     const value = props[key];
@@ -447,16 +426,6 @@ function toReactElement(descriptor: IslandDescriptor, owner: unknown): React.Rea
   return children === undefined
     ? React.createElement(Component, resolved)
     : React.createElement(Component, resolved, children);
-}
-
-/**
- * The compiler emits `island(Component, props)` for every foreign component
- * reference. Nested inside another island's props/children it is composed
- * into that island's element tree; at the outermost boundary it mounts a
- * React root. Both cases go through the same descriptor.
- */
-export function island(Component: React.ElementType, props: Record<string, any>): IslandDescriptor {
-  return { [REACT_ISLAND]: true, Component, props, owner: getOwner() };
 }
 
 /**
