@@ -1,6 +1,6 @@
 ---
 name: bench-progress
-description: Report benchmark progress every 2 minutes. Use whenever running `npm run bench`, `bench/driver/run.mjs` (including `--aa`), or `bench/driver/ab.mjs` — locally or on a dispatch worker. Triggers on "run the benchmark", "bench", "A/A control", "A/B", "re-run the bench", or dispatching benchmark work to another machine.
+description: "Report progress and archive results when running this repository’s bench or A/A/A/B driver."
 ---
 
 # Benchmark progress reporting
