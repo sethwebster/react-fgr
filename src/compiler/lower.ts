@@ -2038,6 +2038,27 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     );
   }
   const lowered = new Set(module.components.filter((c) => c.mode !== "bailout").map((c) => c.name));
+  // The runtime dispatches on this when a component arrives as a value it
+  // cannot type at build time — a `lazy` target above all. A lowered unit is
+  // called in the compiled convention; anything unmarked is React's and must
+  // be rendered by React (#107). Emitted at the module tail, so it runs after
+  // the hot-export reassignment and the mark lands on the stable proxy that
+  // importers hold under Vite dev.
+  for (const name of lowered) {
+    program.body.push(
+      t.expressionStatement(
+        t.assignmentExpression(
+          "=",
+          t.memberExpression(
+            t.identifier(name),
+            t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.compiled")]),
+            true,
+          ),
+          t.booleanLiteral(true),
+        ),
+      ),
+    );
+  }
 
   // What React-side code and the client boundary must bridge: the lowered
   // units, lazy components (compiled-convention from the runtime), and their

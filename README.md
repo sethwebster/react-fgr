@@ -753,6 +753,13 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   nearest boundary: React shows its fallback and hides the host, and the
   subtree is rebuilt once when every pending thenable has settled
   (`test/react-island.test.ts`, `test/vite-bridge-suspense.test.ts`);
+- a runtime `lazy` decides how to run what it loaded: the compiler marks every
+  lowered component, so a compiled target is called in the compiled
+  convention and an unmarked one — a bailout, or a module outside the include
+  set — is islanded and rendered by React, hooks included. A pure-native
+  application that lazy-loads a React component must import
+  `react-fgr/runtime/react` once so islands can mount; `lazy` names that
+  requirement in its error rather than calling the component;
 - fixtures must be render-count-agnostic: React re-runs a no-dependency Effect
   and re-attaches an inline ref callback on every parent render; there are no
   re-renders here;

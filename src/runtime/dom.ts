@@ -1355,6 +1355,61 @@ export function registerIslandMount(mount: (value: unknown) => Node | null): voi
   islandMount = mount;
 }
 
+/** True once the React compatibility runtime has registered how to mount an island. */
+export function islandsMountable(): boolean {
+  return islandMount !== null;
+}
+
+/**
+ * Marks a function the compiler lowered to the compiled calling convention
+ * (accessor props in, a view out). Anything without it that arrives where a
+ * component is expected at runtime — a `lazy` target, a component passed as
+ * data — is a React component and must be rendered by React, never called.
+ */
+export const COMPILED = Symbol.for("react-fgr.compiled");
+
+export function isCompiled(value: unknown): boolean {
+  return typeof value === "function" && (value as any)[COMPILED] === true;
+}
+
+/**
+ * A foreign React component reference in compiled output. Rendered as one
+ * coherent React element tree: nested foreign components stay React elements
+ * (so libraries that introspect children — Routes, Radix, React.Children —
+ * see what they expect), and compiled leaves are bridged in. Only the
+ * outermost boundary mounts a React root. The descriptor is plain data, so it
+ * can be created here without React; the compatibility runtime mounts it.
+ */
+export const REACT_ISLAND = Symbol("react-island");
+
+export interface IslandDescriptor {
+  [REACT_ISLAND]: true;
+  Component: unknown;
+  props: Record<string, any>;
+  /**
+   * Where in the owner tree the descriptor was created — which is where its
+   * compiled context providers are. A provider's scope is open only while its
+   * children are being *produced*; by the time the descriptor is mounted it has
+   * closed, so the owner has to travel with the descriptor rather than be read
+   * at the mount point.
+   */
+  owner: unknown;
+}
+
+export function isIslandDescriptor(value: unknown): value is IslandDescriptor {
+  return !!value && typeof value === "object" && (value as any)[REACT_ISLAND] === true;
+}
+
+/**
+ * The compiler emits `island(Component, props)` for every foreign component
+ * reference. Nested inside another island's props/children it is composed
+ * into that island's element tree; at the outermost boundary it mounts a
+ * React root. Both cases go through the same descriptor.
+ */
+export function island(Component: unknown, props: Record<string, any>): IslandDescriptor {
+  return { [REACT_ISLAND]: true, Component, props, owner: getOwner() };
+}
+
 /**
  * A slot's owner, when it is not the owner materializing it. A reactive child
  * is evaluated later — once its marker is in the document and a parent is

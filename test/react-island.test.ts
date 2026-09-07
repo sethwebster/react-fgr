@@ -820,4 +820,55 @@ describe("React Suspense over a bridged compiled subtree", () => {
     root.unmount();
     container.remove();
   });
+  // #107: the loaded module is itself a bailout. The bridge wraps the lazy
+  // wrapper, so the wrapper must island the React target rather than call it —
+  // its hooks have to run inside a React render, not a reactive scope.
+  it("renders a lazy bailout target through React, hooks included, under a bailed-out parent", async () => {
+    let load!: (mod: any) => void;
+    (globalThis as any).loadDialog = () => new Promise((resolve) => (load = resolve));
+    const { exports } = build(source);
+    const { createRoot } = await import("react-dom/client");
+    const React = await import("react");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const uncaught: unknown[] = [];
+    const onError = (event: ErrorEvent) => {
+      uncaught.push(event.error ?? event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", onError);
+
+    root.render(React.createElement(exports.App, { ready: true }));
+    await tick();
+    (container.querySelector("#open") as HTMLElement).dispatchEvent(new Event("click", { bubbles: true }));
+    await tick(3);
+    expect(container.querySelector("#loading")).not.toBeNull();
+
+    // Bails the honest way: a branch that does more than return.
+    const loaded = build(`
+      export function Dialog({ label }) {
+        const [clicks, setClicks] = useState(0);
+        if (label) { void 0; }
+        return <p className="dialog" onClick={() => setClicks(clicks + 1)}>the {label} dialog mounted {clicks}</p>;
+      }
+    `);
+    expect(loaded.report).toEqual([{ name: "Dialog", kind: "component", mode: "bailout" }]);
+    load({ default: loaded.exports.Dialog });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await tick(3);
+
+    expect(container.querySelector("#loading")).toBeNull();
+    const dialog = container.querySelector(".dialog") as HTMLElement;
+    expect(dialog.textContent).toBe("the lazy dialog mounted 0");
+    dialog.dispatchEvent(new Event("click", { bubbles: true }));
+    await tick(3);
+    expect((container.querySelector(".dialog") as HTMLElement).textContent).toBe("the lazy dialog mounted 1");
+    expect(uncaught).toEqual([]);
+
+    root.unmount();
+    container.remove();
+    window.removeEventListener("error", onError);
+  });
 });
+

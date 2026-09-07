@@ -3,6 +3,38 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-07 — `lazy` dispatches on what it loaded (#107)
+
+Learned: #105's fix covered suspension only. The runtime's `lazy` always
+*called* its target in the compiled convention, which is wrong the moment the
+loaded module is a bailout or was never compiled: its React hooks then run
+inside a reactive scope with no dispatcher, React #321. Nothing at runtime
+distinguished a lowered function from a React component, and the compiler
+cannot see through a dynamic `import()` to decide statically.
+
+Decided: the compiler marks every lowered component with
+`Symbol.for("react-fgr.compiled")` at the module tail — after the hot-export
+reassignment, so the mark lands on the stable proxy under Vite dev — and
+`lazy` calls a marked target while islanding an unmarked one. The island
+descriptor moved from `runtime/react.ts` to `runtime/dom.ts` so `lazy` can
+create one without pulling React in; `react.ts` re-exports `island`. A
+bridged lazy wrapper returning a descriptor is already composed by
+`ReactiveChildren` (`containsDescriptor`), and a native parent mounts it
+through the registered island hook, so no seam code changed. Rejected:
+resolving the loader's `import()` specifier statically — only the common
+loader shapes are analyzable, and the mixed native/bailout case needs the
+runtime decision anyway. Rejected: dynamically importing the compat runtime
+from `lazy` when an unmarked target arrives — it would emit a React chunk for
+every pure-native consumer; instead `lazy` throws a named error telling the
+user to include the module or import `react-fgr/runtime/react` once.
+
+Learned: a hand-written compiled-convention stub in a test is now a React
+component to the runtime. `test/semantics.test.ts` "suspends on a lazy
+component" had to build its target with the compiler instead.
+
+Deferred: `dynamicTag` still islands every non-string tag, including a
+compiled component passed as data; it could now dispatch on the same mark.
+
 ## 2026-09-07 — A bridge suspends through React's Suspense (#105)
 
 Learned: the bailout path already resolves `Suspense` and the hooks to React,
