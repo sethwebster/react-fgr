@@ -696,3 +696,128 @@ describe("a package member named Provider", () => {
     view.dispose();
   });
 });
+
+// #105: a bailed-out parent renders a runtime `lazy` component under React's
+// own Suspense. The bridge mounts the compiled subtree after React commits, so
+// the thenable the loader throws has no React render to suspend and no
+// compiled boundary to catch it.
+describe("React Suspense over a bridged compiled subtree", () => {
+  const source = `
+    const Dialog = lazy(loadDialog);
+    function App({ ready }) {
+      if (ready) { void 0; }
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button id="open" onClick={() => setOpen(true)}>open</button>
+          <section id="conditional">
+            {open ? <Suspense fallback={<p id="loading">loading</p>}><Dialog label="lazy" /></Suspense> : null}
+          </section>
+        </div>
+      );
+    }
+  `;
+
+  it("bails the parent, bridges the lazy child, and leaves Suspense to React", () => {
+    (globalThis as any).loadDialog = () => new Promise(() => {});
+    const { code, report } = build(source);
+    expect(report).toEqual([{ name: "App", kind: "component", mode: "bailout" }]);
+    expect(code).toContain("React.createElement(React.Suspense");
+    expect(code).toContain("const _$bridge_Dialog = bridge(Dialog)");
+  });
+
+  it("shows React's fallback while the loader is pending and mounts the child when it settles", async () => {
+    let load!: (mod: any) => void;
+    (globalThis as any).loadDialog = () => new Promise((resolve) => (load = resolve));
+    const { exports } = build(source);
+    const { createRoot } = await import("react-dom/client");
+    const React = await import("react");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const uncaught: unknown[] = [];
+    const onError = (event: ErrorEvent) => {
+      uncaught.push(event.error ?? event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    const onRejection = (event: PromiseRejectionEvent) => {
+      uncaught.push(event.reason);
+      event.preventDefault();
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+
+    root.render(React.createElement(exports.App, { ready: true }));
+    await tick();
+    (container.querySelector("#open") as HTMLElement).dispatchEvent(new Event("click", { bubbles: true }));
+    await tick();
+    await tick();
+
+    expect(container.querySelector("#loading")).not.toBeNull();
+    expect(container.querySelector(".dialog")).toBeNull();
+
+    // The loaded module is itself compiled, as `dialog.jsx` is in the report.
+    const loaded = build(`
+      export function Dialog({ label }) {
+        return <p className="dialog">the {label} dialog mounted</p>;
+      }
+    `);
+    load({ default: loaded.exports.Dialog });
+    // React throttles a fallback-to-content reveal (FALLBACK_THROTTLE_MS).
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await tick();
+
+    expect(container.querySelector("#loading")).toBeNull();
+    const dialog = container.querySelector(".dialog") as HTMLElement;
+    expect(dialog.textContent).toBe("the lazy dialog mounted");
+    expect(dialog.checkVisibility?.() ?? true).toBe(true);
+    expect((dialog.closest("fgr-children") as HTMLElement).style.display).toBe("contents");
+    expect(uncaught).toEqual([]);
+
+    root.unmount();
+    container.remove();
+    window.removeEventListener("error", onError);
+    window.removeEventListener("unhandledrejection", onRejection);
+  });
+
+  it("suspends a bridged compiled `use()` through React's boundary, under Strict Mode, once", async () => {
+    let resolveData!: (value: string) => void;
+    const data = new Promise<string>((resolve) => (resolveData = resolve));
+    (globalThis as any).loadData = () => data;
+    const { exports, report } = build(`
+      function Reader() {
+        const value = use(loadData());
+        return <b id="value">{value}</b>;
+      }
+    `);
+    expect(report).toEqual([{ name: "Reader", kind: "component", mode: "native" }]);
+    const { createRoot } = await import("react-dom/client");
+    const React = await import("react");
+    const BridgedReader = bridge(exports.Reader);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    root.render(
+      React.createElement(
+        React.StrictMode,
+        null,
+        React.createElement(React.Suspense, { fallback: React.createElement("i", { id: "wait" }, "wait") },
+          React.createElement(BridgedReader)),
+      ),
+    );
+    await tick();
+    expect(container.querySelector("#wait")).not.toBeNull();
+    expect(container.querySelector("#value")).toBeNull();
+
+    resolveData("arrived");
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await tick();
+    expect(container.querySelector("#wait")).toBeNull();
+    expect(container.querySelectorAll("#value")).toHaveLength(1);
+    expect(container.querySelector("#value")!.textContent).toBe("arrived");
+
+    root.unmount();
+    container.remove();
+  });
+});

@@ -3,6 +3,48 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-09-07 — A bridge suspends through React's Suspense (#105)
+
+Learned: the bailout path already resolves `Suspense` and the hooks to React,
+but `lazy` is rewritten module-wide to the runtime's, and the runtime's `lazy`
+suspends by throwing from `use(promise)`. Under a bridge that throw happens in
+the mount microtask after React's commit, where no React render can catch it
+and no compiled boundary exists: `Uncaught [object Promise]`, empty host, no
+retry. `test/vite-bridge-suspense.test.ts` reproduces the issue's exact shape
+(cross-module-hook bailout, `lazy` under React's `Suspense`) in a production
+Vite build under Strict Mode and times out waiting for the fallback without
+the fix.
+
+Decided: fix the seam in the runtime, not the compiler. `ReactiveChildren`
+installs a thenable catcher on the compiled root — the runtime Suspense's
+register/settle protocol — and holds one gate promise per episode in React
+state that the render re-throws with `React.use`. React shows its fallback and
+hides the host by tearing the bridge's layout effect down, which disposes the
+attempt; the gate settles once every sink has and the effect's replay on
+reveal rebuilds the subtree with the thenables resolved. This also covers any
+compiled `use(promise)` at the root of a bridged subtree, not only `lazy`.
+Rejected: resolving `lazy` per consumer to `React.lazy` in bailouts — a
+`React.lazy` over a compiled module would still need the bridge, and a module
+consumed by both a native and a bailed unit needs two values one binding cannot
+hold. Rejected: a compiled-side `hideOwner`/`revealOwner` in the bridge — React
+disposes the mount on hide, so the first cut deadlocked with a gate the
+cancelled attempt never released; the settle now releases React regardless.
+
+Deferred: a compiled `lazy` whose loaded module is not in the include set
+still receives accessor props it cannot read; the compiler assumes lazy loads
+compiled code. Also deferred: a bridged subtree that suspends while adopting
+server markup retries without re-claiming the server's nodes. Neither is on
+#105's path.
+
+Learned: `test/ecosystem-ui.test.ts` "headless table hook (island)" failed in
+two of four full-suite runs with `table` undefined at setup, only while the
+new Chromium regression ran alongside; the unpatched runtime, the patched
+runtime without that file, and eight later full runs with it all passed. The
+top-level hook island path (`sharedRoot().mount` under `flushWhenAllowed`)
+is untouched by this change, so this is a pre-existing load-sensitive flake
+in that test, not a regression. Deferred: instrumenting why the shared
+root's synchronous first render is skipped under load.
+
 ## 2026-09-06 — Ship automatic explicit-edge linking as v0.2.32
 
 Decided: release the Vite linker correction in `react-fgr` 0.2.32. Keep

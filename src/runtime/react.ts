@@ -28,13 +28,19 @@ import {
 import {
   type Accessor,
   batch,
+  captureTransitionState,
   commitEffects,
   computed,
   createRoot,
+  disposeOwner,
   effectOwned,
   getContext,
   getOwner,
+  isTransitionCommit,
   onCleanup,
+  retryNode,
+  setCatcher,
+  trackTransitionThenable,
   runTrackedWithOwner,
   runWithOwner,
   readInput,
@@ -55,6 +61,7 @@ import {
   type Context,
   type ContextEntry,
   isContextEntry,
+  isThenable,
   adoptReactContext,
   reactContextValues,
   REACT_CONTEXT_SEAM,
@@ -747,6 +754,10 @@ function ReactiveChildren({
   }, []);
   const [nested, setNested] = React.useState<Nested[]>([]);
   const [composed, setComposed] = React.useState<React.ReactNode>(undefined);
+  // A thenable the compiled subtree threw past every compiled boundary. Held
+  // here and re-thrown from this render so React's own Suspense — the only
+  // boundary left above a bridge — shows its fallback and retries (#105).
+  const [suspended, setSuspended] = React.useState<PromiseLike<unknown> | null>(null);
   const [projectionVersion, bumpProjection] = React.useReducer((version: number) => version + 1, 0);
   const projection = React.useRef<ReactProjectionStore | null>(null);
   const projectionAccessor = React.useRef(serverAccessor);
@@ -984,9 +995,77 @@ function ReactiveChildren({
       if (cancelled) return;
       runWithOwner(owner, () => {
         dispose = createRoot((d) => {
+          // The compiled subtree sets up after React committed this host, so a
+          // thenable thrown here — a `lazy` loader, a `use(promise)` — has no
+          // React render to suspend and, with no compiled Suspense between it
+          // and the seam, no catcher either. This is that catcher: the same
+          // register/settle protocol the runtime's Suspense runs, with React's
+          // boundary as the thing that shows the fallback and hides the host.
+          // React hides by tearing this layout effect down, which disposes
+          // the attempt; the gate it holds settles once every sink has, and
+          // the effect's replay on reveal rebuilds the subtree with the
+          // thenables resolved.
+          let contentEffect: unknown = null;
+          let revealed = false;
+          let pendingCount = 0;
+          let gate: PromiseLike<unknown> | null = null;
+          let releaseGate: (() => void) | null = null;
+          const waiting = new Map<object, Set<unknown>>();
+          const register = (thenable: PromiseLike<unknown>, node: unknown) => {
+            const key = thenable as object;
+            const nodes = waiting.get(key);
+            if (nodes) {
+              nodes.add(node);
+              return;
+            }
+            const targets = new Set([node]);
+            waiting.set(key, targets);
+            const transition = isTransitionCommit();
+            const priority = captureTransitionState();
+            // After reveal, a Transition keeps the content visible and retries
+            // in its own priority once settled, as under a compiled boundary.
+            const preserve = revealed && transition;
+            if (!preserve && pendingCount++ === 0) {
+              // One gate per episode: React holds a single thenable, and it
+              // must not settle until every sink that suspended has.
+              const episode = new Promise<void>((resolve) => (releaseGate = resolve));
+              gate = episode;
+              setSuspended(episode);
+            }
+            const settle = () => {
+              waiting.delete(key);
+              batch(() => {
+                // A disposed attempt has nothing to retry, but React is still
+                // waiting on the gate and must be released to replay the mount.
+                if (!cancelled) {
+                  // Before the first reveal, an incomplete render commits
+                  // nothing and the retry re-creates the content from scratch.
+                  if (revealed) {
+                    for (const target of targets) retryNode(target, priority);
+                  } else {
+                    retryNode(contentEffect, priority);
+                  }
+                }
+                if (!preserve && --pendingCount === 0) {
+                  const finished = gate;
+                  gate = null;
+                  releaseGate?.();
+                  releaseGate = null;
+                  setSuspended((current) => (current === finished ? null : current));
+                }
+              });
+            };
+            thenable.then(settle, settle);
+            if (transition) trackTransitionThenable(thenable);
+          };
           scope(() => {
             setContext(REACT_HOST, hostApi);
             setContext(REACT_CONTEXT_SEAM, seam.current!.seam);
+            setCatcher((thrown, node) => {
+              if (!isThenable(thrown)) return false;
+              register(thrown, node);
+              return true;
+            });
             // One tracked evaluation per change: a conditional in island
             // children must re-render when its condition changes, exactly as
             // it would under a compiled parent. Children that resolve to
@@ -996,13 +1075,25 @@ function ReactiveChildren({
             let composedChildren = false;
             const build = () =>
               insert(container, () => {
-                const produced = accessor();
-                if (!composedChildren && containsDescriptor(produced)) composedChildren = true;
-                if (!composedChildren) return produced as any;
-                // Compiled providers standing between this seam and here are
-                // re-provided; those above it React already has.
-                setComposed(withContexts(toReactNode(produced, owner), compiledContexts()));
-                return null;
+                contentEffect = getOwner();
+                return scope(() => {
+                  const root = getOwner();
+                  const produced = accessor();
+                  if (pendingCount === 0) revealed = true;
+                  if (!revealed) {
+                    // A nested sink suspended while this content was being
+                    // built: commit nothing, as React does, and let the retry
+                    // rebuild it once the thenable settles.
+                    disposeOwner(root);
+                    return null;
+                  }
+                  if (!composedChildren && containsDescriptor(produced)) composedChildren = true;
+                  if (!composedChildren) return produced as any;
+                  // Compiled providers standing between this seam and here are
+                  // re-provided; those above it React already has.
+                  setComposed(withContexts(toReactNode(produced, owner), compiledContexts()));
+                  return null;
+                });
               });
             // Markup already inside the host is what a server render of this
             // same subtree left there, so adopt it rather than build a second
@@ -1036,6 +1127,11 @@ function ReactiveChildren({
       queueMicrotask(release);
     };
   }, [accessor, hostApi, owner, serverAccessor]);
+
+  // Thrown from render, where React's Suspense can see it. The host below has
+  // already committed, so React hides it in place and reveals it on settle;
+  // the compiled retry has run by then, because the gate settles after it.
+  if (suspended) React.use(suspended);
 
   return React.createElement(
     React.Fragment,

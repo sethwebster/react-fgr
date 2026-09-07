@@ -88,7 +88,7 @@ export function spreadAccessors<T extends object>(source: Accessor<T>): { [K in 
   return projected as { [K in keyof T]: Accessor<T[K]> };
 }
 
-function isThenable(value: unknown): value is PromiseLike<unknown> {
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
   return !!value && typeof (value as any).then === "function";
 }
 
