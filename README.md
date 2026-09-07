@@ -747,6 +747,12 @@ traces and DOM. Known, deliberate divergences of the fine-grained model:
   layout and passive Effects precede the compiled children's, and Strict Mode
   does not double-invoke compiled Effects; update, deletion, remount, and root
   unmount match React's order (`test/differential/bridge.test.ts`);
+- a thenable that escapes every compiled boundary inside a bridged subtree —
+  a runtime `lazy` rendered by a bailed-out parent under React's `Suspense`,
+  or a compiled `use(promise)` at the bridge root — suspends through React's
+  nearest boundary: React shows its fallback and hides the host, and the
+  subtree is rebuilt once when every pending thenable has settled
+  (`test/react-island.test.ts`, `test/vite-bridge-suspense.test.ts`);
 - fixtures must be render-count-agnostic: React re-runs a no-dependency Effect
   and re-attaches an inline ref callback on every parent render; there are no
   re-renders here;
