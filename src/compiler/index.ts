@@ -7,6 +7,8 @@ import { setKeepLocations } from "./ast.js";
 import { injectViteHmr } from "./hmr.js";
 import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
 import type { ComponentIR, Diagnostic, HookIR, HookSignature, Mode, ModuleIR, View } from "./ir.js";
+import type { ExternalSourceConfig } from "./external.js";
+export type { ExternalSourceConfig, ExternalExport, ExternalImportResolver } from "./external.js";
 
 export * from "./ir.js";
 export { analyzeModule, localHookReferencesOf, nameAnonymousDefaults, type LocalHookReference } from "./analyze.js";
@@ -44,10 +46,15 @@ export type { HookSignature } from "./ir.js";
 const generate = (generatorExports as unknown as { default?: typeof generatorExports }).default ?? generatorExports;
 
 export interface CompileOptions {
+  /** Experimental, opt-in external property reads. No library-specific semantics. */
+  externalSources?: ExternalSourceConfig[];
+  /** Build-time provenance for factories and stores imported from other modules. */
+  resolveExternalImport?: import("./external.js").ExternalImportResolver;
   filename?: string;
   /** Module specifier the emitted code imports the runtime from. */
   runtimeModule?: string;
-  /** Emit `const {...} = __rt` instead of an import. Used for embedding and tests. */
+  /** Emit runtime helpers from __rt instead of imports. Adapter setup exports
+   * use __rt.externalModules[module][export]. Used for embedding and tests. */
   inject?: boolean;
   /** Module specifier for the React compatibility boundary, used by bailouts. */
   reactCompatModule?: string;
@@ -150,6 +157,8 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const file = parseModule(source, options.filename);
   const localHookReferences = localHookReferencesOf(file.program);
   const ir = analyzeModule(file.program, {
+    externalSources: options.externalSources,
+    resolveExternalImport: options.resolveExternalImport,
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
@@ -157,6 +166,12 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   });
 
   enforceConventionConsistency(ir, file.program);
+
+  for (const component of ir.components) {
+    if (component.mode === "bailout" && component.bindings.some((binding) => binding.kind === "external")) {
+      throw new Error(`react-fgr external reads: ${component.name} cannot fall back to React with compiler-only values; resolve its compilation errors first`);
+    }
+  }
 
   // Read the exported modes off the analyzed program before lowering rewrites
   // it: a client boundary republishes its exports through bridges, and the
@@ -640,6 +655,9 @@ function describeUnit(unit: ComponentIR, view: View | null): string[] {
 
   for (const binding of unit.bindings) {
     switch (binding.kind) {
+      case "external":
+        lines.push(`  external    ${binding.name} <- ${binding.root}.${binding.path?.join(".") ?? "[dynamic]"}${binding.operation === "keys" ? " (keys)" : ""}`);
+        break;
       case "signal":
         lines.push(`  signal      ${binding.name}`);
         break;

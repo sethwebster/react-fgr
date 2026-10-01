@@ -6,6 +6,7 @@
  */
 
 import * as t from "@babel/types";
+import { externalReadsOf, externalScopeOf, type ExternalScope, type ExternalSourceConfig } from "./external.js";
 import { defersWork, freeIdentifiers, identifierNames, isReferencePosition, patternNames, propsKeyOf, uniqueName, walk } from "./ast.js";
 import { abiMismatch, resolveExternalHook, type ManifestSet } from "./manifest.js";
 import { INERT_REACT_EXPORTS, KNOWN_REACT_EXPORTS, REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
@@ -417,6 +418,7 @@ class Env {
 
 /** Module-level resolution info: what a capitalized JSX tag can legally be. */
 export interface ModuleScope extends ReactScope {
+  external?: ExternalScope;
   /** Function components compiled in this module. */
   locals: Set<string>;
   /** Local class components — React code, mounted as islands. */
@@ -4912,11 +4914,19 @@ function analyzeComponent(
 
   const source = bodyOf(fn, ctx);
   const normalized = rest && source ? normalizeRestReads(source, ctx, env, rest.local, rest.excluded) : null;
-  const body = normalized ?? source;
+  const external = (normalized ?? source) && module.external
+    ? externalReadsOf((normalized ?? source)!, fn.params, module.external, module.fresh)
+    : null;
+  const body = external?.body ?? normalized ?? source;
+  for (const binding of external?.bindings ?? []) {
+    if (binding.path) env.accessors.add(binding.name);
+    else env.reactiveFunctions.set(binding.name, { snapshots: [], propSnapshots: [] });
+  }
   if (body && env.usesPropsObject) validateWholePropsObjectUses(body, ctx, env);
   const result = body
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
+  if (external) result.bindings.unshift(...external.bindings);
   const view = buildView(result, ctx);
   verifyUnitViewClaims(env, result.statements, ctx);
   if (body) verifyReactValueClaims(env, body, ctx);
@@ -6560,6 +6570,8 @@ export function analyzeModule(
   program: t.Program,
   options: {
     manifests?: ManifestSet;
+    externalSources?: ExternalSourceConfig[];
+    resolveExternalImport?: import("./external.js").ExternalImportResolver;
     resolveLocalHook?: ModuleScope["resolveLocalHook"];
     resolveLocalComponent?: ModuleScope["resolveLocalComponent"];
     resolveLocalBoundary?: ModuleScope["resolveLocalBoundary"];
@@ -6637,6 +6649,7 @@ export function analyzeModule(
 
   const module: ModuleScope = {
     ...scope,
+    external: options.externalSources?.length ? externalScopeOf(program, options.externalSources, options.resolveExternalImport) : undefined,
     locals: localComponents,
     reactUnits: new Set(survey.reactUnits),
     reactValueFunctions: new Set(survey.reactValueFunctions),
@@ -6682,6 +6695,7 @@ export function analyzeModule(
   reportUnhandledReactImports(program, diagnostics);
 
   return {
+    external: module.external,
     components,
     hooks: hookResults,
     classComponents: survey.reactUnits,

@@ -3,6 +3,17 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-10-01 — Share external-source analysis with lowering
+
+- Learned: lowering repeated import provenance already resolved by analysis. Carry that policy in the IR instead; a resolver-count regression fails with two calls before the change and passes with one. The policy map also replaces the redundant root-name set.
+- Decided: static and dynamic reference readers share a `.read` operation. Lowering needs one reader declaration per dynamic source, not a second reader and a name-or-boolean map. Keep resource ownership and the prepared static fast path intact; remove accessor wrappers and duplicate descriptor lookups rather than redesign binding lifetimes.
+
+## 2026-10-01 — Opt-in external state sources
+
+- Learned: forwarding needs unbound path references; only final consumption may retain a library binding. Consumer-owned resource scopes preserve subscriptions across executions and release paths no longer read. Canonicalize value aliases before binding identity, and keep native methods/metadata separate from value paths.
+- Decided: source-only provenance follows ordinary store modules and barrels without claiming their JSX ownership. Watch those metadata dependencies even when discovery fails so source edits can recover compilation.
+- Deferred: a selector-binding contract. Forwarded `||` / `??` requires explicit reads on external left operands; a runtime guard rejects unconsumed references before subscribing because their object/primitive/null shape is unknown. This preserves the narrow path contract. Native selectors isolate their own tracking at the library boundary; adapters own notification batching and mutation semantics.
+
 ## 2026-09-07 — `lazy` dispatches on what it loaded (#107)
 
 Learned: #105's fix covered suspension only. The runtime's `lazy` always

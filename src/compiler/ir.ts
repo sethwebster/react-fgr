@@ -7,6 +7,7 @@
  */
 
 import type * as t from "@babel/types";
+import type { ExternalScope } from "./external.js";
 
 export type Mode = "native" | "compat" | "bailout";
 
@@ -26,6 +27,7 @@ export interface Diagnostic {
 /* ------------------------------------------------------------------ */
 
 export type Binding =
+  | ExternalBinding
   | SignalBinding
   | DerivedBinding
   | ConstBinding
@@ -36,6 +38,18 @@ export type Binding =
   | RenderEffectBinding
   | HookBinding
   | RawBinding;
+
+/** A library-owned accessor or a reactive reader accepting a dynamic path. */
+export interface ExternalBinding {
+  kind: "external";
+  name: string;
+  root: string;
+  /** null denotes a reader called with the path at the point of consumption. */
+  path: string[] | null;
+  operation: "value" | "keys";
+  /** Source-specific explicit value methods; forwarded calls belong to the adapter. */
+  readMethods?: string[];
+}
 
 /** `const [x, setX] = useState(init)` */
 export interface SignalBinding {
@@ -497,6 +511,8 @@ export interface ParamBinding {
 }
 
 export interface ModuleIR {
+  /** Analyzed source provenance and policy, shared unchanged with lowering. */
+  external?: ExternalScope;
   components: ComponentIR[];
   hooks: HookIR[];
   /** Local class components (kept on React, mounted as islands). */

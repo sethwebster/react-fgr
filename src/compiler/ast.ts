@@ -307,6 +307,12 @@ export function freeIdentifiers(root: t.Node, propsName?: string): FreeIdentifie
 }
 
 export interface RewriteEnv {
+  externalReads?: boolean;
+  externalObjectKeys?: boolean;
+  externalReadMethods?: ReadonlySet<string>;
+  externalMethods?: ReadonlySet<string>;
+  isExternalReference?(name: string): boolean;
+  externalMethodRead?(name: string, method: string): boolean;
   /** The local identifier for a runtime helper (aliased when the source occupies the name). */
   helper(name: string): t.Identifier;
   /** A local name free of collisions with the source, stable per prefix. */
@@ -342,8 +348,14 @@ export interface RewriteEnv {
 }
 
 /** Deep-clones `node` and rewrites reactive reads/writes into runtime form. */
-export function rewrite<T extends t.Node>(node: T, env: RewriteEnv): T {
-  return rewriteNode(node, env, true);
+export function rewrite<T extends t.Node>(node: T, env: RewriteEnv, referenceResult = false): T {
+  return rewriteNode(node, env, true, undefined, referenceResult);
+}
+
+function hasReactiveRoot(expression: t.Node, env: RewriteEnv, scope: ScopeChain): boolean {
+  while (t.isMemberExpression(expression)) expression = expression.object;
+  return t.isIdentifier(expression) && !scope.has(expression.name) &&
+    (env.isAccessor(expression.name) || expression.name === env.propsName);
 }
 
 /**
@@ -361,12 +373,35 @@ export function setKeepLocations(on: boolean): void {
   keepLocations = on;
 }
 
-function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean, outerScope?: ScopeChain): T {
+function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean, outerScope?: ScopeChain, referenceResult = false): T {
   // Recursive setter arguments are already inside that clone and are therefore
   // rewritten in place.
   let result = (clone ? t.cloneNode(node, true, !keepLocations) : node) as T;
+  const references = new Set<t.Node>();
+  const preserve = (node: t.Node) => {
+    references.add(node);
+    if (t.isConditionalExpression(node)) { preserve(node.consequent); preserve(node.alternate); }
+    else if (t.isLogicalExpression(node)) preserve(node.right);
+    else if (t.isSequenceExpression(node)) preserve(node.expressions[node.expressions.length - 1]);
+    else if (t.isTSAsExpression(node) || t.isTSTypeAssertion(node) || t.isTSSatisfiesExpression(node) || t.isTSNonNullExpression(node) || t.isParenthesizedExpression(node)) preserve(node.expression);
+  };
+  if (referenceResult) preserve(result);
+  const consume = (value: t.Expression, original: t.Node) => {
+    if (!env.externalReads || references.has(original)) return value;
+    return t.callExpression(env.helper("externalValue"), [value]);
+  };
   walk(result, {
     enter(current, parent, key, replace, scope) {
+      if (env.externalReads && references.has(current) && t.isLogicalExpression(current) && current.operator !== "&&") {
+        // Selecting an external object needs a presence dependency as well as
+        // the eventual leaf. The path contract deliberately does not bind that
+        // intermediate value; require an explicit read before forwarding it.
+        replace(t.logicalExpression(current.operator,
+          t.callExpression(env.helper("externalFallback"), [rewriteNode(current.left, env, false, scope, true)]),
+          rewriteNode(current.right, env, false, scope, true),
+        ));
+        return false;
+      }
       // `{ count }` must become `{ count: count() }`, not stay shorthand.
       if (current.type === "ObjectProperty" && current.shorthand && current.key.type === "Identifier") {
         current.shorthand = false;
@@ -379,11 +414,81 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean,
       if (propKey !== null) {
         if (env.isHandlerProp?.(propKey)) return false;
         const snapshot = env.propSnapshots?.get(propKey);
-        replace(
+        replace(consume(
           snapshot
             ? t.identifier(snapshot)
             : t.callExpression(env.helper("readInput"), [current as t.Expression]),
-        );
+          current,
+        ));
+        return false;
+      }
+
+      if (env.externalReads && t.isCallExpression(current) && t.isMemberExpression(current.callee) &&
+        hasReactiveRoot(current.callee.object, env, scope)) {
+        const callee = current.callee;
+        const name = !callee.computed && t.isIdentifier(callee.property) ? callee.property.name
+          : t.isStringLiteral(callee.property) ? callee.property.value : undefined;
+        if (name && (env.externalReadMethods?.has(name) || env.externalMethods?.has(name))) {
+          const reader = t.isIdentifier(callee.object) ? callee.object.name
+            : t.isCallExpression(callee.object) && t.isIdentifier(callee.object.callee) ? callee.object.callee.name : undefined;
+          if (reader && env.externalMethodRead?.(reader, name) && env.isExternalReference?.(reader)) {
+            if (current.arguments.length) throw new Error("react-fgr external reads: configured read methods currently require zero arguments");
+            // Known source reads use the same prepared/direct reader as bare
+            // consumption. An explicit read materializes even when forwarded.
+            replace(rewriteNode(callee.object, env, false, scope));
+          } else {
+            const receiver = rewriteNode(callee.object, env, false, scope, true) as t.Expression;
+            // Forwarded inputs may originate in different libraries. Let the
+            // registered adapter decide the method's meaning, including reads.
+            const method = t.callExpression(env.helper("externalMethod"), [receiver, t.stringLiteral(name)]);
+            replace(t.callExpression(method, current.arguments.map((arg) => rewriteNode(arg, env, false, scope)) as t.CallExpression["arguments"]));
+          }
+          return false;
+        }
+      }
+
+      // A reactive input can carry an external object reference across any
+      // number of compiled prop/alias boundaries. Ordinary objects retain JS
+      // property semantics. This is opt-in and does not inspect library types.
+      if (env.externalReads && t.isMemberExpression(current) && hasReactiveRoot(current, env, scope) &&
+        !((t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) && key === "callee") &&
+        !(t.isAssignmentExpression(parent) && key === "left") && !t.isUpdateExpression(parent) &&
+        !(t.isUnaryExpression(parent) && parent.operator === "delete")) {
+        // Only fuse static suffixes. Dynamic keys must retain their original
+        // evaluation order relative to ordinary getters and null failures.
+        const suffix: string[] = [];
+        let base: t.Expression | t.Super = current;
+        while (t.isMemberExpression(base) && propsKeyOf(base, env.propsName, scope) === null) {
+          const part = !base.computed && t.isIdentifier(base.property) ? base.property.name
+            : t.isStringLiteral(base.property) || t.isNumericLiteral(base.property) ? String(base.property.value) : undefined;
+          if (part === undefined) break;
+          suffix.unshift(part);
+          base = base.object;
+        }
+        if (suffix.length > 1) {
+          const consumed = !references.has(current);
+          replace(t.callExpression(env.helper("externalPath"), [
+            rewriteNode(base, env, false, scope, true) as t.Expression,
+            t.arrayExpression(suffix.map((part) => t.stringLiteral(part))),
+            ...(!consumed ? [t.booleanLiteral(true)] : []),
+          ]));
+          return false;
+        }
+        const object = rewriteNode(current.object, env, false, scope, true);
+        const property = current.computed
+          ? rewriteNode(current.property, env, false, scope) as t.Expression
+          : t.stringLiteral((current.property as t.Identifier).name);
+        const consumed = !references.has(current);
+        replace(t.callExpression(env.helper(consumed ? "externalProperty" : "externalMember"), [object, property]));
+        return false;
+      }
+      if (env.externalObjectKeys && t.isCallExpression(current) && current.arguments.length === 1 &&
+        t.isMemberExpression(current.callee) && !current.callee.computed &&
+        t.isIdentifier(current.callee.object, { name: "Object" }) && !scope.has("Object") &&
+        t.isIdentifier(current.callee.property, { name: "keys" }) && hasReactiveRoot(current.arguments[0], env, scope)) {
+        replace(t.callExpression(env.helper("externalKeys"), [
+          rewriteNode(current.arguments[0], env, false, scope, true) as t.Expression,
+        ]));
         return false;
       }
 
@@ -433,6 +538,12 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean,
       }
 
       if (current.type === "CallExpression" && current.callee.type === "Identifier" && !scope.has(current.callee.name)) {
+        if (env.isExternalReference?.(current.callee.name)) {
+          const args = current.arguments.map((arg) => rewriteNode(arg, env, false, scope)) as t.CallExpression["arguments"];
+          replace(t.callExpression(references.has(current)
+            ? current.callee : t.memberExpression(current.callee, t.identifier("read")), args));
+          return false;
+        }
         const target = env.setterTarget(current.callee.name);
         if (target) {
           const args = current.arguments.map((arg) =>
@@ -478,7 +589,11 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean,
       }
 
       const snapshot = env.snapshots?.get(current.name);
-      replace(
+      if (!snapshot && env.isExternalReference?.(current.name) && !references.has(current)) {
+        replace(t.callExpression(t.memberExpression(t.identifier(current.name), t.identifier("read")), []));
+        return false;
+      }
+      replace(consume(
         snapshot
           ? t.identifier(snapshot)
           : env.isSource?.(current.name)
@@ -486,7 +601,8 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean,
             : env.isInput?.(current.name)
               ? t.callExpression(env.helper("readInput"), [t.identifier(current.name)])
             : t.callExpression(t.identifier(current.name), []),
-      );
+        current,
+      ));
       return false;
     },
   }, (next) => {

@@ -114,6 +114,8 @@ interface ScopeNode {
   depth: number;
   owned: OwnedState | null;
   preparation: PreparedGraph | null;
+  /** A resource scope survives reevaluation while its consumer still reads it. */
+  retained?: boolean;
 }
 
 type ReactiveSource<T = unknown> = SourceNode<T> | ComputedNode<T>;
@@ -137,6 +139,13 @@ interface UrgentEventBatch {
   committed: boolean;
 }
 
+interface RetainedResource {
+  key: unknown;
+  scope: ScopeNode;
+  value: unknown;
+  used: boolean;
+}
+
 /**
  * Owner-only payload. Most sources and DOM sink effects never allocate one.
  * The first child and cleanup stay inline; arrays appear only on promotion.
@@ -148,6 +157,7 @@ interface OwnedState {
   cleanup: Cleanup | Cleanup[] | null;
   contexts: Map<symbol, unknown> | null;
   catcher: ((value: unknown, node: unknown) => boolean) | null;
+  resources?: RetainedResource | Map<unknown, RetainedResource>;
 }
 
 let listener: ComputationNode | null = null;
@@ -322,7 +332,8 @@ function maybeReleaseOwned(node: OwnerNode): void {
     !state.children &&
     !state.cleanup &&
     !state.contexts &&
-    !state.catcher
+    !state.catcher &&
+    !state.resources
   ) {
     node.owned = null;
   }
@@ -707,6 +718,23 @@ export function computed<T>(
   return () => readNode(node);
 }
 
+/** A library-owned value participating in the ordinary lazy computation graph. */
+export function externalComputed<T>(
+  fn: () => T,
+  connect: (invalidate: () => void) => void | (() => void),
+  options?: { equals?: false | Comparator<T> },
+): Accessor<T> {
+  const node = makeComputed(fn, options);
+  adopt(node);
+  const dispose = connect(() => {
+    if (node.state === DISPOSED) return;
+    markStale(node, DIRTY);
+    flush();
+  });
+  if (dispose) onCleanup(dispose);
+  return () => readNode(node);
+}
+
 export function effect(fn: () => unknown): () => void {
   const node = startEffect(fn);
   return () => disposeNode(node, true);
@@ -1035,6 +1063,54 @@ export function createRoot<T>(fn: (dispose: () => void) => T): T {
 
 export function getOwner(): unknown {
   return owner;
+}
+
+/** Internal: a read can subscribe only while a computation is collecting it. */
+export function getConsumer(): unknown {
+  return listener;
+}
+
+/**
+ * Keep a resource across executions of its consuming computation. Unread
+ * resources are released after the next execution, including failed runs.
+ * Resource scopes stay in the ordinary owner tree for visibility and teardown.
+ */
+export function retainResource<T>(key: unknown, create: () => T): T {
+  if (!listener) throw new Error("react-fgr: retained resources require a reactive consumer");
+  const state = ensureOwned(listener);
+  const resources = state.resources;
+  const single = resources instanceof Map ? undefined : resources;
+  let entry = resources instanceof Map ? resources.get(key)
+    : single && (single.key === key || Object.is(single.key, key)) ? single : undefined;
+  if (!entry) {
+    const previousOwner = owner;
+    const previousListener = listener;
+    owner = listener;
+    const scope = makeScope();
+    scope.retained = true;
+    adopt(scope);
+    owner = scope;
+    listener = null;
+    try {
+      entry = { key, scope, value: create(), used: true };
+      if (resources instanceof Map) resources.set(key, entry);
+      else state.resources = single ? new Map([[single.key, single], [key, entry]]) : entry;
+    } catch (error) {
+      disposeNode(scope, true);
+      throw error;
+    } finally {
+      owner = previousOwner;
+      listener = previousListener;
+    }
+  }
+  entry.used = true;
+  return entry.value as T;
+}
+
+/** Internal single-resource slot. A successful consumer match marks it used. */
+export function getResourceSlot<T>(): { readonly key: unknown; readonly value: T; used: boolean } | undefined {
+  const entry = listener?.owned?.resources;
+  return entry && !(entry instanceof Map) ? entry as { key: unknown; value: T; used: boolean } : undefined;
 }
 
 /**
@@ -1683,6 +1759,29 @@ function updateNode(node: ComputationNode, prepared = false): void {
     normalizeSources(node);
     listener = previousListener;
     owner = previousOwner;
+    const resources = node.owned?.resources;
+    if (resources) {
+      // Delete first: disposal may run user cleanup that reenters the graph.
+      let unused: ScopeNode[] | undefined;
+      if (resources instanceof Map) {
+        for (const [key, entry] of resources) if (!entry.used) {
+          resources.delete(key);
+          (unused ||= []).push(entry.scope);
+        }
+        // Return to the single slot after a dynamic key or branch changes.
+        if (resources.size <= 1) node.owned!.resources = resources.values().next().value;
+      } else if (!resources.used) {
+        node.owned!.resources = undefined;
+        unused = [resources.scope];
+      }
+      let failures: unknown[] | undefined;
+      for (const scope of unused ?? []) {
+        try { disposeNode(scope, true); }
+        catch (error) { (failures ||= []).push(error); }
+      }
+      if (failures?.length === 1) throw failures[0];
+      if (failures) throw new AggregateError(failures, "react-fgr: external resource cleanup failed");
+    }
   }
 }
 
@@ -1709,12 +1808,21 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   const disposeChild = (owned: OwnerNode) => {
     owned.ownerSlot = NO_OWNER_SLOT;
     adjustStat(owned, "ownedLinks", -1);
+    if (!final && owned.kind === OWNER && owned.retained) {
+      adopt(owned);
+      return;
+    }
     try {
       disposeNode(owned, true);
     } catch (thrown) {
       fail(thrown);
     }
   };
+  if (state.resources) {
+    if (final) state.resources = undefined;
+    else if (state.resources instanceof Map) for (const entry of state.resources.values()) entry.used = false;
+    else state.resources.used = false;
+  }
   if (child) disposeChild(child);
   else if (children) {
     for (const owned of children) if (owned) disposeChild(owned);

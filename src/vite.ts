@@ -11,8 +11,8 @@
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve as resolvePath } from "node:path";
-import type { ConfigEnv, EnvironmentOptions, UserConfig } from "vite";
+import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
+import type { ConfigEnv, EnvironmentOptions, UserConfig, HmrContext } from "vite";
 import {
   analyzeModule,
   compile,
@@ -163,6 +163,8 @@ export interface PluginOptions {
   hydrateModule?: string;
   /** Hook shape declarations for external packages, keyed by specifier. */
   manifests?: ManifestSet;
+  /** Experimental external reactive value surfaces, forwarded to the compiler. */
+  externalSources?: import("./compiler/index.js").ExternalSourceConfig[];
   /**
    * Treat a leading `"use client"` directive as the seam React resolves across:
    * the module publishes its compiled components as bridges, and a compiled
@@ -225,6 +227,9 @@ export default function reactFgr(options: PluginOptions = {}) {
   const census = createCensus();
   let censusPrinted = "";
   const pendingDiagnostics: SidechannelEvent[] = [];
+  const externalDependencies = new Map<string, Set<string>>();
+  let collectingExternalFiles: Set<string> | undefined;
+  let sourceAliases: { find: string | RegExp; replacement: string }[] = [];
 
   /** Resolve one application-local source import without depending on Vite's graph order. */
   const resolveLocal = (importer: string, specifier: string): string | null => {
@@ -261,6 +266,8 @@ export default function reactFgr(options: PluginOptions = {}) {
   };
 
   const siblings = createSiblingResolver({
+    externalSources: options.externalSources,
+    onExternalFile: (path) => collectingExternalFiles?.add(path),
     // A relative hook requested by a selected component joins its compilation
     // closure automatically. createSiblingResolver only asks this predicate
     // while resolving an actual hook call, so unrelated utility imports remain
@@ -279,11 +286,24 @@ export default function reactFgr(options: PluginOptions = {}) {
       }
     },
     resolvePath: (importer, specifier) => resolvePath(dirname(importer), specifier),
+    resolveBare: (_importer, specifier) => {
+      for (const alias of sourceAliases) {
+        if (typeof alias.find === "string") {
+          if (specifier !== alias.find && !specifier.startsWith(`${alias.find}/`)) continue;
+        } else { alias.find.lastIndex = 0; if (!alias.find.test(specifier)) continue; alias.find.lastIndex = 0; }
+        const target = typeof alias.find === "string" ? alias.replacement + specifier.slice(alias.find.length)
+          : specifier.replace(alias.find, alias.replacement);
+        return isAbsolute(target) ? [target] : null;
+      }
+      return null;
+    },
     analyze: (source, path, resolvers) => {
       const program = parseModule(source, path).program;
       return moduleManifestOf(
         program,
         analyzeModule(program, {
+          externalSources: options.externalSources,
+          resolveExternalImport: siblings.externalsFor(path),
           manifests,
           resolveLocalHook: resolvers.hooks,
           resolveLocalComponent: resolveComponent(path),
@@ -314,8 +334,23 @@ export default function reactFgr(options: PluginOptions = {}) {
     name: "react-fgr",
     enforce: "pre" as const,
 
+    handleHotUpdate(context: HmrContext) {
+      const modules = new Set(context.modules);
+      for (const [importer, dependencies] of externalDependencies) {
+        if (!dependencies.has(context.file)) continue;
+        const module = context.server.moduleGraph.getModuleById(importer);
+        if (module) {
+          context.server.moduleGraph.invalidateModule(module);
+          modules.add(module);
+        }
+      }
+      return [...modules];
+    },
+
     config(config: UserConfig, env: ConfigEnv): void {
       root = resolvePath(process.cwd(), config.root ?? ".");
+      const aliases = config.resolve?.alias;
+      sourceAliases = Array.isArray(aliases) ? aliases : Object.entries(aliases ?? {}).map(([find, replacement]) => ({ find, replacement }));
       devServer = env.command === "serve";
       // Packages that ship a compiled build expose it under this export
       // condition; the manifest they publish lets consumers call it directly
@@ -414,6 +449,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       this: {
         warn(message: string): void;
         error(message: string): never;
+        addWatchFile?(path: string): void;
         environment?: { name?: string; config?: { consumer?: string; resolve?: { conditions?: readonly string[] } } };
       },
       code: string,
@@ -443,6 +479,8 @@ export default function reactFgr(options: PluginOptions = {}) {
       }
 
       const compileOptions = {
+        externalSources: options.externalSources,
+        resolveExternalImport: options.externalSources?.length ? siblings.externalsFor(filename) : undefined,
         filename,
         runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
         reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
@@ -455,7 +493,18 @@ export default function reactFgr(options: PluginOptions = {}) {
         sourceMaps: true,
         ...(devServer ? { hmr: { moduleId: filename, runtimeModule: options.runtimeModule ?? "react-fgr/runtime" } } : {}),
       };
-      const result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
+      const dependencies = options.externalSources?.length ? new Set<string>() : undefined;
+      collectingExternalFiles = dependencies;
+      let result;
+      try {
+        result = options.logGraph ? compile(code, compileOptions) : compileLean(code, compileOptions);
+      } finally {
+        collectingExternalFiles = undefined;
+        if (dependencies) {
+          externalDependencies.set(filename, dependencies);
+          for (const dependency of dependencies) this.addWatchFile?.(dependency);
+        }
+      }
       siblings.register(filename, {
         hooks: result.manifest,
         hookExports: result.hookExports,

@@ -4,9 +4,11 @@ import {
   commitEffects,
   commitRef,
   computed,
+  externalComputed,
   createRoot,
   effect,
   layoutEffect,
+  holdFlush,
   onCleanup,
   passiveEffect,
   prepareCommitEffects,
@@ -14,11 +16,56 @@ import {
   setCatcher,
   signal,
   stats,
+  stageWrites,
   untrack,
 } from "../src/runtime/signal.js";
 import { useTransition } from "../src/runtime/semantics.js";
 
 describe("reactive core", () => {
+  it("invalidates external computations lazily with equality and batch cutoffs", () => {
+    let value = 2;
+    const reads = vi.fn(() => value % 2);
+    const seen: number[] = [];
+    const disconnect = vi.fn();
+    createRoot((dispose) => {
+      let notify!: () => void;
+      const parity = externalComputed(reads, (invalidate) => { notify = invalidate; return disconnect; });
+      expect(reads).not.toHaveBeenCalled();
+      effect(() => { seen.push(parity()); });
+      value = 4; notify();
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(seen).toEqual([0]);
+      batch(() => { value = 5; notify(); value = 7; notify(); });
+      expect(reads).toHaveBeenCalledTimes(3);
+      expect(seen).toEqual([0, 1]);
+      dispose();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+      value = 8; notify();
+      expect(reads).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("holds external publication atomically and does not stage external state writes", () => {
+    let a = 0, b = 0;
+    const seen: string[] = [];
+    createRoot((dispose) => {
+      let notifyLeft!: () => void, notifyRight!: () => void;
+      const left = externalComputed(() => a, (notify) => { notifyLeft = notify; });
+      const right = externalComputed(() => b, (notify) => { notifyRight = notify; });
+      effect(() => { seen.push(`${left()}:${right()}`); });
+      const release = holdFlush();
+      a = 1; notifyLeft(); b = 2; notifyRight();
+      expect(seen).toEqual(["0:0"]);
+      release();
+      expect(seen).toEqual(["0:0", "1:2"]);
+      const pending = stageWrites(() => { a = 3; notifyLeft(); });
+      expect(seen).toEqual(["0:0", "1:2", "3:2"]);
+      pending.commit();
+      expect(seen).toHaveLength(3);
+      dispose();
+    });
+  });
+
   it("propagates through derived values", () => {
     const count = signal(1);
     const doubled = computed(() => count() * 2);
