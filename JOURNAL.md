@@ -3,6 +3,22 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-10-03 — Shared formatter calls for hierarchical projections
+
+Learned: splitting one fused sink into many projection consumers can make V8
+inline a formatter at every generated callback. Browser version and compilation
+tier materially changed the apparent whole-root regression. A current Chrome
+benchmark with same-renderer A/A controls isolated a smaller, real slowdown.
+
+Decided: pass a projected argument accessor and a live bare-callee reader to
+`bindText`, keeping invocation at the runtime's shared call site. Member calls
+keep their original thunks and receiver semantics. This adds no graph bindings
+or extra per-sink closures. Existing three-argument callers retain their contract.
+Trivial formatters still pay the projection graph's bookkeeping cost; this
+optimization addresses call-site duplication rather than eliminating that cost.
+
+Benchmark experiments and evidence remain outside the PR, as requested.
+
 ## 2026-10-03 — Inferred projections cannot assume immutable references
 
 Learned: replacing a state root can retain a mutated child object, array, or

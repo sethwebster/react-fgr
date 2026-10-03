@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { build, compileModule, flushEventCheckpoint, measure, mount } from "./harness.js";
+import { bindText, render } from "../src/runtime/index.js";
 import { compileLean } from "../src/compiler/index.js";
 
 describe("compiler result lifetime", () => {
@@ -126,6 +127,70 @@ describe("independent bindings", () => {
 });
 
 describe("hierarchical projections", () => {
+  it("reads a projected formatter before its argument and preserves an unbound call", () => {
+    const order: string[] = [];
+    const argument = { text: "value" };
+    const host = document.createElement("div");
+    const parent = document.createElement("p");
+    const dispose = render(() => {
+      bindText(parent, () => { order.push("argument"); return argument; }, undefined, () => {
+        order.push("callee");
+        return function (this: void, value) {
+          expect(this).toBeUndefined();
+          expect(value).toBe(argument);
+          return value.text;
+        };
+      });
+      return parent;
+    }, host);
+    expect(order).toEqual(["callee", "argument"]);
+    expect(host.textContent).toBe("value");
+    dispose();
+  });
+
+  it("uses live bare formatters for projected text with and without markers", () => {
+    (globalThis as any).formatProjection = (value: number) => `first:${value}`;
+    (globalThis as any).replaceProjectionFormatter = () => {
+      (globalThis as any).formatProjection = (value: number) => `second:${value}`;
+    };
+    const { exports, code } = build(`
+      function Format() {
+        const [state, setState] = useState({ deep: { value: 1 } });
+        return <div>
+          <button onClick={() => { replaceProjectionFormatter(); setState({ deep: { value: 2 } }); }}>update</button>
+          <p>{formatProjection(state.deep.value)}</p>
+          <section>before:{formatProjection(state.deep.value)}:after</section>
+        </div>;
+      }
+    `);
+    expect(code).toMatch(/bindText\([^;]+void 0, \(\) => formatProjection\)/);
+    const view = mount(exports.Format);
+    expect(view.find("p").textContent).toBe("first:1");
+    expect(view.find("section").textContent).toBe("before:first:1:after");
+    view.click("button");
+    expect(view.find("p").textContent).toBe("second:2");
+    expect(view.find("section").textContent).toBe("before:second:2:after");
+    view.dispose();
+  });
+
+  it("keeps method receivers in projected text", () => {
+    (globalThis as any).projectionFormatter = {
+      prefix: "receiver:",
+      format(value: number) { return this.prefix + value; },
+    };
+    const { exports } = build(`
+      function Format() {
+        const [state, setState] = useState({ deep: { value: 1 } });
+        return <p onClick={() => setState({ deep: { value: 2 } })}>{projectionFormatter.format(state.deep.value)}</p>;
+      }
+    `);
+    const view = mount(exports.Format);
+    expect(view.text).toBe("receiver:1");
+    view.click("p");
+    expect(view.text).toBe("receiver:2");
+    view.dispose();
+  });
+
   it.each([false, true])("updates a reused nested array (aliased: %s)", (aliased) => {
     (globalThis as any).mutateItems = (previous: { items: number[] }) => {
       previous.items.push(2);

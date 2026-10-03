@@ -159,6 +159,7 @@ class Emitter {
 /** Lowering-time mirror of the analyzer's environment. */
 interface LEnv {
   accessors: Set<string>;
+  projections: Set<string>;
   /** Local view helper name -> implementation accepting a live argument tuple. */
   viewFunctions: Map<string, string>;
   /** Reactive bindings represented by compact source records, not functions. */
@@ -178,22 +179,24 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
+  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const accessors = new Set(env.accessors);
+  const projections = new Set(env.projections);
   const sources = new Set(env.sources);
   const inputs = new Set(env.inputs);
   const viewFunctions = new Map(env.viewFunctions);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
+    projections.delete(name);
     sources.delete(name);
     inputs.delete(name);
     viewFunctions.delete(name);
   }
-  return { ...env, accessors, sources, inputs, viewFunctions };
+  return { ...env, accessors, projections, sources, inputs, viewFunctions };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
@@ -525,6 +528,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
       const args: t.Expression[] = [fn];
       if (binding.projection) {
+        env.projections.add(binding.name);
         args.push(t.objectExpression([t.objectProperty(t.identifier("equals"), e.helper("equalPrimitives"))]));
       }
       const value = binding.memoized ? t.callExpression(e.helper("computed"), args) : fn;
@@ -1008,6 +1012,30 @@ function serializeElementChildren(
   return true;
 }
 
+/** Share the formatter call site across projected sinks without capturing its value. */
+function textBindingArgs(
+  parent: t.Expression,
+  value: t.Expression,
+  marker: t.Expression | undefined,
+  env: LEnv,
+): t.Expression[] {
+  const args = [parent, value, ...(marker ? [marker] : [])];
+  if (value.type !== "ArrowFunctionExpression" || value.body.type !== "CallExpression") return args;
+  const call = value.body;
+  const argument = call.arguments[0];
+  if (
+    call.callee.type !== "Identifier" ||
+    call.arguments.length !== 1 ||
+    argument?.type !== "CallExpression" ||
+    argument.arguments.length !== 0 ||
+    argument.callee.type !== "Identifier" ||
+    !env.projections.has(argument.callee.name)
+  ) {
+    return args;
+  }
+  return [parent, argument.callee, marker ?? t.unaryExpression("void", t.numericLiteral(0)), thunk(call.callee)];
+}
+
 /** Turns a plan into `(() => { const _r = _$tmplN(); ...ops; return _r; })()`. */
 function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
   const statements: t.Statement[] = [];
@@ -1254,7 +1282,10 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
         if (op.soleChild) {
           statements.push(
             t.expressionStatement(
-              t.callExpression(e.helper(op.bind ? "bindText" : "insert"), [nodeRef(op.path), op.value]),
+              t.callExpression(
+                e.helper(op.bind ? "bindText" : "insert"),
+                op.bind ? textBindingArgs(nodeRef(op.path), op.value, undefined, env) : [nodeRef(op.path), op.value],
+              ),
             ),
           );
           break;
@@ -1263,7 +1294,10 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
         const parent = nodeRef(op.path.slice(0, -1));
         statements.push(
           t.expressionStatement(
-            t.callExpression(e.helper(op.bind ? "bindText" : "insert"), [parent, op.value, marker]),
+            t.callExpression(
+              e.helper(op.bind ? "bindText" : "insert"),
+              op.bind ? textBindingArgs(parent, op.value, marker, env) : [parent, op.value, marker],
+            ),
           ),
         );
         break;
