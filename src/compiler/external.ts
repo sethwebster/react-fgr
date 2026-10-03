@@ -1,12 +1,12 @@
 import * as t from "@babel/types";
 import type { ManifestSet } from "./manifest.js";
-import { isReferencePosition, patternNames, walk } from "./ast.js";
+import { isReferencePosition, patternNames, walk, type ScopeChain } from "./ast.js";
 import type { ExternalBinding } from "./ir.js";
 
 /** Experimental: opt a library's value surface into compiled property reads. */
 export interface ExternalSourceConfig {
   module: string;
-  /** Named exports that create a source, in a module-level const declaration. */
+  /** Named exports whose calls create a source in a module or component const. */
   factories?: string[];
   /** Constructors that return a source; ordinary factory calls stay separate. */
   constructors?: string[];
@@ -40,6 +40,7 @@ export interface ExternalScope {
   readMethods: Set<string>;
   methods: Set<string>;
   configs: Map<string, ExternalSourceConfig>;
+  locals: ReturnType<typeof externalLocalsOf>;
 }
 
 /** Build-time provenance; no state-library names or runtime values are inspected. */
@@ -63,10 +64,19 @@ function configuredExport(configs: ExternalSourceConfig[], module: string, name:
 }
 
 /** Resolve local const aliases lazily, so unrelated utilities need no traversal. */
-function externalLocalsOf(program: t.Program, configs: ExternalSourceConfig[], resolve?: ExternalImportResolver, filename = "", rejectMutable = false) {
+function externalLocalsOf(
+  program: t.Program,
+  configs: ExternalSourceConfig[],
+  resolve?: ExternalImportResolver,
+  filename = "",
+  rejectMutable = false,
+  outer?: { local(name: string): ExternalExport | null; expression(node: t.Expression, origin: string): ExternalExport | null },
+  shadowed: string[] = [],
+) {
   const declarations = new Map<string, { expression: t.Expression; constant: boolean }>();
   const imports = new Map<string, { name: string; module: string }>();
   const namespaces = new Map<string, string>();
+  const blocked = new Set(shadowed);
   for (const statement of program.body) {
     if (t.isImportDeclaration(statement) && statement.importKind !== "type") {
       for (const specifier of statement.specifiers) {
@@ -78,8 +88,10 @@ function externalLocalsOf(program: t.Program, configs: ExternalSourceConfig[], r
       }
     }
     const declaration = t.isExportNamedDeclaration(statement) ? statement.declaration : statement;
+    if ((t.isFunctionDeclaration(declaration) || t.isClassDeclaration(declaration)) && declaration.id) blocked.add(declaration.id.name);
     if (!t.isVariableDeclaration(declaration)) continue;
     for (const item of declaration.declarations) {
+      for (const name of patternNames(item.id)) blocked.add(name);
       if (t.isIdentifier(item.id) && item.init && t.isExpression(item.init)) {
         declarations.set(item.id.name, { expression: item.init, constant: declaration.kind === "const" });
       }
@@ -104,17 +116,19 @@ function externalLocalsOf(program: t.Program, configs: ExternalSourceConfig[], r
       const callee = expression(node.callee, origin);
       return callee?.kind === "constructor" ? { ...callee, kind: "value", origin } : null;
     }
+    if (t.isMemberExpression(node) && t.isIdentifier(node.object) && !blocked.has(node.object.name)) return outer?.expression(node, origin) ?? null;
     return null;
   };
   const local = (name: string): ExternalExport | null => {
     if (cache.has(name)) return cache.get(name)!;
     if (visiting.has(name)) return null;
+    if (blocked.has(name) && !declarations.has(name)) return null;
     visiting.add(name);
     try {
       const entry = imports.get(name);
       const declaration = declarations.get(name);
       let result = entry ? imported(entry.name, entry.module)
-        : declaration ? expression(declaration.expression, JSON.stringify([filename, name])) : null;
+        : declaration ? expression(declaration.expression, JSON.stringify([filename, name])) : outer?.local(name) ?? null;
       if (result && declaration && !declaration.constant) {
         if (rejectMutable) throw new Error("react-fgr external reads: source roots must be const declarations");
         result = null;
@@ -160,7 +174,6 @@ export function externalExportOf(program: t.Program, name: string, configs: Exte
 export function externalScopeOf(program: t.Program, configs: ExternalSourceConfig[] = [], resolve?: ExternalImportResolver): ExternalScope {
   const handles = new Set<string>();
   const sourceConfigs = new Map<string, ExternalSourceConfig>();
-  if (!configs.length && !resolve) return { handles, configs: sourceConfigs, objectKeys: false, readMethods: new Set(), methods: new Set() };
   const locals = externalLocalsOf(program, configs, resolve, "", true);
   for (const name of locals.names) {
     const entry = locals.local(name);
@@ -174,7 +187,7 @@ export function externalScopeOf(program: t.Program, configs: ExternalSourceConfi
     if (t.isVariableDeclaration(declaration)) return declaration.declarations.some((entry) => patternNames(entry.id).includes("Object"));
     return (t.isFunctionDeclaration(declaration) || t.isClassDeclaration(declaration)) && declaration.id?.name === "Object";
   });
-  return { handles, objectKeys,
+  return { handles, objectKeys, locals,
     readMethods: new Set(configs.flatMap((config) => config.readMethods ?? [])),
     methods: new Set(configs.flatMap((config) => config.methods ?? [])),
     configs: sourceConfigs,
@@ -191,12 +204,40 @@ export function externalReadsOf(
   params: t.Function["params"],
   external: ExternalScope,
   fresh: (prefix: string) => string,
-): { body: t.BlockStatement; bindings: ExternalBinding[] } {
-  if (!external.configs.size) return { body, bindings: [] };
+): { body: t.BlockStatement; bindings: ExternalBinding[]; localRoots: Map<string, ExternalSourceConfig> } {
+  const local = externalLocalsOf(t.program(body.body), [], undefined, "", true, external.locals, params.flatMap(param => patternNames(param)));
+  const configs = new Map(external.configs);
+  const localRoots = new Map<string, ExternalSourceConfig>();
+  const usedLocalRoots = new Map<string, ExternalSourceConfig>();
+  for (const statement of body.body) {
+    if (!t.isVariableDeclaration(statement)) continue;
+    for (const declarator of statement.declarations) {
+      if (!t.isIdentifier(declarator.id)) continue;
+      const entry = local.local(declarator.id.name);
+      let init = declarator.init;
+      while (init && (t.isTSAsExpression(init) || t.isTSNonNullExpression(init) || t.isTSSatisfiesExpression(init) || t.isTSTypeAssertion(init))) init = init.expression;
+      if (entry?.kind === "value" && (t.isCallExpression(init) || t.isNewExpression(init))) {
+        configs.set(declarator.id.name, entry.config);
+        localRoots.set(declarator.id.name, entry.config);
+      }
+    }
+  }
+  if (!configs.size) return { body, bindings: [], localRoots };
+  const visible = (name: string, scope: ScopeChain) => scope.count(name) === (localRoots.has(name) ? 1 : 0);
   const fn = t.functionExpression(null, params.map((param) => t.cloneNode(param, true)) as t.FunctionExpression["params"], t.cloneNode(body, true));
   const parameterNodes = new Set<t.Node>();
   for (const param of fn.params) walk(param, { enter(node) { parameterNodes.add(node); } });
   const bindings = new Map<string, ExternalBinding>();
+  const handleOf = (value: t.Identifier) => {
+    const helper = t.identifier("externalHandle");
+    helper.extra = { fgrHelper: "externalHandle" };
+    return t.callExpression(helper, [value]);
+  };
+  const nativeRoot = (node: t.MemberExpression | t.OptionalMemberExpression, name: string) => {
+    let member = node;
+    while (t.isMemberExpression(member.object) || t.isOptionalMemberExpression(member.object)) member = member.object;
+    member.object = handleOf(t.identifier(name));
+  };
   const nativeKeys = (node: t.Node, scope: Parameters<typeof walk>[3]) => {
     while (t.isMemberExpression(node) || t.isOptionalMemberExpression(node)) {
       if (node.computed && t.isExpression(node.property)) {
@@ -220,7 +261,7 @@ export function externalReadsOf(
           else prefix.unshift("");
           owner = owner.object;
         }
-        const config = t.isIdentifier(owner) && !scope.has(owner.name) ? external.configs.get(owner.name) : undefined;
+        const config = t.isIdentifier(owner) && visible(owner.name, scope) ? configs.get(owner.name) : undefined;
         const name = !callee.computed && t.isIdentifier(callee.property) ? callee.property.name
           : t.isStringLiteral(callee.property) ? callee.property.value : undefined;
         const handleProperty = config?.handleProperties?.includes(prefix[0]);
@@ -228,8 +269,10 @@ export function externalReadsOf(
         const readMethod = name !== undefined && config?.readMethods?.includes(name);
         const method = readMethod || name !== undefined && config?.methods?.includes(name);
         if (handleProperty || valueProperty || method) {
+          if (t.isIdentifier(owner) && localRoots.has(owner.name)) usedLocalRoots.set(owner.name, config!);
           if (handleProperty) {
             // Native namespaces own arbitrary calls, including computed keys.
+            if (t.isIdentifier(owner) && localRoots.has(owner.name)) nativeRoot(callee, owner.name);
             nativeKeys(callee, scope);
           } else {
             if (!valueProperty && readMethod && node.arguments.length) {
@@ -263,13 +306,15 @@ export function externalReadsOf(
           else unsupportedKey = true;
           root = root.object;
         }
-        if (!t.isIdentifier(root) || !external.configs.has(root.name) || scope.has(root.name)) return;
-        const config = external.configs.get(root.name)!;
+        if (!t.isIdentifier(root) || !configs.has(root.name) || !visible(root.name, scope)) return;
+        const config = configs.get(root.name)!;
+        if (localRoots.has(root.name)) usedLocalRoots.set(root.name, config);
         const first = t.isStringLiteral(parts[0]) ? parts[0].value : undefined;
         const last = t.isStringLiteral(parts[parts.length - 1]) ? (parts[parts.length - 1] as t.StringLiteral).value : undefined;
         const valueProperty = first !== undefined && config.valueProperties?.includes(first);
         if (!valueProperty && (first !== undefined && config.handleProperties?.includes(first) || last !== undefined &&
           (config.methods?.includes(last) || config.readMethods?.includes(last)) && !(t.isCallExpression(parent) && key === "callee"))) {
+          if (localRoots.has(root.name) && (t.isMemberExpression(access) || t.isOptionalMemberExpression(access))) nativeRoot(access, root.name);
           nativeKeys(access, scope);
           return false; // Preserve original metadata, namespaces and function identity.
         }
@@ -288,7 +333,7 @@ export function externalReadsOf(
         const identity = JSON.stringify([root.name, path, operation]);
         let binding = bindings.get(identity);
         if (!binding) {
-          binding = { kind: "external", name: fresh("__external"), root: root.name, path, operation, readMethods: valueProperty ? [] : config.readMethods };
+          binding = { kind: "external", name: fresh("__external"), root: root.name, path, operation, config, readMethods: valueProperty ? [] : config.readMethods };
           bindings.set(identity, binding);
         }
         // Keep dynamic expressions in their original lexical scope. This also
@@ -302,10 +347,14 @@ export function externalReadsOf(
         replace(t.inherits(value, node));
         return false;
       }
-      if (t.isIdentifier(node) && external.configs.has(node.name) && !scope.has(node.name) && isReferencePosition(node, parent, key)) {
+      if (t.isIdentifier(node) && configs.has(node.name) && visible(node.name, scope) && isReferencePosition(node, parent, key)) {
+        if (localRoots.has(node.name)) usedLocalRoots.set(node.name, configs.get(node.name)!);
         const handle = t.isCallExpression(parent) && key === "arguments" && t.isIdentifier(parent.callee) &&
           external.handles.has(parent.callee.name) && !scope.has(parent.callee.name);
-        if (handle) return false;
+        if (handle) {
+          if (localRoots.has(node.name)) replace(handleOf(node));
+          return false;
+        }
         if (parameterNodes.has(node)) throw new Error("react-fgr external reads: parameter defaults are not supported");
         if ((t.isAssignmentExpression(parent) && key === "left") || t.isUpdateExpression(parent)) {
           throw new Error("react-fgr external reads: use the explicit handle API for writes");
@@ -316,7 +365,7 @@ export function externalReadsOf(
         const identity = JSON.stringify([node.name, [], "value"]);
         let binding = bindings.get(identity);
         if (!binding) {
-          binding = { kind: "external", name: fresh("__external"), root: node.name, path: [], operation: "value", readMethods: external.configs.get(node.name)?.readMethods };
+          binding = { kind: "external", name: fresh("__external"), root: node.name, path: [], operation: "value", config: configs.get(node.name), readMethods: configs.get(node.name)?.readMethods };
           bindings.set(identity, binding);
         }
         replace(t.inherits(t.identifier(binding.name), node));
@@ -325,5 +374,5 @@ export function externalReadsOf(
     },
   };
   walk(fn, visitor);
-  return { body: fn.body, bindings: [...bindings.values()] };
+  return { body: fn.body, bindings: [...bindings.values()], localRoots: usedLocalRoots };
 }

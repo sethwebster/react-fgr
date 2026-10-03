@@ -1,0 +1,310 @@
+import * as React from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it } from "vitest";
+import { compile, type ManifestSet } from "../src/compiler/index.js";
+import { batch, externalComputed, registerExternalSource, signal } from "../src/runtime/index.js";
+import { bridge } from "../src/runtime/react.js";
+import { buildWithModules, mount, tick } from "./harness.js";
+
+type Store = { get(): any; set(next: any): void; listeners: Set<() => void> };
+
+function library() {
+  const stores: Store[] = [];
+  const prepared = new WeakSet<object>();
+  const bindings: { store: object; path: readonly string[]; operation: string }[] = [];
+  let registrations = 0;
+  let unmounts = 0;
+  function create(initial: any): Store {
+    let value = initial;
+    const listeners = new Set<() => void>();
+    const store = {
+      get: () => value,
+      set(next: any) {
+        value = typeof next === "function" ? next(value) : next;
+        batch(() => { for (const listener of listeners) listener(); });
+      },
+      listeners,
+    };
+    stores.push(store);
+    return store;
+  }
+  function useBox(initial: any) {
+    const ref = React.useRef<ReturnType<typeof create> | null>(null);
+    if (!ref.current) ref.current = create(initial);
+    React.useEffect(() => () => { unmounts++; }, []);
+    return ref.current;
+  }
+  function prepare(handle: ReturnType<typeof create>) {
+    if (prepared.has(handle)) return;
+    prepared.add(handle);
+    registrations++;
+    const read = (path: readonly string[], operation: string) => {
+      const value = path.reduce((value, key) => value[key], handle.get());
+      return operation === "keys" ? Object.keys(value) : value;
+    };
+    registerExternalSource(handle, (path, operation) => externalComputed(() => read(path, operation), invalidate => {
+      const record = { store: handle, path, operation };
+      bindings.push(record);
+      handle.listeners.add(invalidate);
+      return () => {
+        handle.listeners.delete(invalidate);
+        bindings.splice(bindings.indexOf(record), 1);
+      };
+    }), read, (path, name) => {
+      if (path.length) throw new Error("fixture methods belong to the root handle");
+      const method = (handle as any)[name];
+      return (...args) => Reflect.apply(method, handle, args);
+    });
+  }
+  const manifests: ManifestSet = { "box-library": {
+    hooks: { useBox: { runtime: "react", shape: "value", fields: { value: "value" } } },
+    sources: [{ factories: ["create", "useBox"], constructors: ["Box"], curriedFactories: ["curried"],
+      readMethods: ["get"], methods: ["set"], handles: ["identity"],
+      setup: { module: "box-adapter", export: "prepare" } }],
+  } };
+  // Curried factories are also factories, as for createStore<T>()(initial).
+  manifests["box-library"].sources![0].factories!.push("curried");
+  return { stores, bindings, manifests, get registrations() { return registrations; }, get unmounts() { return unmounts; },
+    modules: { "box-library": { create, useBox, curried: () => create, Box: class { constructor(initial: any) { return create(initial); } }, identity: (value: any) => value }, "box-adapter": { prepare } } };
+}
+
+describe("component-local source factories", () => {
+  it("creates before readers, forwards paths without intermediate subscriptions and isolates instances", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { create } from "box-library";
+      function Person({ person }) { return <i>{person.name.get()}</i>; }
+      function App({ initial }) {
+        const state = create({ count: initial, person: { name: 'Ada' } });
+        return <div><b>{state.count.get()}</b><Person person={state.person}/><button onClick={() => state.set(s => ({ ...s, count: s.count + 1 }))}>+</button></div>;
+      }`, f.modules, { manifests: f.manifests });
+    const initial = signal(1);
+    const first = mount(result.exports.App, { initial });
+    const second = mount(result.exports.App, { initial: () => 10 });
+    expect(first.text).toBe("1Ada+");
+    expect(second.text).toBe("10Ada+");
+    initial.set(99);
+    expect(first.text).toBe("1Ada+");
+    expect(f.stores).toHaveLength(2);
+    expect(f.bindings.map(binding => binding.path.join("."))).toEqual(["count", "person.name", "count", "person.name"]);
+    const node = first.find("b");
+    first.click("button");
+    expect(first.text).toBe("2Ada+");
+    expect(second.text).toBe("10Ada+");
+    expect(first.find("b")).toBe(node);
+    expect(f.stores).toHaveLength(2);
+    first.dispose(); second.dispose();
+    expect(f.bindings).toHaveLength(0);
+  });
+
+  it("consumes a React factory hook's actual handle and retains its native lifecycle", async () => {
+    const f = library();
+    const received: any[] = [];
+    const result = await buildWithModules(`import { useBox, identity } from "box-library";
+      import { record } from "evidence";
+      function App() {
+        const state = useBox({ count: 1 });
+        return <button onClick={() => { record(identity(state)); state.set(s => ({ count: s.count + 1 })); }}>{state.count.get()}</button>;
+      }`, { ...f.modules, evidence: { record: (value: any) => received.push(value) } }, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    await tick();
+    expect(view.text).toBe("1");
+    expect(f.stores).toHaveLength(1);
+    expect(f.registrations).toBe(1);
+    expect(f.bindings.map(binding => binding.path)).toEqual([["count"]]);
+    view.click("button");
+    expect(view.text).toBe("2");
+    expect(received[0]).toBe(f.stores[0]);
+    view.dispose();
+    await tick();
+    expect(f.bindings).toHaveLength(0);
+    expect(f.unmounts).toBe(1);
+  });
+
+  it("handles delayed hook publication under a React bridge and releases bindings on unmount", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { useBox } from "box-library";
+      function Person({ person }) { return <i>{person.name.get()}</i>; }
+      function App() {
+        const state = useBox({ count: 1, person: { name: 'Ada' }, items: { a: 1 } });
+        return <div><b>{state.count}</b><Person person={state.person}/><span>{Object.keys(state.items).join(',')}</span></div>;
+      }`, f.modules, { manifests: f.manifests });
+    const container = document.createElement("div"); document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(React.createElement(React.StrictMode, null, React.createElement(bridge(result.exports.App))));
+    await tick(8);
+    expect(container.textContent).toBe("1Adaa");
+    expect(f.bindings.map(binding => [binding.path.join('.'), binding.operation]).sort()).toEqual([
+      ["count", "value"], ["items", "keys"], ["person.name", "value"],
+    ]);
+    const native = f.bindings[0].store as typeof f.stores[number];
+    native.set({ count: 2, person: { name: 'Grace' }, items: { b: 1 } });
+    expect(container.textContent).toBe("2Graceb");
+    root.unmount(); await tick(8); container.remove();
+    expect(f.bindings).toHaveLength(0);
+    expect(f.stores.every(store => store.listeners.size === 0)).toBe(true);
+  });
+
+  it("releases old store bindings when a React factory hook changes its returned handle", async () => {
+    const f = library();
+    const first = f.modules["box-library"].create({ count: 1 });
+    const second = f.modules["box-library"].create({ count: 10 });
+    f.manifests["box-library"].hooks!.usePick = { runtime: "react", shape: "value", fields: { value: "value" } };
+    f.manifests["box-library"].sources![0].factories!.push("usePick");
+    const result = await buildWithModules(`import { usePick } from "box-library";
+      import { useState } from "react";
+      function App() {
+        const [second, setSecond] = useState(false);
+        const state = usePick(second);
+        return <button onClick={() => setSecond(s => !s)}>{state.count}</button>;
+      }`, { ...f.modules, "box-library": { ...f.modules["box-library"], usePick: (pick: boolean) => pick ? second : first } }, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    await tick(); expect(view.text).toBe("1");
+    view.click("button"); await tick(); expect(view.text).toBe("10");
+    expect(first.listeners.size).toBe(0);
+    expect(second.listeners.size).toBe(1);
+    first.set({ count: 2 }); expect(view.text).toBe("10");
+    second.set({ count: 11 }); expect(view.text).toBe("11");
+    view.click("button"); await tick(); expect(view.text).toBe("2");
+    expect(f.registrations).toBe(2);
+    view.dispose(); await tick(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("supports dynamic paths and branch cleanup on a locally created observable", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { useBox } from "box-library";
+      function Person({ person }) { return <i>{person.name.get()}</i>; }
+      function App() {
+        const state = useBox({ selected: 'a', show: true, people: { a: { name: 'Ada' }, b: { name: 'Grace' } } });
+        return <div>{state.show && <Person person={state.people[state.selected]}/>}</div>;
+      }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App); await tick();
+    const native = f.stores[0];
+    expect(view.text).toBe("Ada");
+    native.set((s: any) => ({ ...s, selected: 'b' }));
+    expect(view.text).toBe("Grace");
+    expect(f.bindings.some(b => b.path.join('.') === 'people.a.name')).toBe(false);
+    expect(f.bindings.map(b => b.path.join('.')).sort()).toEqual(['people.b.name', 'selected', 'show']);
+    native.set((s: any) => ({ ...s, show: false }));
+    expect(view.text).toBe("");
+    expect(f.bindings.map(b => b.path.join('.'))).toEqual(['show']);
+    view.dispose(); await tick(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("accepts hook factories without a hook shape manifest and preserves handle-only escapes", async () => {
+    const f = library(); delete f.manifests["box-library"].hooks;
+    const result = await buildWithModules(`import { useBox } from "box-library";
+      function App() { const state = useBox({ count: 1 }); return <b>{state.count.get()}</b>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App); await tick();
+    expect(view.text).toBe("1"); view.dispose(); await tick();
+    const received: any[] = [];
+    const handles = await buildWithModules(`import { useBox, identity } from "box-library";
+      import { record } from "evidence";
+      function App() { const state = useBox({ count: 3 }); return <button onClick={() => record(identity(state))}>handle</button>; }`,
+      { ...f.modules, evidence: { record: (value: any) => received.push(value) } }, { manifests: f.manifests });
+    const handleView = mount(handles.exports.App); await tick();
+    handleView.click('button'); expect(received[0]).toBe(f.stores[1]);
+    expect(f.bindings).toHaveLength(0);
+    handleView.dispose(); await tick();
+  });
+
+  it("supports namespace factories, local factory aliases, currying and constructors", async () => {
+    const f = library();
+    const result = await buildWithModules(`import * as lib from "box-library";
+      function App() {
+        const make = lib.create;
+        const first = make({ count: 1 });
+        const second = lib.curried()({ count: 2 });
+        const third = new lib.Box({ count: 3 });
+        return <b>{first.count + second.count + third.count}</b>;
+      }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe("6");
+    expect(f.stores).toHaveLength(3);
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("preserves native metadata, namespaces and detached method identities from a hook result", async () => {
+    const f = library();
+    f.manifests["box-library"].sources![0].handleProperties = ['listeners', 'actions'];
+    const received: any[] = [];
+    const actualHook = (initial: any) => {
+      const handle = f.modules["box-library"].useBox(initial) as Store & { actions?: any };
+      handle.actions ??= { handle() { return handle; } };
+      return handle;
+    };
+    const result = await buildWithModules(`import { useBox } from "box-library"; import {record} from "evidence";
+      function App() { const state = useBox({count:1});
+        return <button onClick={() => record(state.set, state.listeners, state.actions.handle())}>{state.count}</button>; }`,
+      { ...f.modules, "box-library": { ...f.modules["box-library"], useBox: actualHook }, evidence: { record: (...values: any[]) => received.push(values) } }, { manifests: f.manifests });
+    const view = mount(result.exports.App); await tick();
+    view.click('button');
+    expect(received[0]).toEqual([f.stores[0].set, f.stores[0].listeners, f.stores[0]]);
+    view.dispose(); await tick(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("uses the same source policy for compiled factory hooks", async () => {
+    for (const role of ["value", "accessor"] as const) {
+      const f = library();
+      f.manifests["box-library"].hooks!.useBox = { runtime: "compiled", shape: "value", fields: { value: role } };
+      const nativeHook = (initial: () => any) => {
+        const store = f.modules["box-library"].create(initial());
+        return role === "accessor" ? () => store : store;
+      };
+      const result = await buildWithModules(`import { useBox } from "box-library";
+        function App() { const state = useBox({ count: 1 }); return <b>{state.count.get()}</b>; }`,
+        { ...f.modules, "box-library": { ...f.modules["box-library"], useBox: nativeHook } }, { manifests: f.manifests });
+      const view = mount(result.exports.App);
+      expect(view.text).toBe("1");
+      expect(result.code).not.toContain("useReactHook");
+      f.stores[0].set({ count: 2 }); expect(view.text).toBe("2");
+      view.dispose(); expect(f.bindings).toHaveLength(0);
+    }
+  });
+
+  it("rewrites callbacks declared before their local source factory", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { create } from "box-library";
+      function App() {
+        function read() { return state.count.get(); }
+        const state = create({ count: 1 });
+        return <b>{read()}</b>;
+      }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe("1");
+    f.stores[0].set({ count: 2 }); expect(view.text).toBe("2");
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("does not mistake a shadowed factory or nested source name for a configured source", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { create } from "box-library";
+      function App() {
+        const state = create({ count: 1 });
+        const other = ((state) => state.count)({ count: 9 });
+        return <b>{state.count + other}</b>;
+      }
+      function Plain({ create }) { const state = create(); return <i>{state.count}</i>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe("10");
+    const plain = mount(result.exports.Plain, { create: () => () => ({ count: 5 }) });
+    expect(plain.text).toBe("5");
+    view.dispose(); plain.dispose();
+  });
+
+  it("does not rewrite an application's function named externalHandle", async () => {
+    const result = await buildWithModules(`import {externalHandle} from "utility";
+      function App() { return <b>{externalHandle(2)}</b>; }`, { utility: { externalHandle: (value: number) => value + 1 } });
+    const view = mount(result.exports.App); expect(view.text).toBe("3"); view.dispose();
+  });
+
+  it("rejects mutable local roots and leaves unused source factories unregistered", async () => {
+    const f = library();
+    expect(() => compile(`import { create } from "box-library"; function App() { let state = create({ count: 1 }); return <b>{state.count}</b>; }`, { manifests: f.manifests })).toThrow("const declarations");
+    const result = await buildWithModules(`import { create } from "box-library"; function App() { const state = create({ count: 1 }); return <b>unused</b>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(f.stores).toHaveLength(1);
+    expect(f.registrations).toBe(0);
+    expect(result.code).not.toContain("externalSourceReference");
+    view.dispose();
+  });
+});

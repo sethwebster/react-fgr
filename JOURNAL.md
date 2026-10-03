@@ -1,3 +1,16 @@
+## 2026-10-03 — Local factory handles and reentrant bridge teardown
+
+A hook manifest describes execution independently of a source factory policy;
+no return-source annotation is needed. React hook results can publish after
+setup, so their path references resolve the actual handle lazily without a
+whole-store native subscription. Real Legend `useObservable` probes cover
+native computed callbacks, writes, forwarding and Strict Mode leaf cleanup.
+
+The new Strict Mode regression found a reentrant bridge mount cancellation
+before `createRoot` assigns its disposer. Disposing after assignment when that
+mount was cancelled releases the otherwise orphaned first graph. This also
+prevents leftover client DOM from being mistaken for server markup on replay.
+
 ## 2026-10-03 — Source policies share package manifests
 
 Source metadata describes exports like hook metadata, so a separate compiler

@@ -126,12 +126,11 @@ class Emitter {
     return this.bind(this.helpers, name);
   }
 
-  externalSetup(root: string): t.Statement[] {
-    const config = this.external?.configs.get(root);
+  externalSetup(root: string, config = this.external?.configs.get(root), register = true): t.Statement[] {
     if (!config) return [];
     const statements: t.Statement[] = [];
     const setup = config.setup;
-    if (setup) {
+    if (setup && register) {
       const key = JSON.stringify([setup.module, setup.export]);
       let imported = this.externalSetupImports.get(key);
       if (!imported) {
@@ -530,9 +529,6 @@ function withRestDefaults(pattern: t.LVal, restAccessors: string[] | undefined):
 function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   switch (binding.kind) {
     case "external": {
-      if (binding.readMethods) env.externalBindingReadMethods.set(binding.name, binding.readMethods);
-      if (binding.path) env.accessors.add(binding.name);
-      if (binding.operation === "value") env.externalReferenceReaders.add(binding.name);
       const args: t.Expression[] = [t.identifier(binding.root)];
       if (binding.path) args.push(t.arrayExpression(binding.path.map((part) => t.stringLiteral(part))));
       if (binding.operation !== "value") args.push(t.stringLiteral(binding.operation));
@@ -602,6 +598,13 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       return [expr(binding.declaration, env, e)];
 
     case "stable":
+      if (binding.source) {
+        const handle = e.fresh("_$handle");
+        const prepare = t.arrowFunctionExpression([t.identifier(handle)], t.blockStatement(e.externalSetup(handle, binding.source)));
+        return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name),
+          t.callExpression(e.helper("externalSourceReference"), [thunk(expr(binding.access, env, e, true)), prepare]))]),
+          ...e.externalSetup(binding.name, binding.source, false)];
+      }
       return [
         t.variableDeclaration("const", [
           t.variableDeclarator(
@@ -1936,15 +1939,21 @@ function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter, compactSourc
   const statements: t.Statement[] = [];
   const prepared = new Set<string>();
   for (const binding of ir.bindings) {
+    if (binding.kind === "external") {
+      if (binding.readMethods) env.externalBindingReadMethods.set(binding.name, binding.readMethods);
+      if (binding.path) env.accessors.add(binding.name);
+      if (binding.operation === "value") env.externalReferenceReaders.add(binding.name);
+    }
     if (binding.kind === "view-function") env.viewFunctions.set(binding.name, e.fresh(`_$${binding.name}`));
   }
   for (const binding of ir.bindings) {
     if (binding.kind === "external" && !prepared.has(binding.root)) {
-      const setup = e.externalSetup(binding.root);
+      const setup = e.externalSetup(binding.root, binding.config);
       statements.push(...setup);
       prepared.add(binding.root);
     }
     statements.push(...emitBinding(binding, env, e, compactSources));
+    if (binding.kind === "stable" && binding.source) prepared.add(binding.name);
   }
   for (const effect of ir.effects) statements.push(emitEffect(effect, env, e));
   return statements;

@@ -58,6 +58,61 @@ exact files first, then common `.js` to TypeScript fallbacks and extension/index
 candidates. It does not implement arbitrary factory return-shape analysis or
 all bundler resolution rules. Configure `values` for opaque application factories.
 
+## Component-local factories and hooks
+
+A direct body-level `const` initialized by a configured factory or constructor
+also creates a source. FGR evaluates a plain factory once per compiled component
+instance, prepares it after creation, and binds only its consumed paths. Reactive
+initial arguments are read at setup; they do not recreate the store on updates.
+
+A factory can also be a hook. Describe execution in `hooks` and the returned
+source surface in `sources`:
+
+```ts
+manifests: {
+  'state-library/react': {
+    hooks: {
+      useStore: {
+        runtime: 'react',
+        shape: 'value',
+        fields: { value: 'value' },
+      },
+    },
+    sources: [{
+      factories: ['useStore'],
+      readMethods: ['get'],
+      methods: ['set'],
+      setup: { module: 'state-library/fgr', export: 'registerStore' },
+    }],
+  },
+}
+```
+
+```tsx
+function Counter() {
+  const store = useStore({ count: 0 });
+  return <button onClick={() => store.set(s => ({ count: s.count + 1 }))}>
+    {store.count.get()}
+  </button>;
+}
+```
+
+The library hook retains its creation and cleanup behavior in the existing React
+hook boundary. A compiled hook implementation can use `runtime: 'compiled'`.
+A hook absent from `hooks` uses the existing unknown-hook boundary; source
+metadata still identifies its returned handle. Source declarations do not
+convert a React implementation into a compiled one.
+
+Hook results may arrive after setup. Generated references resolve the actual
+handle at consumption, prepare it once per current identity, and preserve native
+methods and configured handle escapes. Pending results produce undefined value
+reads and empty key lists until publication. The hook-result signal represents
+handle availability; there is no library subscription to an intermediate object.
+A changed handle releases subscriptions to the old store as consumers rerun.
+
+Factories nested inside callbacks or conditional blocks, destructured factory
+results, and arbitrary factory return-shape inference are outside this contract.
+
 ## Runtime registration
 
 The optional library integration imports helpers from `react-fgr/runtime`:
@@ -148,8 +203,7 @@ all middleware/plugin combinations. Bare-value TypeScript typing belongs to the
 library integration; normal explicit getter types remain unchanged.
 
 Optional external paths, object/symbol keys, whole-source destructuring,
-parameter-default reads, optioned `readMethods`, component-local store creation
-and opaque return-shape inference are outside the current compiler contract.
+parameter-default reads, optioned `readMethods`, and opaque return-shape inference are outside the current compiler contract.
 External property assignments require the native library API; they are rejected.
 Recognized unsupported syntax fails explicitly. Components with external bindings
 cannot silently fall back to React with compiler-only values.

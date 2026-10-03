@@ -4926,7 +4926,41 @@ function analyzeComponent(
   const result = body
     ? analyzeBody(body, ctx)
     : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
-  if (external) result.bindings.unshift(...external.bindings);
+  if (external) {
+    for (const name of external.localRoots.keys()) env.accessors.delete(name);
+    for (const target of [...result.bindings, ...result.effects]) {
+      if ("snapshots" in target) target.snapshots = target.snapshots.filter(snapshot => !external.localRoots.has(snapshot));
+    }
+    const pending = external.bindings.filter(binding => external.localRoots.has(binding.root));
+    result.bindings.unshift(...external.bindings.filter(binding => !external.localRoots.has(binding.root)));
+    for (let index = 0; index < result.bindings.length; index++) {
+      const binding = result.bindings[index];
+      const name = "name" in binding ? binding.name
+        : binding.kind === "hook" && t.isIdentifier(binding.pattern) ? binding.pattern.name : null;
+      const readers = pending.filter(reader => reader.root === name);
+      const sourceConfig = name ? external.localRoots.get(name) : undefined;
+      if (!sourceConfig) continue;
+      if (binding.kind === "stable") binding.source = sourceConfig;
+      if (binding.kind === "derived") {
+        const hookResult = t.isIdentifier(binding.expr) && result.bindings.some(candidate =>
+          candidate.kind === "hook" && t.isIdentifier(candidate.pattern, { name: (binding.expr as t.Identifier).name }) && candidate.builtin?.helper === "useReactHook");
+        result.bindings[index] = hookResult
+          ? { kind: "stable", name: binding.name, access: binding.expr, source: sourceConfig }
+          // A plain source factory creates once per compiled instance, not on input changes.
+          : { kind: "const", name: binding.name, declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), binding.expr)]) };
+      }
+      if (binding.kind === "hook" && name && binding.accessors.includes(name)) {
+        const original = module.fresh("_$sourceHandle");
+        binding.pattern = t.identifier(original);
+        binding.accessors = binding.accessors.map(accessor => accessor === name ? original : accessor);
+        result.bindings.splice(++index, 0, { kind: "stable", name, access: t.identifier(original), source: sourceConfig });
+      }
+      result.bindings.splice(index + 1, 0, ...readers);
+      for (const reader of readers) pending.splice(pending.indexOf(reader), 1);
+      index += readers.length;
+    }
+    if (pending.length) throw new Error("react-fgr external reads: local source factory could not be ordered before its readers");
+  }
   const view = buildView(result, ctx);
   verifyUnitViewClaims(env, result.statements, ctx);
   if (body) verifyReactValueClaims(env, body, ctx);

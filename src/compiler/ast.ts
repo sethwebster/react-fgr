@@ -531,10 +531,10 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean,
       if (
         current.type === "CallExpression" &&
         current.callee.type === "Identifier" &&
-        ANALYZER_HELPERS.has(current.callee.name) &&
+        (ANALYZER_HELPERS.has(current.callee.name) || current.callee.extra?.fgrHelper === "externalHandle") &&
         !scope.has(current.callee.name)
       ) {
-        current.callee = env.helper(current.callee.name);
+        current.callee = env.helper(current.callee.extra?.fgrHelper === "externalHandle" ? "externalHandle" : current.callee.name);
       }
 
       if (current.type === "CallExpression" && current.callee.type === "Identifier" && !scope.has(current.callee.name)) {

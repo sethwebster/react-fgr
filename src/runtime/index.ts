@@ -1,4 +1,4 @@
-export { createExternalSource, registerExternalSource, configureExternalSource, bindExternal, externalReader, externalProperty, externalKeys, externalReference, externalReferenceReader, externalMember, externalPath, externalValue, externalFallback, externalMethod, type ExternalRead, type ExternalSurface } from "./external.js";
+export { externalSourceReference, externalHandle, createExternalSource, registerExternalSource, configureExternalSource, bindExternal, externalReader, externalProperty, externalKeys, externalReference, externalReferenceReader, externalMember, externalPath, externalValue, externalFallback, externalMethod, type ExternalRead, type ExternalSurface } from "./external.js";
 
 export {
   signal,

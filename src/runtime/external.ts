@@ -1,4 +1,4 @@
-import { createRoot, getConsumer, retainResource, getResourceSlot, type Accessor } from "./signal.js";
+import { createRoot, getConsumer, retainResource, getResourceSlot, untrack, type Accessor } from "./signal.js";
 
 export type ExternalRead = "value" | "keys";
 type Bind = (path: readonly string[], operation: ExternalRead) => Accessor<unknown>;
@@ -12,6 +12,9 @@ export interface ExternalSurface {
 }
 interface ExternalSource {
   id: number;
+  resolve?: () => ExternalSource | undefined;
+  resolvedRoot?: ExternalSource;
+  resolvedPath?: ExternalSource;
   bind: Bind;
   read?: Read;
   method?: Method;
@@ -65,6 +68,35 @@ export function registerExternalSource<T extends object>(value: T, bind: Bind, r
   return value;
 }
 
+/** Hook results can arrive after setup; resolving a handle never binds its value. */
+export function externalSourceReference(readHandle: Accessor<object | undefined>, prepare: (handle: object) => void): object {
+  let handle: object | undefined;
+  let resolved: ExternalSource | undefined;
+  const source: ExternalSource = {
+    id: ++nextSource, bind: uncompiledRead, path: [],
+    resolve: () => {
+      const next = readHandle();
+      if (next === undefined) return undefined;
+      if (next !== handle) {
+        untrack(() => prepare(next));
+        const entry = sources.get(next);
+        if (!entry) throw new Error("react-fgr: source setup did not register the returned handle");
+        handle = next;
+        resolved = entry;
+      }
+      return resolved;
+    },
+  };
+  sources.set(source, source);
+  return source;
+}
+
+/** Configured handle escapes receive the original object, never a path token. */
+export function externalHandle(value: any): any {
+  const source = sourceOf(value);
+  return source ? nativeHandle(source, emptyPath) : value;
+}
+
 /** Compiler-inserted library policy, installed once before preparing paths. */
 export function configureExternalSource(value: object, surface: ExternalSurface): void {
   const source = sources.get(value);
@@ -88,7 +120,8 @@ function sourceOf(value: any): ExternalSource | undefined {
   return value !== null && (typeof value === "object" || typeof value === "function") ? sources.get(value) : undefined;
 }
 function nativeHandle(source: ExternalSource, path: readonly (string | number)[]): any {
-  let value: any = (source.root || source).handle;
+  const root = source.root || source;
+  let value: any = (root.resolve ? root.resolve() : root)?.handle;
   if (!value) throw new Error("react-fgr: native handle properties require a registered original source");
   for (const key of source.path) value = value[key];
   for (const key of path) value = value[key];
@@ -116,6 +149,13 @@ export function externalMethod(value: any, name: string): (...args: any[]) => un
       if (args.length) throw new Error("react-fgr external reads: configured read methods currently require zero arguments");
       return readExternal(source, emptyPath, "value");
     };
+    if (root.resolve) {
+      const resolved = root.resolve();
+      if (!resolved) throw new Error("react-fgr: source hook has not published its handle");
+      const target = pathReference(resolved, source.path);
+      target.valueOnly ||= source.valueOnly;
+      return externalMethod(target, name);
+    }
     if (!root.method) throw new Error("react-fgr: external source does not expose handle methods");
     return root.method(source.path, name);
   }
@@ -225,6 +265,18 @@ export function externalFallback(value: any): any {
 }
 
 function readExternal(source: ExternalSource, path: readonly (string | number)[], operation: ExternalRead, preparedKey?: string): unknown {
+  const origin = source.root || source;
+  if (origin.resolve) {
+    const resolved = origin.resolve();
+    if (!resolved) return operation === "keys" ? [] : undefined;
+    if (source.resolvedRoot !== resolved) {
+      source.resolvedRoot = resolved;
+      source.resolvedPath = pathReference(resolved, source.path);
+      source.resolvedPath.valueOnly ||= source.valueOnly;
+      source.resolvedPath.valueKey = JSON.stringify([resolved.id, "value", source.resolvedPath.path]);
+    }
+    return readExternal(source.resolvedPath!, path, operation);
+  }
   // Compiler-emitted paths normally contain only strings. Keep that array for
   // lookup; createBinding copies it when a new owned binding is actually needed.
   let keys = preparedKey !== undefined || path.every((key) => typeof key === "string") ? path as readonly string[] : path.map((key) => {

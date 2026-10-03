@@ -7,7 +7,7 @@
  */
 
 import type * as t from "@babel/types";
-import type { ExternalScope } from "./external.js";
+import type { ExternalScope, ExternalSourceConfig } from "./external.js";
 
 export type Mode = "native" | "compat" | "bailout";
 
@@ -44,6 +44,7 @@ export interface ExternalBinding {
   kind: "external";
   name: string;
   root: string;
+  config?: ExternalSourceConfig;
   /** null denotes a reader called with the path at the point of consumption. */
   path: string[] | null;
   operation: "value" | "keys";
@@ -70,6 +71,8 @@ export interface SignalBinding {
  * one commit after setup.
  */
 export interface StableBinding {
+  /** A hook returns an original source handle, possibly after setup commits. */
+  source?: ExternalSourceConfig;
   kind: "stable";
   name: string;
   access: t.Expression;
