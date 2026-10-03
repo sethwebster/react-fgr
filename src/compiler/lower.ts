@@ -1025,6 +1025,7 @@ function textBindingArgs(
   const argument = call.arguments[0];
   if (
     call.callee.type !== "Identifier" ||
+    call.callee.name === "eval" ||
     call.arguments.length !== 1 ||
     argument?.type !== "CallExpression" ||
     argument.arguments.length !== 0 ||

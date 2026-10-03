@@ -173,6 +173,22 @@ describe("hierarchical projections", () => {
     view.dispose();
   });
 
+  it("keeps direct eval in its lexical scope", () => {
+    const { exports, report } = build(`
+      function DirectEval() {
+        const secret = "local";
+        const [state, setState] = useState({ deep: { code: "secret" } });
+        return <p onClick={() => setState({ deep: { code: 'secret + "!"' } })}>{eval(state.deep.code)}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("native");
+    const view = mount(exports.DirectEval);
+    expect(view.text).toBe("local");
+    view.click("p");
+    expect(view.text).toBe("local!");
+    view.dispose();
+  });
+
   it("keeps method receivers in projected text", () => {
     (globalThis as any).projectionFormatter = {
       prefix: "receiver:",

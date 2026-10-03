@@ -12,7 +12,8 @@ benchmark with same-renderer A/A controls isolated a smaller, real slowdown.
 
 Decided: pass a projected argument accessor and a live bare-callee reader to
 `bindText`, keeping invocation at the runtime's shared call site. Member calls
-keep their original thunks and receiver semantics. This adds no graph bindings
+keep their original thunks and receiver semantics; direct `eval` also keeps its
+lexical call site. This adds no graph bindings
 or extra per-sink closures. Existing three-argument callers retain their contract.
 Trivial formatters still pay the projection graph's bookkeeping cost; this
 optimization addresses call-site duplication rather than eliminating that cost.
