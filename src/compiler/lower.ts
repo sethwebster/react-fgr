@@ -523,7 +523,11 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         }
       }
       const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
-      const value = binding.memoized ? t.callExpression(e.helper("computed"), [fn]) : fn;
+      const args: t.Expression[] = [fn];
+      if (binding.projection) {
+        args.push(t.objectExpression([t.objectProperty(t.identifier("equals"), e.helper("equalPrimitives"))]));
+      }
+      const value = binding.memoized ? t.callExpression(e.helper("computed"), args) : fn;
       env.accessors.add(binding.name);
       return [
         ...dependencyDeclarations,

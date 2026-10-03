@@ -50,14 +50,18 @@ recover the member as its own equality cutoff:
 Conceptually lower it to:
 
 ```ts
-const _$path = computed(() => readSource(state).user.profile.name);
+const _$path = computed(() => readSource(state).user.profile.name, {
+  equals: equalPrimitives,
+});
 bindText(() => format(_$path()));
 ```
 
 “Projection” describes the compiler role of this derived value; it does not
 require a new runtime primitive. `computed` already subscribes to the root,
-reevaluates when the root changes, and propagates only when the selected value
-is unequal to its previous value. The generated names and compact-source
+reevaluates when the root changes, and stops propagation only for unchanged
+primitive values. Selected objects and functions always propagate on root
+invalidation because their contents can change without a new reference.
+The generated names and compact-source
 representation are implementation details.
 
 Supported paths are statically knowable property chains:
@@ -89,8 +93,8 @@ fusion:
 
 - Property access does not become globally reactive. Recovery happens only at
   compiler-owned boundaries before additional user computation.
-- Event bodies keep their existing render-snapshot semantics; the compiler does
-  not lift paths out of callbacks.
+- Event bodies keep their existing render-snapshot semantics. Recovery stops
+  at nested function boundaries so callback reads happen at invocation time.
 - Assignment targets, updates, deletion, call/new callees, and tagged-template
   tags are not projections.
 - Repeated source reads remain repeated projections. Deduplicating
@@ -103,8 +107,9 @@ fusion:
   memoization policy.
 - A source replacement checks every attached projection. Arbitrary
   setters therefore retain their existing behavior.
-- Equality is shallow at the selected value. There is no recursive comparison
-  of objects.
+- Primitive equality uses `Object.is`, including `NaN` and signed zero. There
+  is no reference cutoff or recursive comparison for objects and functions.
+- Explicit `useMemo` retains its existing equality policy.
 
 These rules preserve ordinary object, getter, and snapshot behavior. An
 unsupported shape loses only the optimization; it does not need a diagnostic or
@@ -134,7 +139,7 @@ Non-goals:
 
 ## Implementation shape
 
-This should be a compiler-only change:
+The compiler reuses the existing graph and computed options:
 
 - In `src/compiler/analyze.ts`, recognize an eligible static member chain and
   emit a normal derived binding with `memoized: true`.
@@ -144,8 +149,10 @@ This should be a compiler-only change:
   path.
 - Keep repeated occurrences as separate derived bindings so getters retain
   their evaluation count.
-- Use the existing `DerivedBinding` representation and ordinary lowering path.
-- Add no path metadata, runtime helper, or public API.
+- Mark inferred path bindings so lowering supplies a shared `equalPrimitives`
+  comparator through `computed`'s existing `equals` option. Importing that
+  helper avoids capturing a user binding named `Object` in generated code.
+- Add no path subscription metadata or state-write API.
 
 `src/runtime/signal.ts` should not change. Its existing computed node already
 provides lazy evaluation, equality cutoff, ownership, disposal, errors,
@@ -159,8 +166,9 @@ equality check, but only a projection whose selected leaf changed wakes its
 consumer. For a sparse update among `P` projected leaves and `C` changed leaves,
 selector work remains `O(P)` while downstream work falls from `O(P)` to `O(C)`.
 
-The focused workload updates one leaf among 128 and gives every leaf an
-expensive downstream computation. It measured:
+The original pre-review workload updates one leaf among 128 and gives every
+leaf an expensive downstream computation. These historical measurements
+predate the primitive-only comparator and must not be used as final PR results:
 
 | Measurement | Root-dependent | Compiler projection | Improvement |
 | --- | ---: | ---: | ---: |
@@ -183,8 +191,8 @@ non-significant difference (`p = 0.85`).
 
 The compiler recovery added 768 bytes to the benchmark fixture's production
 JavaScript bundle (35,695 to 36,463 bytes before compression), about 2.2% for
-that deliberately small fixture. It adds no runtime primitive or application
-API.
+that deliberately small fixture. The revised implementation adds a shared
+comparator helper, while retaining the existing graph primitives.
 
 ## Evidence
 

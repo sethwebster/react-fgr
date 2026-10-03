@@ -3,6 +3,23 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-10-03 — Inferred projections cannot assume immutable references
+
+Learned: replacing a state root can retain a mutated child object, array, or
+function. An inferred `Object.is` cutoff then hides the update from a child
+component or list. Primitive-only equality preserves the sparse-leaf cutoff
+without assuming reference immutability. It also fixes the pre-existing local
+array-alias failure covered in `test/compile.test.ts`.
+
+Decided: supersede the August 24 compiler-only design claim below. Lowering
+marks inferred projections and imports one shared comparator through the
+existing computed options; explicit `useMemo` keeps its equality policy. The
+helper avoids capturing a component's `Object` binding.
+
+Learned: recovering a getter inside a callback changes two invocations from
+`1:2` to `1:1`. Recovery must stop at function boundaries, including deferred
+callbacks, rather than only checking identifier scope.
+
 ## 2026-08-24 — Hierarchy projections reuse computed and preserve sink fusion
 
 Learned: blindly projecting `item.id` and `item.label` at direct text sinks

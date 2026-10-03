@@ -651,6 +651,7 @@ function recoverInlineProjections(
     result,
     {
       enter(current, parent, key, replace, scope) {
+        if (t.isFunction(current)) return false;
         if (current.type !== "MemberExpression" && current.type !== "OptionalMemberExpression") return;
         // A whole member at a component/list boundary needs a cutoff. A whole
         // member at an equality-aware DOM sink does not.
@@ -680,6 +681,7 @@ function recoverInlineProjections(
           deps,
           memoized: true,
           explicit: false,
+          projection: true,
         });
         ctx.env.accessors.add(name);
         replace(t.identifier(name));
@@ -3546,14 +3548,16 @@ function analyzeDeclarator(
       init.type === "MemberExpression" || init.type === "OptionalMemberExpression"
         ? staticMemberRoot(init)
         : null;
+    const projection = root !== null && isProjectionRoot(root, ctx);
     bindings.push({
       kind: "derived",
       name,
       expr: init,
       block: null,
       deps,
-      memoized: (root !== null && isProjectionRoot(root, ctx)) || shouldMemoize(init, consumersOf(name, useCounts)),
+      memoized: projection || shouldMemoize(init, consumersOf(name, useCounts)),
       explicit: false,
+      projection,
     });
     env.accessors.add(name);
     return;

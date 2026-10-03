@@ -126,6 +126,147 @@ describe("independent bindings", () => {
 });
 
 describe("hierarchical projections", () => {
+  it.each([false, true])("updates a reused nested array (aliased: %s)", (aliased) => {
+    (globalThis as any).mutateItems = (previous: { items: number[] }) => {
+      previous.items.push(2);
+      return { ...previous };
+    };
+    const { exports, report } = build(`
+      function Items() {
+        const [state, setState] = useState({ items: [1] });
+        ${aliased ? "const items = state.items;" : ""}
+        return <div>
+          <button onClick={() => setState(previous => mutateItems(previous))}>update</button>
+          <ul>${aliased ? "{items.map(item => <li key={item}>{item}</li>)}" : "{state.items.map(item => <li key={item}>{item}</li>)}"}</ul>
+        </div>;
+      }
+    `);
+    expect(report[0].mode).toBe("native");
+    const view = mount(exports.Items);
+    expect(view.find("ul").textContent).toBe("1");
+    view.click("button");
+    expect(view.find("ul").textContent).toBe("12");
+    view.dispose();
+  });
+
+  it("notifies child components and opaque consumers of reused references", () => {
+    (globalThis as any).mutateUser = (previous: { user: { name: string } }) => {
+      previous.user.name = "after";
+      return { ...previous };
+    };
+    (globalThis as any).formatUser = (user: { name: string }) => user.name;
+    const { exports, report } = build(`
+      function Name({ user }) { return <span id="child">{user.name}</span>; }
+      function Profile() {
+        const [state, setState] = useState({ user: { name: "before" } });
+        return <div>
+          <button onClick={() => setState(previous => mutateUser(previous))}>update</button>
+          <Name user={state.user} />
+          <span id="opaque">{formatUser(state.user)}</span>
+        </div>;
+      }
+    `);
+    expect(report.every(unit => unit.mode === "native")).toBe(true);
+    const view = mount(exports.Profile);
+    view.click("button");
+    expect(view.find("#child").textContent).toBe("after");
+    expect(view.find("#opaque").textContent).toBe("after");
+    view.dispose();
+  });
+
+  it("reads getters at each nested callback invocation", () => {
+    let reads = 0;
+    (globalThis as any).nextGetterValue = () => ++reads;
+    (globalThis as any).twice = (read: () => number) => `${read()}:${read()}`;
+    const { exports, report } = build(`
+      function Callbacks() {
+        const [state] = useState({ deep: { get value() { return nextGetterValue(); } } });
+        return <p>{twice(() => state.deep.value)}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("native");
+    const view = mount(exports.Callbacks);
+    expect(view.text).toBe("1:2");
+    expect(reads).toBe(2);
+    view.dispose();
+  });
+
+  it("keeps deferred getter reads inside their callback", () => {
+    let reads = 0;
+    let deferred: (() => number) | undefined;
+    (globalThis as any).nextGetterValue = () => ++reads;
+    (globalThis as any).saveRead = (read: () => number) => {
+      deferred = read;
+      return "saved";
+    };
+    const { exports } = build(`
+      function Deferred() {
+        const [state] = useState({ deep: { get value() { return nextGetterValue(); } } });
+        return <p>{saveRead(function () { return state.deep.value; })}</p>;
+      }
+    `);
+    const view = mount(exports.Deferred);
+    expect(view.text).toBe("saved");
+    expect(reads).toBe(0);
+    expect(deferred!()).toBe(1);
+    expect(deferred!()).toBe(2);
+    view.dispose();
+  });
+
+  it("propagates reused functions without changing explicit useMemo equality", () => {
+    const callback = Object.assign(() => {}, { label: "before" });
+    (globalThis as any).makeCallback = () => callback;
+    (globalThis as any).mutateCallback = (previous: { callback: typeof callback }) => {
+      previous.callback.label = "after";
+      return { ...previous };
+    };
+    (globalThis as any).callbackLabel = (value: typeof callback) => value.label;
+    const { exports } = build(`
+      function Callbacks() {
+        const [state, setState] = useState({ callback: makeCallback() });
+        const memo = useMemo(() => state.callback, [state]);
+        return <div>
+          <button onClick={() => setState(previous => mutateCallback(previous))}>update</button>
+          <span id="inferred">{callbackLabel(state.callback)}</span>
+          <span id="explicit">{callbackLabel(memo)}</span>
+        </div>;
+      }
+    `);
+    const view = mount(exports.Callbacks);
+    view.click("button");
+    expect(view.find("#inferred").textContent).toBe("after");
+    expect(view.find("#explicit").textContent).toBe("before");
+    view.dispose();
+  });
+
+  it("preserves SameValue for primitive projections without capturing Object", () => {
+    const calls: unknown[] = [];
+    (globalThis as any).recordValue = (value: number) => {
+      calls.push(value);
+      return 1 / value;
+    };
+    const { exports } = build(`
+      function Primitives({ Object, equalPrimitives }) {
+        const [state, setState] = useState({ value: 0 });
+        return <div>
+          <button id="negative" onClick={() => setState({ value: -0 })}>negative</button>
+          <button id="nan" onClick={() => setState({ value: NaN })}>nan</button>
+          <span>{recordValue(state.value)}</span>
+        </div>;
+      }
+    `);
+    const view = mount(exports.Primitives, { Object: null, equalPrimitives: null });
+    expect(view.find("span").textContent).toBe("Infinity");
+    view.click("#negative");
+    expect(view.find("span").textContent).toBe("-Infinity");
+    view.click("#nan");
+    expect(view.find("span").textContent).toBe("NaN");
+    const count = calls.length;
+    view.click("#nan");
+    expect(calls).toHaveLength(count);
+    view.dispose();
+  });
+
   it("caches static member derivations with the existing computed helper", () => {
     const { code } = build(`
       function Profile() {
@@ -135,7 +276,7 @@ describe("hierarchical projections", () => {
       }
     `);
 
-    expect(code).toContain("const name = computed(() => readSource(state).user.profile.name)");
+    expect(code).toContain("const name = computed(() => readSource(state).user.profile.name,");
   });
 
   it("recovers inline paths and stops unchanged siblings before downstream work", () => {
@@ -166,8 +307,8 @@ describe("hierarchical projections", () => {
       }
     `);
 
-    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.left\.value\)/);
-    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.right\.value\)/);
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.left\.value,/);
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.right\.value,/);
 
     const view = mount(exports.DeepState);
     calls.length = 0;
@@ -202,7 +343,7 @@ describe("hierarchical projections", () => {
         return <p>{identity(state.deep.value)}:{identity(state.deep.value)}</p>;
       }
     `);
-    expect(repeated.code.match(/computed\(\(\) => readSource\(state\)\.deep\.value\)/g)).toHaveLength(2);
+    expect(repeated.code.match(/computed\(\(\) => readSource\(state\)\.deep\.value,/g)).toHaveLength(2);
     const getterView = mount(repeated.exports.RepeatedGetter);
     expect(getterView.text).toBe("1:2");
     getterView.dispose();
