@@ -20,6 +20,11 @@ Learned: recovering a getter inside a callback changes two invocations from
 `1:2` to `1:1`. Recovery must stop at function boundaries, including deferred
 callbacks, rather than only checking identifier scope.
 
+Decided: direct list inputs retain their original root-dependent read. A list
+is a reference, so the safe equality policy cannot prune its invalidations;
+creating a projection there adds graph work without a benefit. The reused-array
+regression also asserts that the direct list update runs no computed node.
+
 ## 2026-08-24 — Hierarchy projections reuse computed and preserve sink fusion
 
 Learned: blindly projecting `item.id` and `item.label` at direct text sinks

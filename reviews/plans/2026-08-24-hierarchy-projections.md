@@ -103,6 +103,8 @@ fusion:
   component scope.
 - Direct text, host-attribute, and conditional values keep their existing sink
   cutoff instead of receiving a redundant computed node.
+- Direct list inputs stay root-dependent: their mutable references cannot
+  safely provide an identity cutoff.
 - Cheap scalar expressions keep fusing into their sink under the existing
   memoization policy.
 - A source replacement checks every attached projection. Arbitrary

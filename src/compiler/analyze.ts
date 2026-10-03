@@ -653,7 +653,7 @@ function recoverInlineProjections(
       enter(current, parent, key, replace, scope) {
         if (t.isFunction(current)) return false;
         if (current.type !== "MemberExpression" && current.type !== "OptionalMemberExpression") return;
-        // A whole member at a component/list boundary needs a cutoff. A whole
+        // A whole member at a component boundary needs a cutoff. A whole
         // member at an equality-aware DOM sink does not.
         if (!includeWholeExpression && !parent) return;
         if (
@@ -1360,12 +1360,10 @@ function analyzeMap(expression: t.Expression, ctx: Ctx, env: Env): View | null {
   const body = analyzeJSX(returned, ctx, rowEnv);
   const key = extractKey(returned, ctx, rowEnv);
   verifyScopedViews(scoped, [returned, ...rowBindings.map((binding) => binding.expr)], ctx);
-  const list = recoverInlineProjections(callee.object as t.Expression, ctx, env, true);
-
   return {
     kind: "each",
-    list,
-    deps: reactiveDeps(list, env),
+    list: callee.object as t.Expression,
+    deps: reactiveDeps(callee.object, env),
     item: itemParam,
     index: (indexParam as t.Identifier) ?? null,
     key,

@@ -144,8 +144,9 @@ describe("hierarchical projections", () => {
     expect(report[0].mode).toBe("native");
     const view = mount(exports.Items);
     expect(view.find("ul").textContent).toBe("1");
-    view.click("button");
+    const work = measure(() => view.click("button"));
     expect(view.find("ul").textContent).toBe("12");
+    if (!aliased) expect(work.computations).toBe(0);
     view.dispose();
   });
 
