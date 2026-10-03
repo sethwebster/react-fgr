@@ -6,7 +6,7 @@
  */
 
 import * as t from "@babel/types";
-import { externalReadsOf, externalScopeOf, type ExternalScope, type ExternalSourceConfig } from "./external.js";
+import { externalReadsOf, externalScopeOf, sourcesOf, type ExternalScope } from "./external.js";
 import { defersWork, freeIdentifiers, identifierNames, isReferencePosition, patternNames, propsKeyOf, uniqueName, walk } from "./ast.js";
 import { abiMismatch, resolveExternalHook, type ManifestSet } from "./manifest.js";
 import { INERT_REACT_EXPORTS, KNOWN_REACT_EXPORTS, REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
@@ -6570,7 +6570,6 @@ export function analyzeModule(
   program: t.Program,
   options: {
     manifests?: ManifestSet;
-    externalSources?: ExternalSourceConfig[];
     resolveExternalImport?: import("./external.js").ExternalImportResolver;
     resolveLocalHook?: ModuleScope["resolveLocalHook"];
     resolveLocalComponent?: ModuleScope["resolveLocalComponent"];
@@ -6579,6 +6578,7 @@ export function analyzeModule(
     allowHookObjectSpread?: boolean;
   } = {},
 ): ModuleIR {
+  const sources = sourcesOf(options.manifests);
   nameAnonymousDefaults(program);
   const diagnostics: Diagnostic[] = [];
   const scope = reactScopeOf(program);
@@ -6649,7 +6649,7 @@ export function analyzeModule(
 
   const module: ModuleScope = {
     ...scope,
-    external: options.externalSources?.length ? externalScopeOf(program, options.externalSources, options.resolveExternalImport) : undefined,
+    external: sources.length ? externalScopeOf(program, sources, options.resolveExternalImport) : undefined,
     locals: localComponents,
     reactUnits: new Set(survey.reactUnits),
     reactValueFunctions: new Set(survey.reactValueFunctions),

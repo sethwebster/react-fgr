@@ -6,19 +6,28 @@ sites into owned reads; the compiler does not recognize particular libraries.
 
 ## Compiler configuration
 
-Pass `externalSources` to `compile` or the FGR Vite plugin:
+Declare `sources` alongside `hooks` and `components` in the existing `manifests`
+option of `compile` or the FGR Vite plugin. `hooks` is optional:
 
 ```ts
-externalSources: [{
-  module: 'state-library',
-  factories: ['createStore'],
-  readMethods: ['get'],
-  methods: ['set', 'subscribe'],
-  valueProperties: ['state'],
-  handleProperties: ['actions'],
-  setup: { module: 'state-library/fgr', export: 'registerStore' },
-}]
+manifests: {
+  'state-library': {
+    sources: [{
+      factories: ['createStore'],
+      readMethods: ['get'],
+      methods: ['set', 'subscribe'],
+      valueProperties: ['state'],
+      handleProperties: ['actions'],
+      setup: { module: 'state-library/fgr', export: 'registerStore' },
+    }],
+  },
+}
 ```
+
+The containing manifest key supplies the exact module specifier. Vite also loads
+source declarations from the existing package manifest discovery mechanism;
+application-supplied entries override package entries. Declaring a source opts
+that API into compilation; ordinary packages without source metadata are unaffected.
 
 This policy describes a library's API, rather than individual application stores.
 Ordinary components continue to import their stores normally. The compiler
@@ -30,7 +39,6 @@ Policies must agree for the same original store and must not be mutated.
 
 | Field | Meaning |
 | --- | --- |
-| `module` | Exact module specifier declaring the library exports |
 | `factories` | Named exports whose calls create a store |
 | `curriedFactories` | Factories whose zero-argument call returns another factory |
 | `constructors` | Named constructors whose `new` expressions create a store |

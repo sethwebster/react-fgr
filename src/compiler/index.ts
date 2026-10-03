@@ -7,7 +7,6 @@ import { setKeepLocations } from "./ast.js";
 import { injectViteHmr } from "./hmr.js";
 import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
 import type { ComponentIR, Diagnostic, HookIR, HookSignature, Mode, ModuleIR, View } from "./ir.js";
-import type { ExternalSourceConfig } from "./external.js";
 export type { ExternalSourceConfig, ExternalExport, ExternalImportResolver } from "./external.js";
 
 export * from "./ir.js";
@@ -37,6 +36,7 @@ export {
   type LocalHookResolver,
   type HookManifest,
   type ManifestSet,
+  type SourceManifest,
   type PackageManifest,
   type SiblingResolver,
 } from "./manifest.js";
@@ -46,8 +46,6 @@ export type { HookSignature } from "./ir.js";
 const generate = (generatorExports as unknown as { default?: typeof generatorExports }).default ?? generatorExports;
 
 export interface CompileOptions {
-  /** Experimental, opt-in external property reads. No library-specific semantics. */
-  externalSources?: ExternalSourceConfig[];
   /** Build-time provenance for factories and stores imported from other modules. */
   resolveExternalImport?: import("./external.js").ExternalImportResolver;
   filename?: string;
@@ -157,7 +155,6 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const file = parseModule(source, options.filename);
   const localHookReferences = localHookReferencesOf(file.program);
   const ir = analyzeModule(file.program, {
-    externalSources: options.externalSources,
     resolveExternalImport: options.resolveExternalImport,
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,

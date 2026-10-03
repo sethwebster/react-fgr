@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compile, createSiblingResolver, type ExternalSourceConfig } from "../src/compiler/index.js";
 import { batch, configureExternalSource, externalComputed, externalMember, externalReader, externalReference, registerExternalSource } from "../src/runtime/index.js";
-import { buildWithModules, mount } from "./harness.js";
+import { sourceManifests, buildWithModules, mount } from "./harness.js";
 
 const config: ExternalSourceConfig = {
   module: "library", factories: ["create"], values: ["store"], valueProperties: ["state"],
@@ -37,7 +37,7 @@ function library() {
   return { store, prepare, paths, listeners };
 }
 async function build(source: string, f: ReturnType<typeof library>, extra = {}) {
-  return buildWithModules(source, { library: { store: f.store, ...extra }, adapter: { prepare: f.prepare } }, { externalSources: [config] });
+  return buildWithModules(source, { library: { store: f.store, ...extra }, adapter: { prepare: f.prepare } }, { manifests: sourceManifests([config]) });
 }
 
 describe("generic external surfaces", () => {
@@ -45,7 +45,7 @@ describe("generic external surfaces", () => {
     const result = compile(`import { store } from "library";
       const _$externalSurface = "occupied";
       function First() { return <b>{store.state.count}</b>; }
-      function Second() { return <i>{store.get().count}</i>; }`, { externalSources: [config] });
+      function Second() { return <i>{store.get().count}</i>; }`, { manifests: sourceManifests([config]) });
     expect(result.code.match(/valueProperties: \["state"\]/g)).toHaveLength(1);
     expect(result.code.match(/configureExternalSource\(store, _\$externalSurface_\d+\)/g)).toHaveLength(2);
   });
@@ -125,7 +125,7 @@ describe("generic external surfaces", () => {
   });
 
   it("keeps surface helpers out of modules with no consumed source", () => {
-    const result = compile(`import { store } from "library"; function App() { return <b>{store.id}</b>; }`, { externalSources: [config] });
+    const result = compile(`import { store } from "library"; function App() { return <b>{store.id}</b>; }`, { manifests: sourceManifests([config]) });
     expect(result.code).not.toContain("configureExternalSource");
     expect(result.code).not.toContain('from "adapter"');
   });
@@ -138,7 +138,7 @@ describe("generic external surfaces", () => {
       "/barrel.ts": `export * from "./stores.js";`,
     };
     const siblings = createSiblingResolver({ readFile: file => files[file] ?? null, resolvePath: (_from, name) => "/" + name.slice(2), analyze: () => { throw new Error("Not compiling stores"); },
-      externalSources: [{ ...config, curriedFactories: ["create"], constructors: ["Store"] }] });
+      sources: [{ ...config, curriedFactories: ["create"], constructors: ["Store"] }] });
     const lookup = siblings.externalsFor("/App.tsx");
     expect(lookup("curried", "./barrel")).toMatchObject({ kind: "value" });
     expect(lookup("constructed", "./barrel")).toMatchObject({ kind: "value" });

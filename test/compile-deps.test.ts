@@ -105,7 +105,7 @@ describe("rfx compile-deps", () => {
     ]);
     // The manifest publishes only what a caller may call directly; the rest is
     // absent, which is what makes a compiled consumer island it.
-    expect(Object.keys(report.manifest.hooks)).toEqual(["useCounter", "useFlag", "useLabelled"]);
+    expect(Object.keys(report.manifest.hooks ?? {})).toEqual(["useCounter", "useFlag", "useLabelled"]);
     expect(describeDependency(report)).toContain("react   hook useRest — hook-params");
   });
 
@@ -155,7 +155,7 @@ describe("rfx compile-deps", () => {
       const [report] = compileDependencies(["usehooks-ts"], { out, runtimeModule, reactCompatModule });
       expect(report.units.filter((unit) => unit.mode === "native").length).toBeGreaterThan(0);
       expect(report.units.filter((unit) => unit.mode !== "native").length).toBeGreaterThan(0);
-      expect(report.manifest.hooks.useCounter).toBeDefined();
+      expect(report.manifest.hooks?.useCounter).toBeDefined();
 
       const library = await import(join(report.out, report.entryFile));
       const { code, exports } = await buildWithModules(

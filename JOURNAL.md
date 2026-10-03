@@ -1,3 +1,11 @@
+## 2026-10-03 — Source policies share package manifests
+
+Source metadata describes exports like hook metadata, so a separate compiler
+option duplicated the package boundary. `PackageManifest.sources` replaces it;
+`hooks` is optional for store-only modules. Published metadata follows the
+existing Vite manifest discovery and application override precedence. Native
+registration and consumption remain unchanged.
+
 # Journal
 
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"

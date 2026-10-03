@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { compile, createSiblingResolver, type ExternalSourceConfig } from "../src/compiler/index.js";
 import { registerExternalSource, signal } from "../src/runtime/index.js";
 import reactFgr from "../src/vite.js";
-import { buildWithModules, mount } from "./harness.js";
+import { sourceManifests, buildWithModules, mount } from "./harness.js";
 
 const library: ExternalSourceConfig = {
   module: "state-library", factories: ["store"], readMethods: ["get"], methods: ["set"],
@@ -16,7 +16,7 @@ function resolver(files: Record<string, string>, configs = [library]) {
   return createSiblingResolver({
     readFile: path => files[path] ?? null,
     resolvePath: (from, specifier) => resolve(dirname(from), specifier),
-    externalSources: configs,
+    sources: configs,
     include: () => { throw new Error("Store discovery must not ask to compile modules"); },
     analyze: () => { throw new Error("Store discovery must not run React analysis"); },
   });
@@ -27,7 +27,7 @@ describe("external source discovery", () => {
     let resolutions = 0;
     const result = compile(`import { state } from "./store";
       function App() { return <b>{state.count.get()}</b>; }`, {
-      externalSources: [library],
+      manifests: sourceManifests([library]),
       resolveExternalImport: (name, specifier) => {
         expect([name, specifier]).toEqual(["state", "./store"]);
         resolutions++;
@@ -56,7 +56,7 @@ describe("external source discovery", () => {
       if (preparations++) return;
       expect(value).toBe(original);
       registerExternalSource(value, () => count, () => count());
-    } } }, { externalSources: [library], resolveExternalImport: siblings.externalsFor("/app/App.tsx") });
+    } } }, { manifests: sourceManifests([library]), resolveExternalImport: siblings.externalsFor("/app/App.tsx") });
     expect(preparations).toBe(0);
     const view = mount(result.exports.App);
     expect(view.text).toBe("11");
@@ -74,7 +74,7 @@ describe("external source discovery", () => {
       const alias = make;
       const first = create(); const second = alias();
       function App() { return <span>{first.count.get() + second.count}<button onClick={() => unwrap(first).count.set(2)}>write</button></span>; }
-    `, { externalSources: [library], resolveExternalImport: siblings.externalsFor("/app/App.tsx") });
+    `, { manifests: sourceManifests([library]), resolveExternalImport: siblings.externalsFor("/app/App.tsx") });
     expect(result.report[0].mode).toBe("native");
     expect(result.code).toContain('from "state-adapter"');
     expect(result.code).toContain("unwrap(first)");
@@ -88,7 +88,7 @@ describe("external source discovery", () => {
     expect(siblings.externalsFor("/app/App.tsx")("state", "./store")?.kind).toBe("value");
     const result = compile(`import { store } from "state-library";
       const state = store(); const alias = state;
-      function App() { return <span>{alias.count.get()}</span>; }`, { externalSources: [library] });
+      function App() { return <span>{alias.count.get()}</span>; }`, { manifests: sourceManifests([library]) });
     expect(result.code).toContain("const alias = state");
     expect(result.code).toContain("externalReference(alias");
   });
@@ -137,7 +137,7 @@ describe("external source discovery", () => {
     }).externalsFor("/app/App.tsx");
     for (const name of ["mutable", "ordinary", "wrapped", "TypeOnly"]) expect(lookup(name, "./store")).toBeNull();
     expect(() => compile(`import { store } from "state-library"; let state = store();
-      function App() { return <span>{state.count}</span>; }`, { externalSources: [library] })).toThrow("const declarations");
+      function App() { return <span>{state.count}</span>; }`, { manifests: sourceManifests([library]) })).toThrow("const declarations");
   });
 
   it("ignores non-JavaScript metadata imports and preserves source-specific method policies", () => {
@@ -149,7 +149,7 @@ describe("external source discovery", () => {
     expect(lookup("default", "./data.json")).toBeNull();
     const result = compile(`import state from "./store";
       function App() { return <b>{state.count.get(true)}</b>; }`,
-    { externalSources: [library, other], resolveExternalImport: lookup });
+    { manifests: sourceManifests([library, other]), resolveExternalImport: lookup });
     expect(result.code).toContain('from "other-adapter"');
     expect(result.code).toContain('"get")(true)');
     expect(result.code).not.toContain('from "state-adapter"');
@@ -166,7 +166,7 @@ describe("Vite external discovery", () => {
     const source = `import { state } from "./index"; export function App() { return <span>{state.count.get()}</span>; }`;
     const initial = `import { store } from "state-library"; export const state = store();`;
     writeFileSync(store, initial); writeFileSync(barrel, `export { state } from "./store";`);
-    const plugin = reactFgr({ include: path => path === app, externalSources: [library], diagnostics: "inline" });
+    const plugin = reactFgr({ include: path => path === app, manifests: sourceManifests([library]), diagnostics: "inline" });
     const watched = new Set<string>();
     const context = { warn() {}, error(message: string): never { throw new Error(message); }, addWatchFile(path: string) { watched.add(path); } };
     const transform = plugin.transform as (this: typeof context, code: string, id: string) => { code: string } | null;
@@ -189,7 +189,7 @@ describe("Vite external discovery", () => {
     dir = mkdtempSync(join(tmpdir(), "fgr-source-alias-"));
     const store = join(dir, "store.ts"), app = join(dir, "App.tsx");
     writeFileSync(store, `import { store } from "state-library"; export const state = store();`);
-    const plugin = reactFgr({ include: path => path === app, externalSources: [library], diagnostics: "inline" });
+    const plugin = reactFgr({ include: path => path === app, manifests: sourceManifests([library]), diagnostics: "inline" });
     plugin.config({ root: dir, resolve: { alias: { "@stores": store } } }, { command: "build", mode: "test" });
     const context = { warn() {}, error(message: string): never { throw new Error(message); } };
     const transform = plugin.transform as (this: typeof context, code: string, id: string) => { code: string } | null;

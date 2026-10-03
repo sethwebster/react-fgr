@@ -29,6 +29,7 @@ import {
   type HookManifest,
   type RawSourceMap,
 } from "./compiler/index.js";
+import { sourcesOf } from "./compiler/external.js";
 import { formatDiagnostic, isFatal } from "./compiler/diagnostics.js";
 import { VENDOR_DIR, packageDirectory, type VendoredBuild } from "./compile-deps.js";
 import { linkReactModule } from "./compiler/react-link.js";
@@ -163,8 +164,6 @@ export interface PluginOptions {
   hydrateModule?: string;
   /** Hook shape declarations for external packages, keyed by specifier. */
   manifests?: ManifestSet;
-  /** Experimental external reactive value surfaces, forwarded to the compiler. */
-  externalSources?: import("./compiler/index.js").ExternalSourceConfig[];
   /**
    * Treat a leading `"use client"` directive as the seam React resolves across:
    * the module publishes its compiled components as bridges, and a compiled
@@ -212,6 +211,7 @@ export default function reactFgr(options: PluginOptions = {}) {
   // Application manifests, plus the ones installed packages publish through
   // their `react-fgr` package.json field. Filled in during config resolution.
   let manifests: ManifestSet | undefined = options.manifests;
+  let sources = sourcesOf(manifests);
   let devServer = false;
   let root = process.cwd();
   // True once any environment in this build resolves with the `react-server`
@@ -266,7 +266,7 @@ export default function reactFgr(options: PluginOptions = {}) {
   };
 
   const siblings = createSiblingResolver({
-    externalSources: options.externalSources,
+    get sources() { return sources; },
     onExternalFile: (path) => collectingExternalFiles?.add(path),
     // A relative hook requested by a selected component joins its compilation
     // closure automatically. createSiblingResolver only asks this predicate
@@ -302,7 +302,6 @@ export default function reactFgr(options: PluginOptions = {}) {
       return moduleManifestOf(
         program,
         analyzeModule(program, {
-          externalSources: options.externalSources,
           resolveExternalImport: siblings.externalsFor(path),
           manifests,
           resolveLocalHook: resolvers.hooks,
@@ -361,6 +360,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         ...Object.fromEntries([...vendored].map(([name, build]) => [name, build.manifest])),
         ...options.manifests,
       };
+      sources = sourcesOf(manifests);
     },
 
     /**
@@ -479,8 +479,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       }
 
       const compileOptions = {
-        externalSources: options.externalSources,
-        resolveExternalImport: options.externalSources?.length ? siblings.externalsFor(filename) : undefined,
+        resolveExternalImport: sources.length ? siblings.externalsFor(filename) : undefined,
         filename,
         runtimeModule: options.runtimeModule ?? "react-fgr/runtime",
         reactCompatModule: options.reactCompatModule ?? "react-fgr/runtime/react",
@@ -493,7 +492,7 @@ export default function reactFgr(options: PluginOptions = {}) {
         sourceMaps: true,
         ...(devServer ? { hmr: { moduleId: filename, runtimeModule: options.runtimeModule ?? "react-fgr/runtime" } } : {}),
       };
-      const dependencies = options.externalSources?.length ? new Set<string>() : undefined;
+      const dependencies = sources.length ? new Set<string>() : undefined;
       collectingExternalFiles = dependencies;
       let result;
       try {
@@ -564,7 +563,7 @@ export default function reactFgr(options: PluginOptions = {}) {
 
     buildEnd() {
       if (options.onManifest) {
-        options.onManifest(Object.fromEntries([...siblings.registry].map(([path, manifest]) => [path, manifest.hooks])));
+        options.onManifest(Object.fromEntries([...siblings.registry].map(([path, manifest]) => [path, manifest.hooks ?? {}])));
       }
       // One summary per build, not one per environment: buildEnd fires for
       // each environment of an RSC build over the same folded census.

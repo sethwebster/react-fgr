@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compile, type ExternalSourceConfig } from "../src/compiler/index.js";
 import { computed, createExternalSource, registerExternalSource, createRoot, effect, externalComputed, externalKeys, externalProperty, externalReader, externalReference, externalReferenceReader, getOwner, onCleanup, runWithOwner, signal } from "../src/runtime/index.js";
 import { retainResource } from "../src/runtime/signal.js";
-import { buildWithModules, mount } from "./harness.js";
+import { sourceManifests, buildWithModules, mount } from "./harness.js";
 
 const externalSources: ExternalSourceConfig[] = [{ module: "store-library", factories: ["store"], values: ["state"], handles: ["handle"] }];
 
@@ -33,7 +33,7 @@ describe("external reactive reads", () => {
       const state = createStore();
       function App() { return <div><b>{state.count}</b><i>{Object.keys(state).join(",")}</i></div>; }
     `, { "store-library": { store: () => { factoryCalls++; return original; } }, "store-adapter": { prepare } },
-    { externalSources: [{ ...externalSources[0], setup: { module: "store-adapter", export: "prepare" } }] });
+    { manifests: sourceManifests([{ ...externalSources[0], setup: { module: "store-adapter", export: "prepare" } }]) });
     expect(factoryCalls).toBe(1);
     expect(setupCalls).toBe(0);
     expect(active).toBe(0);
@@ -53,7 +53,7 @@ describe("external reactive reads", () => {
   });
 
   it("imports configured setup exports only for compiled consumers and preserves ordinary factories", () => {
-    const options = { externalSources: [{ ...externalSources[0], setup: { module: "store-adapter", export: "prepare" } }] };
+    const options = { manifests: sourceManifests([{ ...externalSources[0], setup: { module: "store-adapter", export: "prepare" } }]) };
     const compiled = compile(`
       import { store } from "store-library";
       const state = store();
@@ -88,10 +88,10 @@ describe("external reactive reads", () => {
     `, { "library-a": { first }, "library-b": { second },
       "adapter-a": { prepare: (value: object) => { expect(value).toBe(first); order.push("a"); registerExternalSource(value, () => () => "A"); } },
       "adapter-b": { prepare: (value: object) => { expect(value).toBe(second); order.push("b"); registerExternalSource(value, () => () => "B"); } },
-    }, { externalSources: [
+    }, { manifests: sourceManifests([
       { module: "library-a", values: ["first"], setup: { module: "adapter-a", export: "prepare" } },
       { module: "library-b", values: ["second"], setup: { module: "adapter-b", export: "prepare" } },
-    ] });
+    ]) });
     expect(order).toEqual([]);
     const view = mount(result.exports.App);
     expect(view.text).toBe("AB");
@@ -119,7 +119,7 @@ describe("external reactive reads", () => {
     const result = await buildWithModules(`
       import { state } from "store-library";
       function App() { return <button onClick={() => state.count.set(2)}>{state.count + state.count.get()}</button>; }
-    `, { "store-library": { state } }, { externalSources: options });
+    `, { "store-library": { state } }, { manifests: sourceManifests(options) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("2");
     expect(active).toBe(1);
@@ -137,7 +137,7 @@ describe("external reactive reads", () => {
     const ordinary = { base: 2, get get() { events.push("method"); return function (this: { base: number }, n: number) { return this.base + n; }; } };
     const result = await buildWithModules(`
       function App({ value, next }) { return <span>{value.get(next())}</span>; }
-    `, {}, { externalSources: [{ module: "store-library", readMethods: ["get"], methods: ["set"] }] });
+    `, {}, { manifests: sourceManifests([{ module: "store-library", readMethods: ["get"], methods: ["set"] }]) });
     const view = mount(result.exports.App, { value: () => ordinary, next: () => () => { events.push("argument"); return 3; } });
     expect(view.text).toBe("5");
     expect(events).toEqual(["method", "argument"]);
@@ -148,7 +148,7 @@ describe("external reactive reads", () => {
     expect(() => compile(`
       import { state } from "store-library";
       function App() { return <span>{state.count.get(true)}</span>; }
-    `, { externalSources: [{ ...externalSources[0], readMethods: ["get"] }] })).toThrow("require zero arguments");
+    `, { manifests: sourceManifests([{ ...externalSources[0], readMethods: ["get"] }]) })).toThrow("require zero arguments");
   });
 
   it("keeps matching method names library-specific through direct and forwarded reads", async () => {
@@ -165,10 +165,10 @@ describe("external reactive reads", () => {
       import { second } from "library-b";
       function Child({ cell }) { return <b>{cell.get()}</b>; }
       function App() { return <div><i>{first.count.get()}</i><i>{second.count.get()}</i><Child cell={first.count}/><Child cell={second.count}/></div>; }
-    `, { "library-a": { first }, "library-b": { second } }, { externalSources: [
+    `, { "library-a": { first }, "library-b": { second } }, { manifests: sourceManifests([
       { module: "library-a", values: ["first"], readMethods: ["get"] },
       { module: "library-b", values: ["second"], methods: ["get"] },
-    ] });
+    ]) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("value-ahandle-bvalue-ahandle-b");
     expect(secondBindings).toBe(0);
@@ -190,7 +190,7 @@ describe("external reactive reads", () => {
     const result = await buildWithModules(`
       import { state } from "store-library";
       function App({ show }) { return <span>{show ? Object.keys(state.items).join(",") : "hidden"}</span>; }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App, { show });
     expect(active).toBe(0);
     expect(bound).toBe(0);
@@ -227,7 +227,7 @@ describe("external reactive reads", () => {
       import { state } from "store-library";
       import { record } from "evidence";
       function App() { return <button onClick={() => record(Object.keys(state.items))}>read</button>; }
-    `, { "store-library": { state }, evidence: { record: (value: string[]) => recorded.push(value) } }, { externalSources });
+    `, { "store-library": { state }, evidence: { record: (value: string[]) => recorded.push(value) } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App);
     expect(reads).toBe(0);
     view.click("button");
@@ -249,7 +249,7 @@ describe("external reactive reads", () => {
       function Child({ person }) { return <b>{person.details.name}</b>; }
       function Dynamic({ person, nextKey }) { return <i>{person.details[nextKey()].length}</i>; }
       function App({ ordinary, nextKey }) { return <div><Child person={state.person}/><Child person={ordinary}/><Dynamic person={ordinary} nextKey={nextKey}/></div>; }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     expect(result.code).toContain("externalPath");
     const view = mount(result.exports.App, { ordinary: () => person, nextKey: () => () => { events.push("key"); return "name"; } });
     expect(view.text).toBe("AdaGrace5");
@@ -279,7 +279,7 @@ describe("external reactive reads", () => {
       import { state } from "store-library";
       import { record } from "evidence";
       function App() { return <button onClick={() => record(state.count)}>{state.count}</button>; }
-    `, { "store-library": { state }, evidence: { record: (value: unknown) => values.push(value) } }, { externalSources });
+    `, { "store-library": { state }, evidence: { record: (value: unknown) => values.push(value) } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App);
     expect(bound).toBe(1);
     count.set(2);
@@ -307,12 +307,12 @@ describe("external reactive reads", () => {
       function Leaf({ details }) { return <b>{details.name}</b>; }
       function Hop({ person }) { const alias = person; return <Leaf details={alias.details}/>; }
       export function Child({ person }) { return <Hop person={person}/>; }
-    `, {}, { externalSources });
+    `, {}, { manifests: sourceManifests(externalSources) });
     const parent = await buildWithModules(`
       import { state } from "store-library";
       import { Child } from "./child";
       function App({ id }) { const person = state.people[id]; return <Child person={person} unused={state.unused}/>; }
-    `, { "store-library": { state }, "./child": child.exports }, { externalSources, resolveLocalComponent: () => "native" });
+    `, { "store-library": { state }, "./child": child.exports }, { manifests: sourceManifests(externalSources), resolveLocalComponent: () => "native" });
     const view = mount(parent.exports.App, { id });
     const element = view.find("b");
     expect(view.text).toBe("Ada");
@@ -342,7 +342,7 @@ describe("external reactive reads", () => {
         <Row person={state.selected ? (true && state.people.a) : (null ?? state.people.b)}/>
         {Object.keys(state.people).map(id => { const person = state.people[id]; return <Row key={id} person={person}/>; })}
       </div>; }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("aa");
     expect(bound.every(path => path === "value:selected" || path === "keys:people" || path.endsWith(".name"))).toBe(true);
@@ -364,7 +364,7 @@ describe("external reactive reads", () => {
       function Direct() { return <Child person={state.person ${operator} { name: "fallback" }}/>; }
       function Alias() { const person = state.person; const selected = person ${operator} { name: "fallback" }; return <Child person={selected}/>; }
       function Forwarded() { return <Hop person={state.person}/>; }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     for (const name of ["Direct", "Alias", "Forwarded"]) {
       expect(() => createRoot(dispose => {
         try { return result.exports[name]({}); }
@@ -378,7 +378,7 @@ describe("external reactive reads", () => {
     const result = compile(`import { state } from "store-library";
       function Child({ person }) { return <b>{person.name}</b>; }
       function App() { return <Child person={(state.person ${annotation}) ?? { name: "fallback" }}/>; }
-    `, { externalSources });
+    `, { manifests: sourceManifests(externalSources) });
     expect(result.code).toMatch(/externalFallback\([^)]*__external\w*\(\)/);
     expect(result.code).not.toContain(".read()");
   });
@@ -396,7 +396,7 @@ describe("external reactive reads", () => {
       import { state } from "store-library";
       function Child({ person }) { return <b>{person.name}</b>; }
       function App() { return <Child person={state.person.get() ${operator} state.fallback.get()}/>; }
-    `, { "store-library": { state } }, { externalSources: [{ ...externalSources[0], readMethods: ["get"] }] });
+    `, { "store-library": { state } }, { manifests: sourceManifests([{ ...externalSources[0], readMethods: ["get"] }]) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("Lin");
     data.set({ person: { name: "Ada" }, fallback: { name: "Lin" } });
@@ -417,7 +417,7 @@ describe("external reactive reads", () => {
       import { state } from "store-library";
       function Child({ person }) { return <b>{person.name}</b>; }
       function App({ person }) { return <div><i>{state.count ?? 0}:{state.count || 2}</i><Child person={person ?? { name: "fallback" }}/></div>; }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App, { person: ordinary });
     expect(view.text).toBe("0:2fallback");
     count.set(1); ordinary.set({ name: "Ada" });
@@ -437,7 +437,7 @@ describe("external reactive reads", () => {
         handle(state).set(2);
         record(before, state.count);
       }}>{typeof state.count}:{state.count === 1 ? "one" : "other"}</button>; }
-    `, { "store-library": { state, handle: () => count }, evidence: { record: (...values: unknown[]) => recorded.push(values) } }, { externalSources });
+    `, { "store-library": { state, handle: () => count }, evidence: { record: (...values: unknown[]) => recorded.push(values) } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("number:one");
     view.click("button");
@@ -496,13 +496,13 @@ describe("external reactive reads", () => {
     const child = await buildWithModules(`
       export function Child({ person }) { return <b>{person.name}</b>; }
       export function Plain({ person }) { return <span>{Object.keys(person).length}:{person.name.toUpperCase()}</span>; }
-    `, {}, { externalSources });
+    `, {}, { manifests: sourceManifests(externalSources) });
     const parent = await buildWithModules(`
       import { state } from "store-library";
       import { Child } from "./child";
       function App() { return <Child person={state.person}/>; }
     `, { "store-library": { state }, "./child": child.exports }, {
-      externalSources, resolveLocalComponent: () => "native",
+      manifests: sourceManifests(externalSources), resolveLocalComponent: () => "native",
     });
     const view = mount(parent.exports.App);
     const node = view.find("b");
@@ -729,7 +729,7 @@ describe("external reactive reads", () => {
         const count = state.count + 1;
         return <div><Child count={count}/><Sibling value={state.other}/></div>;
       }
-    `, { "store-library": { store }, evidence: { counters } }, { externalSources });
+    `, { "store-library": { store }, evidence: { counters } }, { manifests: sourceManifests(externalSources) });
     expect(result.report.every((unit) => unit.mode === "native")).toBe(true);
     expect(result.code).toContain('externalReference(state, ["count"])');
     expect(result.code).toContain('.read()');
@@ -757,7 +757,7 @@ describe("external reactive reads", () => {
       function App() {
         return <button onClick={() => handle(person).set("Grace")}>{person.profile["name"]}</button>;
       }
-    `, { "store-library": { state, handle } }, { externalSources });
+    `, { "store-library": { state, handle } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("Ada");
     view.click("button");
@@ -770,7 +770,7 @@ describe("external reactive reads", () => {
       import { state } from "store-library";
       function App({ state }) { return <div>{state.count}</div>; }
       function Other() { return <button onClick={(state) => state.count}>{state.count}</button>; }
-    `, { externalSources });
+    `, { manifests: sourceManifests(externalSources) });
     expect(result.ir.components[0].bindings.some((binding) => binding.kind === "external")).toBe(false);
     expect(result.ir.components[1].bindings.filter((binding) => binding.kind === "external")).toHaveLength(1);
   });
@@ -778,7 +778,7 @@ describe("external reactive reads", () => {
   it("deduplicates repeated paths and preserves opt-in behavior", () => {
     const input = `import { state } from "store-library"; function App() { return <div>{state.count}:{state.count}</div>; }`;
     expect(compile(input).code).not.toContain("bindExternal");
-    expect(compile(input, { externalSources }).ir.components[0].bindings.filter((binding) => binding.kind === "external")).toHaveLength(1);
+    expect(compile(input, { manifests: sourceManifests(externalSources) }).ir.components[0].bindings.filter((binding) => binding.kind === "external")).toHaveLength(1);
   });
 
   it("evaluates dynamic keys in their local scope and releases the previous path", async () => {
@@ -798,7 +798,7 @@ describe("external reactive reads", () => {
         const label = state.items[id].name;
         return <button onClick={() => setId("b")}>{label}</button>;
       }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     expect(result.report[0].mode).toBe("native");
     const view = mount(result.exports.App);
     expect(view.text).toBe("Ada");
@@ -826,7 +826,7 @@ describe("external reactive reads", () => {
       function App() {
         return <ul>{Object.keys(state.items).map(id => <li key={id} data-id={id}>{state.items[id].name}</li>)}</ul>;
       }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     expect(result.report[0].mode).toBe("native");
     const view = mount(result.exports.App);
     const a = view.find('[data-id="a"]');
@@ -849,7 +849,7 @@ describe("external reactive reads", () => {
       import { state } from "store-library";
       import { choose } from "selection";
       function App() { return <span>{state.items[choose(state.selected)].name}</span>; }
-    `, { "store-library": { state }, selection: { choose: (key: string) => { calls++; return key; } } }, { externalSources });
+    `, { "store-library": { state }, selection: { choose: (key: string) => { calls++; return key; } } }, { manifests: sourceManifests(externalSources) });
     expect(calls).toBe(0);
     const view = mount(result.exports.App);
     expect([view.text, calls]).toEqual(["Ada", 1]);
@@ -883,7 +883,7 @@ describe("external reactive reads", () => {
     const result = await buildWithModules(`
       import { state } from "store-library";
       function App() { return <div>{Object.keys(state).length}:{Object.keys(state.groups[state.selected]).length}</div>; }
-    `, { "store-library": { state } }, { externalSources });
+    `, { "store-library": { state } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("2:1");
     group.set("two");
@@ -902,7 +902,7 @@ describe("external reactive reads", () => {
       import { Object } from "custom";
       function App() { return <span>{Object.keys(state.items).length}</span>; }
       function Local({ Object }) { return <span>{Object.keys(state.items).length}</span>; }
-    `, { "store-library": { state }, custom: { Object: { keys: () => ["custom", "keys"] } } }, { externalSources });
+    `, { "store-library": { state }, custom: { Object: { keys: () => ["custom", "keys"] } } }, { manifests: sourceManifests(externalSources) });
     const view = mount(result.exports.App);
     expect(view.text).toBe("2");
     const local = mount(result.exports.Local, { Object: () => ({ keys: () => ["local"] }) });
@@ -917,7 +917,7 @@ describe("external reactive reads", () => {
     "const { count } = state; return <span>{count}</span>",
     "return <span>{state.name.toUpperCase()}</span>",
   ])("refuses unsupported external syntax: %s", (body) => {
-    expect(() => compile(`import { state } from "store-library"; function App() { ${body} }`, { externalSources })).toThrow("react-fgr external reads:");
+    expect(() => compile(`import { state } from "store-library"; function App() { ${body} }`, { manifests: sourceManifests(externalSources) })).toThrow("react-fgr external reads:");
   });
 
   it("fails loudly when a compiler-only source is read without compilation", () => {
@@ -930,9 +930,9 @@ describe("external reactive reads", () => {
   });
 
   it("refuses parameter defaults and React fallback instead of emitting unbound reads", () => {
-    expect(() => compile(`import { state } from "store-library"; function App({ count = (state.count = 1) }) { return <span>{count}</span>; }`, { externalSources })).toThrow("parameter defaults");
-    expect(() => compile(`import { state } from "store-library"; function App({ count = state.count }) { return <span>{count}</span>; }`, { externalSources })).toThrow("parameter defaults");
-    expect(() => compile(`import { state } from "store-library"; function App({ value = state }) { return <span>{value.count}</span>; }`, { externalSources })).toThrow("parameter defaults");
-    expect(() => compile(`import { state } from "store-library"; function App() { while (state.count) {} return <span>{state.count}</span>; }`, { externalSources })).toThrow("cannot fall back to React");
+    expect(() => compile(`import { state } from "store-library"; function App({ count = (state.count = 1) }) { return <span>{count}</span>; }`, { manifests: sourceManifests(externalSources) })).toThrow("parameter defaults");
+    expect(() => compile(`import { state } from "store-library"; function App({ count = state.count }) { return <span>{count}</span>; }`, { manifests: sourceManifests(externalSources) })).toThrow("parameter defaults");
+    expect(() => compile(`import { state } from "store-library"; function App({ value = state }) { return <span>{value.count}</span>; }`, { manifests: sourceManifests(externalSources) })).toThrow("parameter defaults");
+    expect(() => compile(`import { state } from "store-library"; function App() { while (state.count) {} return <span>{state.count}</span>; }`, { manifests: sourceManifests(externalSources) })).toThrow("cannot fall back to React");
   });
 });

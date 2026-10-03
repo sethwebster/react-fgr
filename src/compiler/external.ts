@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import type { ManifestSet } from "./manifest.js";
 import { isReferencePosition, patternNames, walk } from "./ast.js";
 import type { ExternalBinding } from "./ir.js";
 
@@ -25,6 +26,12 @@ export interface ExternalSourceConfig {
   handleProperties?: string[];
   /** Idempotent registration of the original source before reader preparation. */
   setup?: { module: string; export: string };
+}
+
+/** Normalize module-keyed manifest policies once, before source discovery. */
+export function sourcesOf(manifests: ManifestSet | undefined): ExternalSourceConfig[] {
+  return Object.entries(manifests ?? {}).flatMap(([module, manifest]) =>
+    (manifest.sources ?? []).map(source => ({ ...source, module })));
 }
 
 export interface ExternalScope {

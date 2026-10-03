@@ -63,7 +63,9 @@ export const COMPILED_ABI = 1;
 export interface PackageManifest {
   /** The calling convention this package was compiled against; absent means the first. */
   abi?: number;
-  hooks: HookManifest;
+  hooks?: HookManifest;
+  /** External source factories and value surfaces exported by this module. */
+  sources?: SourceManifest[];
   /** Public hook export name to the local declaration name used by `hooks`. */
   hookExports?: Record<string, string>;
   /** Compiled mode per exported component (`default` for the default export). */
@@ -87,6 +89,9 @@ export interface PackageManifest {
 export function rawExportNameOf(exportName: string): string {
   return `__fgr$raw$${exportName}`;
 }
+
+/** A source policy inherits its module specifier from the containing manifest. */
+export type SourceManifest = Omit<ExternalSourceConfig, "module">;
 
 /** Manifests keyed by package specifier. */
 export type ManifestSet = Record<string, PackageManifest>;
@@ -309,7 +314,7 @@ export function createSiblingResolver(deps: {
     resolvers: { hooks: LocalHookResolver; components: LocalComponentResolver; boundary: LocalComponentResolver },
   ) => PackageManifest;
   include?: (path: string) => boolean;
-  externalSources?: ExternalSourceConfig[];
+  sources?: ExternalSourceConfig[];
   /** Metadata dependencies to watch without claiming their compilation ownership. */
   onExternalFile?: (path: string) => void;
 }): SiblingResolver {
@@ -400,7 +405,7 @@ export function createSiblingResolver(deps: {
       }
       visiting.add(key);
       try {
-        return externalExportOf(cached.program, name, deps.externalSources ?? [],
+        return externalExportOf(cached.program, name, deps.sources ?? [],
           (exported, module) => lookupExternal(path, exported, module), path);
       } finally { visiting.delete(key); }
     };
@@ -412,7 +417,7 @@ export function createSiblingResolver(deps: {
     (name, specifier) => {
       const entry = lookup(importer, specifier, (manifest) => {
         const local = manifest.hookExports ? manifest.hookExports[name] : name;
-        return local ? manifest.hooks[local] : undefined;
+        return local ? manifest.hooks?.[local] : undefined;
       });
       return entry ? toSignature(name, entry) : null;
     };
