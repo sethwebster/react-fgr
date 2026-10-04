@@ -4910,6 +4910,18 @@ function analyzeUnitBody(source: t.BlockStatement | null, fn: t.Function, ctx: C
     if (binding.path) env.accessors.add(binding.name);
     else env.reactiveFunctions.set(binding.name, { snapshots: [], propSnapshots: [] });
   }
+  for (const statement of body?.body ?? []) {
+    if (!t.isVariableDeclaration(statement)) continue;
+    for (const declaration of statement.declarations) {
+      let init = declaration.init;
+      while (init && (t.isTSAsExpression(init) || t.isTSTypeAssertion(init) || t.isTSNonNullExpression(init) || t.isTSSatisfiesExpression(init))) init = init.expression;
+      if (t.isIdentifier(declaration.id) && external?.localRoots.has(declaration.id.name) &&
+        t.isCallExpression(init) && hookNameOf(init.callee, module)) {
+        declaration.init = init;
+        env.reactiveFunctions.set(declaration.id.name, { snapshots: [], propSnapshots: [] });
+      }
+    }
+  }
   if (body && env.usesPropsObject) validateWholePropsObjectUses(body, ctx, env);
   const result = body
     ? analyzeBody(body, ctx)

@@ -85,7 +85,8 @@
   "files": [
     "dist",
     "bin",
-    "README.md"
+    "README.md",
+    "docs/external-sources.md"
   ],
   "peerDependencies": {
     "react": ">=18",

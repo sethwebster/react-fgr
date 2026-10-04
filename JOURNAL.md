@@ -1,3 +1,14 @@
+# Journal
+
+Running diary for react-fgr. Newest entries first. See "Keep a running journal"
+in AGENTS.md for what belongs here.
+
+## 2026-10-04 — Forwarded source contract and hook metadata
+
+- Learned: prop boundaries hid unsupported writes and optional access from the known-source pass. Guard their receivers before consumption, preserving ordinary JavaScript and native API fields; destructured source factories must diagnose instead of freezing a native getter result.
+- Decided: ship the adapter contract and retain the corpus package-file identity check; only its package JSON hash changes because the npm file list includes that document. Dependency inputs and historical timed artifacts are unchanged.
+- Learned: a source hook handle is a stable reference with reactive identity. Native metadata reads must retain that identity dependency after removing the handle from the accessor set; they need no store-value binding. `external-local.test.ts` covers handle replacement and zero bindings.
+
 ## 2026-10-04 — Mutation propagation is a graph decision
 
 Supersedes the direct-getter shortcut in the previous entry. Recognizing a
@@ -46,10 +57,6 @@ option duplicated the package boundary. `PackageManifest.sources` replaces it;
 existing Vite manifest discovery and application override precedence. Native
 registration and consumption remain unchanged.
 
-# Journal
-
-Running diary for react-fgr. Newest entries first. See "Keep a running journal"
-in AGENTS.md for what belongs here.
 
 ## 2026-10-01 — Share external-source analysis with lowering
 

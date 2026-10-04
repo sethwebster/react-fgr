@@ -936,3 +936,16 @@ describe("external reactive reads", () => {
     expect(() => compile(`import { state } from "store-library"; function App() { while (state.count) {} return <span>{state.count}</span>; }`, { manifests: sourceManifests(externalSources) })).toThrow("cannot fall back to React");
   });
 });
+
+it("includes original and cascading diagnostics when refusing a source-bearing React fallback", () => {
+  const manifests = sourceManifests([{ module: 'library', values: ['state'] }]);
+  const source = `import { state } from 'library'; function useNested() { return state.count; }
+    function App() { const count = useNested(); try { console.log(count); } catch {} return <b>{count}</b>; }`;
+  expect(() => compile(source, { manifests })).toThrow('unsupported-statement');
+  expect(() => compile(source, { manifests })).toThrow('App');
+  expect(() => compile(source, { manifests })).toThrow('convention-follows-caller');
+});
+
+it.each([{ library: null }, { library: { sources: {} } }, { library: { sources: [null] } }, { library: { sources: [{ factories: 'create' }] } }, { library: { sources: [{ setup: {} }] } }])("diagnoses malformed source manifests", manifests => {
+  expect(() => compile('function App() { return <b/>; }', { manifests: manifests as any })).toThrow('invalid source manifest for library');
+});

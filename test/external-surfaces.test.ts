@@ -146,3 +146,13 @@ describe("generic external surfaces", () => {
     expect(lookup("ordinary", "./barrel")).toBeNull();
   });
 });
+
+it("keeps optional access after explicit getter materialization ordinary", async () => {
+  const f = library();
+  const result = await build(`import { store } from 'library';
+    function Child({ source }) { return <i>{source.get()?.person.name}</i>; }
+    function App() { return <div><b>{store.get()?.person.name}</b><Child source={store}/></div>; }`, f);
+  const view = mount(result.exports.App); expect(view.text).toBe('AdaAda');
+  f.store.set({ person: { name: 'Grace' } }); expect(view.text).toBe('GraceGrace');
+  view.dispose(); expect(f.listeners.size).toBe(0);
+});

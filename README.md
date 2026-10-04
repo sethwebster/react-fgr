@@ -1175,6 +1175,13 @@ path:
     "components": { "Counter": "native" } } }
 ```
 
+The existing `manifests` option also accepts optional `sources` policies beside
+`hooks`. They let a state library register native stores for compiled, owned
+path reads without requiring a consuming hook. The library retains its writes,
+equality, batching and cleanup semantics. See the packaged
+[external source contract](docs/external-sources.md) for configuration, adapter
+obligations and the supported scope.
+
 Consumers pass manifests as `manifests` to the plugin, or `--manifests` to
 `rfx`.
 

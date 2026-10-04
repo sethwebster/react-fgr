@@ -30,8 +30,21 @@ export interface ExternalSourceConfig {
 
 /** Normalize module-keyed manifest policies once, before source discovery. */
 export function sourcesOf(manifests: ManifestSet | undefined): ExternalSourceConfig[] {
-  return Object.entries(manifests ?? {}).flatMap(([module, manifest]) =>
-    (manifest.sources ?? []).map(source => ({ ...source, module })));
+  return Object.entries(manifests ?? {}).flatMap(([module, manifest]) => {
+    const invalid = (field: string): never => { throw new Error(`react-fgr: invalid source manifest for ${module}: ${field}`); };
+    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) invalid("expected a package manifest object");
+    if (manifest.sources === undefined) return [];
+    if (!Array.isArray(manifest.sources)) invalid("sources must be an array");
+    return manifest.sources.map(source => {
+      if (!source || typeof source !== "object" || Array.isArray(source)) invalid("each source must be an object");
+      for (const field of ["factories", "curriedFactories", "constructors", "values", "handles", "readMethods", "methods", "valueProperties", "handleProperties"] as const) {
+        const names = source[field];
+        if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== "string"))) invalid(`${field} must be an array of names`);
+      }
+      if (source.setup !== undefined && (!source.setup || typeof source.setup.module !== "string" || typeof source.setup.export !== "string")) invalid("setup must name a module and export");
+      return { ...source, module };
+    });
+  });
 }
 
 export interface ExternalScope {
@@ -137,6 +150,15 @@ function externalLocalsOf(
       return result;
     } finally { visiting.delete(name); }
   };
+  if (rejectMutable) for (const statement of program.body) {
+    const declaration = t.isExportNamedDeclaration(statement) ? statement.declaration : statement;
+    if (!t.isVariableDeclaration(declaration)) continue;
+    for (const item of declaration.declarations) {
+      if (!t.isIdentifier(item.id) && item.init && t.isExpression(item.init) && expression(item.init, "")?.kind === "value") {
+        throw new Error("react-fgr external reads: source factory results cannot be destructured");
+      }
+    }
+  }
   return { names: [...imports.keys(), ...declarations.keys()], local, expression, imported };
 }
 
@@ -249,6 +271,20 @@ export function externalReadsOf(
   };
   const visitor: Parameters<typeof walk>[1] = {
     enter(node, parent, key, replace, scope) {
+      if (t.isOptionalCallExpression(node) && (t.isMemberExpression(node.callee) || t.isOptionalMemberExpression(node.callee))) {
+        let root: t.Node = node.callee;
+        const parts: string[] = [];
+        while (t.isMemberExpression(root) || t.isOptionalMemberExpression(root)) {
+          parts.unshift(!root.computed && t.isIdentifier(root.property) ? root.property.name
+            : t.isStringLiteral(root.property) ? root.property.value : "");
+          root = root.object;
+        }
+        const config = t.isIdentifier(root) && visible(root.name, scope) ? configs.get(root.name) : undefined;
+        if (config && !config.handleProperties?.includes(parts[0]) &&
+          (!config.methods?.includes(parts[parts.length - 1]) || config.readMethods?.includes(parts[parts.length - 1]))) {
+          throw new Error("react-fgr external reads: optional paths are not supported");
+        }
+      }
       // Keep library method calls intact for lowering, but turn their receiver
       // into an unbound path. Arguments stay in their original lexical scope.
       if (t.isCallExpression(node) && t.isMemberExpression(node.callee)) {

@@ -256,6 +256,22 @@ export function externalValue(value: any): any {
   return source ? readExternal(source, emptyPath, "value") : value;
 }
 
+/** Reject unsupported syntax before a forwarded source becomes a snapshot. */
+export function externalGuard(value: any, operation: "write" | "optional", key?: string): any {
+  const source = sourceOf(value);
+  if (source && key !== undefined && handlePath(source, [key]) &&
+    (operation === "write" || !(source.root || source).readMethods?.has(key))) return nativeHandle(source, emptyPath);
+  if (source) throw new Error(operation === "write"
+    ? "react-fgr external reads: use the explicit handle API for writes"
+    : "react-fgr external reads: optional paths are not supported");
+  return value;
+}
+
+/** Preserve a method receiver when guarding a complete optional chain. */
+export function externalInvoke(method: any, receiver: any, ...args: any[]): any {
+  return Reflect.apply(method, receiver, args);
+}
+
 /** A fallback cannot select an unconsumed path without an intermediate binding. */
 export function externalFallback(value: any): any {
   if (sourceOf(value)) {

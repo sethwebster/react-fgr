@@ -164,9 +164,17 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 
   enforceConventionConsistency(ir, file.program);
 
+  const diagnostics: Diagnostic[] = [
+    ...ir.diagnostics,
+    ...ir.hooks.flatMap((hook) => hook.diagnostics),
+    ...ir.components.flatMap((component) => component.diagnostics),
+  ];
+
   for (const unit of [...ir.components, ...ir.hooks]) {
     if (unit.mode === "bailout" && unit.bindings.some((binding) => binding.kind === "external")) {
-      throw new Error(`react-fgr external reads: ${unit.name} cannot fall back to React with compiler-only values; resolve its compilation errors first`);
+      const reasons = diagnostics.filter(diagnostic => diagnostic.severity !== "info").map(diagnostic =>
+        `${diagnostic.component ?? options.filename ?? "module"}${diagnostic.line ? `:${diagnostic.line}` : ""} [${diagnostic.code}] ${diagnostic.message}`);
+      throw new Error(`react-fgr external reads: ${unit.name} cannot fall back to React with compiler-only values; resolve its compilation errors first\n${reasons.join("\n")}`);
     }
   }
 
@@ -187,12 +195,6 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     resolveLocalComponent: options.resolveLocalComponent,
     resolveLocalHook: options.resolveLocalHook,
   });
-
-  const diagnostics: Diagnostic[] = [
-    ...ir.diagnostics,
-    ...ir.hooks.flatMap((hook) => hook.diagnostics),
-    ...ir.components.flatMap((component) => component.diagnostics),
-  ];
 
   const units = [
     ...ir.hooks.map((hook) => ({ name: hook.name, kind: "hook" as const, mode: hook.mode })),

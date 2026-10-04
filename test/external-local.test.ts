@@ -489,3 +489,159 @@ describe("compiled hooks with external sources", () => {
       .toThrow('useBad cannot fall back to React with compiler-only values');
   });
 });
+
+describe("forwarded source syntax guards", () => {
+  it.each(["source.count = 2", "source.count += 1", "source.count++", "delete source.count", "source.person.name = 'Grace'"])("rejects %s without a snapshot write or binding", async expression => {
+    const f = library();
+    const errors: unknown[] = [];
+    const result = await buildWithModules(`import { create } from 'box-library'; import { report } from 'reporter';
+      function Child({ source }) { return <button onClick={() => { try { ${expression}; } catch (error) { report(error); } }}>write</button>; }
+      function App() { const state = create({ count: 1, person: { name: 'Ada' } }); return <Child source={state}/>; }`,
+      { ...f.modules, reporter: { report: (error: unknown) => errors.push(error) } }, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    view.click('button');
+    expect(errors).toHaveLength(1);
+    expect(String(errors[0])).toContain('handle API for writes');
+    expect(f.stores[0].get()).toEqual({ count: 1, person: { name: 'Ada' } });
+    expect(f.bindings).toHaveLength(0);
+    view.dispose();
+  });
+
+  it.each(["source?.person", "source.person?.name", "source?.get()", "source.person.name.get?.()"])("rejects forwarded optional access %s before binding", async expression => {
+    const f = library();
+    const errors: unknown[] = [];
+    const result = await buildWithModules(`import { create } from 'box-library'; import { report } from 'reporter';
+      function Child({ source }) { return <button onClick={() => { try { const value = ${expression}; } catch (error) { report(error); } }}>read</button>; }
+      function App() { const state = create({ person: { name: 'Ada' } }); return <Child source={state}/>; }`,
+      { ...f.modules, reporter: { report: (error: unknown) => errors.push(error) } }, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    view.click('button');
+    expect(errors).toHaveLength(1);
+    expect(String(errors[0])).toContain('optional paths are not supported');
+    expect(f.bindings).toHaveLength(0);
+    view.dispose();
+  });
+
+  it("preserves ordinary writes and optional access in source-enabled modules", async () => {
+    const f = library();
+    const value = { count: 1, person: undefined as { name: string } | undefined };
+    const result = await buildWithModules(`function Child({ source }) { return <button onClick={() => { source.count += 1; source.person = { name: 'Ada' }; }}>write</button>; }
+      function App({ value }) { return <div><Child source={value}/><b>{value.person?.name ?? 'none'}</b></div>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App, { value: () => value });
+    expect(view.text).toBe('writenone');
+    view.click('button');
+    expect(value).toEqual({ count: 2, person: { name: 'Ada' } });
+    expect(f.bindings).toHaveLength(0);
+    view.dispose();
+  });
+
+  it("preserves ordinary optional chains and native receivers", async () => {
+    const f = library();
+    const result = await buildWithModules(`function App({ value }) { return <b>{value?.person.name?.toUpperCase() ?? 'none'}</b>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App, { value: () => undefined });
+    expect(view.text).toBe('none');
+    view.dispose();
+    const present = mount(result.exports.App, { value: () => ({ person: { name: 'Ada' } }) });
+    expect(present.text).toBe('ADA');
+    present.dispose();
+  });
+
+  it.each(["const { count } = create({ count: 1 });", "const [count] = create([1]);"])("diagnoses destructured factory results: %s", declaration => {
+    const f = library();
+    expect(() => compile(`import { create } from 'box-library'; function App() { ${declaration} return <b>{count.get()}</b>; }`, { manifests: f.manifests }))
+      .toThrow('source factory results cannot be destructured');
+  });
+
+  it.each([false, true])("updates native metadata and aliases without value bindings (declared hook: %s)", async declared => {
+    const f = library();
+    const first = Object.assign(f.modules['box-library'].create({}), { id: 'first', actions: { label: () => 'A' } });
+    const second = Object.assign(f.modules['box-library'].create({}), { id: 'second', actions: { label: () => 'B' } });
+    f.manifests['box-library'].sources![0].factories!.push('usePick');
+    f.manifests['box-library'].sources![0].handleProperties = ['id', 'actions'];
+    if (declared) f.manifests['box-library'].hooks!.usePick = { runtime: 'react', shape: 'value', fields: { value: 'value' } };
+    const result = await buildWithModules(`import { useState } from 'react'; import { usePick } from 'box-library';
+      function App() { const [pick, setPick] = useState(false); const state = usePick(pick);
+        const label = state.id; const actions = state.actions;
+        return <button onClick={() => setPick(p => !p)}>{state.id}:{label}:{actions.label()}</button>; }`,
+      { ...f.modules, 'box-library': { ...f.modules['box-library'], usePick: (pick: boolean) => pick ? second : first } }, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    await tick();
+    expect(view.text).toBe('first:first:A');
+    view.click('button'); await tick();
+    expect(view.text).toBe('second:second:B');
+    expect(f.bindings).toHaveLength(0);
+    view.dispose();
+  });
+});
+
+it("preserves forwarded native field writes and optional native method receivers", async () => {
+  const f = library();
+  const source = Object.assign(f.modules['box-library'].create({ count: 1 }), { id: 'first', actions: { count: 0 } });
+  f.manifests['box-library'].sources![0].handleProperties = ['id', 'actions'];
+  const result = await buildWithModules(`function Child({ source }) { return <button onClick={() => {
+    source.id = 'second'; source.actions.count++; source.set?.({ count: 2 });
+  }}>write</button>; } function App({ source }) { return <Child source={source}/>; }`, f.modules, { manifests: f.manifests });
+  f.modules['box-adapter'].prepare(source);
+  const surface = f.manifests['box-library'].sources![0];
+  const { configureExternalSource } = await import('../src/runtime/index.js');
+  configureExternalSource(source, surface);
+  const view = mount(result.exports.App, { source: () => source });
+  view.click('button');
+  expect(source.id).toBe('second');
+  expect(source.actions.count).toBe(1);
+  expect(source.get()).toEqual({ count: 2 });
+  expect(f.bindings).toHaveLength(0);
+  view.dispose();
+});
+
+it("diagnoses a configured root's optional read call", () => {
+  const f = library();
+  expect(() => compile(`import { create } from 'box-library'; function App() { const source = create({ count: 1 }); return <b>{source.get?.()}</b>; }`, { manifests: f.manifests }))
+    .toThrow('optional paths are not supported');
+});
+
+it("rejects a source reached inside an ordinary optional container", async () => {
+  const f = library();
+  const errors: unknown[] = [];
+  const result = await buildWithModules(`import { create } from 'box-library'; import { report } from 'reporter';
+    function Child({ options }) { return <button onClick={() => { try { const value = options?.source.count; } catch (error) { report(error); } }}>read</button>; }
+    function App() { const state = create({ count: 1 }); return <Child options={{ source: state }}/>; }`,
+    { ...f.modules, reporter: { report: (error: unknown) => errors.push(error) } }, { manifests: f.manifests });
+  const view = mount(result.exports.App); view.click('button');
+  expect(String(errors[0])).toContain('optional paths are not supported');
+  expect(f.bindings).toHaveLength(0); view.dispose();
+});
+
+it("preserves awaited keys, null short-circuit and optional deletion in ordinary callbacks", async () => {
+  const f = library(); const values: unknown[] = []; let keys = 0;
+  const result = await buildWithModules(`import { key, report } from 'reporter'; function App({ value }) {
+    return <button onClick={async () => { report(value?.[await key()]?.name); report(delete value?.person); }}>read</button>; }`,
+    { ...f.modules, reporter: { key: async () => { keys++; return 'person'; }, report: (value: unknown) => values.push(value) } }, { manifests: f.manifests });
+  const empty = mount(result.exports.App, { value: () => undefined }); empty.click('button'); await tick();
+  expect(values).toEqual([undefined, true]); expect(keys).toBe(0); empty.dispose(); values.length = 0;
+  const value = { person: { name: 'Ada' } };
+  const present = mount(result.exports.App, { value: () => value }); present.click('button'); await tick();
+  expect(values).toEqual(['Ada', true]); expect(keys).toBe(1); expect(value).toEqual({}); present.dispose();
+});
+
+it.each(['as any', '!'])("retains the React boundary for typed source hooks (%s)", async suffix => {
+  const f = library();
+  const result = await buildWithModules(`import { useBox } from 'box-library'; function App() { const state = useBox({ count: 1 })${suffix}; return <button onClick={() => state.set({ count: 2 })}>{state.count.get()}</button>; }`, f.modules, { manifests: f.manifests });
+  const view = mount(result.exports.App); await tick(); expect(view.text).toBe('1');
+  view.click('button'); await tick(); expect(view.text).toBe('2');
+  view.dispose(); await tick(); expect(f.bindings).toHaveLength(0); expect(f.unmounts).toBe(1);
+});
+
+it.each([['value?.get().name', undefined], ['value.get?.().name', {}]])("preserves optional call short-circuit through its continuation (%s)", async (expression, value) => {
+  const f = library();
+  const result = await buildWithModules(`function App({ value }) { return <b>{${expression} ?? 'none'}</b>; }`, f.modules, { manifests: f.manifests });
+  const view = mount(result.exports.App, { value: () => value }); expect(view.text).toBe('none'); view.dispose();
+  const present = mount(result.exports.App, { value: () => ({ label: 'Ada', get() { return { name: this.label }; } }) });
+  expect(present.text).toBe('Ada'); present.dispose();
+});
+
+it.each(['const { count } = create({ count: 1 });', 'const [count] = create([1]);'])("diagnoses module-level destructured source factories (%s)", declaration => {
+  const f = library();
+  expect(() => compile(`import { create } from 'box-library'; ${declaration} function App() { return <b>{count}</b>; }`, { manifests: f.manifests }))
+    .toThrow('source factory results cannot be destructured');
+});

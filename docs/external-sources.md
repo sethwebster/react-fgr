@@ -109,9 +109,12 @@ methods and configured handle escapes. Pending results produce undefined value
 reads and empty key lists until publication. The hook-result signal represents
 handle availability; there is no library subscription to an intermediate object.
 A changed handle releases subscriptions to the old store as consumers rerun.
+Native metadata rendered from that handle also follows its identity changes,
+without subscribing to the store value.
 
-Factories nested inside callbacks or conditional blocks, destructured factory
-results, and arbitrary factory return-shape inference are outside this contract.
+Factories nested inside callbacks or conditional blocks and arbitrary factory
+return-shape inference are outside this contract. Recognized destructured source
+factory results are rejected.
 
 Compiled custom hooks share source discovery and creation with components.
 Arguments and returned paths cross compiled hook boundaries without subscribing
@@ -200,6 +203,14 @@ subscriptions. Native methods, metadata, namespaces and detached method referenc
 keep their original values. Native mutations are not rewritten into new library
 operations. Methods on an actual value property keep normal JavaScript receiver
 and argument semantics.
+Configured `methods` and `readMethods` reserve those names at every handle path,
+as for observable nodes exposing the same API at each depth. Detached methods
+are native references, rather than value reads. To read data bearing a reserved
+name, first materialize its containing value with an explicit getter, or declare
+a `valueProperties` surface; members of materialized values are ordinary data.
+A library with only root methods must avoid declaring a conflicting deep-data
+name in this handle surface. FGR cannot distinguish the two from syntax alone.
+
 
 FGR consumer resources are disposed with their computation and reconciled after
 successful or failed executions. An adapter must release native subscriptions on
