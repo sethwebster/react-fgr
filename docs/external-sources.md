@@ -113,6 +113,27 @@ A changed handle releases subscriptions to the old store as consumers rerun.
 Factories nested inside callbacks or conditional blocks, destructured factory
 results, and arbitrary factory return-shape inference are outside this contract.
 
+Compiled custom hooks share source discovery and creation with components.
+Arguments and returned paths cross compiled hook boundaries without subscribing
+to intermediate objects:
+
+```tsx
+function usePerson(store, id) { return store.people[id]; }
+function useName(person) { return person.name.get(); }
+function Person({ store, id }) {
+  const person = usePerson(store, id);
+  const name = useName(person);
+  return <b>{name}</b>;
+}
+```
+
+Only `people[id].name` binds here. Dynamic keys and handle changes release old
+consumer resources. An explicit getter still materializes its actual value;
+native React hook arguments retain their existing consumption contract. Direct
+external getter results pass through without an additional identity cutoff, so
+the adapter can propagate in-place object changes. Hooks with compiler-only
+source bindings cannot silently fall back to React.
+
 ## Runtime registration
 
 The optional library integration imports helpers from `react-fgr/runtime`:

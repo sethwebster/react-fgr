@@ -50,7 +50,7 @@ function library() {
         handle.listeners.delete(invalidate);
         bindings.splice(bindings.indexOf(record), 1);
       };
-    }), read, (path, name) => {
+    }, { equals: (previous, next) => Object.is(previous, next) && (previous === null || typeof previous !== 'object') }), read, (path, name) => {
       if (path.length) throw new Error("fixture methods belong to the root handle");
       const method = (handle as any)[name];
       return (...args) => Reflect.apply(method, handle, args);
@@ -306,5 +306,122 @@ describe("component-local source factories", () => {
     expect(f.registrations).toBe(0);
     expect(result.code).not.toContain("externalSourceReference");
     view.dispose();
+  });
+});
+
+describe("compiled hooks with external sources", () => {
+  it("binds explicit and dynamic store reads in a hook's returned fields", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { create } from "box-library";
+      const state = create({ count: 1, selected: 'a', people: { a: { name: 'Ada' }, b: { name: 'Grace' } } });
+      function useDetails() { return { count: state.count.get(), name: state.people[state.selected].name }; }
+      function App() { const { count, name } = useDetails(); return <b>{count}:{name}</b>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe("1:Ada");
+    expect(f.bindings.map(b => b.path.join('.')).sort()).toEqual(['count', 'people.a.name', 'selected']);
+    f.stores[0].set((s: any) => ({ ...s, count: 2, selected: 'b' }));
+    expect(view.text).toBe("2:Grace");
+    expect(f.bindings.map(b => b.path.join('.')).sort()).toEqual(['count', 'people.b.name', 'selected']);
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("retains only the consumed leaf through hook arguments and returned paths", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { create } from "box-library"; import { useState } from "react";
+      const state = create({ people: { a: { name: 'Ada' }, b: { name: 'Grace' } } });
+      function usePerson(source, id) { return source.people[id]; }
+      function useName(person) { return person.name.get(); }
+      function App() {
+        const [id, setId] = useState('a');
+        const person = usePerson(state, id);
+        const name = useName(person);
+        return <button onClick={() => setId(id => id === 'a' ? 'b' : 'a')}>{name}</button>;
+      }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe('Ada');
+    expect(f.bindings.map(b => b.path.join('.'))).toEqual(['people.a.name']);
+    view.click('button'); expect(view.text).toBe('Grace');
+    expect(f.bindings.map(b => b.path.join('.'))).toEqual(['people.b.name']);
+    f.stores[0].set((s: any) => ({ people: { ...s.people, b: { name: 'Augusta' } } }));
+    expect(view.text).toBe('Augusta');
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("creates a hook-local source once and forwards its handle to a compiled child", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { create } from "box-library"; import { useState } from "react";
+      function useSource(initial) { const state = create({ person: { name: initial } }); return state; }
+      function Person({ person }) { return <b>{person.name.get()}</b>; }
+      function App() {
+        const [initial, setInitial] = useState('Ada'); const source = useSource(initial);
+        return <div><Person person={source.person}/><button onClick={() => setInitial('ignored')}>change</button></div>;
+      }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe('Adachange'); expect(f.stores).toHaveLength(1);
+    expect(f.bindings.map(b => b.path.join('.'))).toEqual(['person.name']);
+    view.click('button'); expect(view.text).toBe('Adachange'); expect(f.stores).toHaveLength(1);
+    f.stores[0].set({ person: { name: 'Grace' } }); expect(view.text).toBe('Gracechange');
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("preserves React factory lifecycle inside a compiled hook under Strict Mode", async () => {
+    const f = library();
+    const result = await buildWithModules(`import { useBox } from "box-library";
+      function useSource() { const state = useBox({ person: { name: 'Ada' } }); return state; }
+      function Person({ person }) { return <b>{person.name}</b>; }
+      function App() { const source = useSource(); return <Person person={source.person}/>; }`, f.modules, { manifests: f.manifests });
+    const container = document.createElement('div'); document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      root.render(React.createElement(React.StrictMode, null, React.createElement(bridge(result.exports.App))));
+      await tick(8); expect(container.textContent).toBe('Ada');
+      expect(f.bindings.map(b => b.path.join('.'))).toEqual(['person.name']);
+      const store = f.bindings[0].store as Store;
+      store.set({ person: { name: 'Grace' } }); expect(container.textContent).toBe('Grace');
+    } finally { root.unmount(); await tick(8); container.remove(); }
+    expect(f.bindings).toHaveLength(0);
+    expect(f.stores.every(store => store.listeners.size === 0)).toBe(true);
+    expect(f.unmounts).toBeGreaterThan(0);
+  });
+
+  it("forwards source paths into separately compiled hooks using their manifests", async () => {
+    const f = library();
+    const hooks = await buildWithModules(`export function useName(person) { return person.name.get(); }
+      export function usePerson(source) { return source.person; }`, f.modules, { manifests: f.manifests });
+    const result = await buildWithModules(`import { create } from "box-library"; import { useName, usePerson } from "compiled-hooks";
+      const state = create({ person: { name: 'Ada' } });
+      function App() { const person = usePerson(state); const name = useName(person); return <b>{name}</b>; }`,
+      { ...f.modules, 'compiled-hooks': hooks.exports },
+      { manifests: { ...f.manifests, 'compiled-hooks': { hooks: hooks.manifest } } });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe('Ada'); expect(f.bindings.map(b => b.path.join('.'))).toEqual(['person.name']);
+    f.stores[0].set({ person: { name: 'Grace' } }); expect(view.text).toBe('Grace');
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it.each(['direct', 'alias', 'forwarded'])("preserves mutable object invalidation through a %s getter return", async mode => {
+    const f = library();
+    const body = mode === 'alias' ? 'const person = state.person.get(); return person;'
+      : mode === 'forwarded' ? 'return source.person.get();' : 'return state.person.get();';
+    const result = await buildWithModules(`import { create } from "box-library";
+      const state = create({ person: { name: 'Ada' } });
+      function usePerson(source) { ${body} }
+      function App() { const person = usePerson(state); return <b>{person.name}</b>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    const person = f.stores[0].get().person;
+    expect(view.text).toBe('Ada'); expect(f.bindings.map(b => b.path.join('.'))).toEqual(['person']);
+    person.name = 'Grace'; f.stores[0].set((s: any) => s);
+    expect(f.stores[0].get().person).toBe(person); expect(view.text).toBe('Grace');
+    expect(f.bindings.map(b => b.path.join('.'))).toEqual(['person']);
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it("rejects a hook bailout with compiler-only source reads", () => {
+    const f = library();
+    expect(() => compile(`import { create } from "box-library";
+      const state = create({ count: 1 });
+      function useBad() { return <b>{state.count}</b>; }
+      function App() { const value = useBad(); return <div>{value}</div>; }`, { manifests: f.manifests }))
+      .toThrow('useBad cannot fall back to React with compiler-only values');
   });
 });

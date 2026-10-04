@@ -164,9 +164,9 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
 
   enforceConventionConsistency(ir, file.program);
 
-  for (const component of ir.components) {
-    if (component.mode === "bailout" && component.bindings.some((binding) => binding.kind === "external")) {
-      throw new Error(`react-fgr external reads: ${component.name} cannot fall back to React with compiler-only values; resolve its compilation errors first`);
+  for (const unit of [...ir.components, ...ir.hooks]) {
+    if (unit.mode === "bailout" && unit.bindings.some((binding) => binding.kind === "external")) {
+      throw new Error(`react-fgr external reads: ${unit.name} cannot fall back to React with compiler-only values; resolve its compilation errors first`);
     }
   }
 

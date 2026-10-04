@@ -1,3 +1,15 @@
+## 2026-10-04 — External paths across compiled hook boundaries
+
+The readiness probes found that component-only source analysis left imported
+store reads in custom hooks untracked, and consuming compiled hook arguments
+turned observable handles into snapshots before the hook read them. Share unit
+body analysis and forward references through compiled hook arguments and returns;
+native React hook arguments keep their value contract. Dynamic reference readers
+also count as hook-return dependencies. Direct external getters keep the
+adapter's equality policy instead of an extra object identity cutoff; the real
+Legend mutable-object return probe exposed that suppression. Regressions cover leaf-only
+forwarding, dynamic retargeting, hook-local factories, Strict Mode and manifests.
+
 ## 2026-10-03 — Local factory handles and reentrant bridge teardown
 
 A hook manifest describes execution independently of a source factory policy;

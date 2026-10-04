@@ -4900,24 +4900,12 @@ function containsReactValueLocal(root: t.Node, env: Env): boolean {
   return found;
 }
 
-function analyzeComponent(
-  name: string,
-  fn: t.Function,
-  hooks: Map<string, HookSignature>,
-  module: ModuleScope,
-): ComponentIR {
-  const diagnostics: Diagnostic[] = [];
-  const env = new Env();
-  const ctx = makeCtx(name, "component", env, hooks, module, diagnostics);
-  refuseServerDirectives(fn, ctx);
-  const { destructured, defaults, rest } = readParams(fn, ctx, env);
-
-  const source = bodyOf(fn, ctx);
-  const normalized = rest && source ? normalizeRestReads(source, ctx, env, rest.local, rest.excluded) : null;
-  const external = (normalized ?? source) && module.external
-    ? externalReadsOf((normalized ?? source)!, fn.params, module.external, module.fresh)
+function analyzeUnitBody(source: t.BlockStatement | null, fn: t.Function, ctx: Ctx) {
+  const { env, module } = ctx;
+  const external = source && module.external
+    ? externalReadsOf(source, fn.params, module.external, module.fresh)
     : null;
-  const body = external?.body ?? normalized ?? source;
+  const body = external?.body ?? source;
   for (const binding of external?.bindings ?? []) {
     if (binding.path) env.accessors.add(binding.name);
     else env.reactiveFunctions.set(binding.name, { snapshots: [], propSnapshots: [] });
@@ -4961,6 +4949,24 @@ function analyzeComponent(
     }
     if (pending.length) throw new Error("react-fgr external reads: local source factory could not be ordered before its readers");
   }
+  return { body, result };
+}
+
+function analyzeComponent(
+  name: string,
+  fn: t.Function,
+  hooks: Map<string, HookSignature>,
+  module: ModuleScope,
+): ComponentIR {
+  const diagnostics: Diagnostic[] = [];
+  const env = new Env();
+  const ctx = makeCtx(name, "component", env, hooks, module, diagnostics);
+  refuseServerDirectives(fn, ctx);
+  const { destructured, defaults, rest } = readParams(fn, ctx, env);
+
+  const source = bodyOf(fn, ctx);
+  const normalized = rest && source ? normalizeRestReads(source, ctx, env, rest.local, rest.excluded) : null;
+  const { body, result } = analyzeUnitBody(normalized ?? source, fn, ctx);
   const view = buildView(result, ctx);
   verifyUnitViewClaims(env, result.statements, ctx);
   if (body) verifyReactValueClaims(env, body, ctx);
@@ -5806,10 +5812,7 @@ function analyzeHook(
   }
   env.destructured = new Set(paramNames);
 
-  const body = bodyOf(fn, ctx);
-  const result = body
-    ? analyzeBody(body, ctx)
-    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
+  const { body, result } = analyzeUnitBody(bodyOf(fn, ctx), fn, ctx);
   classifyRawCallbackEscapes(result.bindings, ctx);
   if (body) verifyReactValueClaims(env, body, ctx);
 
