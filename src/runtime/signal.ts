@@ -99,6 +99,8 @@ interface EffectNode extends ComputationBase {
 }
 
 interface ComputedNode<T = unknown> extends ComputationBase {
+  /** Undefined disables propagation; true records a pending source mutation. */
+  mutation?: boolean;
   kind: typeof COMPUTED;
   value: T;
   observer: ComputationNode | null;
@@ -267,7 +269,7 @@ function makeEffect(fn: () => unknown, phase: EffectPhase = STRUCTURAL): EffectN
 
 function makeComputed<T>(
   fn: () => T,
-  options?: { equals?: false | Comparator<T> },
+  options?: { equals?: false | Comparator<T>; propagateMutations?: boolean },
 ): ComputedNode<T> {
   const preparation = owner?.preparation ?? activePreparation;
   const node: ComputedNode<T> = {
@@ -290,6 +292,7 @@ function makeComputed<T>(
   };
   const equals = optionComparator(options);
   if (equals) node.equals = equals;
+  if (options?.propagateMutations) node.mutation = false;
   preparation?.nodes.push(node);
   preparation?.owners.push(node);
   adjustStat(node, "liveOwners", 1);
@@ -711,7 +714,7 @@ export function afterFlush(fn: () => void): void {
 
 export function computed<T>(
   fn: () => T,
-  options?: { equals?: false | Comparator<T> },
+  options?: { equals?: false | Comparator<T>; propagateMutations?: boolean },
 ): Accessor<T> {
   const node = makeComputed(fn, options);
   adopt(node);
@@ -1552,7 +1555,10 @@ function readNode<T>(node: ReactiveSource<T>): T {
   if (frame !== null) return readFramed(node);
   if (node.kind === COMPUTED) {
     if (node.state === DISPOSED) return node.value;
-    updateIfNecessary(node);
+    const mutation = updateIfNecessary(node);
+    // During evaluation, old edges have been removed and this read's edge is
+    // not yet linked. Carry a mutation pulled here directly to its consumer.
+    if (mutation && listener?.kind === COMPUTED && listener.mutation !== undefined) listener.mutation = true;
   }
   if (listener) trackSource(listener, node);
   return node.value;
@@ -1596,11 +1602,12 @@ function writeNode<T>(node: ReactiveSource<T>, value: T): void {
   }
   if (isEqual(node, node.value, value)) return;
   adjustStat(owner, "writes", 1);
+  const mutation = value !== null && typeof value === "object" && Object.is(node.value, value);
   node.value = value;
   if (node.observer || node.observers) {
     batchDepth++;
     try {
-      forEachObserver(node, (observer) => markStale(observer, DIRTY));
+      notifyObservers(node, mutation);
     } finally {
       batchDepth--;
     }
@@ -1679,6 +1686,13 @@ function propagateTransitionPriority(
   });
 }
 
+function notifyObservers(node: ReactiveSource, mutation: boolean): void {
+  forEachObserver(node, (observer) => {
+    if (mutation && observer.kind === COMPUTED && observer.mutation !== undefined) observer.mutation = true;
+    markStale(observer, DIRTY);
+  });
+}
+
 function markStale(node: ComputationNode, state: number): void {
   if (node.state === DISPOSED) return;
   if (node.kind === EFFECT) mergeEffectTransition(node);
@@ -1699,17 +1713,18 @@ function markStale(node: ComputationNode, state: number): void {
   }
 }
 
-function updateIfNecessary(node: ComputationNode): void {
+function updateIfNecessary(node: ComputationNode): boolean {
   const transition = captureTransition(node);
-  runInTransition(transition, () => {
+  return runInTransition(transition, () => {
     try {
-      if (needsUpdate(node)) updateNode(node);
+      return needsUpdate(node) ? updateNode(node) : false;
     } catch (thrown) {
       if (node.kind !== EFFECT) throw thrown;
       // A failure while pulling sources leaves the effect settled, so later
       // writes (or a Suspense retry) can enqueue it again.
       if (node.state !== DISPOSED) node.state = CLEAN;
       if (!routeCaught(node, thrown)) throw thrown;
+      return false;
     }
   });
 }
@@ -1727,8 +1742,9 @@ function needsUpdate(node: ComputationNode): boolean {
   return false;
 }
 
-function updateNode(node: ComputationNode, prepared = false): void {
-  if (node.state === DISPOSED) return;
+function updateNode(node: ComputationNode, prepared = false): boolean {
+  if (node.state === DISPOSED) return false;
+  let mutation = false;
   if (!prepared) disposeNode(node, false);
 
   const previousListener = listener;
@@ -1743,11 +1759,17 @@ function updateNode(node: ComputationNode, prepared = false): void {
     const next = node.fn!();
     if (node.kind === EFFECT) {
       if (typeof next === "function") addCleanup(node, next as Cleanup);
-    } else if (!isEqual(node, node.value, next)) {
-      node.value = next;
-      if (node.observer || node.observers) {
-        forEachObserver(node, (observer) => markStale(observer, DIRTY));
+    } else {
+      const object = next !== null && typeof next === "object";
+      const inheritedMutation = node.mutation === true && object;
+      const changed = node.equals ? !node.equals(node.value, next)
+        : inheritedMutation || !Object.is(node.value, next);
+      if (changed) {
+        mutation = object && (inheritedMutation || Object.is(node.value, next));
+        node.value = next;
+        if (node.observer || node.observers) notifyObservers(node, mutation);
       }
+      if (node.mutation !== undefined) node.mutation = false;
     }
   } catch (thrown) {
     // Effects are execution roots: values thrown by computeds propagate to the
@@ -1783,6 +1805,7 @@ function updateNode(node: ComputationNode, prepared = false): void {
       if (failures) throw new AggregateError(failures, "react-fgr: external resource cleanup failed");
     }
   }
+  return mutation;
 }
 
 function disposeOwned(node: OwnerNode, final: boolean): void {

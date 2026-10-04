@@ -416,6 +416,70 @@ describe("compiled hooks with external sources", () => {
     view.dispose(); expect(f.bindings).toHaveLength(0);
   });
 
+  it("memoizes ordinary getters when unrelated source manifests are enabled", async () => {
+    const f = library();
+    let reads = 0;
+    const source = { get: () => { reads++; return { count: 1 }; } };
+    const result = await buildWithModules(`import { source } from "ordinary";
+      function usePair(source) { const value = source.get(); return { first: value, second: value }; }
+      function App() { const { first, second } = usePair(source); return <b>{first === second ? 'same' : 'different'}</b>; }`,
+      { ordinary: { source } }, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe('same'); expect(reads).toBe(1);
+    expect(f.bindings).toHaveLength(0);
+    view.dispose();
+  });
+
+  it.each(['fallback', 'conditional', 'nested-alias', 'child-prop'])("propagates mutable object invalidation through %s expressions", async mode => {
+    const f = library();
+    const expression = mode === 'fallback' ? 'state.person.get() ?? state.fallback.get()'
+      : mode === 'conditional' ? 'state.show.get() ? state.person.get() : state.fallback.get()'
+      : 'state.get().person';
+    const body = mode === 'nested-alias' ? `const whole = state.get(); const person = whole.person; return person;`
+      : `return ${expression};`;
+    const result = await buildWithModules(`import { create } from "box-library";
+      const state = create({ show: true, person: { name: 'Ada' }, fallback: { name: 'Grace' } });
+      function usePerson() { ${body} }
+      function Person({ person }) { return <b>{person.name}</b>; }
+      function App() { const person = usePerson(); return ${mode === 'child-prop' ? '<Person person={person}/>' : '<b>{person.name}</b>'}; }`,
+      f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    const paths = f.bindings.map(b => b.path.join('.')).sort();
+    expect(view.text).toBe('Ada');
+    f.stores[0].get().person.name = 'Augusta'; f.stores[0].set((s: any) => s);
+    expect(view.text).toBe('Augusta');
+    expect(f.bindings.map(b => b.path.join('.')).sort()).toEqual(paths);
+    if (mode === 'fallback') {
+      f.stores[0].set((s: any) => { s.person = null; return s; });
+      expect(view.text).toBe('Grace');
+      expect(f.bindings.map(b => b.path.join('.')).sort()).toEqual(['fallback', 'person']);
+      f.stores[0].get().fallback.name = 'Katherine'; f.stores[0].set((s: any) => s);
+      expect(view.text).toBe('Katherine');
+      f.stores[0].set((s: any) => { s.person = { name: 'Ada' }; return s; });
+      expect(view.text).toBe('Ada');
+      expect(f.bindings.map(b => b.path.join('.'))).toEqual(['person']);
+    }
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
+  it.each(['object', 'array', 'nested', 'return-container'])("forwards references in %s containers without intermediate bindings", async mode => {
+    const f = library();
+    const hook = mode === 'array' ? 'function useCount(options) { return options[0].count.get(); }'
+      : mode === 'nested' ? 'function useCount(options) { return options.options.source.count.get(); }'
+      : 'function useCount({ source }) { return source.count.get(); }';
+    const argument = mode === 'array' ? '[state]' : mode === 'nested' ? '{ options: { source: state } }'
+      : '{ source: state }';
+    const result = await buildWithModules(`import { create } from "box-library";
+      const state = create({ count: 1 });
+      function useOptions(source) { return { options: { source } }; }
+      ${hook}
+      function App() { ${mode === 'return-container' ? 'const { options } = useOptions(state);' : ''} const count = useCount(${mode === 'return-container' ? 'options' : argument}); return <b>{count}</b>; }`, f.modules, { manifests: f.manifests });
+    const view = mount(result.exports.App);
+    expect(view.text).toBe('1'); expect(f.bindings.map(b => b.path.join('.'))).toEqual(['count']);
+    f.stores[0].set({ count: 2 }); expect(view.text).toBe('2');
+    view.dispose(); expect(f.bindings).toHaveLength(0);
+  });
+
   it("rejects a hook bailout with compiler-only source reads", () => {
     const f = library();
     expect(() => compile(`import { create } from "box-library";

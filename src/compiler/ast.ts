@@ -383,7 +383,11 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean,
     if (t.isConditionalExpression(node)) { preserve(node.consequent); preserve(node.alternate); }
     else if (t.isLogicalExpression(node)) preserve(node.right);
     else if (t.isSequenceExpression(node)) preserve(node.expressions[node.expressions.length - 1]);
-    else if (t.isTSAsExpression(node) || t.isTSTypeAssertion(node) || t.isTSSatisfiesExpression(node) || t.isTSNonNullExpression(node) || t.isParenthesizedExpression(node)) preserve(node.expression);
+    else if (t.isObjectExpression(node)) {
+      for (const property of node.properties) if (t.isObjectProperty(property)) preserve(property.value);
+    } else if (t.isArrayExpression(node)) {
+      for (const element of node.elements) if (element && !t.isSpreadElement(element)) preserve(element);
+    } else if (t.isTSAsExpression(node) || t.isTSTypeAssertion(node) || t.isTSSatisfiesExpression(node) || t.isTSNonNullExpression(node) || t.isParenthesizedExpression(node)) preserve(node.expression);
   };
   if (referenceResult) preserve(result);
   const consume = (value: t.Expression, original: t.Node) => {

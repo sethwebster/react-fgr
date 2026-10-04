@@ -129,10 +129,14 @@ function Person({ store, id }) {
 
 Only `people[id].name` binds here. Dynamic keys and handle changes release old
 consumer resources. An explicit getter still materializes its actual value;
-native React hook arguments retain their existing consumption contract. Direct
-external getter results pass through without an additional identity cutoff, so
-the adapter can propagate in-place object changes. Hooks with compiler-only
-source bindings cannot silently fall back to React.
+native React hook arguments retain their existing consumption contract. Literal
+argument containers preserve references too, as in `useCount({ source: store })`.
+Generated memos use `computed(fn, { propagateMutations: true })`: when a dependency
+publishes an object mutation with unchanged identity, object results propagate
+that invalidation through memo chains. Primitive results still use equality
+cutoffs, and ordinary methods and immutable snapshots retain their memoization.
+An explicit `equals` comparator takes precedence over mutation propagation.
+Hooks with compiler-only source bindings cannot silently fall back to React.
 
 ## Runtime registration
 

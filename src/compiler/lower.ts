@@ -331,7 +331,7 @@ function emitViewCallback(callback: ViewCallback, env: LEnv, e: Emitter): t.Arro
     const resolved = t.callExpression(resolve, [t.spreadElement(t.callExpression(args, []))]);
     declarations.push(
       t.variableDeclaration("const", [
-        t.variableDeclarator(values, t.callExpression(e.helper("computed"), [thunk(resolved)])),
+        t.variableDeclarator(values, memo(thunk(resolved), e)),
       ]),
     );
     params = [args];
@@ -526,18 +526,10 @@ function withRestDefaults(pattern: t.LVal, restAccessors: string[] | undefined):
   );
 }
 
-function isExternalRead(value: t.Expression, env: LEnv, e: Emitter): boolean {
-  while (t.isTSAsExpression(value) || t.isTSTypeAssertion(value) || t.isTSNonNullExpression(value) || t.isTSSatisfiesExpression(value)) value = value.expression;
-  if (!t.isCallExpression(value) || value.arguments.length || !t.isMemberExpression(value.callee)) return false;
-  const name = !value.callee.computed && t.isIdentifier(value.callee.property) ? value.callee.property.name
-    : t.isStringLiteral(value.callee.property) ? value.callee.property.value : undefined;
-  if (!name || !e.external?.readMethods.has(name)) return false;
-  let root: t.Node = value.callee.object;
-  while (t.isMemberExpression(root)) root = root.object;
-  if (t.isCallExpression(root)) root = root.callee;
-  if (!t.isIdentifier(root)) return false;
-  const methods = env.externalBindingReadMethods.get(root.name);
-  return methods ? methods.includes(name) : env.accessors.has(root.name) || env.externalReferenceReaders.has(root.name);
+function memo(fn: t.Expression, e: Emitter): t.CallExpression {
+  const args = [fn];
+  if (e.external) args.push(t.objectExpression([t.objectProperty(t.identifier("propagateMutations"), t.booleanLiteral(true))]));
+  return t.callExpression(e.helper("computed"), args);
 }
 
 function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
@@ -583,9 +575,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
           t.variableDeclaration("const", [
             t.variableDeclarator(
               reader,
-              t.callExpression(e.helper("computed"), [
-                t.arrowFunctionExpression([], expr(dependency, env, e) as t.Expression),
-              ]),
+              memo(t.arrowFunctionExpression([], expr(dependency, env, e) as t.Expression), e),
             ),
           ]),
         );
@@ -600,8 +590,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         }
       }
       const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
-      // An external getter already supplies its equality policy, including mutable objects.
-      const value = binding.memoized && !isExternalRead(binding.expr, env, e) ? t.callExpression(e.helper("computed"), [fn]) : fn;
+      const value = binding.memoized ? memo(fn, e) : fn;
       env.accessors.add(binding.name);
       return [
         ...dependencyDeclarations,
@@ -1488,7 +1477,7 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, isl
       value = t.identifier(prop.value.name);
     } else {
       const rewritten = accessor(expr(prop.value, env, e, compactInput && !island), env);
-      value = prop.cutoff ? t.callExpression(e.helper("computed"), [rewritten]) : rewritten;
+      value = prop.cutoff ? memo(rewritten, e) : rewritten;
     }
   } else {
     value = expr(prop.value, env, e);
@@ -2029,7 +2018,7 @@ function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Express
     if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") return expr(value, env, e);
     const rewritten = expr(value, env, e, true);
     if (!depsWithin(value, env).length) return rewritten;
-    return isExternalRead(value, env, e) ? thunk(rewritten) : t.callExpression(e.helper("computed"), [thunk(rewritten)]);
+    return memo(thunk(rewritten), e);
   };
 
   if (returns.type === "ObjectExpression") {

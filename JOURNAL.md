@@ -1,3 +1,18 @@
+## 2026-10-04 — Mutation propagation is a graph decision
+
+Supersedes the direct-getter shortcut in the previous entry. Recognizing a
+`.get()` by method name breaks ordinary hook parameters, while skipping only
+atomic getters still suppresses mutable objects behind fallback expressions.
+The runtime knows when a dependency actually publishes the same object;
+generated memos opt into propagating that mutation for object outputs. The
+pending flag is cleared after a successful evaluation, so unrelated later
+updates retain identity cutoffs. No value tagging or extra subscriptions are
+needed. A read can pull a mutated dependency after its old edge was removed;
+`readNode` also passes that publication directly to the evaluating consumer.
+The mixed scalar/external batch regression reproduced the otherwise lost update.
+Compiled argument containers preserve source-valued fields; computed
+keys and native hook arguments remain consumed.
+
 ## 2026-10-04 — External paths across compiled hook boundaries
 
 The readiness probes found that component-only source analysis left imported
