@@ -303,7 +303,7 @@ export function packageManifestOf(entry: string, siblings: SiblingResolver): Pac
       if (specifier.type !== "ExportSpecifier") continue;
       const local = specifier.local.name;
       const exported = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value;
-      if (source.hooks[local]) hooks[exported] = source.hooks[local];
+      if (source.hooks?.[local]) hooks[exported] = source.hooks[local];
       const mode = source.components?.[local];
       if (mode) components[exported] = mode;
     }

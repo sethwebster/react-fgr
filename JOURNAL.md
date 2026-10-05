@@ -3,6 +3,72 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-10-04 — Forwarded source contract and hook metadata
+
+- Learned: prop boundaries hid unsupported writes and optional access from the known-source pass. Guard their receivers before consumption, preserving ordinary JavaScript and native API fields; destructured source factories must diagnose instead of freezing a native getter result.
+- Decided: ship the adapter contract and retain the corpus package-file identity check; only its package JSON hash changes because the npm file list includes that document. Dependency inputs and historical timed artifacts are unchanged.
+- Learned: a source hook handle is a stable reference with reactive identity. Native metadata reads must retain that identity dependency after removing the handle from the accessor set; they need no store-value binding. `external-local.test.ts` covers handle replacement and zero bindings.
+
+## 2026-10-04 — Mutation propagation is a graph decision
+
+Supersedes the direct-getter shortcut in the previous entry. Recognizing a
+`.get()` by method name breaks ordinary hook parameters, while skipping only
+atomic getters still suppresses mutable objects behind fallback expressions.
+The runtime knows when a dependency actually publishes the same object;
+generated memos opt into propagating that mutation for object outputs. The
+pending flag is cleared after a successful evaluation, so unrelated later
+updates retain identity cutoffs. No value tagging or extra subscriptions are
+needed. A read can pull a mutated dependency after its old edge was removed;
+`readNode` also passes that publication directly to the evaluating consumer.
+The mixed scalar/external batch regression reproduced the otherwise lost update.
+Compiled argument containers preserve source-valued fields; computed
+keys and native hook arguments remain consumed.
+
+## 2026-10-04 — External paths across compiled hook boundaries
+
+The readiness probes found that component-only source analysis left imported
+store reads in custom hooks untracked, and consuming compiled hook arguments
+turned observable handles into snapshots before the hook read them. Share unit
+body analysis and forward references through compiled hook arguments and returns;
+native React hook arguments keep their value contract. Dynamic reference readers
+also count as hook-return dependencies. Direct external getters keep the
+adapter's equality policy instead of an extra object identity cutoff; the real
+Legend mutable-object return probe exposed that suppression. Regressions cover leaf-only
+forwarding, dynamic retargeting, hook-local factories, Strict Mode and manifests.
+
+## 2026-10-03 — Local factory handles and reentrant bridge teardown
+
+A hook manifest describes execution independently of a source factory policy;
+no return-source annotation is needed. React hook results can publish after
+setup, so their path references resolve the actual handle lazily without a
+whole-store native subscription. Real Legend `useObservable` probes cover
+native computed callbacks, writes, forwarding and Strict Mode leaf cleanup.
+
+The new Strict Mode regression found a reentrant bridge mount cancellation
+before `createRoot` assigns its disposer. Disposing after assignment when that
+mount was cancelled releases the otherwise orphaned first graph. This also
+prevents leftover client DOM from being mistaken for server markup on replay.
+
+## 2026-10-03 — Source policies share package manifests
+
+Source metadata describes exports like hook metadata, so a separate compiler
+option duplicated the package boundary. `PackageManifest.sources` replaces it;
+`hooks` is optional for store-only modules. Published metadata follows the
+existing Vite manifest discovery and application override precedence. Native
+registration and consumption remain unchanged.
+
+
+## 2026-10-01 — Share external-source analysis with lowering
+
+- Learned: lowering repeated import provenance already resolved by analysis. Carry that policy in the IR instead; a resolver-count regression fails with two calls before the change and passes with one. The policy map also replaces the redundant root-name set.
+- Decided: static and dynamic reference readers share a `.read` operation. Lowering needs one reader declaration per dynamic source, not a second reader and a name-or-boolean map. Keep resource ownership and the prepared static fast path intact; remove accessor wrappers and duplicate descriptor lookups rather than redesign binding lifetimes.
+
+## 2026-10-01 — Opt-in external state sources
+
+- Learned: forwarding needs unbound path references; only final consumption may retain a library binding. Consumer-owned resource scopes preserve subscriptions across executions and release paths no longer read. Canonicalize value aliases before binding identity, and keep native methods/metadata separate from value paths.
+- Decided: source-only provenance follows ordinary store modules and barrels without claiming their JSX ownership. Watch those metadata dependencies even when discovery fails so source edits can recover compilation.
+- Deferred: a selector-binding contract. Forwarded `||` / `??` requires explicit reads on external left operands; a runtime guard rejects unconsumed references before subscribing because their object/primitive/null shape is unknown. This preserves the narrow path contract. Native selectors isolate their own tracking at the library boundary; adapters own notification batching and mutation semantics.
+
 ## 2026-09-07 — `lazy` dispatches on what it loaded (#107)
 
 Learned: #105's fix covered suspension only. The runtime's `lazy` always

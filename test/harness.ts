@@ -90,7 +90,7 @@ export async function buildWithModules(
   modules: Record<string, Record<string, any>>,
   options: Pick<
     import("../src/compiler/index.js").CompileOptions,
-    "manifests" | "resolveLocalComponent" | "resolveLocalHook"
+    "manifests" | "resolveLocalComponent" | "resolveLocalHook" | "resolveExternalImport"
   > = {},
 ): Promise<Compiled> {
   const result = compile(source, { inject: true, ...options });
@@ -118,5 +118,15 @@ export async function buildWithModules(
   }
 
   const factory = new Function("__rt", "__mods", `${bindings.join("\n")}\n${result.code}\nreturn { ${names.join(", ")} };`);
-  return { ...result, exports: factory(injected, modules), graph: describeGraph(result.ir) };
+  return { ...result, exports: factory({ ...injected, externalModules: modules }, modules), graph: describeGraph(result.ir) };
+}
+
+/** Group neutral source fixtures using the public, module-keyed manifest API. */
+export function sourceManifests(configs: import("../src/compiler/index.js").ExternalSourceConfig[]): import("../src/compiler/index.js").ManifestSet {
+  const manifests: import("../src/compiler/index.js").ManifestSet = {};
+  for (const { module, ...source } of configs) {
+    (manifests[module] ??= {}).sources ??= [];
+    manifests[module].sources!.push(source);
+  }
+  return manifests;
 }

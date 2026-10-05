@@ -205,7 +205,7 @@ function buildTree(
   const components = Object.keys(manifest.components ?? {}).length;
   process.stderr.write(
     `rfx build: ${files.length} file(s) -> ${out}; ${key} exports ${components} component(s), ` +
-      `${Object.keys(manifest.hooks).length} hook(s)${bailouts ? `; ${bailouts} unit(s) stayed on React` : ""}\n`,
+      `${Object.keys(manifest.hooks ?? {}).length} hook(s)${bailouts ? `; ${bailouts} unit(s) stayed on React` : ""}\n`,
   );
   return failed ? 1 : 0;
 }

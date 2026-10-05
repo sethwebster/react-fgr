@@ -6,6 +6,7 @@
  */
 
 import * as t from "@babel/types";
+import { externalReadsOf, externalScopeOf, sourcesOf, type ExternalScope } from "./external.js";
 import { defersWork, freeIdentifiers, identifierNames, isReferencePosition, patternNames, propsKeyOf, uniqueName, walk } from "./ast.js";
 import { abiMismatch, resolveExternalHook, type ManifestSet } from "./manifest.js";
 import { INERT_REACT_EXPORTS, KNOWN_REACT_EXPORTS, REACT_API, REPLACED_REACT_EXPORTS } from "./react-api.js";
@@ -417,6 +418,7 @@ class Env {
 
 /** Module-level resolution info: what a capitalized JSX tag can legally be. */
 export interface ModuleScope extends ReactScope {
+  external?: ExternalScope;
   /** Function components compiled in this module. */
   locals: Set<string>;
   /** Local class components — React code, mounted as islands. */
@@ -4898,6 +4900,70 @@ function containsReactValueLocal(root: t.Node, env: Env): boolean {
   return found;
 }
 
+function analyzeUnitBody(source: t.BlockStatement | null, fn: t.Function, ctx: Ctx) {
+  const { env, module } = ctx;
+  const external = source && module.external
+    ? externalReadsOf(source, fn.params, module.external, module.fresh)
+    : null;
+  const body = external?.body ?? source;
+  for (const binding of external?.bindings ?? []) {
+    if (binding.path) env.accessors.add(binding.name);
+    else env.reactiveFunctions.set(binding.name, { snapshots: [], propSnapshots: [] });
+  }
+  for (const statement of body?.body ?? []) {
+    if (!t.isVariableDeclaration(statement)) continue;
+    for (const declaration of statement.declarations) {
+      let init = declaration.init;
+      while (init && (t.isTSAsExpression(init) || t.isTSTypeAssertion(init) || t.isTSNonNullExpression(init) || t.isTSSatisfiesExpression(init))) init = init.expression;
+      if (t.isIdentifier(declaration.id) && external?.localRoots.has(declaration.id.name) &&
+        t.isCallExpression(init) && hookNameOf(init.callee, module)) {
+        declaration.init = init;
+        env.reactiveFunctions.set(declaration.id.name, { snapshots: [], propSnapshots: [] });
+      }
+    }
+  }
+  if (body && env.usesPropsObject) validateWholePropsObjectUses(body, ctx, env);
+  const result = body
+    ? analyzeBody(body, ctx)
+    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
+  if (external) {
+    for (const name of external.localRoots.keys()) env.accessors.delete(name);
+    for (const target of [...result.bindings, ...result.effects]) {
+      if ("snapshots" in target) target.snapshots = target.snapshots.filter(snapshot => !external.localRoots.has(snapshot));
+    }
+    const pending = external.bindings.filter(binding => external.localRoots.has(binding.root));
+    result.bindings.unshift(...external.bindings.filter(binding => !external.localRoots.has(binding.root)));
+    for (let index = 0; index < result.bindings.length; index++) {
+      const binding = result.bindings[index];
+      const name = "name" in binding ? binding.name
+        : binding.kind === "hook" && t.isIdentifier(binding.pattern) ? binding.pattern.name : null;
+      const readers = pending.filter(reader => reader.root === name);
+      const sourceConfig = name ? external.localRoots.get(name) : undefined;
+      if (!sourceConfig) continue;
+      if (binding.kind === "stable") binding.source = sourceConfig;
+      if (binding.kind === "derived") {
+        const hookResult = t.isIdentifier(binding.expr) && result.bindings.some(candidate =>
+          candidate.kind === "hook" && t.isIdentifier(candidate.pattern, { name: (binding.expr as t.Identifier).name }) && candidate.builtin?.helper === "useReactHook");
+        result.bindings[index] = hookResult
+          ? { kind: "stable", name: binding.name, access: binding.expr, source: sourceConfig }
+          // A plain source factory creates once per compiled instance, not on input changes.
+          : { kind: "const", name: binding.name, declaration: t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), binding.expr)]) };
+      }
+      if (binding.kind === "hook" && name && binding.accessors.includes(name)) {
+        const original = module.fresh("_$sourceHandle");
+        binding.pattern = t.identifier(original);
+        binding.accessors = binding.accessors.map(accessor => accessor === name ? original : accessor);
+        result.bindings.splice(++index, 0, { kind: "stable", name, access: t.identifier(original), source: sourceConfig });
+      }
+      result.bindings.splice(index + 1, 0, ...readers);
+      for (const reader of readers) pending.splice(pending.indexOf(reader), 1);
+      index += readers.length;
+    }
+    if (pending.length) throw new Error("react-fgr external reads: local source factory could not be ordered before its readers");
+  }
+  return { body, result };
+}
+
 function analyzeComponent(
   name: string,
   fn: t.Function,
@@ -4912,11 +4978,7 @@ function analyzeComponent(
 
   const source = bodyOf(fn, ctx);
   const normalized = rest && source ? normalizeRestReads(source, ctx, env, rest.local, rest.excluded) : null;
-  const body = normalized ?? source;
-  if (body && env.usesPropsObject) validateWholePropsObjectUses(body, ctx, env);
-  const result = body
-    ? analyzeBody(body, ctx)
-    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
+  const { body, result } = analyzeUnitBody(normalized ?? source, fn, ctx);
   const view = buildView(result, ctx);
   verifyUnitViewClaims(env, result.statements, ctx);
   if (body) verifyReactValueClaims(env, body, ctx);
@@ -5762,10 +5824,7 @@ function analyzeHook(
   }
   env.destructured = new Set(paramNames);
 
-  const body = bodyOf(fn, ctx);
-  const result = body
-    ? analyzeBody(body, ctx)
-    : { bindings: [], effects: [], returned: null, tail: [] as BodyResult["tail"], statements: [] };
+  const { body, result } = analyzeUnitBody(bodyOf(fn, ctx), fn, ctx);
   classifyRawCallbackEscapes(result.bindings, ctx);
   if (body) verifyReactValueClaims(env, body, ctx);
 
@@ -6560,6 +6619,7 @@ export function analyzeModule(
   program: t.Program,
   options: {
     manifests?: ManifestSet;
+    resolveExternalImport?: import("./external.js").ExternalImportResolver;
     resolveLocalHook?: ModuleScope["resolveLocalHook"];
     resolveLocalComponent?: ModuleScope["resolveLocalComponent"];
     resolveLocalBoundary?: ModuleScope["resolveLocalBoundary"];
@@ -6567,6 +6627,7 @@ export function analyzeModule(
     allowHookObjectSpread?: boolean;
   } = {},
 ): ModuleIR {
+  const sources = sourcesOf(options.manifests);
   nameAnonymousDefaults(program);
   const diagnostics: Diagnostic[] = [];
   const scope = reactScopeOf(program);
@@ -6637,6 +6698,7 @@ export function analyzeModule(
 
   const module: ModuleScope = {
     ...scope,
+    external: sources.length ? externalScopeOf(program, sources, options.resolveExternalImport) : undefined,
     locals: localComponents,
     reactUnits: new Set(survey.reactUnits),
     reactValueFunctions: new Set(survey.reactValueFunctions),
@@ -6682,6 +6744,7 @@ export function analyzeModule(
   reportUnhandledReactImports(program, diagnostics);
 
   return {
+    external: module.external,
     components,
     hooks: hookResults,
     classComponents: survey.reactUnits,

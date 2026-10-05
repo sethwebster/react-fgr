@@ -1,3 +1,5 @@
+export { externalSourceReference, externalHandle, createExternalSource, registerExternalSource, configureExternalSource, bindExternal, externalReader, externalProperty, externalKeys, externalReference, externalReferenceReader, externalMember, externalPath, externalValue, externalGuard, externalInvoke, externalFallback, externalMethod, type ExternalRead, type ExternalSurface } from "./external.js";
+
 export {
   signal,
   source,
@@ -6,6 +8,7 @@ export {
   writeSource,
   writeSourceValue,
   computed,
+  externalComputed,
   effect,
   effectOwned,
   insertionEffect,

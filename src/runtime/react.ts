@@ -1078,6 +1078,8 @@ function ReactiveChildren({
           });
           return d;
         });
+        // A synchronous hook commit can cancel this mount before its disposer is assigned.
+        if (cancelled) dispose();
       });
     });
     return () => {

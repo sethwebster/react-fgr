@@ -4,9 +4,11 @@ import {
   commitEffects,
   commitRef,
   computed,
+  externalComputed,
   createRoot,
   effect,
   layoutEffect,
+  holdFlush,
   onCleanup,
   passiveEffect,
   prepareCommitEffects,
@@ -14,11 +16,122 @@ import {
   setCatcher,
   signal,
   stats,
+  stageWrites,
   untrack,
 } from "../src/runtime/signal.js";
 import { useTransition } from "../src/runtime/semantics.js";
 
 describe("reactive core", () => {
+  it("invalidates external computations lazily with equality and batch cutoffs", () => {
+    let value = 2;
+    const reads = vi.fn(() => value % 2);
+    const seen: number[] = [];
+    const disconnect = vi.fn();
+    createRoot((dispose) => {
+      let notify!: () => void;
+      const parity = externalComputed(reads, (invalidate) => { notify = invalidate; return disconnect; });
+      expect(reads).not.toHaveBeenCalled();
+      effect(() => { seen.push(parity()); });
+      value = 4; notify();
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(seen).toEqual([0]);
+      batch(() => { value = 5; notify(); value = 7; notify(); });
+      expect(reads).toHaveBeenCalledTimes(3);
+      expect(seen).toEqual([0, 1]);
+      dispose();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+      value = 8; notify();
+      expect(reads).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("propagates source mutations through memo chains while preserving primitive and ordinary cutoffs", () => {
+    createRoot(dispose => {
+      let invalidate!: () => void;
+      const value = { person: { name: 'Ada' } };
+      const external = externalComputed(() => value, notify => { invalidate = notify; }, { equals: false });
+      const person = computed(() => external().person, { propagateMutations: true });
+      const alias = computed(() => person(), { propagateMutations: true });
+      const name = computed(() => alias().name, { propagateMutations: true });
+      const plain = computed(() => external().person);
+      const objects: string[] = [], names: string[] = [], ordinary: string[] = [];
+      effect(() => { objects.push(alias().name); });
+      effect(() => { names.push(name()); });
+      effect(() => { ordinary.push(plain().name); });
+      batch(() => { value.person.name = 'Grace'; invalidate(); invalidate(); });
+      expect(objects).toEqual(['Ada', 'Grace']); expect(names).toEqual(['Ada', 'Grace']);
+      expect(ordinary).toEqual(['Ada']);
+      invalidate();
+      expect(objects).toEqual(['Ada', 'Grace', 'Grace']); expect(names).toEqual(['Ada', 'Grace']);
+      dispose();
+    });
+  });
+
+  it("retains immutable snapshot equality and does not carry mutation flags into later updates", () => {
+    createRoot(dispose => {
+      const stable = { name: 'Ada' };
+      const immutable = signal({ person: stable, count: 0 });
+      const selection = computed(() => immutable().person, { propagateMutations: true });
+      const seen = vi.fn(() => selection()); effect(seen);
+      immutable.set({ person: stable, count: 1 }); expect(seen).toHaveBeenCalledTimes(1);
+      immutable.set({ person: { name: 'Grace' }, count: 2 }); expect(seen).toHaveBeenCalledTimes(2);
+
+      const mutable = signal(stable, { equals: false });
+      const unrelated = signal(0);
+      const alias = computed(() => { unrelated(); return mutable(); }, { propagateMutations: true });
+      const mutated = vi.fn(() => alias()); effect(mutated);
+      stable.name = 'Grace'; mutable.set(stable); expect(mutated).toHaveBeenCalledTimes(2);
+      unrelated.set(1); expect(mutated).toHaveBeenCalledTimes(2);
+      dispose();
+    });
+  });
+
+  it("propagates mutations pulled during evaluation after another dependency dirties the memo", () => {
+    createRoot(dispose => {
+      let invalidate!: () => void;
+      const value = { name: 'Ada' };
+      const external = externalComputed(() => value, notify => { invalidate = notify; }, { equals: false });
+      const counter = signal(0);
+      const selected = computed(() => { counter(); return external(); }, { propagateMutations: true });
+      const seen: string[] = []; effect(() => { seen.push(selected().name); });
+      batch(() => { counter.set(1); value.name = 'Grace'; invalidate(); });
+      expect(seen).toEqual(['Ada', 'Grace']);
+      dispose();
+    });
+  });
+
+  it("honors explicit memo comparators even when mutation propagation is enabled", () => {
+    createRoot(dispose => {
+      const value = { count: 0 };
+      const source = signal(value, { equals: false });
+      const selected = computed(() => source(), { propagateMutations: true, equals: Object.is });
+      const seen = vi.fn(() => selected()); effect(seen);
+      value.count++; source.set(value); expect(seen).toHaveBeenCalledTimes(1);
+      dispose();
+    });
+  });
+
+  it("holds external publication atomically and does not stage external state writes", () => {
+    let a = 0, b = 0;
+    const seen: string[] = [];
+    createRoot((dispose) => {
+      let notifyLeft!: () => void, notifyRight!: () => void;
+      const left = externalComputed(() => a, (notify) => { notifyLeft = notify; });
+      const right = externalComputed(() => b, (notify) => { notifyRight = notify; });
+      effect(() => { seen.push(`${left()}:${right()}`); });
+      const release = holdFlush();
+      a = 1; notifyLeft(); b = 2; notifyRight();
+      expect(seen).toEqual(["0:0"]);
+      release();
+      expect(seen).toEqual(["0:0", "1:2"]);
+      const pending = stageWrites(() => { a = 3; notifyLeft(); });
+      expect(seen).toEqual(["0:0", "1:2", "3:2"]);
+      pending.commit();
+      expect(seen).toHaveLength(3);
+      dispose();
+    });
+  });
+
   it("propagates through derived values", () => {
     const count = signal(1);
     const doubled = computed(() => count() * 2);

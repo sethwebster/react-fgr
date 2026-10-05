@@ -7,6 +7,7 @@ import { setKeepLocations } from "./ast.js";
 import { injectViteHmr } from "./hmr.js";
 import type { HookManifest, ManifestSet, PackageManifest } from "./manifest.js";
 import type { ComponentIR, Diagnostic, HookIR, HookSignature, Mode, ModuleIR, View } from "./ir.js";
+export type { ExternalSourceConfig, ExternalExport, ExternalImportResolver } from "./external.js";
 
 export * from "./ir.js";
 export { analyzeModule, localHookReferencesOf, nameAnonymousDefaults, type LocalHookReference } from "./analyze.js";
@@ -35,6 +36,7 @@ export {
   type LocalHookResolver,
   type HookManifest,
   type ManifestSet,
+  type SourceManifest,
   type PackageManifest,
   type SiblingResolver,
 } from "./manifest.js";
@@ -44,10 +46,13 @@ export type { HookSignature } from "./ir.js";
 const generate = (generatorExports as unknown as { default?: typeof generatorExports }).default ?? generatorExports;
 
 export interface CompileOptions {
+  /** Build-time provenance for factories and stores imported from other modules. */
+  resolveExternalImport?: import("./external.js").ExternalImportResolver;
   filename?: string;
   /** Module specifier the emitted code imports the runtime from. */
   runtimeModule?: string;
-  /** Emit `const {...} = __rt` instead of an import. Used for embedding and tests. */
+  /** Emit runtime helpers from __rt instead of imports. Adapter setup exports
+   * use __rt.externalModules[module][export]. Used for embedding and tests. */
   inject?: boolean;
   /** Module specifier for the React compatibility boundary, used by bailouts. */
   reactCompatModule?: string;
@@ -150,6 +155,7 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   const file = parseModule(source, options.filename);
   const localHookReferences = localHookReferencesOf(file.program);
   const ir = analyzeModule(file.program, {
+    resolveExternalImport: options.resolveExternalImport,
     manifests: options.manifests,
     resolveLocalHook: options.resolveLocalHook,
     resolveLocalComponent: options.resolveLocalComponent,
@@ -157,6 +163,20 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
   });
 
   enforceConventionConsistency(ir, file.program);
+
+  const diagnostics: Diagnostic[] = [
+    ...ir.diagnostics,
+    ...ir.hooks.flatMap((hook) => hook.diagnostics),
+    ...ir.components.flatMap((component) => component.diagnostics),
+  ];
+
+  for (const unit of [...ir.components, ...ir.hooks]) {
+    if (unit.mode === "bailout" && unit.bindings.some((binding) => binding.kind === "external")) {
+      const reasons = diagnostics.filter(diagnostic => diagnostic.severity !== "info").map(diagnostic =>
+        `${diagnostic.component ?? options.filename ?? "module"}${diagnostic.line ? `:${diagnostic.line}` : ""} [${diagnostic.code}] ${diagnostic.message}`);
+      throw new Error(`react-fgr external reads: ${unit.name} cannot fall back to React with compiler-only values; resolve its compilation errors first\n${reasons.join("\n")}`);
+    }
+  }
 
   // Read the exported modes off the analyzed program before lowering rewrites
   // it: a client boundary republishes its exports through bridges, and the
@@ -175,12 +195,6 @@ export function compile(source: string, options: CompileOptions = {}): CompileRe
     resolveLocalComponent: options.resolveLocalComponent,
     resolveLocalHook: options.resolveLocalHook,
   });
-
-  const diagnostics: Diagnostic[] = [
-    ...ir.diagnostics,
-    ...ir.hooks.flatMap((hook) => hook.diagnostics),
-    ...ir.components.flatMap((component) => component.diagnostics),
-  ];
 
   const units = [
     ...ir.hooks.map((hook) => ({ name: hook.name, kind: "hook" as const, mode: hook.mode })),
@@ -640,6 +654,9 @@ function describeUnit(unit: ComponentIR, view: View | null): string[] {
 
   for (const binding of unit.bindings) {
     switch (binding.kind) {
+      case "external":
+        lines.push(`  external    ${binding.name} <- ${binding.root}.${binding.path?.join(".") ?? "[dynamic]"}${binding.operation === "keys" ? " (keys)" : ""}`);
+        break;
       case "signal":
         lines.push(`  signal      ${binding.name}`);
         break;

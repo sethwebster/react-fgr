@@ -190,6 +190,27 @@ describe("vite: react-fgr export condition", () => {
     expect(ctx.warnings.some((w) => w.includes("[foreign-component]"))).toBe(false);
   });
 
+  it("loads source-only manifests and lets application entries override them", () => {
+    dir = mkdtempSync(join(tmpdir(), "rfx-source-manifest-"));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "app", dependencies: { "state-kit": "1.0.0" } }));
+    install(dir, "state-kit", { "state-kit": { sources: [{
+      values: ["state"], readMethods: ["get"],
+      setup: { module: "state-kit/adapter", export: "prepare" },
+    }] } });
+    const source = `import { state } from "state-kit"; export function App() { return <b>{state.count.get()}</b>; }`;
+    const transform = (plugin: ReturnType<typeof reactFgr>) => {
+      plugin.config({ root: dir! }, { command: "build", mode: "production" });
+      return (plugin.transform as (this: unknown, code: string, id: string) => { code: string } | null)
+        .call(context(), source, join(dir!, "App.jsx"))?.code;
+    };
+    expect(transform(reactFgr())).toContain('from "state-kit/adapter"');
+    expect(transform(reactFgr({ manifests: { "state-kit": { sources: [{
+      values: ["state"], readMethods: ["get"],
+      setup: { module: "app-adapter", export: "prepare" },
+    }] } } }))).toContain('from "app-adapter"');
+    expect(transform(reactFgr({ manifests: { "state-kit": {} } }))).not.toContain("externalReference");
+  });
+
   it("islands a package that publishes no manifest", () => {
     dir = mkdtempSync(join(tmpdir(), "rfx-cond-"));
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "app", dependencies: { "ui-kit": "1.0.0" } }));

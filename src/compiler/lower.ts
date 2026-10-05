@@ -8,7 +8,8 @@
  */
 
 import * as t from "@babel/types";
-import { isReferencePosition, patternNames, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
+import type { ExternalScope } from "./external.js";
+import { isReferencePosition, patternNames, propsKeyOf, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
@@ -76,6 +77,11 @@ class Emitter {
   rawImports = new Map<string, string>();
   /** Number the dynamic-slot markers, so a hydrating client can find them. */
   hydratable = false;
+  external?: ExternalScope;
+  /** Adapter imports are emitted only for sources used by lowered units. */
+  externalSetupImports = new Map<string, { module: string; exported: string; local: string }>();
+  /** Immutable policies are shared by every mounted consumer in this module. */
+  externalSurfaces = new Map<string, { name: string; value: t.ObjectExpression }>();
   private locals = new Map<string, string>();
 
   constructor(private occupied: Set<string>) {}
@@ -118,6 +124,34 @@ class Emitter {
 
   helper(name: string): t.Identifier {
     return this.bind(this.helpers, name);
+  }
+
+  externalSetup(root: string, config = this.external?.configs.get(root), register = true): t.Statement[] {
+    if (!config) return [];
+    const statements: t.Statement[] = [];
+    const setup = config.setup;
+    if (setup && register) {
+      const key = JSON.stringify([setup.module, setup.export]);
+      let imported = this.externalSetupImports.get(key);
+      if (!imported) {
+        imported = { module: setup.module, exported: setup.export, local: this.fresh("_$externalSetup") };
+        this.externalSetupImports.set(key, imported);
+      }
+      // Registration preserves identity; its return value is deliberately ignored.
+      statements.push(t.expressionStatement(t.callExpression(t.identifier(imported.local), [t.identifier(root)])));
+    }
+    const fields = ["valueProperties", "handleProperties", "readMethods", "methods"] as const;
+    const properties = fields.filter(field => config[field]?.length).map(field => t.objectProperty(t.identifier(field), t.arrayExpression(config[field]!.map(name => t.stringLiteral(name)))));
+    if (properties.length) {
+      const key = JSON.stringify(fields.map(field => config[field] ?? []));
+      let surface = this.externalSurfaces.get(key);
+      if (!surface) {
+        surface = { name: this.fresh("_$externalSurface"), value: t.objectExpression(properties) };
+        this.externalSurfaces.set(key, surface);
+      }
+      statements.push(t.expressionStatement(t.callExpression(this.helper("configureExternalSource"), [t.identifier(root), t.identifier(surface.name)])));
+    }
+    return statements;
   }
 
   compatHelper(name: string): t.Identifier {
@@ -165,6 +199,8 @@ interface LEnv {
   sources: Set<string>;
   /** Component prop locals that may be an accessor or compact source. */
   inputs: Set<string>;
+  externalReferenceReaders: Set<string>;
+  externalBindingReadMethods: Map<string, readonly string[]>;
   /** A hook's positional parameters; member value-reads off them normalize. */
   hookParams: Set<string>;
   setters: Map<string, string>;
@@ -178,7 +214,7 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
+  return { accessors: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), externalReferenceReaders: new Set(), externalBindingReadMethods: new Map(), setters: new Map(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
@@ -186,18 +222,28 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const sources = new Set(env.sources);
   const inputs = new Set(env.inputs);
   const viewFunctions = new Map(env.viewFunctions);
+  const externalReferenceReaders = new Set(env.externalReferenceReaders);
+  const externalBindingReadMethods = new Map(env.externalBindingReadMethods);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
     sources.delete(name);
     inputs.delete(name);
     viewFunctions.delete(name);
+    externalReferenceReaders.delete(name);
+    externalBindingReadMethods.delete(name);
   }
-  return { ...env, accessors, sources, inputs, viewFunctions };
+  return { ...env, accessors, sources, inputs, viewFunctions, externalReferenceReaders, externalBindingReadMethods };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
   return {
+    externalReads: !!e.external,
+    externalObjectKeys: e.external?.objectKeys,
+    externalReadMethods: e.external?.readMethods,
+    externalMethods: e.external?.methods,
+    isExternalReference: (name) => env.externalReferenceReaders.has(name),
+    externalMethodRead: (name, method) => env.externalBindingReadMethods.get(name)?.includes(method) ?? false,
     helper: (name) => e.helper(name),
     local: (prefix) => e.local(prefix),
     isAccessor: (name) => env.accessors.has(name),
@@ -212,8 +258,8 @@ function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
   };
 }
 
-function expr<T extends t.Node>(node: T, env: LEnv, e: Emitter): T {
-  return rewrite(node, rewriteEnv(env, e));
+function expr<T extends t.Node>(node: T, env: LEnv, e: Emitter, referenceResult = false): T {
+  return rewrite(node, rewriteEnv(env, e), referenceResult);
 }
 
 function thunk(body: t.Expression): t.ArrowFunctionExpression {
@@ -248,7 +294,7 @@ function scopeDeclarations(
   const inner = fork(env);
   const declarations: t.Statement[] = [];
   for (const binding of bindings) {
-    const value = expr(binding.expr, inner, e);
+    const value = expr(binding.expr, inner, e, binding.reactive);
     declarations.push(
       t.variableDeclaration("const", [
         t.variableDeclarator(t.identifier(binding.name), binding.reactive ? t.arrowFunctionExpression([], value) : value),
@@ -285,7 +331,7 @@ function emitViewCallback(callback: ViewCallback, env: LEnv, e: Emitter): t.Arro
     const resolved = t.callExpression(resolve, [t.spreadElement(t.callExpression(args, []))]);
     declarations.push(
       t.variableDeclaration("const", [
-        t.variableDeclarator(values, t.callExpression(e.helper("computed"), [thunk(resolved)])),
+        t.variableDeclarator(values, memo(thunk(resolved), e)),
       ]),
     );
     params = [args];
@@ -300,7 +346,7 @@ function emitViewCallback(callback: ViewCallback, env: LEnv, e: Emitter): t.Arro
     }
   }
   for (const binding of callback.bindings) {
-    const value = expr(binding.expr, inner, e);
+    const value = expr(binding.expr, inner, e, binding.reactive);
     declarations.push(
       t.variableDeclaration("const", [
         t.variableDeclarator(t.identifier(binding.name), binding.reactive ? thunk(value) : value),
@@ -360,7 +406,8 @@ function isAccessorExpression(value: t.Expression, env: LEnv): boolean {
 /**
  * React freezes props and state for the duration of a render, and every handler
  * or effect body closes over that frozen view. Reproducing that means reading
- * each reactive value once, on entry, rather than at the point of use.
+ * each React value once on entry. External references remain handles: their
+ * library supplies the current value at the point of consumption.
  */
 function snapshotPrelude(
   env: LEnv,
@@ -373,6 +420,9 @@ function snapshotPrelude(
   const prelude: t.Statement[] = [];
   const snapMap = new Map<string, string>();
   const propMap = new Map<string, string>();
+  // External accessors yield path references. Capture those references, like
+  // observable handles, and consume them at the actual read in the callback.
+  // Ordinary props/state still yield their normal frozen entry values.
 
   for (const name of snapshots) {
     const local = e.local(`_$${name}`);
@@ -476,8 +526,27 @@ function withRestDefaults(pattern: t.LVal, restAccessors: string[] | undefined):
   );
 }
 
+function memo(fn: t.Expression, e: Emitter): t.CallExpression {
+  const args = [fn];
+  if (e.external) args.push(t.objectExpression([t.objectProperty(t.identifier("propagateMutations"), t.booleanLiteral(true))]));
+  return t.callExpression(e.helper("computed"), args);
+}
+
 function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   switch (binding.kind) {
+    case "external": {
+      const args: t.Expression[] = [t.identifier(binding.root)];
+      if (binding.path) args.push(t.arrayExpression(binding.path.map((part) => t.stringLiteral(part))));
+      if (binding.operation !== "value") args.push(t.stringLiteral(binding.operation));
+      return [t.variableDeclaration("const", [
+        t.variableDeclarator(
+          t.identifier(binding.name),
+          t.callExpression(e.helper(binding.operation === "value"
+            ? binding.path ? "externalReference" : "externalReferenceReader"
+            : binding.path ? "bindExternal" : "externalReader"), args),
+        ),
+      ])];
+    }
     case "signal": {
       let init = binding.init ? expr(binding.init, env, e) : t.identifier("undefined");
       if (binding.resolve) init = t.callExpression(e.helper("initialState"), [init]);
@@ -506,15 +575,13 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
           t.variableDeclaration("const", [
             t.variableDeclarator(
               reader,
-              t.callExpression(e.helper("computed"), [
-                t.arrowFunctionExpression([], expr(dependency, env, e) as t.Expression),
-              ]),
+              memo(t.arrowFunctionExpression([], expr(dependency, env, e) as t.Expression), e),
             ),
           ]),
         );
         dependencyReads.push(t.callExpression(reader, []));
       }
-      let body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
+      let body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e, true);
       if (dependencyReads.length) {
         if (body.type === "BlockStatement") {
           body.body.unshift(...dependencyReads.map((read) => t.expressionStatement(read)));
@@ -523,7 +590,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         }
       }
       const fn = t.arrowFunctionExpression([], body as t.BlockStatement | t.Expression);
-      const value = binding.memoized ? t.callExpression(e.helper("computed"), [fn]) : fn;
+      const value = binding.memoized ? memo(fn, e) : fn;
       env.accessors.add(binding.name);
       return [
         ...dependencyDeclarations,
@@ -535,6 +602,13 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       return [expr(binding.declaration, env, e)];
 
     case "stable":
+      if (binding.source) {
+        const handle = e.fresh("_$handle");
+        const prepare = t.arrowFunctionExpression([t.identifier(handle)], t.blockStatement(e.externalSetup(handle, binding.source)));
+        return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name),
+          t.callExpression(e.helper("externalSourceReference"), [thunk(expr(binding.access, env, e, true)), prepare]))]),
+          ...e.externalSetup(binding.name, binding.source, false)];
+      }
       return [
         t.variableDeclaration("const", [
           t.variableDeclarator(
@@ -592,7 +666,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         call = t.callExpression(helper, args);
       } else {
         // Custom hook parameters are accessors, exactly like component props.
-        const args = binding.call.arguments.map((arg) => thunk(expr(arg as t.Expression, env, e)));
+        const args = binding.call.arguments.map((arg) => thunk(expr(arg as t.Expression, env, e, true)));
         call = t.callExpression(t.identifier(binding.hook), args);
       }
       for (const name of binding.accessors) env.accessors.add(name);
@@ -1298,7 +1372,7 @@ function depsWithin(node: t.Node, env: LEnv): string[] {
   const names: string[] = [];
   const visit = (current: t.Node | null | undefined) => {
     if (!current) return;
-    if (current.type === "Identifier" && env.accessors.has(current.name)) names.push(current.name);
+    if (current.type === "Identifier" && (env.accessors.has(current.name) || env.externalReferenceReaders.has(current.name))) names.push(current.name);
     for (const key of (t.VISITOR_KEYS as Record<string, string[]>)[current.type] || []) {
       const child = (current as any)[key];
       if (Array.isArray(child)) child.forEach(visit);
@@ -1402,8 +1476,8 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, isl
       // can cross directly instead of being wrapped in one accessor closure.
       value = t.identifier(prop.value.name);
     } else {
-      const rewritten = accessor(expr(prop.value, env, e), env);
-      value = prop.cutoff ? t.callExpression(e.helper("computed"), [rewritten]) : rewritten;
+      const rewritten = accessor(expr(prop.value, env, e, compactInput && !island), env);
+      value = prop.cutoff ? memo(rewritten, e) : rewritten;
     }
   } else {
     value = expr(prop.value, env, e);
@@ -1782,7 +1856,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       // read the ones before it.
       const rowDecls: t.Statement[] = [];
       for (const binding of view.bindings ?? []) {
-        const value = expr(binding.expr, rowEnv, e);
+        const value = expr(binding.expr, rowEnv, e, binding.reactive);
         rowDecls.push(
           t.variableDeclaration("const", [
             t.variableDeclarator(
@@ -1867,10 +1941,24 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
 /** Bindings and effects must be emitted before the tail, so the env is complete when it runs. */
 function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   const statements: t.Statement[] = [];
+  const prepared = new Set<string>();
   for (const binding of ir.bindings) {
+    if (binding.kind === "external") {
+      if (binding.readMethods) env.externalBindingReadMethods.set(binding.name, binding.readMethods);
+      if (binding.path) env.accessors.add(binding.name);
+      if (binding.operation === "value") env.externalReferenceReaders.add(binding.name);
+    }
     if (binding.kind === "view-function") env.viewFunctions.set(binding.name, e.fresh(`_$${binding.name}`));
   }
-  for (const binding of ir.bindings) statements.push(...emitBinding(binding, env, e, compactSources));
+  for (const binding of ir.bindings) {
+    if (binding.kind === "external" && !prepared.has(binding.root)) {
+      const setup = e.externalSetup(binding.root, binding.config);
+      statements.push(...setup);
+      prepared.add(binding.root);
+    }
+    statements.push(...emitBinding(binding, env, e, compactSources));
+    if (binding.kind === "stable" && binding.source) prepared.add(binding.name);
+  }
   for (const effect of ir.effects) statements.push(emitEffect(effect, env, e));
   return statements;
 }
@@ -1928,10 +2016,9 @@ function emitHookReturn(returns: t.Expression, env: LEnv, e: Emitter): t.Express
   const passthrough = (value: t.Expression): t.Expression => {
     if (value.type === "Identifier") return env.accessors.has(value.name) ? value : expr(value, env, e);
     if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") return expr(value, env, e);
-    const rewritten = expr(value, env, e);
-    return depsWithin(value, env).length
-      ? t.callExpression(e.helper("computed"), [thunk(rewritten)])
-      : rewritten;
+    const rewritten = expr(value, env, e, true);
+    if (!depsWithin(value, env).length) return rewritten;
+    return memo(thunk(rewritten), e);
   };
 
   if (returns.type === "ObjectExpression") {
@@ -2010,6 +2097,7 @@ function emitParamBindings(bindings: readonly ParamBinding[], env: LEnv, e: Emit
 export function lowerModule(program: t.Program, module: ModuleIR, options: LowerOptions): t.Program {
   const scope = reactScopeOf(program);
   const e = new Emitter(module.names);
+  e.external = module.external;
   e.hydratable = options.hydratable ?? false;
   const compiled = new Map<string, t.FunctionExpression>();
 
@@ -2296,6 +2384,9 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   pruneReactImports(program, e, new Set(scope.effectAliases.keys()));
 
   // Hoisted templates go directly under the imports: one parse per shape.
+  for (const surface of e.externalSurfaces.values()) {
+    program.body.unshift(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(surface.name), surface.value)]));
+  }
   if (e.templates.size) {
     const declarations = [...e.templates].map(([html, name]) =>
       t.variableDeclaration("const", [
@@ -2306,6 +2397,14 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
   }
 
   const bindings = (table: Map<string, string>) => [...table].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+  for (const { module: source, exported, local } of e.externalSetupImports.values()) {
+    program.body.unshift(options.inject
+      ? t.variableDeclaration("const", [t.variableDeclarator(t.identifier(local),
+        t.memberExpression(t.memberExpression(t.memberExpression(t.identifier("__rt"), t.identifier("externalModules")),
+          t.stringLiteral(source), true), t.stringLiteral(exported), true))])
+      : t.importDeclaration([t.importSpecifier(t.identifier(local), moduleName(exported))], t.stringLiteral(source)));
+  }
 
   if (options.inject) {
     const entries = [...bindings(e.helpers), ...bindings(e.compatHelpers), ...(needsReact ? [["React", "React"]] : [])];

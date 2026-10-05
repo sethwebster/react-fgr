@@ -99,6 +99,8 @@ interface EffectNode extends ComputationBase {
 }
 
 interface ComputedNode<T = unknown> extends ComputationBase {
+  /** Undefined disables propagation; true records a pending source mutation. */
+  mutation?: boolean;
   kind: typeof COMPUTED;
   value: T;
   observer: ComputationNode | null;
@@ -114,6 +116,8 @@ interface ScopeNode {
   depth: number;
   owned: OwnedState | null;
   preparation: PreparedGraph | null;
+  /** A resource scope survives reevaluation while its consumer still reads it. */
+  retained?: boolean;
 }
 
 type ReactiveSource<T = unknown> = SourceNode<T> | ComputedNode<T>;
@@ -137,6 +141,13 @@ interface UrgentEventBatch {
   committed: boolean;
 }
 
+interface RetainedResource {
+  key: unknown;
+  scope: ScopeNode;
+  value: unknown;
+  used: boolean;
+}
+
 /**
  * Owner-only payload. Most sources and DOM sink effects never allocate one.
  * The first child and cleanup stay inline; arrays appear only on promotion.
@@ -148,6 +159,7 @@ interface OwnedState {
   cleanup: Cleanup | Cleanup[] | null;
   contexts: Map<symbol, unknown> | null;
   catcher: ((value: unknown, node: unknown) => boolean) | null;
+  resources?: RetainedResource | Map<unknown, RetainedResource>;
 }
 
 let listener: ComputationNode | null = null;
@@ -257,7 +269,7 @@ function makeEffect(fn: () => unknown, phase: EffectPhase = STRUCTURAL): EffectN
 
 function makeComputed<T>(
   fn: () => T,
-  options?: { equals?: false | Comparator<T> },
+  options?: { equals?: false | Comparator<T>; propagateMutations?: boolean },
 ): ComputedNode<T> {
   const preparation = owner?.preparation ?? activePreparation;
   const node: ComputedNode<T> = {
@@ -280,6 +292,7 @@ function makeComputed<T>(
   };
   const equals = optionComparator(options);
   if (equals) node.equals = equals;
+  if (options?.propagateMutations) node.mutation = false;
   preparation?.nodes.push(node);
   preparation?.owners.push(node);
   adjustStat(node, "liveOwners", 1);
@@ -322,7 +335,8 @@ function maybeReleaseOwned(node: OwnerNode): void {
     !state.children &&
     !state.cleanup &&
     !state.contexts &&
-    !state.catcher
+    !state.catcher &&
+    !state.resources
   ) {
     node.owned = null;
   }
@@ -700,10 +714,27 @@ export function afterFlush(fn: () => void): void {
 
 export function computed<T>(
   fn: () => T,
+  options?: { equals?: false | Comparator<T>; propagateMutations?: boolean },
+): Accessor<T> {
+  const node = makeComputed(fn, options);
+  adopt(node);
+  return () => readNode(node);
+}
+
+/** A library-owned value participating in the ordinary lazy computation graph. */
+export function externalComputed<T>(
+  fn: () => T,
+  connect: (invalidate: () => void) => void | (() => void),
   options?: { equals?: false | Comparator<T> },
 ): Accessor<T> {
   const node = makeComputed(fn, options);
   adopt(node);
+  const dispose = connect(() => {
+    if (node.state === DISPOSED) return;
+    markStale(node, DIRTY);
+    flush();
+  });
+  if (dispose) onCleanup(dispose);
   return () => readNode(node);
 }
 
@@ -1035,6 +1066,54 @@ export function createRoot<T>(fn: (dispose: () => void) => T): T {
 
 export function getOwner(): unknown {
   return owner;
+}
+
+/** Internal: a read can subscribe only while a computation is collecting it. */
+export function getConsumer(): unknown {
+  return listener;
+}
+
+/**
+ * Keep a resource across executions of its consuming computation. Unread
+ * resources are released after the next execution, including failed runs.
+ * Resource scopes stay in the ordinary owner tree for visibility and teardown.
+ */
+export function retainResource<T>(key: unknown, create: () => T): T {
+  if (!listener) throw new Error("react-fgr: retained resources require a reactive consumer");
+  const state = ensureOwned(listener);
+  const resources = state.resources;
+  const single = resources instanceof Map ? undefined : resources;
+  let entry = resources instanceof Map ? resources.get(key)
+    : single && (single.key === key || Object.is(single.key, key)) ? single : undefined;
+  if (!entry) {
+    const previousOwner = owner;
+    const previousListener = listener;
+    owner = listener;
+    const scope = makeScope();
+    scope.retained = true;
+    adopt(scope);
+    owner = scope;
+    listener = null;
+    try {
+      entry = { key, scope, value: create(), used: true };
+      if (resources instanceof Map) resources.set(key, entry);
+      else state.resources = single ? new Map([[single.key, single], [key, entry]]) : entry;
+    } catch (error) {
+      disposeNode(scope, true);
+      throw error;
+    } finally {
+      owner = previousOwner;
+      listener = previousListener;
+    }
+  }
+  entry.used = true;
+  return entry.value as T;
+}
+
+/** Internal single-resource slot. A successful consumer match marks it used. */
+export function getResourceSlot<T>(): { readonly key: unknown; readonly value: T; used: boolean } | undefined {
+  const entry = listener?.owned?.resources;
+  return entry && !(entry instanceof Map) ? entry as { key: unknown; value: T; used: boolean } : undefined;
 }
 
 /**
@@ -1476,7 +1555,10 @@ function readNode<T>(node: ReactiveSource<T>): T {
   if (frame !== null) return readFramed(node);
   if (node.kind === COMPUTED) {
     if (node.state === DISPOSED) return node.value;
-    updateIfNecessary(node);
+    const mutation = updateIfNecessary(node);
+    // During evaluation, old edges have been removed and this read's edge is
+    // not yet linked. Carry a mutation pulled here directly to its consumer.
+    if (mutation && listener?.kind === COMPUTED && listener.mutation !== undefined) listener.mutation = true;
   }
   if (listener) trackSource(listener, node);
   return node.value;
@@ -1520,11 +1602,12 @@ function writeNode<T>(node: ReactiveSource<T>, value: T): void {
   }
   if (isEqual(node, node.value, value)) return;
   adjustStat(owner, "writes", 1);
+  const mutation = value !== null && typeof value === "object" && Object.is(node.value, value);
   node.value = value;
   if (node.observer || node.observers) {
     batchDepth++;
     try {
-      forEachObserver(node, (observer) => markStale(observer, DIRTY));
+      notifyObservers(node, mutation);
     } finally {
       batchDepth--;
     }
@@ -1603,6 +1686,13 @@ function propagateTransitionPriority(
   });
 }
 
+function notifyObservers(node: ReactiveSource, mutation: boolean): void {
+  forEachObserver(node, (observer) => {
+    if (mutation && observer.kind === COMPUTED && observer.mutation !== undefined) observer.mutation = true;
+    markStale(observer, DIRTY);
+  });
+}
+
 function markStale(node: ComputationNode, state: number): void {
   if (node.state === DISPOSED) return;
   if (node.kind === EFFECT) mergeEffectTransition(node);
@@ -1623,17 +1713,18 @@ function markStale(node: ComputationNode, state: number): void {
   }
 }
 
-function updateIfNecessary(node: ComputationNode): void {
+function updateIfNecessary(node: ComputationNode): boolean {
   const transition = captureTransition(node);
-  runInTransition(transition, () => {
+  return runInTransition(transition, () => {
     try {
-      if (needsUpdate(node)) updateNode(node);
+      return needsUpdate(node) ? updateNode(node) : false;
     } catch (thrown) {
       if (node.kind !== EFFECT) throw thrown;
       // A failure while pulling sources leaves the effect settled, so later
       // writes (or a Suspense retry) can enqueue it again.
       if (node.state !== DISPOSED) node.state = CLEAN;
       if (!routeCaught(node, thrown)) throw thrown;
+      return false;
     }
   });
 }
@@ -1651,8 +1742,9 @@ function needsUpdate(node: ComputationNode): boolean {
   return false;
 }
 
-function updateNode(node: ComputationNode, prepared = false): void {
-  if (node.state === DISPOSED) return;
+function updateNode(node: ComputationNode, prepared = false): boolean {
+  if (node.state === DISPOSED) return false;
+  let mutation = false;
   if (!prepared) disposeNode(node, false);
 
   const previousListener = listener;
@@ -1667,11 +1759,17 @@ function updateNode(node: ComputationNode, prepared = false): void {
     const next = node.fn!();
     if (node.kind === EFFECT) {
       if (typeof next === "function") addCleanup(node, next as Cleanup);
-    } else if (!isEqual(node, node.value, next)) {
-      node.value = next;
-      if (node.observer || node.observers) {
-        forEachObserver(node, (observer) => markStale(observer, DIRTY));
+    } else {
+      const object = next !== null && typeof next === "object";
+      const inheritedMutation = node.mutation === true && object;
+      const changed = node.equals ? !node.equals(node.value, next)
+        : inheritedMutation || !Object.is(node.value, next);
+      if (changed) {
+        mutation = object && (inheritedMutation || Object.is(node.value, next));
+        node.value = next;
+        if (node.observer || node.observers) notifyObservers(node, mutation);
       }
+      if (node.mutation !== undefined) node.mutation = false;
     }
   } catch (thrown) {
     // Effects are execution roots: values thrown by computeds propagate to the
@@ -1683,7 +1781,31 @@ function updateNode(node: ComputationNode, prepared = false): void {
     normalizeSources(node);
     listener = previousListener;
     owner = previousOwner;
+    const resources = node.owned?.resources;
+    if (resources) {
+      // Delete first: disposal may run user cleanup that reenters the graph.
+      let unused: ScopeNode[] | undefined;
+      if (resources instanceof Map) {
+        for (const [key, entry] of resources) if (!entry.used) {
+          resources.delete(key);
+          (unused ||= []).push(entry.scope);
+        }
+        // Return to the single slot after a dynamic key or branch changes.
+        if (resources.size <= 1) node.owned!.resources = resources.values().next().value;
+      } else if (!resources.used) {
+        node.owned!.resources = undefined;
+        unused = [resources.scope];
+      }
+      let failures: unknown[] | undefined;
+      for (const scope of unused ?? []) {
+        try { disposeNode(scope, true); }
+        catch (error) { (failures ||= []).push(error); }
+      }
+      if (failures?.length === 1) throw failures[0];
+      if (failures) throw new AggregateError(failures, "react-fgr: external resource cleanup failed");
+    }
   }
+  return mutation;
 }
 
 function disposeOwned(node: OwnerNode, final: boolean): void {
@@ -1709,12 +1831,21 @@ function disposeOwned(node: OwnerNode, final: boolean): void {
   const disposeChild = (owned: OwnerNode) => {
     owned.ownerSlot = NO_OWNER_SLOT;
     adjustStat(owned, "ownedLinks", -1);
+    if (!final && owned.kind === OWNER && owned.retained) {
+      adopt(owned);
+      return;
+    }
     try {
       disposeNode(owned, true);
     } catch (thrown) {
       fail(thrown);
     }
   };
+  if (state.resources) {
+    if (final) state.resources = undefined;
+    else if (state.resources instanceof Map) for (const entry of state.resources.values()) entry.used = false;
+    else state.resources.used = false;
+  }
   if (child) disposeChild(child);
   else if (children) {
     for (const owned of children) if (owned) disposeChild(owned);

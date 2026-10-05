@@ -14,6 +14,8 @@
  */
 
 import type { HookSignature, Mode } from "./ir.js";
+import { parse } from "@babel/parser";
+import { externalExportOf, type ExternalSourceConfig, type ExternalImportResolver } from "./external.js";
 
 export type ManifestRole = "accessor" | "setter" | "value";
 
@@ -61,7 +63,9 @@ export const COMPILED_ABI = 1;
 export interface PackageManifest {
   /** The calling convention this package was compiled against; absent means the first. */
   abi?: number;
-  hooks: HookManifest;
+  hooks?: HookManifest;
+  /** External source factories and value surfaces exported by this module. */
+  sources?: SourceManifest[];
   /** Public hook export name to the local declaration name used by `hooks`. */
   hookExports?: Record<string, string>;
   /** Compiled mode per exported component (`default` for the default export). */
@@ -85,6 +89,9 @@ export interface PackageManifest {
 export function rawExportNameOf(exportName: string): string {
   return `__fgr$raw$${exportName}`;
 }
+
+/** A source policy inherits its module specifier from the containing manifest. */
+export type SourceManifest = Omit<ExternalSourceConfig, "module">;
 
 /** Manifests keyed by package specifier. */
 export type ManifestSet = Record<string, PackageManifest>;
@@ -260,6 +267,8 @@ export type LocalComponentResolver = (name: string, specifier: string) => Mode |
 const EXTENSIONS = [".tsx", ".jsx", ".ts", ".js"];
 
 export interface SiblingResolver {
+  /** State/factory provenance, including ordinary modules outside compilation. */
+  externalsFor(importer: string): ExternalImportResolver;
   /** A resolver bound to one importing file: answers its relative hook imports. */
   forImporter(importer: string): LocalHookResolver;
   /** A resolver bound to one importing file: answers its relative component imports. */
@@ -305,11 +314,15 @@ export function createSiblingResolver(deps: {
     resolvers: { hooks: LocalHookResolver; components: LocalComponentResolver; boundary: LocalComponentResolver },
   ) => PackageManifest;
   include?: (path: string) => boolean;
+  sources?: ExternalSourceConfig[];
+  /** Metadata dependencies to watch without claiming their compilation ownership. */
+  onExternalFile?: (path: string) => void;
 }): SiblingResolver {
   const registry = new Map<string, PackageManifest>();
   const sources = new Map<string, string>();
   const analyzing = new Set<string>();
   const include = deps.include ?? (() => true);
+  const externalPrograms = new Map<string, { source: string; program: ReturnType<typeof parse>["program"] }>();
 
   const manifestFor = (path: string): PackageManifest | null => {
     if (!include(path)) {
@@ -343,7 +356,9 @@ export function createSiblingResolver(deps: {
       specifier.startsWith(".") || specifier.startsWith("/")
         ? [deps.resolvePath(importer, specifier)]
         : (deps.resolveBare?.(importer, specifier) ?? []);
-    return bases.flatMap((base) => [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)]);
+    return bases.flatMap((base) => [base,
+      ...(base.endsWith(".js") ? [base.slice(0, -3) + ".ts", base.slice(0, -3) + ".tsx"] : base.endsWith(".jsx") ? [base.slice(0, -4) + ".tsx"] : []),
+      ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => `${base}/index${ext}`)]);
   };
 
   const lookup = <T>(importer: string, specifier: string, pick: (manifest: PackageManifest) => T | undefined): T | null => {
@@ -371,12 +386,38 @@ export function createSiblingResolver(deps: {
     return null;
   };
 
+  const externalsFor = (importer: string): ExternalImportResolver => {
+    // Cache only parsed source, not resolved answers: an unchanged barrel must
+    // reflect changes in any transitive store on the next compilation.
+    const visiting = new Set<string>();
+    const lookupExternal = (from: string, name: string, specifier: string): ReturnType<ExternalImportResolver> => {
+      const path = fileFor(from, specifier);
+      if (!path || !/\.[jt]sx?$/.test(path)) return null;
+      deps.onExternalFile?.(path);
+      const key = JSON.stringify([path, name]);
+      if (visiting.has(key)) return null;
+      const source = deps.readFile(path);
+      if (source === null) { externalPrograms.delete(path); return null; }
+      let cached = externalPrograms.get(path);
+      if (!cached || cached.source !== source) {
+        cached = { source, program: parse(source, { sourceType: "module", plugins: ["jsx", "typescript", "topLevelAwait"] }).program };
+        externalPrograms.set(path, cached);
+      }
+      visiting.add(key);
+      try {
+        return externalExportOf(cached.program, name, deps.sources ?? [],
+          (exported, module) => lookupExternal(path, exported, module), path);
+      } finally { visiting.delete(key); }
+    };
+    return (name, specifier) => lookupExternal(importer, name, specifier);
+  };
+
   const forImporter =
     (importer: string): LocalHookResolver =>
     (name, specifier) => {
       const entry = lookup(importer, specifier, (manifest) => {
         const local = manifest.hookExports ? manifest.hookExports[name] : name;
-        return local ? manifest.hooks[local] : undefined;
+        return local ? manifest.hooks?.[local] : undefined;
       });
       return entry ? toSignature(name, entry) : null;
     };
@@ -388,6 +429,7 @@ export function createSiblingResolver(deps: {
     (name, specifier) => lookup(importer, specifier, (manifest) => manifest.boundary?.[name]);
 
   return {
+    externalsFor,
     forImporter,
     componentsFor,
     boundaryFor,
