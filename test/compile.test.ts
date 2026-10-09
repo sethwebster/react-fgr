@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { build, compileModule, flushEventCheckpoint, measure, mount } from "./harness.js";
+import { bindText, render } from "../src/runtime/index.js";
 import { compileLean } from "../src/compiler/index.js";
 
 describe("compiler result lifetime", () => {
@@ -122,6 +123,332 @@ describe("independent bindings", () => {
     // One memo for heavyA plus the single text binding that reads it.
     expect(effects).toBe(1);
     view.dispose();
+  });
+});
+
+describe("hierarchical projections", () => {
+  it("reads a projected formatter before its argument and preserves an unbound call", () => {
+    const order: string[] = [];
+    const argument = { text: "value" };
+    const host = document.createElement("div");
+    const parent = document.createElement("p");
+    const dispose = render(() => {
+      bindText(parent, () => { order.push("argument"); return argument; }, undefined, () => {
+        order.push("callee");
+        return function (this: void, value) {
+          expect(this).toBeUndefined();
+          expect(value).toBe(argument);
+          return value.text;
+        };
+      });
+      return parent;
+    }, host);
+    expect(order).toEqual(["callee", "argument"]);
+    expect(host.textContent).toBe("value");
+    dispose();
+  });
+
+  it("uses live bare formatters for projected text with and without markers", () => {
+    (globalThis as any).formatProjection = (value: number) => `first:${value}`;
+    (globalThis as any).replaceProjectionFormatter = () => {
+      (globalThis as any).formatProjection = (value: number) => `second:${value}`;
+    };
+    const { exports, code } = build(`
+      function Format() {
+        const [state, setState] = useState({ deep: { value: 1 } });
+        return <div>
+          <button onClick={() => { replaceProjectionFormatter(); setState({ deep: { value: 2 } }); }}>update</button>
+          <p>{formatProjection(state.deep.value)}</p>
+          <section>before:{formatProjection(state.deep.value)}:after</section>
+        </div>;
+      }
+    `);
+    expect(code).toMatch(/bindText\([^;]+void 0, \(\) => formatProjection\)/);
+    const view = mount(exports.Format);
+    expect(view.find("p").textContent).toBe("first:1");
+    expect(view.find("section").textContent).toBe("before:first:1:after");
+    view.click("button");
+    expect(view.find("p").textContent).toBe("second:2");
+    expect(view.find("section").textContent).toBe("before:second:2:after");
+    view.dispose();
+  });
+
+  it("keeps direct eval in its lexical scope", () => {
+    const { exports, report } = build(`
+      function DirectEval() {
+        const secret = "local";
+        const [state, setState] = useState({ deep: { code: "secret" } });
+        return <p onClick={() => setState({ deep: { code: 'secret + "!"' } })}>{eval(state.deep.code)}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("native");
+    const view = mount(exports.DirectEval);
+    expect(view.text).toBe("local");
+    view.click("p");
+    expect(view.text).toBe("local!");
+    view.dispose();
+  });
+
+  it("keeps method receivers in projected text", () => {
+    (globalThis as any).projectionFormatter = {
+      prefix: "receiver:",
+      format(value: number) { return this.prefix + value; },
+    };
+    const { exports } = build(`
+      function Format() {
+        const [state, setState] = useState({ deep: { value: 1 } });
+        return <p onClick={() => setState({ deep: { value: 2 } })}>{projectionFormatter.format(state.deep.value)}</p>;
+      }
+    `);
+    const view = mount(exports.Format);
+    expect(view.text).toBe("receiver:1");
+    view.click("p");
+    expect(view.text).toBe("receiver:2");
+    view.dispose();
+  });
+
+  it.each([false, true])("updates a reused nested array (aliased: %s)", (aliased) => {
+    (globalThis as any).mutateItems = (previous: { items: number[] }) => {
+      previous.items.push(2);
+      return { ...previous };
+    };
+    const { exports, report } = build(`
+      function Items() {
+        const [state, setState] = useState({ items: [1] });
+        ${aliased ? "const items = state.items;" : ""}
+        return <div>
+          <button onClick={() => setState(previous => mutateItems(previous))}>update</button>
+          <ul>${aliased ? "{items.map(item => <li key={item}>{item}</li>)}" : "{state.items.map(item => <li key={item}>{item}</li>)}"}</ul>
+        </div>;
+      }
+    `);
+    expect(report[0].mode).toBe("native");
+    const view = mount(exports.Items);
+    expect(view.find("ul").textContent).toBe("1");
+    const work = measure(() => view.click("button"));
+    expect(view.find("ul").textContent).toBe("12");
+    if (!aliased) expect(work.computations).toBe(0);
+    view.dispose();
+  });
+
+  it("notifies child components and opaque consumers of reused references", () => {
+    (globalThis as any).mutateUser = (previous: { user: { name: string } }) => {
+      previous.user.name = "after";
+      return { ...previous };
+    };
+    (globalThis as any).formatUser = (user: { name: string }) => user.name;
+    const { exports, report } = build(`
+      function Name({ user }) { return <span id="child">{user.name}</span>; }
+      function Profile() {
+        const [state, setState] = useState({ user: { name: "before" } });
+        return <div>
+          <button onClick={() => setState(previous => mutateUser(previous))}>update</button>
+          <Name user={state.user} />
+          <span id="opaque">{formatUser(state.user)}</span>
+        </div>;
+      }
+    `);
+    expect(report.every(unit => unit.mode === "native")).toBe(true);
+    const view = mount(exports.Profile);
+    view.click("button");
+    expect(view.find("#child").textContent).toBe("after");
+    expect(view.find("#opaque").textContent).toBe("after");
+    view.dispose();
+  });
+
+  it("reads getters at each nested callback invocation", () => {
+    let reads = 0;
+    (globalThis as any).nextGetterValue = () => ++reads;
+    (globalThis as any).twice = (read: () => number) => `${read()}:${read()}`;
+    const { exports, report } = build(`
+      function Callbacks() {
+        const [state] = useState({ deep: { get value() { return nextGetterValue(); } } });
+        return <p>{twice(() => state.deep.value)}</p>;
+      }
+    `);
+    expect(report[0].mode).toBe("native");
+    const view = mount(exports.Callbacks);
+    expect(view.text).toBe("1:2");
+    expect(reads).toBe(2);
+    view.dispose();
+  });
+
+  it("keeps deferred getter reads inside their callback", () => {
+    let reads = 0;
+    let deferred: (() => number) | undefined;
+    (globalThis as any).nextGetterValue = () => ++reads;
+    (globalThis as any).saveRead = (read: () => number) => {
+      deferred = read;
+      return "saved";
+    };
+    const { exports } = build(`
+      function Deferred() {
+        const [state] = useState({ deep: { get value() { return nextGetterValue(); } } });
+        return <p>{saveRead(function () { return state.deep.value; })}</p>;
+      }
+    `);
+    const view = mount(exports.Deferred);
+    expect(view.text).toBe("saved");
+    expect(reads).toBe(0);
+    expect(deferred!()).toBe(1);
+    expect(deferred!()).toBe(2);
+    view.dispose();
+  });
+
+  it("propagates reused functions without changing explicit useMemo equality", () => {
+    const callback = Object.assign(() => {}, { label: "before" });
+    (globalThis as any).makeCallback = () => callback;
+    (globalThis as any).mutateCallback = (previous: { callback: typeof callback }) => {
+      previous.callback.label = "after";
+      return { ...previous };
+    };
+    (globalThis as any).callbackLabel = (value: typeof callback) => value.label;
+    const { exports } = build(`
+      function Callbacks() {
+        const [state, setState] = useState({ callback: makeCallback() });
+        const memo = useMemo(() => state.callback, [state]);
+        return <div>
+          <button onClick={() => setState(previous => mutateCallback(previous))}>update</button>
+          <span id="inferred">{callbackLabel(state.callback)}</span>
+          <span id="explicit">{callbackLabel(memo)}</span>
+        </div>;
+      }
+    `);
+    const view = mount(exports.Callbacks);
+    view.click("button");
+    expect(view.find("#inferred").textContent).toBe("after");
+    expect(view.find("#explicit").textContent).toBe("before");
+    view.dispose();
+  });
+
+  it("preserves SameValue for primitive projections without capturing Object", () => {
+    const calls: unknown[] = [];
+    (globalThis as any).recordValue = (value: number) => {
+      calls.push(value);
+      return 1 / value;
+    };
+    const { exports } = build(`
+      function Primitives({ Object, equalPrimitives }) {
+        const [state, setState] = useState({ value: 0 });
+        return <div>
+          <button id="negative" onClick={() => setState({ value: -0 })}>negative</button>
+          <button id="nan" onClick={() => setState({ value: NaN })}>nan</button>
+          <span>{recordValue(state.value)}</span>
+        </div>;
+      }
+    `);
+    const view = mount(exports.Primitives, { Object: null, equalPrimitives: null });
+    expect(view.find("span").textContent).toBe("Infinity");
+    view.click("#negative");
+    expect(view.find("span").textContent).toBe("-Infinity");
+    view.click("#nan");
+    expect(view.find("span").textContent).toBe("NaN");
+    const count = calls.length;
+    view.click("#nan");
+    expect(calls).toHaveLength(count);
+    view.dispose();
+  });
+
+  it("caches static member derivations with the existing computed helper", () => {
+    const { code } = build(`
+      function Profile() {
+        const [state] = useState({ user: { profile: { name: "initial" } } });
+        const name = state.user.profile.name;
+        return <span>{name}</span>;
+      }
+    `);
+
+    expect(code).toContain("const name = computed(() => readSource(state).user.profile.name,");
+  });
+
+  it("recovers inline paths and stops unchanged siblings before downstream work", () => {
+    const calls: number[] = [];
+    (globalThis as any).expensive = (value: number) => {
+      calls.push(value);
+      return `value:${value}`;
+    };
+    const { code, exports } = build(`
+      function DeepState() {
+        const [state, setState] = useState({
+          deep: {
+            left: { value: 1 },
+            right: { value: 2 },
+          },
+        });
+        return <div>
+          <button onClick={() => setState({
+            ...state,
+            deep: {
+              ...state.deep,
+              right: { value: state.deep.right.value + 1 },
+            },
+          })}>update right</button>
+          <span id="left">{expensive(state.deep.left.value)}</span>
+          <span id="right">{expensive(state.deep.right.value)}</span>
+        </div>;
+      }
+    `);
+
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.left\.value,/);
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)\.deep\.right\.value,/);
+
+    const view = mount(exports.DeepState);
+    calls.length = 0;
+    view.click("button");
+    expect(calls).toEqual([3]);
+    expect(view.find("#left").textContent).toBe("value:1");
+    expect(view.find("#right").textContent).toBe("value:3");
+    view.dispose();
+  });
+
+  it("projects static literal paths passed through a component boundary", () => {
+    const { code } = build(`
+      function Name({ value }) {
+        return <span>{value}</span>;
+      }
+      function Profile() {
+        const [state] = useState({ users: [{ name: "initial" }] });
+        return <Name value={state?.["users"]?.[0]?.name} />;
+      }
+    `);
+
+    expect(code).toMatch(/const _\$path(?:_\d+)? = computed\(\(\) => readSource\(state\)/);
+  });
+
+  it("preserves repeated getter reads and leaves dynamic and row-local paths alone", () => {
+    let getterReads = 0;
+    (globalThis as any).nextGetterValue = () => ++getterReads;
+    (globalThis as any).identity = (value: unknown) => value;
+    const repeated = build(`
+      function RepeatedGetter() {
+        const [state] = useState({ deep: { get value() { return nextGetterValue(); } } });
+        return <p>{identity(state.deep.value)}:{identity(state.deep.value)}</p>;
+      }
+    `);
+    expect(repeated.code.match(/computed\(\(\) => readSource\(state\)\.deep\.value,/g)).toHaveLength(2);
+    const getterView = mount(repeated.exports.RepeatedGetter);
+    expect(getterView.text).toBe("1:2");
+    getterView.dispose();
+
+    const dynamic = build(`
+      function Dynamic() {
+        const [state] = useState({ left: 1 });
+        const [key] = useState("left");
+        return <p>{state[key]}</p>;
+      }
+    `);
+    expect(dynamic.code).not.toMatch(/const _\$path(?:_\d+)? = computed/);
+
+    const rows = build(`
+      function Rows() {
+        const [items] = useState([{ id: 1, name: "inner" }]);
+        return <ul>{items.map((item) => <li key={item.id}>{item.name}</li>)}</ul>;
+      }
+    `);
+    expect(rows.code).not.toContain("computed(() => readSource(item).name)");
+    const rowsView = mount(rows.exports.Rows);
+    expect(rowsView.text).toBe("inner");
+    rowsView.dispose();
   });
 });
 

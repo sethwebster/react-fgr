@@ -1849,13 +1849,25 @@ function insertSlot(parent: Element, value: () => Child, marker?: Comment, track
  * and no node array or removal cleanup. If the value becomes structural, the
  * slot promotes to the general reconciler without changing semantics.
  */
-export function bindText(parent: Element, value: () => Child, marker?: Comment): void {
+export function bindText(parent: Element, value: () => Child, marker?: Comment): void;
+export function bindText<T>(
+  parent: Element,
+  value: () => T,
+  marker: Comment | undefined,
+  readCallee: () => (value: T) => Child,
+): void;
+export function bindText<T>(
+  parent: Element,
+  value: () => T,
+  marker?: Comment,
+  readCallee?: () => (value: T) => Child,
+): void {
   let current: Node | Node[] | null = null;
   const childToken = {};
   registerExplicitChild(parent, childToken);
 
   const update = () => {
-    const next = value();
+    const next = readCallee ? readCallee()(value()) : (value() as Child);
     trackExplicitChild(parent, childToken, next);
     if (concreteChildValue(next) && rawHtmlActive(parent)) return;
     current = updateChild(parent, current, next, marker);

@@ -1,3 +1,8 @@
+/** A selected reference can mutate in place even when its parent changes. */
+export function equalPrimitives(previous: unknown, next: unknown): boolean {
+  return (next === null || (typeof next !== "object" && typeof next !== "function")) && Object.is(previous, next);
+}
+
 export {
   signal,
   source,

@@ -73,6 +73,8 @@ export interface DerivedBinding {
   memoized: boolean;
   /** Set when the developer wrote an explicit `useMemo`. */
   explicit: boolean;
+  /** Inferred path projections must propagate reused mutable references. */
+  projection?: boolean;
   /** Written `useMemo` dependencies, compared independently before recomputing the value. */
   dependencies?: t.Expression[] | null;
 }

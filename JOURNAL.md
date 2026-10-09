@@ -3,6 +3,66 @@
 Running diary for react-fgr. Newest entries first. See "Keep a running journal"
 in AGENTS.md for what belongs here.
 
+## 2026-10-03 — Shared formatter calls for hierarchical projections
+
+Learned: splitting one fused sink into many projection consumers can make V8
+inline a formatter at every generated callback. Browser version and compilation
+tier materially changed the apparent whole-root regression. A current Chrome
+benchmark with same-renderer A/A controls isolated a smaller, real slowdown.
+
+Decided: pass a projected argument accessor and a live bare-callee reader to
+`bindText`, keeping invocation at the runtime's shared call site. Member calls
+keep their original thunks and receiver semantics; direct `eval` also keeps its
+lexical call site. This adds no graph bindings
+or extra per-sink closures. Existing three-argument callers retain their contract.
+Trivial formatters still pay the projection graph's bookkeeping cost; this
+optimization addresses call-site duplication rather than eliminating that cost.
+
+Benchmark experiments and evidence remain outside the PR, as requested.
+
+## 2026-10-03 — Inferred projections cannot assume immutable references
+
+Learned: replacing a state root can retain a mutated child object, array, or
+function. An inferred `Object.is` cutoff then hides the update from a child
+component or list. Primitive-only equality preserves the sparse-leaf cutoff
+without assuming reference immutability. It also fixes the pre-existing local
+array-alias failure covered in `test/compile.test.ts`.
+
+Decided: supersede the August 24 compiler-only design claim below. Lowering
+marks inferred projections and imports one shared comparator through the
+existing computed options; explicit `useMemo` keeps its equality policy. The
+helper avoids capturing a component's `Object` binding.
+
+Learned: recovering a getter inside a callback changes two invocations from
+`1:2` to `1:1`. Recovery must stop at function boundaries, including deferred
+callbacks, rather than only checking identifier scope.
+
+Decided: direct list inputs retain their original root-dependent read. A list
+is a reference, so the safe equality policy cannot prune its invalidations;
+creating a projection there adds graph work without a benefit. The reused-array
+regression also asserts that the direct list update runs no computed node.
+
+## 2026-08-24 — Hierarchy projections reuse computed and preserve sink fusion
+
+Learned: blindly projecting `item.id` and `item.label` at direct text sinks
+failed the existing same-dependency sink-fusion regression by replacing one
+fused effect with two computed nodes. Direct text, host-attribute, and
+conditional sinks already compare their results, so another cutoff adds graph
+work without removing selector fan-out.
+
+Decided: the narrow PR changes only `src/compiler/analyze.ts`. Static member
+derivations and inline members feeding user computation become ordinary
+`memoized: true` derived bindings; direct equality-aware sinks stay fused. No
+IR, lowering, runtime, write, or public API changes are needed. The complete
+path-write and mutable-state work remains on `codex/hierarchy-experiments`.
+
+Learned: after rebasing this work onto v0.2.23, `test/next-loader.test.ts`
+initially exercised stale generated output in `packages/next/dist` and failed
+the new React-fallback sibling cases. `npm run build` regenerated the adapter;
+the focused file and the subsequent 949-test full run passed. When upstream
+changes the Next loader, build before treating its generated-output tests as a
+compiler regression.
+
 ## 2026-09-07 — `lazy` dispatches on what it loaded (#107)
 
 Learned: #105's fix covered suspension only. The runtime's `lazy` always
