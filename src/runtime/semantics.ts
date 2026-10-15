@@ -141,14 +141,13 @@ export function useSyncExternalStore<T>(
 
   const adopting = claimsActive() && getServerSnapshot !== undefined;
   const value = source(adopting ? getServerSnapshot!() : getSnapshot());
-  scope(() => {
+  insertionEffect(() => {
     const unsubscribe = untrack(() => subscribe(() => writeSourceValue(value, getSnapshot())));
-    onCleanup(unsubscribe);
-    // The markup has been adopted by the time an insertion effect runs, so this
-    // is the first moment the client's own value can replace the server's
-    // without tearing the text the claim just matched.
-    if (adopting) insertionEffect(() => writeSourceValue(value, untrack(getSnapshot)), false);
-  });
+    // Recheck after subscribing: the store may have changed since preparation
+    // (or since the server snapshot used while adopting markup).
+    writeSourceValue(value, untrack(getSnapshot));
+    return unsubscribe;
+  }, false);
   return () => readSource(value);
 }
 

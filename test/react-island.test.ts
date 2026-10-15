@@ -1,5 +1,6 @@
 import * as React from "react";
 import { describe, expect, it } from "vitest";
+import { createRoot } from "react-dom/client";
 import { bridge } from "../src/runtime/react.js";
 import { stats } from "../src/runtime/signal.js";
 import { build, buildWithModules, compileModule, mount, tick } from "./harness.js";
@@ -872,3 +873,33 @@ describe("React Suspense over a bridged compiled subtree", () => {
   });
 });
 
+describe("speculative React-owned slots", () => {
+  it("does not subscribe while a mixed React-owned slot is discarded", async () => {
+    let active = 0;
+    let subscriptions = 0;
+    const subscribe = () => { active++; subscriptions++; return () => { active--; }; };
+    const snapshot = () => "ready";
+    const { exports } = await buildWithModules(`
+      import { subscribe, snapshot } from "store";
+      function Row({ children }) {
+        const value = useSyncExternalStore(subscribe, snapshot);
+        return <button onClick={() => {}}>{value}{children}</button>;
+      }
+    `, { store: { subscribe, snapshot } });
+    const pending = new Promise<never>(() => {});
+    function Pending() { React.use(pending); return null; }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      root.render(React.createElement(React.StrictMode, null,
+        React.createElement(React.Suspense, { fallback: "loading" },
+          React.createElement(bridge(exports.Row), null, React.createElement("span", null, "child")),
+          React.createElement(Pending))));
+      await tick(6);
+      expect(container.textContent).toBe("loading");
+    } finally { root.unmount(); container.remove(); await tick(4); }
+    expect(active).toBe(0);
+    expect(subscriptions).toBe(0);
+  });
+});
