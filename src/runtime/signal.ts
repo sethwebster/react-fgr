@@ -59,6 +59,7 @@ interface PreparedGraph {
   nodes: ComputationNode[];
   owners: OwnerNode[];
   roots: OwnerNode[];
+  sources: SourceNode[];
   stats: Record<StatName, number>;
 }
 
@@ -225,13 +226,15 @@ function makeSource<T>(
   options?: { equals?: false | Comparator<T> },
 ): SourceNode<T> {
   const node: SourceNode<T> = new SourceRecord(value);
+  const preparation = activePreparation ?? owner?.preparation;
+  if (preparation && !preparation.committed) preparation.sources.push(node);
   const equals = optionComparator(options);
   if (equals) node.equals = equals;
   return node;
 }
 
 function makeEffect(fn: () => unknown, phase: EffectPhase = STRUCTURAL): EffectNode {
-  const preparation = owner?.preparation ?? activePreparation;
+  const preparation = activePreparation ?? owner?.preparation ?? null;
   const node: EffectNode = {
     kind: EFFECT,
     phase: ownerHidden(owner) ? phase | HIDDEN : phase,
@@ -259,7 +262,7 @@ function makeComputed<T>(
   fn: () => T,
   options?: { equals?: false | Comparator<T> },
 ): ComputedNode<T> {
-  const preparation = owner?.preparation ?? activePreparation;
+  const preparation = activePreparation ?? owner?.preparation ?? null;
   const node: ComputedNode<T> = {
     kind: COMPUTED,
     value: undefined as T,
@@ -288,7 +291,7 @@ function makeComputed<T>(
 }
 
 function makeScope(): ScopeNode {
-  const preparation = owner?.preparation ?? activePreparation;
+  const preparation = activePreparation ?? owner?.preparation ?? null;
   const node: ScopeNode = {
     kind: OWNER,
     state: ownerHidden(owner) ? HIDDEN_CHILD_SCOPE : CLEAN,
@@ -446,6 +449,79 @@ export function source<T>(
   options?: { equals?: false | Comparator<T> },
 ): Source<T> {
   return makeSource(initial, options);
+}
+
+interface SnapshotComputed {
+  value: unknown;
+  dependencies: Set<ReactiveSource>;
+  recomputed: boolean;
+}
+interface SourceSnapshotState {
+  values: Map<Source<any>, unknown>;
+  computed: Map<ComputedNode, SnapshotComputed>;
+  dependencies: Set<ReactiveSource> | null;
+}
+let sourceSnapshot: SourceSnapshotState | null = null;
+
+/** A render's values and computed identities stay private until its commit. */
+export function prepareSourceSnapshot(values = new Map<Source<any>, unknown>()) {
+  const snapshot: SourceSnapshotState = { values, computed: new Map(), dependencies: null };
+  return {
+    set(node: Source<any>, value: unknown) {
+      values.set(node, value);
+      const invalid = new Set<ReactiveSource>([node]);
+      for (const [computed, entry] of snapshot.computed) {
+        if ([...entry.dependencies].some((dependency) => invalid.has(dependency))) {
+          invalid.add(computed);
+          snapshot.computed.delete(computed);
+        }
+      }
+    },
+    run<T>(run: () => T): T {
+      const previous = sourceSnapshot;
+      sourceSnapshot = snapshot;
+      try { return run(); }
+      finally { sourceSnapshot = previous; }
+    },
+    commit() {
+      batch(() => {
+        for (const [node, value] of values) writeNode(node, value);
+        // Children enter the cache before their consumers. Publish values and
+        // dependency edges together, so commit never evaluates a memo twice.
+        for (const [node, entry] of snapshot.computed) {
+          if (!entry.recomputed || node.state === DISPOSED) continue;
+          clearSources(node, false);
+          for (const dependency of entry.dependencies) trackSource(node, dependency);
+          node.state = CLEAN;
+          writeNode(node, entry.value);
+        }
+      });
+    },
+  };
+}
+
+function readSnapshotNode<T>(node: ReactiveSource<T>): T {
+  const snapshot = sourceSnapshot!;
+  snapshot.dependencies?.add(node);
+  if (node.kind === SOURCE) return snapshot.values.has(node) ? snapshot.values.get(node) as T : node.value;
+  const cached = snapshot.computed.get(node);
+  if (cached) return cached.value as T;
+  const previous = snapshot.dependencies;
+  const dependencies = snapshot.dependencies = new Set<ReactiveSource>();
+  try {
+    let recomputed = node.state !== CLEAN;
+    if (!recomputed) forEachSource(node, (dependency) => {
+      const value = readSnapshotNode(dependency);
+      if (!isEqual(dependency, dependency.value, value)) recomputed = true;
+    });
+    let value = node.value;
+    if (recomputed && node.fn) {
+      dependencies.clear();
+      value = untrack(node.fn) as T;
+    }
+    snapshot.computed.set(node, { value, dependencies, recomputed });
+    return value;
+  } finally { snapshot.dependencies = previous; }
 }
 
 /** Tracks and reads a compact source. */
@@ -824,6 +900,17 @@ export function isServerRendering(): boolean {
   return serverRendering;
 }
 
+type EffectPreparation = (fn: () => unknown, phase: "insertion" | "layout" | "passive", tracked: boolean, dependencies?: Array<() => unknown>) => void;
+let effectPreparation: EffectPreparation | null = null;
+
+/** A host renderer can prepare effects in the same order as opaque hook calls. */
+export function withEffectPreparation<T>(prepare: EffectPreparation, run: () => T): T {
+  const previous = effectPreparation;
+  effectPreparation = prepare;
+  try { return run(); }
+  finally { effectPreparation = previous; }
+}
+
 function commitEffect(
   fn: () => unknown,
   phase: EffectPhase,
@@ -831,6 +918,10 @@ function commitEffect(
   dependencyReaders?: Array<() => unknown>,
 ): void {
   if (serverRendering && deferredCommitEffects === null) return;
+  if (effectPreparation && phase !== REF && phase !== STRUCTURAL) {
+    effectPreparation(fn, phase === INSERTION ? "insertion" : phase === LAYOUT ? "layout" : "passive", tracked, dependencyReaders);
+    return;
+  }
   const dependencies = dependencyReaders?.map((read) => computed(read));
   const body = tracked ? fn : () => untrack(fn);
   const run = dependencies?.length
@@ -857,6 +948,7 @@ export function prepareCommitEffects<T>(run: () => T): { result: T; commit: () =
     nodes: [],
     owners: [],
     roots: [],
+    sources: [],
     stats: Object.fromEntries(statKeys.map((key) => [key, 0])) as Record<StatName, number>,
   };
   deferredCommitEffects = prepared;
@@ -882,6 +974,12 @@ export function prepareCommitEffects<T>(run: () => T): { result: T; commit: () =
       commitEffects();
     },
   };
+}
+
+/** Subscribe to an instance's state without evaluating its view a second time. */
+export function trackPreparedSources(): void {
+  const preparation = owner?.preparation;
+  if (preparation) for (const source of preparation.sources) readSource(source);
 }
 
 /** React commit-phase Effects emitted by the compiler. */
@@ -1473,6 +1571,7 @@ function isEqual<T>(node: ReactiveSource<T>, previous: T, next: T): boolean {
 }
 
 function readNode<T>(node: ReactiveSource<T>): T {
+  if (sourceSnapshot) return readSnapshotNode(node);
   if (frame !== null) return readFramed(node);
   if (node.kind === COMPUTED) {
     if (node.state === DISPOSED) return node.value;

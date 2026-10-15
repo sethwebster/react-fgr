@@ -1,0 +1,67 @@
+/** Renderer-independent view prepared without creating DOM or publishing a graph. */
+import { JSX_PROP, claimsActive } from "./dom.js";
+import { isServerRendering, readInput, source, type Source } from "./signal.js";
+
+export const PREPARE_COMPONENT = Symbol.for("react-fgr.prepare");
+export const PREPARED_VIEW = Symbol("prepared-view");
+
+export interface ComponentPreparation {
+  setup: (props: Record<string, unknown>) => { view: () => unknown; track: () => unknown; native?: () => unknown };
+  foreign: boolean;
+  dependencies: () => Function[];
+}
+
+export interface PreparedView {
+  [PREPARED_VIEW]: true;
+  target: unknown;
+  props: Record<string, unknown>;
+  children?: unknown[];
+  kind: "element" | "component" | "foreign" | "provider" | "fragment" | "runtime";
+}
+
+export function preparedView(
+  kind: PreparedView["kind"],
+  target: unknown,
+  segments: Array<Record<string, unknown> | null | undefined>,
+  children?: unknown[],
+): PreparedView {
+  const props: Record<string, unknown> = {};
+  for (const segment of segments) {
+    if (segment == null) continue;
+    for (const key of Object.keys(segment)) {
+      const value = segment[key];
+      props[key] = key === "ref" || /^on[A-Z]/.test(key) || (typeof value === "function" && (value as any)[JSX_PROP]) ? value : readInput(value);
+    }
+  }
+  return { [PREPARED_VIEW]: true, target, props, children, kind };
+}
+
+export function preparedEach<T>(
+  list: () => T[],
+  key: (item: T, index: number) => unknown,
+  render: (item: Source<T>, index: Source<number>) => unknown,
+): PreparedView[] {
+  return list().map((item, index) => preparedView("fragment", null, [{ key: key(item, index) }], [
+    render(source(item), source(index)),
+  ]));
+}
+
+/** Dependencies are read lazily, so import cycles and module order do not change ownership. */
+export function needsPreparation(component: Function, visited = new Set<Function>()): boolean {
+  if (visited.has(component)) return false;
+  visited.add(component);
+  const preparation = (component as any)[PREPARE_COMPONENT] as ComponentPreparation | undefined;
+  return !!preparation && (preparation.foreign || preparation.dependencies().some((child) => needsPreparation(child, visited)));
+}
+
+let prepareInstance: ((component: Function, props: Record<string, unknown>) => unknown) | null = null;
+export function registerComponentPreparation(prepare: NonNullable<typeof prepareInstance>): void {
+  prepareInstance = prepare;
+}
+
+/** Native callers and React callers enter the same compiled instance boundary. */
+export function prepareComponent(component: Function, props: Record<string, unknown>, native: () => unknown): unknown {
+  return prepareInstance && !isServerRendering() && !claimsActive() && needsPreparation(component)
+    ? prepareInstance(component, props)
+    : native();
+}

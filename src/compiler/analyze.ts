@@ -2968,6 +2968,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
             ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
             break;
           }
+          effect.afterBindings = bindings.length;
           effects.push(effect);
           break;
         }
@@ -2977,6 +2978,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
             ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
             break;
           }
+          handle.afterBindings = bindings.length;
           effects.push(handle);
           break;
         }

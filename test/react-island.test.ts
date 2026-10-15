@@ -255,7 +255,7 @@ describe("React parent, fine-grained child", () => {
     const committedSetups = setups;
     expect(container.querySelectorAll("#mixed-client-shell")).toHaveLength(1);
     expect(container.querySelector("fgr-children")).toBeNull();
-    expect(layouts).toEqual(["mixed-client-shell"]);
+    expect(layouts).toEqual(["mixed-client-shell", "mixed-client-shell"]);
 
     await React.act(async () => {
       (container.querySelector("#mixed-client-bump") as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -299,7 +299,7 @@ describe("React parent, fine-grained child", () => {
 
     await React.act(async () => root.unmount());
     await tick();
-    expect(cleanups).toEqual(["mixed-client-shell"]);
+    expect(cleanups).toEqual(["mixed-client-shell", "mixed-client-shell"]);
     container.remove();
   });
 

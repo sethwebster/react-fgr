@@ -172,3 +172,5 @@ export function prop<T>(accessor: Input<T> | undefined, fallback: () => T): Acce
     return value === undefined ? fallback() : (value as T);
   };
 }
+
+export { preparedView, preparedEach, prepareComponent } from "./prepare.js";

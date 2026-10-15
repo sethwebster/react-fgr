@@ -183,6 +183,8 @@ export interface RenderEffectBinding {
 /* ------------------------------------------------------------------ */
 
 export interface EffectIR {
+  /** Number of setup bindings preceding this hook in source order. */
+  afterBindings?: number;
   /** `mount` when the developer wrote `[]`; `tracked` when dependencies are inferred. */
   timing: "mount" | "tracked";
   /** React commit phase in which this Effect runs. */
