@@ -4,10 +4,13 @@ vi.hoisted(async () => {
 });
 
 import * as React from "react";
+import refresh from "react-refresh/runtime";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { bridge } from "../src/runtime/react.js";
+import { bridge, registerPreparedRefresh } from "../src/runtime/react.js";
 import { buildWithModules, tick } from "./harness.js";
+
+registerPreparedRefresh(refresh);
 
 it.each([false, true])("attaches refs before foreign layout effects and ancestor measurement (strict=%s)", async (strict) => {
   const reads: string[] = [];

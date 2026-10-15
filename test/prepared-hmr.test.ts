@@ -4,6 +4,7 @@ vi.hoisted(async () => {
 });
 
 import * as React from "react";
+import refresh from "react-refresh/runtime";
 import { createRoot } from "react-dom/client";
 import { transformSync } from "esbuild";
 import { expect, it, vi } from "vitest";
@@ -11,6 +12,8 @@ import { compile } from "../src/compiler/index.js";
 import * as runtime from "../src/runtime/index.js";
 import * as compatibility from "../src/runtime/react.js";
 import { buildWithModules, tick } from "./harness.js";
+
+compatibility.registerPreparedRefresh(refresh);
 
 it.each([false, true])("preserves opaque React state and DOM across setup replacement (foreign=%s)", async (foreign) => {
   const moduleId = `prepared-opaque-hmr-${foreign}`;

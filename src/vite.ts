@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ConfigEnv, EnvironmentOptions, UserConfig } from "vite";
 import {
   analyzeModule,
@@ -212,6 +213,7 @@ export default function reactFgr(options: PluginOptions = {}) {
   let manifests: ManifestSet | undefined = options.manifests;
   let devServer = false;
   let reactRefresh = false;
+  const reactRuntime = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./runtime/react.ts" : "./runtime/react.js", import.meta.url));
   let root = process.cwd();
   // True once any environment in this build resolves with the `react-server`
   // condition — the fact that makes `"use client"` mean something.
@@ -444,6 +446,12 @@ export default function reactFgr(options: PluginOptions = {}) {
       if (resolvesReactServer(this.environment?.config)) return null;
 
       const [filename] = id.split("?");
+      if (devServer && !isServerEnvironment(this.environment) && (filename === reactRuntime || filename === options.reactCompatModule)) {
+        return {
+          code: `import _$preparedRefresh from "./react-refresh.js";\n${code}\nregisterPreparedRefresh(_$preparedRefresh);`,
+          map: null,
+        };
+      }
       if (!isCompiled(filename)) {
         if (!/\.[jt]sx$/.test(filename) || filename.includes("node_modules")) return null;
         const linked = linkReactModule(code, {

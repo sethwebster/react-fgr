@@ -11,7 +11,7 @@
  * pulls React into its bundle.
  */
 
-import Refresh from "./react-refresh.js";
+import type { RefreshRuntime } from "./react-refresh.js";
 import * as React from "react";
 import { ATTRIBUTE_NAMES } from "../shared/dom-tables.js";
 import { createPortal, flushSync } from "react-dom";
@@ -1195,6 +1195,12 @@ function withPreparedInputs<T>(state: PreparedInstanceState, inputs: Record<stri
   finally { preparingInputs = previous; }
 }
 
+let preparedRefresh: RefreshRuntime | null = null;
+/** Installed by the development server, never by a production import. */
+export function registerPreparedRefresh(runtime: RefreshRuntime): void {
+  preparedRefresh = runtime;
+}
+
 interface PreparedInputs {
   inputs: Record<string, unknown>;
   parentOwner?: unknown;
@@ -1221,9 +1227,9 @@ function preparedChild(component: (props: any) => unknown) {
       function PreparedRender(props: PreparedInputs) {
         return usePreparedInstance({...props, component, revision: generation});
       }
-      if (process.env.NODE_ENV !== "production") {
-        Refresh.register(PreparedRender, family);
-        Refresh.setSignature(PreparedRender, preparedSignature(component));
+      if (preparedRefresh) {
+        preparedRefresh.register(PreparedRender, family);
+        preparedRefresh.setSignature(PreparedRender, preparedSignature(component));
       }
       return PreparedRender;
     };
@@ -1235,7 +1241,7 @@ function preparedChild(component: (props: any) => unknown) {
         Render = renderer();
         // Refresh retains the real instance fiber and its React descendants,
         // while replaying hook Effects as on an ordinary React source edit.
-        Refresh.performReactRefresh();
+        preparedRefresh!.performReactRefresh();
       }
     });
     Child = function PreparedChild(props) {
