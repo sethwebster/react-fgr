@@ -12,6 +12,7 @@
  */
 
 import * as React from "react";
+import { ATTRIBUTE_NAMES } from "../shared/dom-tables.js";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
 import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, island, type IslandDescriptor, isIslandDescriptor, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
@@ -1228,6 +1229,7 @@ class PreparedErrorBoundary extends React.Component<{
 }
 
 const nativeChildren = new WeakMap<Function, React.FC<any>>();
+const reactPropNames = new Map(Object.entries(ATTRIBUTE_NAMES).map(([prop, attribute]) => [attribute, prop]));
 function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
   if (React.isValidElement(value)) return value;
   if (Array.isArray(value)) return React.Children.toArray(value.map((child) => preparedReactNode(child, owner)));
@@ -1261,6 +1263,12 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
     let Native = nativeChildren.get(component);
     if (!Native) { Native = nativeBridge(component); nativeChildren.set(component, Native); }
     return React.createElement(Native, props);
+  }
+  if (view.kind === "element") {
+    for (const key of Object.keys(props)) {
+      const name = reactPropNames.get(key);
+      if (name && name !== key) { props[name] = props[key]; delete props[key]; }
+    }
   }
   return React.createElement(view.target as any, props, ...children ?? []);
 }
