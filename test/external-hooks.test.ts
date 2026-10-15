@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as React from "react";
-import { build, mount, tick } from "./harness.js";
+import { build, buildWithModules, mount, tick } from "./harness.js";
 import { signal } from "../src/runtime/index.js";
 
 /**
@@ -67,6 +67,30 @@ describe("hook islands (unknown foreign hooks)", () => {
     view.dispose();
     await tick(3);
     expect(document.querySelector("fgr-hook-islands")).toBeNull();
+  });
+
+  it("lowers foreign hooks nested in native and foreign hook arguments", async () => {
+    const seen: number[] = [];
+    function useSeed() { return React.useState(94)[0]; }
+    function useEcho(value: number) { seen.push(value); return React.useState(value)[0]; }
+    const { exports, code } = await buildWithModules(`
+      import { useSeed, useEcho } from "seed-library";
+      function App() {
+        const [height] = useState(useEcho(useSeed()));
+        const initial = useRef(useSeed());
+        return <div>{height}:{initial.current}</div>;
+      }
+    `, { "seed-library": { useSeed, useEcho } });
+    expect(code).not.toContain("initialState(useSeed())");
+    const view = mount(exports.App);
+    try {
+      await tick(4);
+      expect(view.text).toBe("94:94");
+      expect(seen[0]).toBe(94);
+    } finally {
+      view.dispose();
+      await tick(3);
+    }
   });
 
   it("re-runs the foreign hook when a reactive argument changes", async () => {

@@ -3277,7 +3277,7 @@ function analyzeDeclarator(
   useCounts: Map<string, number>,
 ) {
   const env = ctx.env;
-  const init = declarator.init;
+  let init = declarator.init;
 
   if (!init) {
     ctx.bail("uninitialized", "Uninitialized bindings are not supported in a component body.", declarator);
@@ -3321,6 +3321,25 @@ function analyzeDeclarator(
         declarator,
       );
       return;
+    }
+
+    // Evaluate nested hook arguments before lowering the outer hook. Keeping
+    // them inside e.g. a state initializer would call React's hook without its
+    // dispatcher. Analyze synthetic bindings through the same shape/ownership
+    // rules as written declarations; leave the source AST intact for bailouts.
+    let lastNested = -1;
+    init.arguments.forEach((argument, index) => {
+      if (argument.type === "CallExpression" && hookNameOf(argument.callee, ctx.module)) lastNested = index;
+    });
+    if (lastNested >= 0) {
+      const args = init.arguments.map((argument, index) => {
+        if (index > lastNested || !t.isExpression(argument)) return argument;
+        const name = ctx.module.fresh("_$hookArgument");
+        analyzeDeclarator(t.variableDeclarator(t.identifier(name), argument), "const", bindings, ctx, useCounts);
+        return t.identifier(name);
+      });
+      init = { ...init, arguments: args };
+      declarator = { ...declarator, init };
     }
 
     if (!ref.react) {
