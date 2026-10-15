@@ -6,7 +6,7 @@ export const PREPARE_COMPONENT = Symbol.for("react-fgr.prepare");
 export const PREPARED_VIEW = Symbol("prepared-view");
 
 export interface ComponentPreparation {
-  setup: (props: Record<string, unknown>) => { view: () => unknown; track: () => unknown; native?: () => unknown };
+  setup: (props: Record<string, unknown>) => { view: () => unknown; track: () => unknown; native?: () => unknown; mount?: (host: Element) => unknown; tag?: string };
   foreign: boolean;
   dependencies: () => Function[];
 }

@@ -63,6 +63,8 @@ export {
   eachSource,
   render,
   template,
+  mountTemplate,
+  build,
   delegate,
   listen,
   selector,

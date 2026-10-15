@@ -112,7 +112,15 @@ export function svg(tag: string, props?: Record<string, any> | null, children?: 
   return build(activeDocument().createElementNS("http://www.w3.org/2000/svg", tag), props, children, trackChildren);
 }
 
-function build(el: Element, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
+/** Bind a native view to a host that its surrounding renderer already committed. */
+export function mountTemplate(root: Element, template: Element): Element {
+  for (const attribute of root.getAttributeNames()) root.removeAttribute(attribute);
+  for (const attribute of template.attributes) root.setAttribute(attribute.name, attribute.value);
+  root.replaceChildren(...template.childNodes);
+  return root;
+}
+
+export function build(el: Element, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
   if (trackChildren) watchChildProps(el);
   if (props) applyProps(el, props);
   if (children) {

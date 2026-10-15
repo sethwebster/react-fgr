@@ -1175,6 +1175,8 @@ let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot:
 interface PreparedInstanceState {
   render: () => unknown;
   native?: () => unknown;
+  mount?: (host: Element) => unknown;
+  tag?: string;
   nativeOwner?: unknown;
   nativeHost?: HTMLElement;
   owner: unknown;
@@ -1206,7 +1208,7 @@ function preparedChild(component: (props: any) => unknown) {
         () => hotExportRevision(component),
         () => hotExportRevision(component),
       );
-      return React.createElement(PreparedInstance, { key: revision, component, inputs, parentOwner });
+      return React.createElement(PreparedInstance, { key: revision, component, inputs, parentOwner, embedded: true });
     };
     preparedChildren.set(component, Child);
   }
@@ -1274,10 +1276,11 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
 }
 
 /** One real React fiber for each prepared compiled instance, including keyed children. */
-function PreparedInstance({ component, inputs, parentOwner }: {
+function PreparedInstance({ component, inputs, parentOwner, embedded = false }: {
   component: (props: any) => unknown;
   inputs: Record<string, unknown>;
   parentOwner?: unknown;
+  embedded?: boolean;
 }) {
   const store = React.useMemo(() => {
     let revision = 0;
@@ -1355,7 +1358,10 @@ function PreparedInstance({ component, inputs, parentOwner }: {
           state.calls.push((snapshot) => snapshot.run(register));
         }, () => withPreparedInputs(state, inputs, draft, () => (metadata[PREPARE_COMPONENT] as ComponentPreparation).setup(props)));
         state.render = setup.view;
-        if (!needsPreparation(component)) state.native = setup.native;
+        if (!needsPreparation(component) && (!embedded || setup.mount)) {
+          state.native = setup.native;
+          if (embedded) { state.mount = setup.mount; state.tag = setup.tag; }
+        }
         let first = true;
         if (!state.native || state.calls.length) effectOwned(() => {
           trackPreparedSources();
@@ -1382,7 +1388,8 @@ function PreparedInstance({ component, inputs, parentOwner }: {
     state.retained = false;
     queueMicrotask(() => { if (!state.retained) state.dispose(); });
   }; }, [state]);
-  const nativeHost = React.useMemo(() => serverHost((node: HTMLElement | null) => {
+  const nativeHost = React.useMemo(() => {
+    const attach = (node: HTMLElement | null) => {
     if (!node || !state.native) {
       if (state.nativeOwner) hideOwner(state.nativeOwner);
       return;
@@ -1391,7 +1398,7 @@ function PreparedInstance({ component, inputs, parentOwner }: {
       state.nativeHost = node;
       runWithOwner(state.owner, () => createRoot(() => {
         state.nativeOwner = getOwner();
-        batch(() => insert(node, state.native! as () => Child));
+        batch(() => state.mount ? state.mount(node) : insert(node, state.native! as () => Child));
       }));
       state.commit();
     } else {
@@ -1402,7 +1409,9 @@ function PreparedInstance({ component, inputs, parentOwner }: {
       }
     }
     commitEffects();
-  }, ""), [state]);
+    };
+    return state.tag ? React.createElement(state.tag, {ref: attach}) : serverHost(attach, "");
+  }, [state]);
   const rendered = runWithOwner(state.owner, () => prepareCommitEffects(() => createRoot((dispose) => ({
     value: state.native ? nativeHost : withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner))), dispose,
   }))));

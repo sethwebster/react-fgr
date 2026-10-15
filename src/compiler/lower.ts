@@ -1039,12 +1039,14 @@ function textBindingArgs(
 }
 
 /** Turns a plan into `(() => { const _r = _$tmplN(); ...ops; return _r; })()`. */
-function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
+function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter, host?: t.Identifier): t.Expression {
   const statements: t.Statement[] = [];
   const locals = new Map<string, t.Identifier>();
   const root = t.identifier(e.local("_$r"));
   statements.push(
-    t.variableDeclaration("const", [t.variableDeclarator(root, t.callExpression(e.template(plan.html.join("")), []))]),
+    t.variableDeclaration("const", [t.variableDeclarator(root, host
+      ? t.callExpression(e.helper("mountTemplate"), [host, t.callExpression(e.template(plan.html.join("")), [])])
+      : t.callExpression(e.template(plan.html.join("")), []))]),
   );
 
   const nodeRef = (path: number[]): t.Identifier => {
@@ -1589,7 +1591,7 @@ function emitPreparedView(view: View, env: LEnv, e: Emitter): t.Expression {
   }
 }
 
-function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
+function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Expression {
   if (e.preparing) return emitPreparedView(view, env, e);
   switch (view.kind) {
     case "text":
@@ -1630,7 +1632,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 
     case "element": {
       const plan = planElement(view, env, e);
-      if (plan) return emitTemplate(plan, env, e);
+      if (plan) return emitTemplate(plan, env, e, host);
       // The builder path cannot template this element (an svg root, a nesting
       // the parser would restructure); Action props still bind through their
       // own helper, not as attributes.
@@ -1640,13 +1642,13 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
         ? []
         : view.props.filter((prop) => !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
       const children = emitChildren(view.children, env, e);
-      const args: t.Expression[] = [t.stringLiteral(view.tag)];
+      const args: t.Expression[] = [host ?? t.stringLiteral(view.tag)];
       if (props.length || children.length) args.push(props.length ? t.objectExpression(props) : t.nullLiteral());
       if (children.length) args.push(t.arrayExpression(children));
       if (hasSpread && children.length && !hasDefiniteExplicitChildren(view.children)) {
         args.push(t.booleanLiteral(true));
       }
-      const call = t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
+      const call = t.callExpression(e.helper(host ? "build" : view.namespace === "svg" ? "svg" : "h"), args);
       if (!actions.length && !hasSpread) return call;
       const element = t.identifier(e.local("_$el"));
       return t.callExpression(
@@ -2050,6 +2052,7 @@ function emitComponentPreparation(ir: ComponentIR, e: Emitter): t.FunctionExpres
     const statements = emitPropBindings(ir, env, e);
     statements.push(...emitSetup(ir, env, e, true));
     let native: t.Expression | null = null;
+    let mount: t.Expression | null = null;
     let leaf = !ir.reactOwnedSlot && !ir.bindings.some((binding) => binding.kind === "view-function");
     const inspect = (value: unknown): void => {
       if (!value || typeof value !== "object" || t.isNode(value)) return;
@@ -2060,10 +2063,15 @@ function emitComponentPreparation(ir: ComponentIR, e: Emitter): t.FunctionExpres
     if (leaf) {
       e.preparing = false;
       native = thunk(ir.view ? emitView(ir.view, env, e) : t.nullLiteral());
+      if (ir.view?.kind === "element") {
+        const host = t.identifier(e.fresh("_$host"));
+        mount = t.arrowFunctionExpression([host], emitView(ir.view, env, e, host));
+      }
       e.preparing = true;
     }
     statements.push(t.returnStatement(t.objectExpression([
       ...(native ? [t.objectProperty(t.identifier("native"), native)] : []),
+      ...(mount ? [t.objectProperty(t.identifier("mount"), mount), t.objectProperty(t.identifier("tag"), t.stringLiteral((ir.view as View & {tag: string}).tag))] : []),
       t.objectProperty(t.identifier("view"), thunk(ir.view ? emitView(ir.view, env, e) : t.nullLiteral())),
       t.objectProperty(t.identifier("track"), thunk(t.arrayExpression(ir.bindings.flatMap((binding) => binding.kind === "hook" ? binding.accessors : []).map((name) => expr(t.identifier(name), env, e))))),
     ])));
