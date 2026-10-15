@@ -431,7 +431,7 @@ describe("element spread behavior", () => {
       }
     `);
     expect(code).not.toContain("registerChildProp(");
-    expect(code.match(/bindText\(/g)).toHaveLength(2);
+    expect(exports.Content.toString().match(/bindText\(/g)).toHaveLength(2);
     const errors: unknown[] = [];
     const view = mount(exports.App, { onError: (error: unknown) => errors.push(error) });
     expect(view.find("#fused-a").innerHTML).toBe("<i>a</i>");
