@@ -1156,7 +1156,9 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     );
     // The latest React props, read by handler forwarders and by any prop the
     // compiled child first touches after mount.
-    current.latest = props;
+    React.useInsertionEffect(() => {
+      current.latest = props;
+    });
 
     // Every prop the child has read so far is a source; the commit writes the
     // new value (or `undefined` for a prop the parent stopped passing). When
