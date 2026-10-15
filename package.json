@@ -39,7 +39,8 @@
   "dependencies": {
     "@babel/generator": "^7.26.0",
     "@babel/parser": "^7.26.0",
-    "@babel/types": "^7.26.0"
+    "@babel/types": "^7.26.0",
+    "react-refresh": "^0.17.0"
   },
   "devDependencies": {
     "@radix-ui/react-dialog": "^1.1.23",

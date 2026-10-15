@@ -11,6 +11,7 @@
  * pulls React into its bundle.
  */
 
+import Refresh from "./react-refresh.js";
 import * as React from "react";
 import { ATTRIBUTE_NAMES } from "../shared/dom-tables.js";
 import { createPortal, flushSync } from "react-dom";
@@ -1150,13 +1151,8 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
   return function Bridged(props: P) {
     const server = useRenderingOnServer();
     const hydrating = React.useRef(server);
-    const revision = React.useSyncExternalStore(
-      (listener) => subscribeHotExport(Compiled, listener),
-      () => hotExportRevision(Compiled),
-      () => hotExportRevision(Compiled),
-    );
     return !hydrating.current && !!(Compiled as any)[PREPARE_COMPONENT]
-      ? React.createElement(PreparedInstance, { key: revision, component: Compiled, inputs: props })
+      ? React.createElement(preparedChild(Compiled), { inputs: props, embedded: false })
       : React.createElement(Native, props);
   };
 }
@@ -1188,6 +1184,7 @@ interface PreparedInstanceState {
   dispose: () => void;
   retained: boolean;
   publishing: boolean;
+  revision: number;
 }
 
 let preparingInputs: { state: PreparedInstanceState; inputs: Record<string, unknown>; snapshot: RenderSnapshot } | null = null;
@@ -1198,17 +1195,52 @@ function withPreparedInputs<T>(state: PreparedInstanceState, inputs: Record<stri
   finally { preparingInputs = previous; }
 }
 
-const preparedChildren = new WeakMap<Function, React.FC<{ inputs: Record<string, unknown>; parentOwner?: unknown }>>();
+interface PreparedInputs {
+  inputs: Record<string, unknown>;
+  parentOwner?: unknown;
+  embedded?: boolean;
+}
+function preparedSignature(component: Function, visited = new Set<Function>()): string {
+  if (visited.has(component)) return "";
+  visited.add(component);
+  const preparation = (component as any)[PREPARE_COMPONENT] as ComponentPreparation;
+  return JSON.stringify([preparation.signature, preparation.dependencies()
+    .filter((dependency) => (dependency as any)[PREPARE_COMPONENT] && !(dependency as any)[PREPARE_COMPONENT].setup)
+    .map((dependency) => preparedSignature(dependency, visited))]);
+}
+
+let nextPreparedFamily = 0;
+const preparedChildren = new WeakMap<Function, React.FC<PreparedInputs>>();
 function preparedChild(component: (props: any) => unknown) {
   let Child = preparedChildren.get(component);
   if (!Child) {
-    Child = function PreparedChild({ inputs, parentOwner }) {
-      const revision = React.useSyncExternalStore(
-        (listener) => subscribeHotExport(component, listener),
-        () => hotExportRevision(component),
-        () => hotExportRevision(component),
-      );
-      return React.createElement(PreparedInstance, { key: revision, component, inputs, parentOwner, embedded: true });
+    const family = `react-fgr:prepared:${nextPreparedFamily++}`;
+    let revision = hotExportRevision(component);
+    const renderer = () => {
+      const generation = revision;
+      function PreparedRender(props: PreparedInputs) {
+        return usePreparedInstance({...props, component, revision: generation});
+      }
+      if (process.env.NODE_ENV !== "production") {
+        Refresh.register(PreparedRender, family);
+        Refresh.setSignature(PreparedRender, preparedSignature(component));
+      }
+      return PreparedRender;
+    };
+    let Render = renderer();
+    const subscribe = () => subscribeHotExport(component, () => {
+      const next = hotExportRevision(component);
+      if (revision !== next) {
+        revision = next;
+        Render = renderer();
+        // Refresh retains the real instance fiber and its React descendants,
+        // while replaying hook Effects as on an ordinary React source edit.
+        Refresh.performReactRefresh();
+      }
+    });
+    Child = function PreparedChild(props) {
+      React.useSyncExternalStore(subscribe, () => revision, () => revision);
+      return React.createElement(Render, props);
     };
     preparedChildren.set(component, Child);
   }
@@ -1276,11 +1308,12 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
 }
 
 /** One real React fiber for each prepared compiled instance, including keyed children. */
-function PreparedInstance({ component, inputs, parentOwner, embedded = false }: {
+function usePreparedInstance({ component, inputs, parentOwner, embedded = true, revision }: {
   component: (props: any) => unknown;
   inputs: Record<string, unknown>;
   parentOwner?: unknown;
   embedded?: boolean;
+  revision: number;
 }) {
   const store = React.useMemo(() => {
     let revision = 0;
@@ -1299,7 +1332,7 @@ function PreparedInstance({ component, inputs, parentOwner, embedded = false }: 
   const metadata = component as any;
   const contexts: Context<unknown>[] = [...metadata[BRIDGE_CONTEXTS] ?? [], ...(metadata[BRIDGE_CONTEXT_PROPS] ?? []).map((key: string) => inputs[key])];
   for (const context of contexts) seam.current.seed(context, React.useContext(context as any));
-  let current = cell.current;
+  let current = cell.current?.revision === revision ? cell.current : null;
   const draft = prepareSourceSnapshot();
   seam.current.stage((source, value) => draft.set(source, value));
   // This runs before opaque insertion/layout effects, while publication remains commit-only.
@@ -1315,7 +1348,7 @@ function PreparedInstance({ component, inputs, parentOwner, embedded = false }: 
     const sources = new Map<string, Source<unknown>>();
     const state: PreparedInstanceState = {
       render: () => null, owner: null, calls: [], sources, keys: source(0), latest: inputs,
-      commit: () => {}, dispose: () => {}, retained: false, publishing: false,
+      commit: () => {}, dispose: () => {}, retained: false, publishing: false, revision,
     };
     const handlers = new Map<string, Function>();
     const activeInputs = () => preparingInputs?.state === state ? preparingInputs.inputs : state.latest;
@@ -1346,6 +1379,7 @@ function PreparedInstance({ component, inputs, parentOwner, embedded = false }: 
       const graph = runWithOwner(parentOwner ?? null, () => prepareCommitEffects(() => createRoot((dispose) => {
         state.dispose = dispose;
         state.owner = getOwner();
+        setHotRoot(component);
         setContext(REACT_CONTEXT_SEAM, seam.current!.seam);
         const setup = withEffectPreparation((fn, phase, tracked, dependencies) => {
           const effect = phase === "insertion" ? React.useInsertionEffect : phase === "layout" ? React.useLayoutEffect : React.useEffect;
@@ -1390,25 +1424,25 @@ function PreparedInstance({ component, inputs, parentOwner, embedded = false }: 
   }; }, [state]);
   const nativeHost = React.useMemo(() => {
     const attach = (node: HTMLElement | null) => {
-    if (!node || !state.native) {
-      if (state.nativeOwner) hideOwner(state.nativeOwner);
-      return;
-    }
-    if (!state.nativeHost) {
-      state.nativeHost = node;
-      runWithOwner(state.owner, () => createRoot(() => {
-        state.nativeOwner = getOwner();
-        batch(() => state.mount ? state.mount(node) : insert(node, state.native! as () => Child));
-      }));
-      state.commit();
-    } else {
-      revealOwner(state.nativeOwner);
-      if (node !== state.nativeHost) {
-        node.replaceChildren(...state.nativeHost.childNodes);
-        state.nativeHost = node;
+      if (!node || !state.native) {
+        if (state.nativeOwner) hideOwner(state.nativeOwner);
+        return;
       }
-    }
-    commitEffects();
+      if (!state.nativeHost) {
+        state.nativeHost = node;
+        runWithOwner(state.owner, () => createRoot(() => {
+          state.nativeOwner = getOwner();
+          batch(() => state.mount ? state.mount(node) : insert(node, state.native! as () => Child));
+        }));
+        state.commit();
+      } else {
+        revealOwner(state.nativeOwner);
+        if (node !== state.nativeHost) {
+          node.replaceChildren(...state.nativeHost.childNodes);
+          state.nativeHost = node;
+        }
+      }
+      commitEffects();
     };
     return state.tag ? React.createElement(state.tag, {ref: attach}) : serverHost(attach, "");
   }, [state]);

@@ -1,3 +1,8 @@
+vi.hoisted(async () => {
+  const {default: refresh} = await import("react-refresh/runtime");
+  refresh.injectIntoGlobalHook(globalThis);
+});
+
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";

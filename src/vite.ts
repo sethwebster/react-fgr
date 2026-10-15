@@ -211,6 +211,7 @@ export default function reactFgr(options: PluginOptions = {}) {
   // their `react-fgr` package.json field. Filled in during config resolution.
   let manifests: ManifestSet | undefined = options.manifests;
   let devServer = false;
+  let reactRefresh = false;
   let root = process.cwd();
   // True once any environment in this build resolves with the `react-server`
   // condition — the fact that makes `"use client"` mean something.
@@ -328,6 +329,10 @@ export default function reactFgr(options: PluginOptions = {}) {
       };
     },
 
+    configResolved(config: { plugins: readonly {name: string}[] }) {
+      reactRefresh = config.plugins.some((plugin) => plugin.name === "vite:react-refresh");
+    },
+
     /**
      * Per environment, because an RSC build is several graphs at once and this
      * plugin belongs to only some of them. A `react-server` environment holds
@@ -389,6 +394,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       source: string,
       importer: string | undefined,
     ) {
+      if (devServer && reactRefresh && source === "react-refresh/runtime") return "\0react-fgr:react-refresh";
       if (!vendored.size || !importer) return null;
 
       const home = vendored.get(source);
@@ -403,6 +409,19 @@ export default function reactFgr(options: PluginOptions = {}) {
       const from = [...vendored.values()].find((build) => importer.startsWith(build.directory));
       if (!from || source.startsWith(".") || source.startsWith("/") || from.injected.includes(source)) return null;
       return this.resolve(source, from.installed, { skipSelf: true });
+    },
+
+    load(id: string) {
+      if (id !== "\0react-fgr:react-refresh") return;
+      return `import {injectIntoGlobalHook, getRefreshReg, createSignatureFunctionForTransform, validateRefreshBoundaryAndEnqueueUpdate} from "/@react-refresh";
+        function PreparedRefreshBoundary() {}
+        const boundary = {PreparedRefreshBoundary};
+        export default {
+          injectIntoGlobalHook,
+          register: (type, id) => getRefreshReg(id)(type, "prepared"),
+          setSignature: (type, signature) => createSignatureFunctionForTransform()(type, signature),
+          performReactRefresh: () => validateRefreshBoundaryAndEnqueueUpdate("prepared", boundary, boundary),
+        };`;
     },
 
     buildStart() {
