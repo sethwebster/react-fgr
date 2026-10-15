@@ -18,3 +18,25 @@ it("uses React DOM prop names in a prepared view", async () => {
     expect(errors.mock.calls).toEqual([]);
   } finally {root.unmount(); container.remove(); await tick(3); errors.mockRestore();}
 });
+
+it("keeps value and checked controlled in prepared DOM", async () => {
+  const {exports} = await buildWithModules(`
+    function Row({children}) {
+      const [value, setValue] = useState("first");
+      return <section>{children}<input value={value} onChange={() => {}} />
+        <input type="checkbox" checked={value === "next"} onChange={() => {}} />
+        <button onClick={() => setValue("next")}>next</button></section>;
+    }
+  `, {});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(bridge(exports.Row), null, "row")); await tick(5);
+    const [text, checkbox] = container.querySelectorAll("input");
+    text.value = "typed";
+    checkbox.checked = false;
+    container.querySelector("button")!.dispatchEvent(new Event("click", {bubbles: true})); await tick(3);
+    expect(text.value).toBe("next");
+    expect(checkbox.checked).toBe(true);
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});

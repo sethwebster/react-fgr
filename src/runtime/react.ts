@@ -1263,7 +1263,9 @@ class PreparedErrorBoundary extends React.Component<{
 }
 
 const nativeChildren = new WeakMap<Function, React.FC<any>>();
-const reactPropNames = new Map(Object.entries(ATTRIBUTE_NAMES).map(([prop, attribute]) => [attribute, prop]));
+const reactPropNames = new Map(Object.entries(ATTRIBUTE_NAMES)
+  .filter(([prop]) => prop !== "defaultValue" && prop !== "defaultChecked")
+  .map(([prop, attribute]) => [attribute, prop]));
 function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
   if (React.isValidElement(value)) return value;
   if (Array.isArray(value)) return React.Children.toArray(value.map((child) => preparedReactNode(child, owner)));
