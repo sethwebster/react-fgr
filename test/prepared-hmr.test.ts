@@ -11,7 +11,7 @@ import { expect, it, vi } from "vitest";
 import { compile } from "../src/compiler/index.js";
 import * as runtime from "../src/runtime/index.js";
 import * as compatibility from "../src/runtime/react.js";
-import { buildWithModules, tick } from "./harness.js";
+import { tick } from "./harness.js";
 
 compatibility.registerPreparedRefresh(refresh);
 

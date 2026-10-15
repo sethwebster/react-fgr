@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ConfigEnv, EnvironmentOptions, UserConfig } from "vite";
+import type { ConfigEnv, EnvironmentOptions, ResolvedConfig, UserConfig } from "vite";
 import {
   analyzeModule,
   compile,
@@ -331,8 +331,17 @@ export default function reactFgr(options: PluginOptions = {}) {
       };
     },
 
-    configResolved(config: { plugins: readonly {name: string}[] }) {
+    configResolved(config: ResolvedConfig) {
       reactRefresh = config.plugins.some((plugin) => plugin.name === "vite:react-refresh");
+      if (devServer) {
+        // Vite honors explicit includes even when the package is excluded.
+        // Its runtime must reach transform() before any dependency bundling.
+        const optimizers = [config.optimizeDeps, ...Object.values(config.environments)
+          .filter((environment) => environment.consumer === "client").map((environment) => environment.optimizeDeps)];
+        for (const optimizer of optimizers) {
+          optimizer.include = optimizer.include?.filter((id) => id !== "react-fgr" && !id.startsWith("react-fgr/"));
+        }
+      }
     },
 
     /**
@@ -375,7 +384,9 @@ export default function reactFgr(options: PluginOptions = {}) {
         (specifier) => !excluded.has(specifier) && canResolve(fromRoot, specifier),
       );
       const missing = boundaryDependencies.filter((specifier) => !included.has(specifier));
-      return missing.length ? { ...resolution, optimizeDeps: { include: missing } } : resolution;
+      // Keep the runtime in Vite's transform graph: prepared HMR installs its
+      // development adapter there, and native/React entries must share a graph.
+      return { ...resolution, optimizeDeps: { include: missing, exclude: ["react-fgr"] } };
     },
 
     /**
