@@ -81,3 +81,74 @@ it.each(engines.flatMap(engine => ["object", "array", "callback"].map(kind => [e
     } finally { view.dispose(); await tick(3); }
   },
 );
+
+it.each(engines.flatMap(engine => ["alias", "nested", "closed helper"].map(kind => [engine, kind] as const)))(
+  "shares helpers with JSX and effects (%s %s)", async (engine, kind) => {
+    const effects: Array<Array<() => number>> = [];
+    const seen: Array<() => number> = [];
+    let advance!: () => void;
+    function useSeed() {
+      const [seed, setSeed] = React.useState(94);
+      advance = () => setSeed(seed + 1);
+      return seed;
+    }
+    function project(first: () => number, second: { read: () => number }, seed: number) {
+      seen.push(first);
+      return { read: first, value: first === second.read ? first() + seed : -1 };
+    }
+    const helpers = kind === "alias" ? "const readCount = () => count; const firstAlias = readCount; const alias = firstAlias;"
+      : kind === "nested" ? "const readCount = () => { const nested = () => count; return nested(); }; const alias = readCount;"
+      : "const inner = () => count; const readCount = () => inner(); const alias = readCount;";
+    const native = engine === "native";
+    const view = await setup(`
+      import {project, effects${native ? "" : ", useSeed, useProject"}} from "probe";
+      ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(first, second, seed) { const value = project(first, second, seed); return value; }` : ""}
+      function Row() {
+        const [count, setCount] = useState(0);
+        ${helpers}
+        const projected = useProject(readCount, {read: alias}, useSeed());
+        useLayoutEffect(() => { effects.push([readCount, alias, () => readCount()]); }, [projected]);
+        return <button onClick={() => setCount(count + 1)}>{readCount === projected.read ? projected.value : -1}</button>;
+      }
+    `, { project, effects, useSeed, useProject: project }, engine);
+    try {
+      await tick(5); expect(view.text).toBe("94");
+      const first = effects.at(-1)!;
+      expect(first[0]).toBe(first[1]); expect(first[0]).toBe(seen.at(-1));
+      view.click("button"); await tick(5); expect(view.text).toBe("95");
+      const second = effects.at(-1)!;
+      expect(second[0]).toBe(second[1]); expect(second[0]).toBe(seen.at(-1));
+      expect(first.map(read => read())).toEqual([0, 0, 0]);
+      if (!native) { advance(); await tick(5); expect(view.text).toBe("96"); expect(seen.at(-1)).toBe(second[0]); }
+    } finally { view.dispose(); await tick(3); }
+  },
+);
+
+it.each(engines)("shares helper snapshots between effects (%s)", async engine => {
+  const firstEffect: Array<() => number> = [];
+  const secondEffect: Array<() => number> = [];
+  const deferred: Array<() => number> = [];
+  function useSeed() { return React.useState(94)[0]; }
+  const native = engine === "native";
+  const view = await setup(`
+    import {firstEffect, secondEffect, deferred${native ? "" : ", useSeed"}} from "probe";
+    ${native ? "function useSeed() { const [seed] = useState(94); return seed; }" : ""}
+    function Row() {
+      const [count, setCount] = useState(0);
+      const readCount = () => count;
+      const seed = useSeed();
+      useLayoutEffect(() => { firstEffect.push(readCount); deferred.push(() => readCount()); }, [count]);
+      useLayoutEffect(() => { secondEffect.push(readCount); }, [count]);
+      return <button onClick={() => setCount(count + 1)}>{count + seed}</button>;
+    }
+  `, { firstEffect, secondEffect, deferred, useSeed }, engine);
+  try {
+    await tick(5); expect(view.text).toBe("94");
+    expect(firstEffect.at(-1)).toBe(secondEffect.at(-1));
+    const first = firstEffect.at(-1)!;
+    view.click("button"); await tick(5); expect(view.text).toBe("95");
+    expect(firstEffect.at(-1)).toBe(secondEffect.at(-1));
+    expect(firstEffect.at(-1)).not.toBe(first); expect(first()).toBe(0); expect(deferred[0]()).toBe(0);
+  } finally { view.dispose(); await tick(3); }
+});

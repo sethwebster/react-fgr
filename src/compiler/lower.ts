@@ -657,7 +657,10 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
 }
 
 function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
-  const { prelude, env: inner } = snapshotPrelude(env, effect.snapshots, effect.propSnapshots, e);
+  const snapshots = [...new Set([...effect.snapshots,
+    ...[...freeIdentifiers(effect.body).names].filter(name => env.capturedFunctions.has(name) && env.accessors.has(name)),
+  ])];
+  const { prelude, env: inner } = snapshotPrelude(env, snapshots, effect.propSnapshots, e);
   const call = effect.helper ? (effect.body as t.CallExpression) : null;
   const body = blockOf(
     call
@@ -2026,6 +2029,7 @@ function capturedFunctions(ir: ComponentIR | HookIR): Set<string> {
     }
   };
   for (const binding of ir.bindings) if (binding.kind === "derived" && binding.argument) visit(binding.expr);
+  for (const effect of ir.effects) visit(effect.body);
   return captured;
 }
 
