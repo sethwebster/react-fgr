@@ -16,7 +16,7 @@ import * as React from "react";
 import { ATTRIBUTE_NAMES } from "../shared/dom-tables.js";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
-import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, island, type IslandDescriptor, isIslandDescriptor, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
+import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, island, type IslandDescriptor, isIslandDescriptor, islandHtml, jsxProp, JSX_PROP, renderProp, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
 import { warnOpaqueSelectors } from "./selector-transparency.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
@@ -1389,25 +1389,35 @@ function reactProvider(context: React.Context<unknown>): React.Provider<unknown>
 const reactPropNames = new Map(Object.entries(ATTRIBUTE_NAMES)
   .filter(([prop]) => prop !== "defaultValue" && prop !== "defaultChecked")
   .map(([prop, attribute]) => [attribute, prop]));
+function preparedRenderProp(callback: (...args: unknown[]) => unknown, owner: unknown) {
+  const captured = preparingInputs;
+  return renderProp((...args: unknown[]) => {
+    const render = () => preparedReactNode(callback(...args), owner);
+    return captured ? withPreparedInputs(captured.state, captured.inputs, captured.snapshot, () => captured.snapshot.run(render)) : render();
+  });
+}
 function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
   if (React.isValidElement(value)) return value;
   if (Array.isArray(value)) return React.Children.toArray(value.map((child) => preparedReactNode(child, owner)));
   if (typeof value === "function") {
-    if ((value as any)[RENDER_PROP]) return ((...args: unknown[]) => preparedReactNode(value(...args), owner)) as any;
+    if ((value as any)[RENDER_PROP]) return preparedRenderProp(value as (...args: unknown[]) => unknown, owner) as any;
     return preparedReactNode(value(), owner);
   }
   if (!value || typeof value !== "object") return value as React.ReactNode;
   if (!(PREPARED_VIEW in value)) return toReactNode(value, owner);
   const view = value as PreparedView;
+  const compiled = view.kind === "component" && !!(view.target as any)[PREPARE_COMPONENT];
   const props: Record<string, any> = { ...view.props };
   let reactInputs = false;
   for (const [key, prop] of Object.entries(props)) {
     if (typeof prop === "function" && (prop as any)[RENDER_PROP]) {
       reactInputs = true;
-      props[key] = (...args: unknown[]) => preparedReactNode(prop(...args), owner);
+      props[key] = preparedRenderProp(prop, owner);
     } else if (typeof prop === "function" && (prop as any)[JSX_PROP]) {
       reactInputs = true;
-      props[key] = preparedReactNode(prop(), owner);
+      const node = preparedReactNode(prop(), owner);
+      // Keep provenance, including null JSX, across compiled forwarding hops.
+      props[key] = compiled ? jsxProp(() => node) : node;
     }
   }
   if (view.kind === "runtime" && view.target === "ErrorBoundary") {
