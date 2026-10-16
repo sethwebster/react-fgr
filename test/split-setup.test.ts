@@ -53,8 +53,8 @@ it.each(["derived", "action"])("routes native %s failures through a prepared err
       const checked = guard(value);
       return <button onClick={() => ${phase === "derived" ? 'setValue(1)' : 'start(() => { throw new Error("boom"); })'}}>{checked}</button>;
     }
-    function App() {
-      return <ErrorBoundary fallback={<p>caught</p>} onError={error => caught.push(error.message)}><Bomb /></ErrorBoundary>;
+    function App({children}) {
+      return <ErrorBoundary fallback={<p>caught</p>} onError={error => caught.push(error.message)}>{children}<Bomb /></ErrorBoundary>;
     }
   `, {probe: {guard, caught}});
   const container = document.createElement("div"); document.body.appendChild(container);
@@ -105,16 +105,18 @@ it.each([false, true])("keeps a committed instance reactive after Suspense hides
 });
 
 it("provides runtime-created contexts through the installed React provider", async () => {
+  function useSeed() { return React.useState(94)[0]; }
   const {exports} = await buildWithModules(`
+    import {useSeed} from "seed";
     const Theme = createContext("outside");
-    function Child() { const theme = useContext(Theme); return <p>{theme}</p>; }
+    function Child() { const theme = useContext(Theme); const seed = useSeed(); return <p>{theme}:{seed}</p>; }
     function App() { return <Theme.Provider value="inside"><Child /></Theme.Provider>; }
-  `, {});
+  `, {seed: {useSeed}});
   const container = document.createElement("div"); document.body.appendChild(container);
   const root = createRoot(container);
   try {
     root.render(React.createElement(bridge(exports.App))); await tick(5);
-    expect(container.textContent).toBe("inside");
+    expect(container.textContent).toBe("inside:94");
   } finally {root.unmount(); container.remove(); await tick(3);}
 });
 

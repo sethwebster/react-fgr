@@ -2043,6 +2043,20 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
   return t.functionExpression(t.identifier(ir.name), [t.identifier(ir.propsName)], body);
 }
 
+function canMountNative(ir: ComponentIR, e: Emitter): boolean {
+  let native = !ir.reactOwnedSlot && !ir.bindings.some((binding) => binding.kind === "view-function");
+  const inspect = (value: unknown): void => {
+    if (!value || typeof value !== "object" || t.isNode(value)) return;
+    const view = value as View;
+    if (view.kind === "dispatch" || view.kind === "callback" ||
+      (view.kind === "component" && (view.island || (t.isIdentifier(view.target) && e.bailouts.has(view.target.name)))) ||
+      (view.kind === "dynamic" && view.reactValue)) native = false;
+    Object.values(value).forEach(inspect);
+  };
+  inspect(ir.view);
+  return native;
+}
+
 function emitComponentPreparation(ir: ComponentIR, e: Emitter): t.FunctionExpression {
   e.preparing = true;
   try {
@@ -2051,14 +2065,7 @@ function emitComponentPreparation(ir: ComponentIR, e: Emitter): t.FunctionExpres
     statements.push(...emitSetup(ir, env, e, true));
     let native: t.Expression | null = null;
     let mount: t.Expression | null = null;
-    let leaf = !ir.reactOwnedSlot && !ir.bindings.some((binding) => binding.kind === "view-function");
-    const inspect = (value: unknown): void => {
-      if (!value || typeof value !== "object" || t.isNode(value)) return;
-      if (["component", "provider", "dispatch", "callback"].includes((value as View).kind) || ((value as View).kind === "dynamic" && (value as View & {reactValue?: boolean}).reactValue)) leaf = false;
-      Object.values(value).forEach(inspect);
-    };
-    inspect(ir.view);
-    if (leaf) {
+    if (canMountNative(ir, e)) {
       e.preparing = false;
       native = thunk(ir.view ? emitView(ir.view, env, e) : t.nullLiteral());
       if (ir.view?.kind === "element") {
@@ -2326,6 +2333,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
         unit.effects.map((effect) => [effect.phase, unit.bindings.slice(0, effect.afterBindings).filter((binding) => ["hook", "signal", "ref"].includes(binding.kind)).length]),
       ]))),
       t.objectProperty(t.identifier("foreign"), t.booleanLiteral(unit.bindings.some((binding) => binding.kind === "hook" && binding.builtin?.helper === "useReactHook"))),
+      t.objectProperty(t.identifier("native"), t.booleanLiteral(!("view" in unit) || canMountNative(unit, e))),
       t.objectProperty(t.identifier("dependencies"), thunk(t.arrayExpression(dependencies))),
     ])));
   });

@@ -26,7 +26,7 @@ it("keeps an unchanged compiled child reactive after its parent setup is replace
   const Child = evaluate(childCode);
   const parent = (label: string) => evaluate(compile(`
     import {Child} from "./Child";
-    export function Parent() { return <section>${label}<Child /></section>; }
+    export function Parent({children}) { return <section>${label}{children}<Child /></section>; }
   `, {inject: true, resolveLocalComponent: () => "native", hmr: {moduleId: "retained-parent", runtimeModule: "react-fgr/runtime"}}).code, Child);
   const Parent = compatibility.bridge(parent("one"));
   const container = document.createElement("div"); document.body.appendChild(container);

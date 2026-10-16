@@ -8,6 +8,7 @@ export const PREPARED_VIEW = Symbol("prepared-view");
 export interface ComponentPreparation {
   setup: (props: Record<string, unknown>) => { view: () => unknown; track: () => unknown; native?: () => unknown; mount?: (host: Element) => unknown; tag?: string };
   foreign: boolean;
+  native: boolean;
   signature: string;
   dependencies: () => Function[];
 }
@@ -50,7 +51,7 @@ export function needsPreparation(component: Function, visited = new Set<Function
   if (visited.has(component)) return false;
   visited.add(component);
   const preparation = (component as any)[PREPARE_COMPONENT] as ComponentPreparation | undefined;
-  return !!preparation && (preparation.foreign || preparation.dependencies().some((child) => needsPreparation(child, visited)));
+  return !!preparation && (!preparation.native || preparation.foreign || preparation.dependencies().some((child) => needsPreparation(child, visited)));
 }
 
 let prepareInstance: ((component: Function, props: Record<string, unknown>) => unknown) | null = null;
