@@ -1096,20 +1096,7 @@ export function mergeProps(segments: SpreadSegment[], resolveChildren = false): 
         const marked = typeof value === "function" && ((value as any)[JSX_PROP] || (value as any)[RENDER_PROP]);
         return marked ? value : readInput(value);
       }
-      if (HANDLER_KEY.test(key)) {
-        let forwarder = cache.get(key);
-        if (!forwarder) {
-          // Stable identity, latest winner: the callee binds the handler once
-          // and a handler replaced through a spread still reaches the new one.
-          forwarder = (...args: unknown[]) => {
-            const hit = untrack(() => resolve(key));
-            const handler = hit?.value;
-            return typeof handler === "function" ? (handler as (...a: unknown[]) => unknown)(...args) : undefined;
-          };
-          cache.set(key, forwarder);
-        }
-        return forwarder;
-      }
+      if (HANDLER_KEY.test(key)) return resolve(key)?.value;
       let accessor = cache.get(key);
       if (!accessor) {
         // A JSX-valued prop keeps its marker, so an island composes it as an

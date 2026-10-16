@@ -1436,7 +1436,10 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
 }
 
-function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty {
+function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty | t.ObjectMethod {
+  if (compactInput && !e.preparing && prop.handler && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)) {
+    return t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(expr(prop.value, env, e))]));
+  }
   if (e.preparing && prop.name === "ref") return t.objectProperty(propKey(prop.name), expr(prop.value, env, e));
   let value: t.Expression;
   if (prop.jsxView) {
@@ -1505,7 +1508,7 @@ function emitSpreadSegments(
   skip?: (prop: PropIR) => boolean,
 ): t.Expression[] {
   const segments: t.Expression[] = [];
-  let current: t.ObjectProperty[] = [];
+  let current: Array<t.ObjectProperty | t.ObjectMethod> = [];
   const flush = () => {
     if (current.length) {
       segments.push(t.objectExpression(current));
@@ -1994,7 +1997,7 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
     const property = propKey(key);
     const access = t.memberExpression(t.identifier(ir.propsName), property, property.type === "StringLiteral");
     const fallback = ir.defaults[name];
-    // Handler props stay plain functions on both sides of the boundary.
+    // Handler transport stays plain; read the current function at each use.
     const handler = isHandlerProp(key);
     const value = !fallback
       ? (access as t.Expression)
@@ -2005,9 +2008,9 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
             access,
           )
         : t.callExpression(e.helper("prop"), [access, thunk(fallback)]);
-    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), value)]));
+    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), handler ? thunk(value) : value)]));
+    env.accessors.add(name);
     if (!handler) {
-      env.accessors.add(name);
       env.inputs.add(name);
       e.helper("readInput");
     }

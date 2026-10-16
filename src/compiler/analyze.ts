@@ -4685,10 +4685,8 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
         ctx.bail("props-pattern", "Nested destructuring of props is not supported.", property);
         continue;
       }
-      // The role follows the incoming key: `{ onPick: pick }` receives a plain
-      // function because the parent passed `onPick` as one.
       props.push({ key, local: value.name });
-      if (!isHandlerProp(key)) env.accessors.add(value.name);
+      env.accessors.add(value.name);
     }
     env.destructured = new Set(props.map((prop) => prop.local));
     if (rest) {

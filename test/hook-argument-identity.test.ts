@@ -262,3 +262,34 @@ it.each(engines)("preserves strict native captures (%s)",async engine=>{
  function Row(){const[count,setCount]=useState(-0);const readCount=()=>count;const value=useProject(readCount,readCount,useSeed());return <button onClick={()=>setCount(0)}>{value}</button>;}`,{project,useSeed,useProject:project},engine);
  try{await tick(5);const first=seen.at(-1)!;view.click("button");await tick(5);expect(seen.at(-1)).toBe(first);}finally{view.dispose();await tick(3)}
 });
+
+it.each(engines.flatMap(engine => [false, true].map(spread => [engine, spread] as const)))(
+  "preserves callback identity across compiled JSX props (%s spread=%s)", async (engine, spread) => {
+    function useSeed() { return React.useState(94)[0]; }
+    function project(first: () => void, second: () => void, seed: number) {
+      expect(first).toBe(second); return seed;
+    }
+    const native = engine === "native";
+    const child = spread ? "<Child {...{read: advance, onClick: advance, value: count + value}}/>"
+      : "<Child read={advance} onClick={advance} value={count + value}/>";
+    const view = await setup(`
+      import {project${native ? "" : ", useSeed, useProject"}} from "probe";
+      ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(first, second, seed) { const value = project(first, second, seed); return value; }` : ""}
+      function Child({read, onClick, value}) {
+        return <button onClick={onClick}>{read === onClick ? value : -1}</button>;
+      }
+      function Row() {
+        const [count, setCount] = useState(0);
+        const advance = () => setCount(count + 1);
+        const value = useProject(advance, advance, useSeed());
+        return ${child};
+      }
+    `, {project, useSeed, useProject: project}, engine);
+    try {
+      await tick(5); expect(view.text).toBe("94");
+      view.click("button"); await tick(5); expect(view.text).toBe("95");
+      view.click("button"); await tick(5); expect(view.text).toBe("96");
+    } finally { view.dispose(); await tick(3); }
+  },
+);

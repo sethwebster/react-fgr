@@ -1509,24 +1509,18 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
       render: () => null, owner: null, calls: [], sources, keys: source(0), latest: inputs,
       commit: () => {}, dispose: () => {}, publishing: false, revision,
     };
-    const handlers = new Map<string, Function>();
     const activeInputs = () => preparingInputs?.state === state ? preparingInputs.inputs : state.latest;
     const keys = () => { readSource(state.keys); return activeInputs(); };
     const props = new Proxy({}, {
       get(_target, key) {
         if (typeof key !== "string") return undefined;
-        if (isHandler(key)) {
-          let handler = handlers.get(key);
-          if (!handler) { handler = (...args: unknown[]) => (activeInputs()[key] as Function | undefined)?.(...args); handlers.set(key, handler); }
-          return handler;
-        }
         let value = sources.get(key);
         if (!value) {
           value = source(state.latest[key]);
           sources.set(key, value);
           if (preparingInputs?.state === state) preparingInputs.snapshot.set(value, preparingInputs.inputs[key]);
         }
-        return value;
+        return isHandler(key) ? readSource(value) : value;
       },
       ownKeys: () => Reflect.ownKeys(keys()),
       has: (_target, key) => Object.hasOwn(keys(), key),
