@@ -1135,6 +1135,22 @@ export function getOwner(): unknown {
   return owner;
 }
 
+/** A retained renderer instance follows its committed parent's replacement. */
+export function reparentOwner(target: unknown, parent: unknown): void {
+  const node = target as OwnerNode;
+  if (node.owner === parent) return;
+  unlinkOwner(node);
+  node.owner = parent as OwnerNode | null;
+  const delta = (node.owner ? node.owner.depth + 1 : 0) - node.depth;
+  const updateDepth = (owned: OwnerNode): void => {
+    owned.depth += delta;
+    if (owned.owned?.child) updateDepth(owned.owned.child);
+    else owned.owned?.children?.forEach((child) => { if (child) updateDepth(child); });
+  };
+  updateDepth(node);
+  adopt(node);
+}
+
 /**
  * Runs fn under a fresh owner node parented to the current owner. The node is
  * disposed with its parent and carries dynamic context/catcher state.

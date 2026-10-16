@@ -38,6 +38,7 @@ import {
   effectOwned,
   getContext,
   getOwner,
+  reparentOwner,
   hideOwner,
   revealOwner,
   isTransitionCommit,
@@ -1358,6 +1359,7 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
   // This runs before opaque insertion/layout effects, while publication remains commit-only.
   React.useInsertionEffect(() => {
     if (!current) return;
+    reparentOwner(current.owner, parentOwner ?? null);
     current.publishing = true;
     current.latest = inputs;
     try { draft.commit(); }
