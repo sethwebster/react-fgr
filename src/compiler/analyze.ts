@@ -5841,7 +5841,8 @@ export function capturedFunctions(ir: { bindings: Binding[]; effects: EffectIR[]
         visit(binding.fn);
       } else if (binding?.kind === "derived") {
         captured.add(name);
-        visit(binding.expr);
+        visit(binding.block ?? binding.expr);
+        for (const dependency of binding.dependencies ?? []) visit(dependency);
       }
     }
   };

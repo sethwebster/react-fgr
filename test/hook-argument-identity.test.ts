@@ -241,7 +241,7 @@ it("publishes captured callback roles in generated hook manifests", async () => 
   } finally { view.dispose(); await tick(3); }
 });
 
-it.each(engines.flatMap(engine => ["recursive arrow", "recursive declaration", "forward"].map(kind => [engine, kind] as const)))(
+it.each(engines.flatMap(engine => ["recursive arrow", "recursive declaration", "forward", "block memo"].map(kind => [engine, kind] as const)))(
  "keeps captured helper calls (%s %s)",async(engine,kind)=>{
  const seen:Array<()=>number>=[];
  function useSeed(){return React.useState(94)[0]}
