@@ -9,8 +9,37 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { bridge, registerPreparedRefresh } from "../src/runtime/react.js";
 import { buildWithModules, flushEventCheckpoint, tick } from "./harness.js";
+import * as runtime from "../src/runtime/index.js";
 
 registerPreparedRefresh(refresh);
+
+it("keeps the native caller's context and error ownership around a prepared instance", async () => {
+  const Theme = runtime.createContext("outside");
+  const caught: string[] = [];
+  function useSeed() { return React.useState(94)[0]; }
+  const {exports} = await buildWithModules(`
+    import {useSeed, Theme} from "probe";
+    function Row() {
+      const value = useSeed();
+      const theme = useContext(Theme);
+      const [, start] = useTransition();
+      return <button onClick={() => start(() => { throw new Error("boom"); })}>{theme}:{value}</button>;
+    }
+  `, {probe: {useSeed, Theme}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const dispose = runtime.render(() => runtime.provideContext(Theme, "inside", () => runtime.ErrorBoundary({
+    fallback: () => runtime.h("p", null, ["caught"]),
+    onError: error => caught.push((error as Error).message),
+    children: () => exports.Row({}),
+  })), container);
+  try {
+    await tick(5);
+    expect(container.querySelector("button")?.textContent).toBe("inside:94");
+    container.querySelector("button")!.dispatchEvent(new Event("click", {bubbles: true}));
+    flushEventCheckpoint(); await tick(5);
+    expect({caught, text: container.textContent}).toEqual({caught: ["boom"], text: "caught"});
+  } finally {dispose(); container.remove(); await tick(3);}
+});
 
 it.each(["derived", "action"])("routes native %s failures through a prepared error boundary", async (phase) => {
   const caught: string[] = [];

@@ -1161,13 +1161,17 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
   };
 }
 
-function PreparedCall({ component, inputs }: { component: (props: any) => unknown; inputs: Record<string, unknown> }) {
-  return React.createElement(preparedChild(component), { inputs });
+function PreparedCall({ component, inputs, parentOwner }: { component: (props: any) => unknown; inputs: Record<string, unknown>; parentOwner: unknown }) {
+  return React.createElement(preparedChild(component), { inputs, parentOwner });
 }
-registerComponentPreparation((component, props) => island(PreparedCall, {
-  component: () => component,
-  inputs: () => Object.fromEntries(Object.keys(props).map((key) => [key, isHandler(key) ? props[key] : readInput(props[key])])),
-}));
+registerComponentPreparation((component, props) => {
+  const parentOwner = getOwner();
+  return island(PreparedCall, {
+    component: () => component,
+    parentOwner: () => parentOwner,
+    inputs: () => Object.fromEntries(Object.keys(props).map((key) => [key, isHandler(key) || key === "ref" || key === "children" ? props[key] : readInput(props[key])])),
+  });
+});
 
 type RenderSnapshot = ReturnType<typeof prepareSourceSnapshot>;
 let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void> } | null = null;
