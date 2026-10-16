@@ -1565,7 +1565,10 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
   // Suspense disconnects layout effects while retaining the fiber. Insertion
   // cleanup owns final disposal, after React has run its own effect cleanups.
   // Native host refs already disconnect/reconnect their visible graph.
-  React.useInsertionEffect(() => () => queueMicrotask(state.dispose), [state]);
+  React.useInsertionEffect(() => () => {
+    state.publishing = true;
+    queueMicrotask(state.dispose);
+  }, [state]);
   React.useLayoutEffect(() => { state.commit(); }, [state]);
   const nativeHost = React.useMemo(() => {
     const attach = (node: HTMLElement | null) => {
@@ -1591,8 +1594,19 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
     };
     return state.tag ? React.createElement(state.tag, {ref: attach}) : serverHost(attach, "");
   }, [state]);
-  return usePreparedView(state.owner, () => state.native ? nativeHost
-    : withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner))));
+  return usePreparedView(state.owner, () => {
+    if (state.native) return nativeHost;
+    const view = withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner)));
+    let first = true;
+    // Track the actual render's reads, including module sources, without
+    // evaluating authored JSX again. The first commit also checks for tearing.
+    layoutEffect(() => {
+      const changed = draft.track();
+      if (first) { first = false; if (!changed) return; }
+      if (!state.publishing) store.notify();
+    });
+    return view;
+  });
 }
 
 function nativeBridge<P extends Record<string, any>>(Compiled: (props: any) => unknown): React.FC<P> {

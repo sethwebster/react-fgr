@@ -13,6 +13,30 @@ import * as runtime from "../src/runtime/index.js";
 
 registerPreparedRefresh(refresh);
 
+it.each([false, true])("tracks module sources without replaying JSX, including a render/commit change (race=%s)", async (race) => {
+  const count = runtime.source(0);
+  let reads = 0;
+  const read = () => { reads++; return runtime.readSource(count); };
+  function useSeed() { return React.useState(94)[0]; }
+  const {exports} = await buildWithModules(`
+    import {read, useSeed} from "probe";
+    function Row() { const seed = useSeed(); return <p>{seed}:{read()}</p>; }
+  `, {probe: {read, useSeed}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  const Row = bridge(exports.Row);
+  function Parent() {
+    React.useInsertionEffect(() => { if (race) runtime.writeSourceValue(count, 1); }, []);
+    return React.createElement(Row);
+  }
+  try {
+    root.render(React.createElement(Parent)); await tick(5);
+    expect(container.textContent).toBe(race ? "94:1" : "94:0"); expect(reads).toBe(race ? 2 : 1);
+    runtime.writeSourceValue(count, 2); await tick(3);
+    expect(container.textContent).toBe("94:2"); expect(reads).toBe(race ? 3 : 2);
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});
+
 it.each([false, true])("routes a native update's thenable through a prepared Suspense boundary (transition=%s)", async (transition) => {
   let resolve!: (value: string) => void;
   const pending = new Promise<string>(done => {resolve = done;});

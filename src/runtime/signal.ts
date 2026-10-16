@@ -459,13 +459,14 @@ interface SnapshotComputed {
 interface SourceSnapshotState {
   values: Map<Source<any>, unknown>;
   computed: Map<ComputedNode, SnapshotComputed>;
+  reads: Map<ReactiveSource, unknown>;
   dependencies: Set<ReactiveSource> | null;
 }
 let sourceSnapshot: SourceSnapshotState | null = null;
 
 /** A render's values and computed identities stay private until its commit. */
 export function prepareSourceSnapshot(values = new Map<Source<any>, unknown>()) {
-  const snapshot: SourceSnapshotState = { values, computed: new Map(), dependencies: null };
+  const snapshot: SourceSnapshotState = { values, computed: new Map(), reads: new Map(), dependencies: null };
   return {
     set(node: Source<any>, value: unknown) {
       values.set(node, value);
@@ -482,6 +483,13 @@ export function prepareSourceSnapshot(values = new Map<Source<any>, unknown>()) 
       sourceSnapshot = snapshot;
       try { return run(); }
       finally { sourceSnapshot = previous; }
+    },
+    track(): boolean {
+      let changed = false;
+      for (const [node, expected] of snapshot.reads) {
+        if (!Object.is(readNode(node), expected)) changed = true;
+      }
+      return changed;
     },
     commit() {
       batch(() => {
@@ -503,9 +511,13 @@ export function prepareSourceSnapshot(values = new Map<Source<any>, unknown>()) 
 function readSnapshotNode<T>(node: ReactiveSource<T>): T {
   const snapshot = sourceSnapshot!;
   snapshot.dependencies?.add(node);
-  if (node.kind === SOURCE) return snapshot.values.has(node) ? snapshot.values.get(node) as T : node.value;
+  if (node.kind === SOURCE) {
+    const value = snapshot.values.has(node) ? snapshot.values.get(node) as T : node.value;
+    snapshot.reads.set(node, value);
+    return value;
+  }
   const cached = snapshot.computed.get(node);
-  if (cached) return cached.value as T;
+  if (cached) { snapshot.reads.set(node, cached.value); return cached.value as T; }
   const previous = snapshot.dependencies;
   const dependencies = snapshot.dependencies = new Set<ReactiveSource>();
   try {
@@ -520,6 +532,7 @@ function readSnapshotNode<T>(node: ReactiveSource<T>): T {
       value = untrack(node.fn) as T;
     }
     snapshot.computed.set(node, { value, dependencies, recomputed });
+    snapshot.reads.set(node, value);
     return value;
   } finally { snapshot.dependencies = previous; }
 }
