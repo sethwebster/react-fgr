@@ -53,6 +53,76 @@ describe("hook islands (unknown foreign hooks)", () => {
     } finally {view.dispose(); await tick(3);}
   });
 
+  it.each(["object", "array"])("refreshes %s callback containers before nested hooks", async (kind) => {
+    function useSeed() { return React.useState(94)[0]; }
+    function useProject(options: {read: () => number} | [() => number], seed: number) {
+      return React.useMemo(() => (Array.isArray(options) ? options[0] : options.read)() + seed, [options, seed]);
+    }
+    const {exports} = await buildWithModules(`
+      import {useSeed, useProject} from "probe";
+      function Row() {
+        const [count, setCount] = useState(0);
+        const value = useProject(${kind === "object" ? "{read: () => count}" : "[() => count]"}, useSeed());
+        return <button onClick={() => setCount(count + 1)}>{value}</button>;
+      }
+    `, {probe: {useSeed, useProject}});
+    const view = mount(exports.Row);
+    try {
+      await tick(5); expect(view.text).toBe("94");
+      view.click("button"); await tick(5);
+      expect(view.text).toBe("95");
+    } finally {view.dispose(); await tick(3);}
+  });
+
+  it.each([
+    ["object", false], ["array", false], ["object", true], ["array", true],
+  ] as const)("memoizes %s arguments in render order (compiled hook=%s)", async (kind, wrapped) => {
+    const trace: string[] = [];
+    const containers: Array<{read: () => number} | [() => number]> = [];
+    let advanceSeed!: () => void;
+    const mark = (count: number) => { trace.push(`argument:${count}`); return "read"; };
+    function useSeed() {
+      trace.push("seed");
+      const [seed, setSeed] = React.useState(94);
+      advanceSeed = () => setSeed(seed + 1);
+      return seed;
+    }
+    function useProject(options: {read: () => number} | [() => number], seed: number) {
+      trace.push("outer"); containers.push(options);
+      return React.useMemo(() => (Array.isArray(options) ? options[0] : options.read)() + seed, [options, seed]);
+    }
+    const call = `useProject(${kind === "object" ? "{read: () => count, tag: mark(count)}" : "[() => count, mark(count)]"}, useSeed())`;
+    const {exports} = await buildWithModules(`
+      import {mark, useSeed, useProject} from "probe";
+      ${wrapped ? `function useValue(count) { const value = ${call}; return value; }` : ""}
+      function Row() {
+        const [count, setCount] = useState(0);
+        const value = ${wrapped ? "useValue(count)" : call};
+        return <button onClick={() => setCount(count + 1)}>{value}</button>;
+      }
+    `, {probe: {mark, useSeed, useProject}});
+    const read = (options: typeof containers[number]) => (Array.isArray(options) ? options[0] : options.read)();
+    const view = mount(exports.Row);
+    try {
+      await tick(5);
+      expect(trace).toEqual(["argument:0", "seed", "outer"]);
+      const first = containers.at(-1)!;
+      trace.length = 0;
+      view.click("button"); await tick(5);
+      expect(trace).toEqual(["argument:1", "seed", "outer"]);
+      expect(view.text).toBe("95");
+      const second = containers.at(-1)!;
+      expect(second).not.toBe(first);
+      expect(read(first)).toBe(0);
+      expect(read(second)).toBe(1);
+      trace.length = 0;
+      advanceSeed(); await tick(5);
+      expect(trace).toEqual(["seed", "outer"]);
+      expect(containers.at(-1)).toBe(second);
+      expect(view.text).toBe("96");
+    } finally {view.dispose(); await tick(3);}
+  });
+
   it("preserves argument order and later plain bindings around a nested hook", async () => {
     const trace: string[] = [];
     const seen: unknown[] = [];

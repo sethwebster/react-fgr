@@ -518,7 +518,12 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         );
         dependencyReads.push(t.callExpression(reader, []));
       }
-      let body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
+      const captured = binding.argument ? snapshotPrelude(env, binding.argument.snapshots, binding.argument.propSnapshots, e) : { prelude: [], env };
+      let body = binding.block ? expr(binding.block, captured.env, e) : expr(binding.expr, captured.env, e);
+      if (captured.prelude.length) {
+        body = blockOf(body as t.BlockStatement | t.Expression);
+        body.body.unshift(...captured.prelude);
+      }
       if (dependencyReads.length) {
         if (body.type === "BlockStatement") {
           body.body.unshift(...dependencyReads.map((read) => t.expressionStatement(read)));
@@ -537,6 +542,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       return [
         ...dependencyDeclarations,
         t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), value)]),
+        ...(binding.argument ? [t.expressionStatement(t.callExpression(e.helper("prepareHookArgument"), [t.identifier(binding.name)]))] : []),
       ];
     }
 

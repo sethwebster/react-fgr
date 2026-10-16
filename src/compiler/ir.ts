@@ -77,6 +77,8 @@ export interface DerivedBinding {
   projection?: boolean;
   /** Written `useMemo` dependencies, compared independently before recomputing the value. */
   dependencies?: t.Expression[] | null;
+  /** A hoisted hook argument: capture render values and evaluate before the next hook. */
+  argument?: { snapshots: string[]; propSnapshots: string[] };
 }
 
 /** A value with no reactive inputs. Computed once at setup. */

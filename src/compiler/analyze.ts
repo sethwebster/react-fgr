@@ -3339,7 +3339,16 @@ function analyzeDeclarator(
         // hook receives this render's callback identity, not a setup binding.
         if (index > lastNested || !t.isExpression(argument) || t.isArrowFunctionExpression(argument) || t.isFunctionExpression(argument)) return argument;
         const name = ctx.module.fresh("_$hookArgument");
-        analyzeDeclarator(t.variableDeclarator(t.identifier(name), argument), "const", bindings, ctx, useCounts);
+        if (argument.type === "CallExpression" && hookNameOf(argument.callee, ctx.module)) {
+          analyzeDeclarator(t.variableDeclarator(t.identifier(name), argument), "const", bindings, ctx, useCounts);
+        } else {
+          bindings.push({
+            kind: "derived", name, expr: argument, block: null,
+            deps: reactiveDeps(argument, env), memoized: shouldMemoize(argument, 1), explicit: false,
+            argument: snapshotTargets(argument, env),
+          });
+          env.accessors.add(name);
+        }
         return t.identifier(name);
       });
       init = { ...init, arguments: args };

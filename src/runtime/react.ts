@@ -80,7 +80,7 @@ import {
   type ReactContextSeam,
 } from "./semantics.js";
 
-import { PREPARE_COMPONENT, PREPARED_VIEW, canMountNative, needsPreparation, registerComponentPreparation, type ComponentPreparation, type PreparedView } from "./prepare.js";
+import { PREPARE_COMPONENT, PREPARED_VIEW, canMountNative, needsPreparation, registerComponentPreparation, registerHookArgumentPreparation, type ComponentPreparation, type PreparedView } from "./prepare.js";
 
 const isHandler = (name: string) => name.length > 2 && name.startsWith("on") && name[2] === name[2].toUpperCase();
 
@@ -1175,6 +1175,11 @@ registerComponentPreparation((component, props) => {
 
 type RenderSnapshot = ReturnType<typeof prepareSourceSnapshot>;
 let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void> } | null = null;
+registerHookArgumentPreparation((read) => {
+  if (!preparingHooks) return;
+  preparingHooks.arguments.push(() => [read()]);
+  preparingHooks.calls.push((snapshot) => { snapshot.run(read); });
+});
 
 interface PreparedInstanceState {
   render: () => unknown;

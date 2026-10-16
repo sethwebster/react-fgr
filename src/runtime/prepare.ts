@@ -73,3 +73,14 @@ export function prepareComponent(component: Function, props: Record<string, unkn
     ? prepareInstance(component, props)
     : native();
 }
+
+let prepareArgument: ((read: () => unknown) => void) | null = null;
+export function registerHookArgumentPreparation(prepare: NonNullable<typeof prepareArgument>): void {
+  prepareArgument = prepare;
+}
+
+/** Evaluate before the next hook, including when a prepared instance replays its hooks. */
+export function prepareHookArgument(read: () => unknown): void {
+  read();
+  prepareArgument?.(read);
+}
