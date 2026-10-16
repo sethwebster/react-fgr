@@ -1174,11 +1174,13 @@ registerComponentPreparation((component, props) => {
 });
 
 type RenderSnapshot = ReturnType<typeof prepareSourceSnapshot>;
-let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void> } | null = null;
-registerHookArgumentPreparation((read) => {
-  if (!preparingHooks) return;
-  preparingHooks.arguments.push(() => [read()]);
-  preparingHooks.calls.push((snapshot) => { snapshot.run(read); });
+let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void>; foreign: boolean } | null = null;
+registerHookArgumentPreparation((read, dependencies, memoized) => {
+  if (!preparingHooks?.foreign) return null;
+  // React Compiler compares captures with ===; useMemo uses Object.is.
+  return useReactHook((values: unknown[]) => memoized
+    ? React.useMemo(read, values.map(value => value !== value ? {} : value === 0 ? 0 : value))
+    : read(), dependencies);
 });
 
 interface PreparedInstanceState {
@@ -1525,7 +1527,7 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
       getOwnPropertyDescriptor: (_target, key) => Object.hasOwn(keys(), key) ? { enumerable: true, configurable: true } : undefined,
     });
     const previous = preparingHooks;
-    preparingHooks = { arguments: hookArguments, calls: state.calls };
+    preparingHooks = { arguments: hookArguments, calls: state.calls, foreign };
     try {
       const graph = runWithOwner(parentOwner ?? null, () => prepareCommitEffects(() => createRoot((dispose) => {
         state.dispose = dispose;

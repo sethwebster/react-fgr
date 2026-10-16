@@ -371,10 +371,10 @@ function snapshotPrelude(
   snapshots: string[],
   propSnapshots: string[],
   e: Emitter,
-): { prelude: t.Statement[]; env: LEnv } {
+): { prelude: t.VariableDeclaration[]; env: LEnv } {
   if (!snapshots.length && !propSnapshots.length) return { prelude: [], env };
 
-  const prelude: t.Statement[] = [];
+  const prelude: t.VariableDeclaration[] = [];
   const snapMap = new Map<string, string>();
   const propMap = new Map<string, string>();
 
@@ -537,12 +537,16 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         env.projections.add(binding.name);
         args.push(t.objectExpression([t.objectProperty(t.identifier("equals"), e.helper("equalPrimitives"))]));
       }
-      const value = binding.memoized ? t.callExpression(e.helper("computed"), args) : fn;
+      const value = binding.argument
+        ? t.callExpression(e.helper("prepareHookArgument"), [fn,
+          thunk(t.arrayExpression(captured.prelude.map((statement) => statement.declarations[0].init as t.Expression))),
+          t.booleanLiteral(binding.memoized),
+        ])
+        : binding.memoized ? t.callExpression(e.helper("computed"), args) : fn;
       env.accessors.add(binding.name);
       return [
         ...dependencyDeclarations,
         t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), value)]),
-        ...(binding.argument ? [t.expressionStatement(t.callExpression(e.helper("prepareHookArgument"), [t.identifier(binding.name)]))] : []),
       ];
     }
 
@@ -2331,13 +2335,15 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
       Object.values(value).forEach(collect);
     };
     collect(unit);
+    const hasHookSlot = (binding: Binding) => ["hook", "signal", "ref"].includes(binding.kind) ||
+      (binding.kind === "derived" && !!binding.argument && binding.memoized);
     return t.expressionStatement(t.assignmentExpression("=", t.memberExpression(
       t.identifier(unit.name), t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.prepare")]), true,
     ), t.objectExpression([
       ...("view" in unit ? [t.objectProperty(t.identifier("setup"), emitComponentPreparation(unit, e))] : []),
       t.objectProperty(t.identifier("signature"), t.stringLiteral(JSON.stringify([
-        unit.bindings.filter((binding) => ["hook", "signal", "ref"].includes(binding.kind)).map((binding) => binding.kind === "hook" ? binding.hook : binding.kind),
-        unit.effects.map((effect) => [effect.phase, unit.bindings.slice(0, effect.afterBindings).filter((binding) => ["hook", "signal", "ref"].includes(binding.kind)).length]),
+        unit.bindings.filter(hasHookSlot).map((binding) => binding.kind === "hook" ? binding.hook : binding.kind === "derived" ? "argument-memo" : binding.kind),
+        unit.effects.map((effect) => [effect.phase, unit.bindings.slice(0, effect.afterBindings).filter(hasHookSlot).length]),
       ]))),
       t.objectProperty(t.identifier("native"), t.booleanLiteral(canMountNative(unit, e))),
       t.objectProperty(t.identifier("foreign"), t.booleanLiteral(unit.bindings.some((binding) => binding.kind === "hook" && binding.builtin?.helper === "useReactHook"))),

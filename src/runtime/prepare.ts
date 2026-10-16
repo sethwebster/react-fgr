@@ -1,6 +1,6 @@
 /** Renderer-independent view prepared without creating DOM or publishing a graph. */
 import { JSX_PROP, claimsActive, mergeProps, type SpreadSegment } from "./dom.js";
-import { isServerRendering, readInput, source, type Source } from "./signal.js";
+import { computed, isServerRendering, readInput, source, type Source } from "./signal.js";
 
 export const PREPARE_COMPONENT = Symbol.for("react-fgr.prepare");
 export const PREPARED_VIEW = Symbol("prepared-view");
@@ -74,13 +74,17 @@ export function prepareComponent(component: Function, props: Record<string, unkn
     : native();
 }
 
-let prepareArgument: ((read: () => unknown) => void) | null = null;
-export function registerHookArgumentPreparation(prepare: NonNullable<typeof prepareArgument>): void {
+type ArgumentPreparation = (read: () => unknown, dependencies: () => unknown[], memoized: boolean) => (() => unknown) | null;
+let prepareArgument: ArgumentPreparation | null = null;
+export function registerHookArgumentPreparation(prepare: ArgumentPreparation): void {
   prepareArgument = prepare;
 }
 
-/** Evaluate before the next hook, including when a prepared instance replays its hooks. */
-export function prepareHookArgument(read: () => unknown): void {
-  read();
-  prepareArgument?.(read);
+/** Freeze each prepared render's value before the next hook; native graphs stay computed. */
+export function prepareHookArgument<T>(read: () => T, dependencies: () => unknown[], memoized: boolean): () => T {
+  const prepared = prepareArgument?.(read, dependencies, memoized);
+  if (prepared) return prepared as () => T;
+  const result = computed(read);
+  result();
+  return result;
 }

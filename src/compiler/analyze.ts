@@ -3327,25 +3327,28 @@ function analyzeDeclarator(
 
     // Evaluate nested hook arguments before lowering the outer hook. Keeping
     // them inside e.g. a state initializer would call React's hook without its
-    // dispatcher. Analyze synthetic bindings through the same shape/ownership
-    // rules as written declarations; leave the source AST intact for bailouts.
+    // dispatcher. Analyze synthetic hook calls normally; capture ordinary
+    // argument values in render order. Leave the source AST intact for bailouts.
     let lastNested = -1;
     init.arguments.forEach((argument, index) => {
       if (argument.type === "CallExpression" && hookNameOf(argument.callee, ctx.module)) lastNested = index;
     });
     if (lastNested >= 0) {
       const args = init.arguments.map((argument, index) => {
-        // Function creation has no eager work. Keep it inline so an opaque
-        // hook receives this render's callback identity, not a setup binding.
-        if (index > lastNested || !t.isExpression(argument) || t.isArrowFunctionExpression(argument) || t.isFunctionExpression(argument)) return argument;
+        if (index > lastNested || !t.isExpression(argument)) return argument;
         const name = ctx.module.fresh("_$hookArgument");
         if (argument.type === "CallExpression" && hookNameOf(argument.callee, ctx.module)) {
           analyzeDeclarator(t.variableDeclarator(t.identifier(name), argument), "const", bindings, ctx, useCounts);
         } else {
+          if (containsJSX(argument) || containsReactValueProducerCall(argument, ctx.module)) {
+            ctx.bail("react-value-position", "A React-renderable hook argument cannot be hoisted across another hook; keep this unit on React.", argument);
+            return argument;
+          }
+          const deps = reactiveDeps(argument, env);
           bindings.push({
-            kind: "derived", name, expr: argument, block: null,
-            deps: reactiveDeps(argument, env), memoized: shouldMemoize(argument, 1), explicit: false,
-            argument: snapshotTargets(argument, env),
+            kind: "derived", name, expr: argument, block: null, deps,
+            memoized: shouldMemoize(argument, 1) || t.isFunction(argument) || deps.length > 0,
+            explicit: false, argument: snapshotTargets(argument, env),
           });
           env.accessors.add(name);
         }

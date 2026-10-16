@@ -113,3 +113,37 @@ it("remounts a changed custom-hook signature using React Refresh", async () => {
     expect(errors.mock.calls).toEqual([]);
   } finally {root.unmount(); container.remove(); await tick(3); errors.mockRestore();}
 });
+
+it("remounts when a hoisted argument changes its prepared memo hook count", async () => {
+  const errors = vi.spyOn(console, "error");
+  function useSeed() { return React.useState(94)[0]; }
+  function useProject(value: number | (() => number), seed: number) { return (typeof value === "function" ? value() : value) + seed; }
+  const evaluate = (memoized: boolean) => {
+    const {code} = compile(`
+      import {useSeed, useProject} from "probe";
+      export function Leaf({children}) {
+        const value = useProject(${memoized ? "() => 1" : "1"}, useSeed());
+        return <section>{value}{children}</section>;
+      }
+    `, {inject: true, hmr: {moduleId: "prepared-argument-signature", runtimeModule: "react-fgr/runtime"}});
+    const executable = transformSync(code, {format: "cjs", define: {"import.meta.hot": "undefined"}}).code;
+    return new Function("__rt", "useSeed", "useProject", "require", `${executable}; return Leaf;`)(
+      {...runtime, ...compatibility, React}, useSeed, useProject, () => runtime,
+    );
+  };
+  function Slot() {
+    const [count, setCount] = React.useState(0);
+    return React.createElement("button", {onClick: () => setCount(count + 1)}, count);
+  }
+  const Leaf = compatibility.bridge(evaluate(true));
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(Leaf, null, React.createElement(Slot))); await tick(5);
+    container.querySelector("button")!.dispatchEvent(new Event("click", {bubbles: true})); await tick(3);
+    evaluate(false); await tick(5);
+    expect(container.querySelector("section")?.textContent).toBe("950");
+    expect(container.querySelectorAll("section")).toHaveLength(1);
+    expect(errors.mock.calls).toEqual([]);
+  } finally {root.unmount(); container.remove(); await tick(3); errors.mockRestore();}
+});
