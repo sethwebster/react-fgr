@@ -1034,3 +1034,16 @@ it.each([false,true])("inherits projected parent effect ownership strict=%s",asy
  }
  expect(traces.prepared).toEqual(traces["react-compiler"]);
 });
+
+it.each(["native", "react-compiler"] as const)("tracks data through a later helper in a no-dependency layout effect (%s)", async engine => {
+ const seen: number[]=[];
+ const view=await setup(`import {seen} from "probe";
+ function Row(){
+   const [count,setCount]=useState(94);
+   useLayoutEffect(()=>{seen.push(read());});
+   const read=()=>count;
+   return <button onClick={()=>setCount(count+1)}>{count}</button>;
+ }`,{seen},engine,{allowBailout:true});
+ try {await tick(5); expect(seen).toEqual([94]); view.click("button"); await tick(5); expect(view.text).toBe("95"); expect(seen).toEqual([94,95]);}
+ finally{view.dispose();await tick(3);}
+});

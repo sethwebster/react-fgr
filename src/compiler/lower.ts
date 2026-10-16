@@ -673,7 +673,29 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
   }
 }
 
-function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
+function emitEffect(effect: EffectIR, env: LEnv, e: Emitter, bindings: Binding[]): t.Statement {
+  // A captured helper is read untracked for identity. Track its data separately,
+  // including helpers declared after the effect, without subscribing to handlers.
+  const data = new Set<string>();
+  const props = new Set<string>();
+  const visited = new Set<string>();
+  const follow = (node: t.Node, capture = false): void => {
+    const free = freeIdentifiers(node, env.propsName);
+    for (const name of free.names) {
+      if (visited.has(name)) continue;
+      visited.add(name);
+      const binding = bindings.find(binding => (binding.kind === "function" || binding.kind === "derived") && binding.name === name);
+      if (binding?.kind === "function") follow(binding.fn, true);
+      else if (binding?.kind === "derived" && env.functions.has(name)) follow(binding.expr, true);
+      else if (capture && env.accessors.has(name) && !env.handlers.has(name)) data.add(name);
+    }
+    if (capture) for (const name of free.props) if (!isHandlerProp(name)) props.add(name);
+  };
+  if (effect.timing === "tracked") follow(effect.body);
+  const tracking = [
+    ...[...data].map(name => t.expressionStatement(expr(t.identifier(name), env, e))),
+    ...[...props].map(name => t.expressionStatement(expr(t.memberExpression(t.identifier(env.propsName!), propKey(name), propKey(name).type === "StringLiteral"), env, e))),
+  ];
   const snapshots = [...new Set([...effect.snapshots,
     ...[...freeIdentifiers(effect.body).names].filter(name => env.capturedFunctions.has(name) && env.accessors.has(name)),
   ])];
@@ -684,7 +706,7 @@ function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
       ? t.callExpression(e.helper(effect.helper!), call.arguments.map((arg) => expr(arg as t.Expression, inner, e)))
       : (expr(effect.body as t.Node, inner, e) as t.BlockStatement | t.Expression),
   );
-  body.body.unshift(...prelude);
+  body.body.unshift(...tracking, ...prelude);
   const fn = t.arrowFunctionExpression([], body, effect.async);
   const helper = `${effect.phase}Effect`;
   const args: t.Expression[] = [fn, t.booleanLiteral(effect.timing === "tracked")];
@@ -2052,7 +2074,7 @@ function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter, compactSourc
   }
   const bindings = ir.bindings.map((binding) => emitBinding(binding, env, e, compactSources));
   for (let index = 0; index <= bindings.length; index++) {
-    for (const effect of ir.effects) if ((effect.afterBindings ?? bindings.length) === index) statements.push(emitEffect(effect, env, e));
+    for (const effect of ir.effects) if ((effect.afterBindings ?? bindings.length) === index) statements.push(emitEffect(effect, env, e, ir.bindings));
     if (index < bindings.length) statements.push(...bindings[index]);
   }
   return statements;
