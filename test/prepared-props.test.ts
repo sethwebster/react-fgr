@@ -38,6 +38,26 @@ it("preserves function-valued data in prepared expression and rest spreads", asy
   } finally {root.unmount(); container.remove(); await tick(3);}
 });
 
+it("keeps JSX and render props React-owned at a prepared child edge", async () => {
+  function useSeed() { return React.useState(94)[0]; }
+  const {exports} = await buildWithModules(`
+    import {useSeed} from "seed";
+    function Header({header}) { return <div>{header}</div>; }
+    function Render({render}) { return <section>{render()}</section>; }
+    function Row() {
+      const value = useSeed();
+      return <main><Header header={<b>{value}</b>} /><Render render={() => <i>{value}</i>} /></main>;
+    }
+  `, {seed: {useSeed}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(bridge(exports.Row))); await tick(5);
+    expect(container.querySelector("div > b")?.textContent).toBe("94");
+    expect(container.querySelector("section > i")?.textContent).toBe("94");
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});
+
 it("keeps value and checked controlled in prepared DOM", async () => {
   const {exports} = await buildWithModules(`
     function Row({children}) {

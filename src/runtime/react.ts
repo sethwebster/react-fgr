@@ -1205,6 +1205,7 @@ interface PreparedInputs {
   inputs: Record<string, unknown>;
   parentOwner?: unknown;
   embedded?: boolean;
+  reactInputs?: boolean;
 }
 function preparedSignature(component: Function, visited = new Set<Function>()): string {
   if (visited.has(component)) return "";
@@ -1338,10 +1339,13 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
   if (!(PREPARED_VIEW in value)) return toReactNode(value, owner);
   const view = value as PreparedView;
   const props: Record<string, any> = { ...view.props };
+  let reactInputs = false;
   for (const [key, prop] of Object.entries(props)) {
     if (typeof prop === "function" && (prop as any)[RENDER_PROP]) {
+      reactInputs = true;
       props[key] = (...args: unknown[]) => preparedReactNode(prop(...args), owner);
     } else if (typeof prop === "function" && (prop as any)[JSX_PROP]) {
+      reactInputs = true;
       props[key] = preparedReactNode(prop(), owner);
     }
   }
@@ -1358,7 +1362,7 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
   if (view.kind === "component") {
     const component = view.target as (props: any) => unknown;
     if (children?.length) props.children = children.length === 1 ? children[0] : children;
-    if ((component as any)[PREPARE_COMPONENT]) return React.createElement(preparedChild(component), { key: props.key, inputs: props, parentOwner: owner });
+    if ((component as any)[PREPARE_COMPONENT]) return React.createElement(preparedChild(component), { key: props.key, inputs: props, parentOwner: owner, reactInputs });
     let Native = nativeChildren.get(component);
     if (!Native) { Native = nativeBridge(component); nativeChildren.set(component, Native); }
     return React.createElement(Native, props);
@@ -1373,11 +1377,12 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
 }
 
 /** One real React fiber for each prepared compiled instance, including keyed children. */
-function usePreparedInstance({ component, inputs, parentOwner, embedded = true, revision }: {
+function usePreparedInstance({ component, inputs, parentOwner, embedded = true, reactInputs = false, revision }: {
   component: (props: any) => unknown;
   inputs: Record<string, unknown>;
   parentOwner?: unknown;
   embedded?: boolean;
+  reactInputs?: boolean;
   revision: number;
 }) {
   const store = React.useMemo(() => {
@@ -1458,7 +1463,7 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
           state.calls.push((snapshot) => snapshot.run(register));
         }, () => withPreparedInputs(state, inputs, draft, () => (metadata[PREPARE_COMPONENT] as ComponentPreparation).setup(props)));
         state.render = setup.view;
-        if (!needsPreparation(component) && (!embedded || setup.mount)) {
+        if (!reactInputs && !needsPreparation(component) && (!embedded || setup.mount)) {
           state.native = setup.native;
           if (embedded) { state.mount = setup.mount; state.tag = setup.tag; }
         }
