@@ -2043,8 +2043,9 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
   return t.functionExpression(t.identifier(ir.name), [t.identifier(ir.propsName)], body);
 }
 
-function canMountNative(ir: ComponentIR, e: Emitter): boolean {
-  let native = !ir.reactOwnedSlot && !ir.bindings.some((binding) => binding.kind === "view-function");
+function canMountNative(ir: ComponentIR | HookIR, e: Emitter): boolean {
+  let native = !("view" in ir && ir.reactOwnedSlot) && !ir.bindings.some((binding) =>
+    binding.kind === "view-function" || (binding.kind === "hook" && binding.builtin?.helper === "useReactHook"));
   const inspect = (value: unknown): void => {
     if (!value || typeof value !== "object" || t.isNode(value)) return;
     const view = value as View;
@@ -2053,7 +2054,7 @@ function canMountNative(ir: ComponentIR, e: Emitter): boolean {
       (view.kind === "dynamic" && view.reactValue)) native = false;
     Object.values(value).forEach(inspect);
   };
-  inspect(ir.view);
+  if ("view" in ir) inspect(ir.view);
   return native;
 }
 
@@ -2332,8 +2333,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
         unit.bindings.filter((binding) => ["hook", "signal", "ref"].includes(binding.kind)).map((binding) => binding.kind === "hook" ? binding.hook : binding.kind),
         unit.effects.map((effect) => [effect.phase, unit.bindings.slice(0, effect.afterBindings).filter((binding) => ["hook", "signal", "ref"].includes(binding.kind)).length]),
       ]))),
-      t.objectProperty(t.identifier("foreign"), t.booleanLiteral(unit.bindings.some((binding) => binding.kind === "hook" && binding.builtin?.helper === "useReactHook"))),
-      t.objectProperty(t.identifier("native"), t.booleanLiteral(!("view" in unit) || canMountNative(unit, e))),
+      t.objectProperty(t.identifier("native"), t.booleanLiteral(canMountNative(unit, e))),
       t.objectProperty(t.identifier("dependencies"), thunk(t.arrayExpression(dependencies))),
     ])));
   });
