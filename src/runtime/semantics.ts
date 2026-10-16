@@ -143,10 +143,10 @@ export function useSyncExternalStore<T>(
   const value = source(adopting ? getServerSnapshot!() : getSnapshot());
   insertionEffect(() => {
     const unsubscribe = untrack(() => subscribe(() => writeSourceValue(value, getSnapshot())));
+    onCleanup(unsubscribe);
     // Recheck after subscribing: the store may have changed since preparation
     // (or since the server snapshot used while adopting markup).
     writeSourceValue(value, untrack(getSnapshot));
-    return unsubscribe;
   }, false);
   return () => readSource(value);
 }

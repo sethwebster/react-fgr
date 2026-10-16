@@ -137,6 +137,26 @@ describe("context", () => {
 });
 
 describe("useSyncExternalStore", () => {
+  it("unsubscribes when the commit-time snapshot recheck throws", () => {
+    let fail = false;
+    const listeners = new Set<() => void>();
+    let dispose!: () => void;
+    const prepared = prepareCommitEffects(() => createRoot((d) => {
+      dispose = d;
+      return useSyncExternalStore((listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }, () => {
+        if (fail) throw new Error("snapshot failed");
+        return 94;
+      });
+    }));
+    fail = true;
+    expect(prepared.commit).toThrow("snapshot failed");
+    dispose();
+    expect(listeners.size).toBe(0);
+  });
+
   it("subscribes only on commit and catches changes since preparation", () => {
     let current = 1;
     const listeners = new Set<() => void>();
