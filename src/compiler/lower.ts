@@ -406,9 +406,11 @@ function snapshotPrelude(
           // `readInput`, not a call: a prop arrives as an accessor from a
           // compiled parent and as a compact source from a bridge, and a
           // handler entry snapshot must read both.
-          t.callExpression(e.helper("readInput"), [
-            t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral"),
-          ]),
+          isHandlerProp(name)
+            ? t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral")
+            : t.callExpression(e.helper("readInput"), [
+              t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral"),
+            ]),
         ),
       ]),
     );

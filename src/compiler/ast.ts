@@ -377,8 +377,8 @@ function rewriteNode<T extends t.Node>(node: T, env: RewriteEnv, clone: boolean,
       // static reads were normalized onto this same path by the analyzer.
       const propKey = propsKeyOf(current, env.propsName, scope);
       if (propKey !== null) {
-        if (env.isHandlerProp?.(propKey)) return false;
         const snapshot = env.propSnapshots?.get(propKey);
+        if (!snapshot && env.isHandlerProp?.(propKey)) return false;
         replace(
           snapshot
             ? t.identifier(snapshot)

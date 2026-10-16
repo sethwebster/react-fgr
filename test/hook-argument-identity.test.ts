@@ -314,3 +314,35 @@ it.each(engines.flatMap(engine => ["button", "svg", "spread"].map(kind => [engin
  try{await tick(5);expect(refs).toEqual(["attach:0"]);view.click(kind==="svg"?"svg":"button");await tick(5);expect(refs).toEqual(["attach:0","detach:0","attach:1"]);}finally{view.dispose();await tick(3)}
  expect(refs).toEqual(["attach:0","detach:0","attach:1","detach:1"]);
 });
+
+it.each((["native", "react-compiler"] as const).flatMap(engine => [false, true].map(objectProps => [engine, objectProps] as const)))(
+  "retains callback props in helper snapshots (%s object=%s)", async (engine, objectProps) => {
+    const seen: Array<{get: () => () => void; callback: () => void}> = [];
+    function useSeed() { return React.useState(94)[0]; }
+    function project(first: () => void, second: () => void, seed: number) { expect(first).toBe(second); return seed; }
+    const native = engine === "native";
+    const callback = objectProps ? "props.onClick" : "onClick";
+    const count = objectProps ? "props.count" : "count";
+    const view = await setup(`
+      import {seen, project${native ? "" : ", useSeed, useProject"}} from "probe";
+      ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(first, second, seed) { const value = project(first, second, seed); return value; }` : ""}
+      function Child(${objectProps ? "props" : "{onClick, count}"}) {
+        const get = () => ${callback};
+        useLayoutEffect(() => { seen.push({get, callback: get()}); }, [${count}]);
+        return <button onClick={${callback}}>{${count}}</button>;
+      }
+      function Row() {
+        const [count, setCount] = useState(0);
+        const advance = () => setCount(count + 1);
+        const value = useProject(advance, advance, useSeed());
+        return <Child onClick={advance} count={count + value}/>;
+      }
+    `, {seen, project, useSeed, useProject: project}, engine);
+    try {
+      await tick(5); expect(view.text).toBe("94"); const first = seen.at(-1)!;
+      view.click("button"); await tick(5); expect(view.text).toBe("95");
+      expect(first.get()).toBe(first.callback);
+    } finally { view.dispose(); await tick(3); }
+  },
+);

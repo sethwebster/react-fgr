@@ -540,7 +540,7 @@ function reactiveDeps(node: t.Node, env: Env): string[] {
   for (const name of free.names) {
     if (env.accessors.has(name) || env.reactiveFunctions.has(name)) deps.push(name);
   }
-  for (const name of free.props) if (!isHandlerProp(name)) deps.push(`${env.propsName}.${name}`);
+  for (const name of free.props) deps.push(`${env.propsName}.${name}`);
   return deps;
 }
 
@@ -569,7 +569,7 @@ function snapshotTargets(node: t.Node, env: Env): SnapshotTargets {
     for (const snapshot of callee.snapshots) snapshots.add(snapshot);
     for (const snapshot of callee.propSnapshots) propSnapshots.add(snapshot);
   }
-  for (const name of free.props) if (!isHandlerProp(name)) propSnapshots.add(name);
+  for (const name of free.props) propSnapshots.add(name);
   return { snapshots: [...snapshots], propSnapshots: [...propSnapshots] };
 }
 
