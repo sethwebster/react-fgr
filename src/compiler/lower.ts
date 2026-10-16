@@ -19,7 +19,6 @@ import type {
   BranchBinding,
   ComponentIR,
   EffectIR,
-  FunctionBinding,
   HookIR,
   ModuleIR,
   PropIR,
@@ -171,7 +170,7 @@ interface LEnv {
   /** A hook's positional parameters; member value-reads off them normalize. */
   hookParams: Set<string>;
   setters: Map<string, string>;
-  functions: Map<string, FunctionBinding>;
+  capturedFunctions: Set<string>;
   propsName?: string;
   snapshots?: Map<string, string>;
   propSnapshots?: Map<string, string>;
@@ -182,7 +181,7 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), functions: new Map(), hookParams: new Set(), propsName };
+  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), capturedFunctions: new Set(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
@@ -191,7 +190,6 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const sources = new Set(env.sources);
   const inputs = new Set(env.inputs);
   const viewFunctions = new Map(env.viewFunctions);
-  const functions = new Map(env.functions);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
@@ -199,9 +197,8 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
     sources.delete(name);
     inputs.delete(name);
     viewFunctions.delete(name);
-    functions.delete(name);
   }
-  return { ...env, accessors, projections, sources, inputs, viewFunctions, functions };
+  return { ...env, accessors, projections, sources, inputs, viewFunctions };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
@@ -506,8 +503,6 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "derived": {
-      const aliasedFunction = !binding.block && t.isIdentifier(binding.expr) ? env.functions.get(binding.expr.name) : undefined;
-      if (aliasedFunction) env.functions.set(binding.name, aliasedFunction);
       const dependencyDeclarations: t.VariableDeclaration[] = [];
       const dependencyReads: t.CallExpression[] = [];
       for (const [index, dependency] of (binding.dependencies ?? []).entries()) {
@@ -524,28 +519,12 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         );
         dependencyReads.push(t.callExpression(reader, []));
       }
-      const captured = binding.argument ? snapshotPrelude(env, binding.argument.snapshots, binding.argument.propSnapshots, e) : { prelude: [], env };
-      const functions: t.VariableDeclaration[] = [];
-      const capturedEnv = binding.argument ? fork(captured.env, [], [...env.functions.keys()]) : captured.env;
-      if (binding.argument) {
-        // Local helpers must close over this render too, including helpers they call.
-        const seen = new Set<string>();
-        const captureFunctions = (node: t.Node): void => {
-          for (const name of freeIdentifiers(node).names) {
-            const fn = env.functions.get(name);
-            if (!fn || seen.has(name) || (!fn.snapshots.length && !fn.propSnapshots.length)) continue;
-            seen.add(name);
-            captureFunctions(fn.name === name ? fn.fn : t.identifier(fn.name));
-            functions.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), fn.name === name
-              ? emitImperative(fn.fn, [], [], capturedEnv, e) : t.identifier(fn.name))]));
-          }
-        };
-        captureFunctions(binding.expr);
-      }
+      const captured = binding.argument ? snapshotPrelude(env, [...freeIdentifiers(binding.expr).names].filter(name => env.accessors.has(name)), binding.argument.propSnapshots, e) : { prelude: [], env };
+      const capturedEnv = captured.env;
       let body = binding.block ? expr(binding.block, capturedEnv, e) : expr(binding.expr, capturedEnv, e);
-      if (captured.prelude.length || functions.length) {
+      if (captured.prelude.length) {
         body = blockOf(body as t.BlockStatement | t.Expression);
-        body.body.unshift(...captured.prelude, ...functions);
+        body.body.unshift(...captured.prelude);
       }
       if (dependencyReads.length) {
         if (body.type === "BlockStatement") {
@@ -587,9 +566,20 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       ];
 
     case "function": {
-      env.functions.set(binding.name, binding);
-      const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
-      return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
+      if (!env.capturedFunctions.has(binding.name)) {
+        const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
+        return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
+      }
+      const snapshots = [...freeIdentifiers(binding.fn).names].filter(name => env.accessors.has(name));
+      const captured = snapshotPrelude(env, snapshots, binding.propSnapshots, e);
+      const fn = emitImperative(binding.fn, [], [], captured.env, e);
+      const value = t.callExpression(e.helper("prepareHookArgument"), [
+        t.arrowFunctionExpression([], t.blockStatement([...captured.prelude, t.returnStatement(fn)])),
+        thunk(t.arrayExpression(captured.prelude.map(statement => statement.declarations[0].init as t.Expression))),
+        t.booleanLiteral(true),
+      ]);
+      env.accessors.add(binding.name);
+      return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), value)])];
     }
 
     case "view-function": {
@@ -2017,9 +2007,32 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
   return statements;
 }
 
+/** A captured helper has one declaration-owned value, shared by every consumer. */
+function capturedFunctions(ir: ComponentIR | HookIR): Set<string> {
+  const bindings = new Map(ir.bindings.flatMap(binding =>
+    binding.kind === "function" || binding.kind === "derived" ? [[binding.name, binding] as const] : []));
+  const captured = new Set<string>();
+  const visit = (node: t.Node): void => {
+    for (const name of freeIdentifiers(node).names) {
+      if (captured.has(name)) continue;
+      const binding = bindings.get(name);
+      if (binding?.kind === "function") {
+        captured.add(name);
+        visit(binding.fn);
+      } else if (binding?.kind === "derived" && t.isIdentifier(binding.expr)) {
+        captured.add(name);
+        visit(binding.expr);
+      }
+    }
+  };
+  for (const binding of ir.bindings) if (binding.kind === "derived" && binding.argument) visit(binding.expr);
+  return captured;
+}
+
 /** Bindings and effects must be emitted before the tail, so the env is complete when it runs. */
 function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   const statements: t.Statement[] = [];
+  env.capturedFunctions = capturedFunctions(ir);
   for (const binding of ir.bindings) {
     if (binding.kind === "view-function") env.viewFunctions.set(binding.name, e.fresh(`_$${binding.name}`));
   }
@@ -2359,8 +2372,9 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
       Object.values(value).forEach(collect);
     };
     collect(unit);
+    const captured = capturedFunctions(unit);
     const hasHookSlot = (binding: Binding) => ["hook", "signal", "ref"].includes(binding.kind) ||
-      (binding.kind === "derived" && !!binding.argument && binding.memoized);
+      (binding.kind === "function" && captured.has(binding.name)) || (binding.kind === "derived" && !!binding.argument && binding.memoized);
     return t.expressionStatement(t.assignmentExpression("=", t.memberExpression(
       t.identifier(unit.name), t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.prepare")]), true,
     ), t.objectExpression([
