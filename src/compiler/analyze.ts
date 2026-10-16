@@ -3345,10 +3345,16 @@ function analyzeDeclarator(
             return argument;
           }
           const deps = reactiveDeps(argument, env);
+          let memoized = shouldMemoize(argument, 1);
+          if (!memoized) walk(argument, { enter(node, parent, key, _replace, scope) {
+            if (t.isFunction(node)) { memoized = true; return false; }
+            if (t.isIdentifier(node) && !scope.has(node.name) && isReferencePosition(node, parent, key) && env.reactiveFunctions.has(node.name)) memoized = true;
+          } });
+          const captured = snapshotTargets(argument, env);
+          captured.snapshots = captured.snapshots.filter(name => !env.reactiveFunctions.has(name));
           bindings.push({
-            kind: "derived", name, expr: argument, block: null, deps,
-            memoized: shouldMemoize(argument, 1) || t.isFunction(argument) || deps.length > 0,
-            explicit: false, argument: snapshotTargets(argument, env),
+            kind: "derived", name, expr: argument, block: null, deps, memoized,
+            explicit: false, argument: captured,
           });
           env.accessors.add(name);
         }
@@ -3563,6 +3569,11 @@ function analyzeDeclarator(
     }
     declarePropsObjectDestructure(declarator.id, bindings, ctx, useCounts);
     return;
+  }
+
+  if (declarator.id.type === "Identifier" && init.type === "Identifier") {
+    const captured = env.reactiveFunctions.get(init.name);
+    if (captured) env.reactiveFunctions.set(declarator.id.name, captured);
   }
 
   const deps = reactiveDeps(init, env);

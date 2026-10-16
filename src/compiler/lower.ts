@@ -8,7 +8,7 @@
  */
 
 import * as t from "@babel/types";
-import { isReferencePosition, patternNames, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
+import { freeIdentifiers, isReferencePosition, patternNames, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
 import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
@@ -19,6 +19,7 @@ import type {
   BranchBinding,
   ComponentIR,
   EffectIR,
+  FunctionBinding,
   HookIR,
   ModuleIR,
   PropIR,
@@ -170,6 +171,7 @@ interface LEnv {
   /** A hook's positional parameters; member value-reads off them normalize. */
   hookParams: Set<string>;
   setters: Map<string, string>;
+  functions: Map<string, FunctionBinding>;
   propsName?: string;
   snapshots?: Map<string, string>;
   propSnapshots?: Map<string, string>;
@@ -180,7 +182,7 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
+  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), functions: new Map(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
@@ -189,6 +191,7 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const sources = new Set(env.sources);
   const inputs = new Set(env.inputs);
   const viewFunctions = new Map(env.viewFunctions);
+  const functions = new Map(env.functions);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
@@ -196,8 +199,9 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
     sources.delete(name);
     inputs.delete(name);
     viewFunctions.delete(name);
+    functions.delete(name);
   }
-  return { ...env, accessors, projections, sources, inputs, viewFunctions };
+  return { ...env, accessors, projections, sources, inputs, viewFunctions, functions };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
@@ -502,6 +506,8 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "derived": {
+      const aliasedFunction = !binding.block && t.isIdentifier(binding.expr) ? env.functions.get(binding.expr.name) : undefined;
+      if (aliasedFunction) env.functions.set(binding.name, aliasedFunction);
       const dependencyDeclarations: t.VariableDeclaration[] = [];
       const dependencyReads: t.CallExpression[] = [];
       for (const [index, dependency] of (binding.dependencies ?? []).entries()) {
@@ -519,10 +525,27 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         dependencyReads.push(t.callExpression(reader, []));
       }
       const captured = binding.argument ? snapshotPrelude(env, binding.argument.snapshots, binding.argument.propSnapshots, e) : { prelude: [], env };
-      let body = binding.block ? expr(binding.block, captured.env, e) : expr(binding.expr, captured.env, e);
-      if (captured.prelude.length) {
+      const functions: t.VariableDeclaration[] = [];
+      const capturedEnv = binding.argument ? fork(captured.env, [], [...env.functions.keys()]) : captured.env;
+      if (binding.argument) {
+        // Local helpers must close over this render too, including helpers they call.
+        const seen = new Set<string>();
+        const captureFunctions = (node: t.Node): void => {
+          for (const name of freeIdentifiers(node).names) {
+            const fn = env.functions.get(name);
+            if (!fn || seen.has(name) || (!fn.snapshots.length && !fn.propSnapshots.length)) continue;
+            seen.add(name);
+            captureFunctions(fn.name === name ? fn.fn : t.identifier(fn.name));
+            functions.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), fn.name === name
+              ? emitImperative(fn.fn, [], [], capturedEnv, e) : t.identifier(fn.name))]));
+          }
+        };
+        captureFunctions(binding.expr);
+      }
+      let body = binding.block ? expr(binding.block, capturedEnv, e) : expr(binding.expr, capturedEnv, e);
+      if (captured.prelude.length || functions.length) {
         body = blockOf(body as t.BlockStatement | t.Expression);
-        body.body.unshift(...captured.prelude);
+        body.body.unshift(...captured.prelude, ...functions);
       }
       if (dependencyReads.length) {
         if (body.type === "BlockStatement") {
@@ -564,6 +587,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       ];
 
     case "function": {
+      env.functions.set(binding.name, binding);
       const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
       return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
     }

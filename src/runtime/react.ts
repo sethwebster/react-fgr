@@ -1175,11 +1175,17 @@ registerComponentPreparation((component, props) => {
 
 type RenderSnapshot = ReturnType<typeof prepareSourceSnapshot>;
 let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void>; foreign: boolean } | null = null;
+function prepareHookCall<T>(read: () => T, dependencies: () => unknown[], equals?: false): Accessor<T> {
+  const result = source(read(), {equals});
+  preparingHooks!.arguments.push(dependencies);
+  preparingHooks!.calls.push((snapshot) => snapshot.set(result, snapshot.run(read)));
+  return () => readSource(result);
+}
 registerHookArgumentPreparation((read, dependencies, memoized) => {
   if (!preparingHooks?.foreign) return null;
   // React Compiler compares captures with ===; useMemo uses Object.is.
-  return useReactHook((values: unknown[]) => memoized
-    ? React.useMemo(read, values.map(value => value !== value ? {} : value === 0 ? 0 : value))
+  return prepareHookCall(() => memoized
+    ? React.useMemo(read, dependencies().map(value => value !== value ? {} : value === 0 ? 0 : value))
     : read(), dependencies);
 });
 
@@ -2130,11 +2136,7 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
   }
   if (preparingHooks) {
     const readArgs = () => args.map((arg) => typeof arg === "function" && arg.length === 0 ? arg() : arg);
-    const value = hook(...readArgs());
-    const result = source<unknown>(value, { equals: false });
-    preparingHooks.arguments.push(readArgs);
-    preparingHooks.calls.push((snapshot) => snapshot.set(result, snapshot.run(() => hook(...readArgs()))));
-    return () => readSource(result) as T;
+    return prepareHookCall(() => hook(...readArgs()), readArgs, false);
   }
   hookIslands++;
   onCleanup(() => hookIslands--);

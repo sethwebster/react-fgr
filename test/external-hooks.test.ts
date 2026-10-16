@@ -125,7 +125,7 @@ describe("hook islands (unknown foreign hooks)", () => {
     } finally {view.dispose(); await tick(3);}
   });
 
-  it("evaluates a getter argument once before its nested hook on every render", async () => {
+  it.each(["probe.value", "count + probe.value"])("evaluates %s once before its nested hook on every render", async (argument) => {
     const trace: string[] = [];
     let reads = 0;
     let advance!: () => void;
@@ -139,7 +139,7 @@ describe("hook islands (unknown foreign hooks)", () => {
     function useProject(value: number, seed: number) { trace.push(`outer:${value}`); return value + seed; }
     const {exports} = await buildWithModules(`
       import {probe, useSeed, useProject} from "probe";
-      function Row() { const value = useProject(probe.value, useSeed()); return <p>{value}</p>; }
+      function Row() { const [count] = useState(0); const value = useProject(${argument}, useSeed()); return <p>{value}</p>; }
     `, {probe: {probe, useSeed, useProject}});
     const view = mount(exports.Row);
     try {
@@ -150,7 +150,7 @@ describe("hook islands (unknown foreign hooks)", () => {
     } finally {view.dispose(); await tick(3);}
   });
 
-  it.each(["object", "array", "callback", "conditional"])("retains %s identity for unchanged foreign captures", async (kind) => {
+  it.each(["object", "array", "callback", "conditional", "static conditional"])("retains %s identity for unchanged foreign captures", async (kind) => {
     const seen: unknown[] = [];
     let advance!: () => void;
     function useCount() { return React.useState(0)[0]; }
@@ -163,11 +163,11 @@ describe("hook islands (unknown foreign hooks)", () => {
       seen.push(options);
       return React.useMemo(() => (typeof options === "function" ? options : Array.isArray(options) ? options[0] : options.read)() + seed, [options, seed]);
     }
-    const argument = kind === "object" ? "{read: () => count}" : kind === "array" ? "[() => count]" : kind === "callback" ? "() => count" : "count ? () => count : () => count";
+    const argument = kind === "object" ? "{read: () => count}" : kind === "array" ? "[() => count]" : kind === "callback" ? "() => count" : kind === "conditional" ? "count ? () => count : () => count" : "flag ? () => 0 : () => 1";
     const {exports} = await buildWithModules(`
-      import {useCount, useSeed, useProject} from "probe";
+      import {flag, useCount, useSeed, useProject} from "probe";
       function Row() { const count = useCount(); const value = useProject(${argument}, useSeed()); return <p>{value}</p>; }
-    `, {probe: {useCount, useSeed, useProject}});
+    `, {probe: {flag: true, useCount, useSeed, useProject}});
     const view = mount(exports.Row);
     try {
       await tick(5); const first = seen.at(-1);
@@ -290,6 +290,74 @@ describe("hook islands (unknown foreign hooks)", () => {
     `);
     expect(report.find(unit => unit.name === "Row")?.mode).toBe("bailout");
     expect(diagnostics.map(diagnostic => diagnostic.code)).toContain("react-value-position");
+  });
+
+  it.each([
+    "{read: () => readCount()}", "[() => readCount()]", "() => readCount()",
+    "{read: readCount}", "[readCount]", "readCount",
+  ].flatMap(argument => [argument, argument.replaceAll("readCount", "alias")])
+    .flatMap(argument => [false, true].map(native => [argument, native] as const)))("captures local helpers in %s (native=%s)", async (argument, native) => {
+    type Options = (() => number) | {read: () => number} | [() => number];
+    const seen: Options[] = [];
+    const read = (options: Options) => (typeof options === "function" ? options : Array.isArray(options) ? options[0] : options.read)();
+    const project = (options: Options, seed: number) => { seen.push(options); return read(options) + seed; };
+    function useSeed() { return React.useState(94)[0]; }
+    function useProject(options: Options, seed: number) { return React.useMemo(() => project(options, seed), [options, seed]); }
+    const {exports} = await buildWithModules(`
+      import {project${native ? "" : ", useSeed, useProject"}} from "probe";
+      ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(options, seed) { const value = project(options, seed); return value; }` : ""}
+      function Row() {
+        const [count, setCount] = useState(0);
+        const [other, setOther] = useState(0);
+        const inner = () => count;
+        const readCount = () => inner();
+        const firstAlias = readCount;
+        const alias = firstAlias;
+        const value = useProject(${argument}, useSeed());
+        return <section><button id="count" onClick={() => setCount(count + 1)}>{value}</button><button id="other" onClick={() => setOther(other + 1)}>{other}</button></section>;
+      }
+    `, {probe: {project, useSeed, useProject}});
+    const view = mount(exports.Row);
+    try {
+      await tick(5); const first = seen.at(-1)!;
+      view.click("#count"); await tick(5);
+      expect(view.find("#count").textContent).toBe("95"); expect(read(first)).toBe(0);
+      const second = seen.at(-1)!; expect(second).not.toBe(first);
+      view.click("#other"); await tick(5);
+      expect(seen.at(-1)).toBe(second); expect(read(second)).toBe(1);
+    } finally {view.dispose(); await tick(3);}
+  });
+
+  it("keeps compiled outer memos and effects stable across foreign seed updates", async () => {
+    let advance!: () => void;
+    let creates = 0;
+    const seen: object[] = [];
+    function useSeed() {
+      const [seed, setSeed] = React.useState(94);
+      advance = () => setSeed(seed + 1);
+      return seed;
+    }
+    const make = (options: {read: () => number}) => { creates++; return {value: options.read()}; };
+    const {exports} = await buildWithModules(`
+      import {useSeed, make, seen} from "probe";
+      function useProject(options, seed) {
+        const projection = useMemo(() => make(options), [options]);
+        useLayoutEffect(() => { seen.push(projection); }, [projection]);
+        return {projection};
+      }
+      function Row() {
+        const [count] = useState(0);
+        const {projection} = useProject({read: () => count}, useSeed());
+        return <p>{projection.value}</p>;
+      }
+    `, {probe: {useSeed, make, seen}});
+    const view = mount(exports.Row);
+    try {
+      await tick(5); const first = seen.at(-1)!; expect(creates).toBe(1);
+      advance(); await tick(5);
+      expect(creates).toBe(1); expect(seen).toEqual([first]); expect(view.text).toBe("0");
+    } finally {view.dispose(); await tick(3);}
   });
 
   it("preserves argument order and later plain bindings around a nested hook", async () => {
