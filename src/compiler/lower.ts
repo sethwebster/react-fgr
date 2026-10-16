@@ -1449,8 +1449,9 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, isl
   if (compactInput && !e.preparing && prop.handler && prop.deps.length && !t.isFunction(prop.value)) {
     return t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(expr(prop.value, env, e))]));
   }
-  if (prop.name === "ref") {
-    const value = expr(prop.value, env, e);
+  if (prop.name === "ref" && (e.preparing || (!compactInput && !island))) {
+    const value = t.isFunctionExpression(prop.value) || t.isArrowFunctionExpression(prop.value)
+      ? emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e) : expr(prop.value, env, e);
     return !e.preparing && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)
       ? t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(value)]))
       : t.objectProperty(propKey(prop.name), value);
@@ -1520,6 +1521,7 @@ function emitSpreadSegments(
   e: Emitter,
   compactInput: boolean,
   skip?: (prop: PropIR) => boolean,
+  island = false,
 ): t.Expression[] {
   const segments: t.Expression[] = [];
   let current: Array<t.ObjectProperty | t.ObjectMethod> = [];
@@ -1536,7 +1538,7 @@ function emitSpreadSegments(
       segments.push(prop.spread === "record" ? (prop.value as t.Expression) : thunk(expr(prop.value, env, e)));
       continue;
     }
-    current.push(emitProp(prop, env, e, compactInput));
+    current.push(emitProp(prop, env, e, compactInput, island));
   }
   flush();
   return segments;
@@ -1790,7 +1792,7 @@ function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Exp
       const propsValue = hasSpread
         ? t.callExpression(e.helper("mergeProps"), [
             t.arrayExpression([
-              ...emitSpreadSegments(view.props, env, e, compactInput),
+              ...emitSpreadSegments(view.props, env, e, compactInput, undefined, !!isIsland),
               ...(childrenProperty ? [t.objectExpression([childrenProperty])] : []),
             ]),
           ])
@@ -1816,7 +1818,7 @@ function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Exp
       // the created node through `spreadProps`, the island arm hands it to
       // React through the ordinary island machinery.
       const hasSpread = view.props.some((prop) => prop.spread);
-      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, false));
+      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, false, true));
       let childrenProperty: t.ObjectProperty | null = null;
       if (view.children.length) {
         const children = emitChildren(view.children, env, e);
@@ -1834,7 +1836,7 @@ function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Exp
       const propsValue = hasSpread
         ? t.callExpression(e.helper("mergeProps"), [
             t.arrayExpression([
-              ...emitSpreadSegments(view.props, env, e, false),
+              ...emitSpreadSegments(view.props, env, e, false, undefined, true),
               ...(childrenProperty ? [t.objectExpression([childrenProperty])] : []),
             ]),
           ])

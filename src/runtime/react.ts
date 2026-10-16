@@ -467,7 +467,9 @@ export function dynamicTag(tag: Accessor<unknown>, props: Record<string, any>, s
     return untrack(() => {
       if (typeof value === "string") {
         const el = claimedElement(value, svg);
-        spreadProps(el, [props]);
+        spreadProps(el, [new Proxy(props, {
+          get: (target, key) => key === "ref" ? readInput(target.ref) : Reflect.get(target, key),
+        })]);
         const children = props.children;
         if (children != null) insert(el, children as Child);
         return el;
@@ -1169,7 +1171,7 @@ registerComponentPreparation((component, props) => {
   return island(PreparedCall, {
     component: () => component,
     parentOwner: () => parentOwner,
-    inputs: () => Object.fromEntries(Object.keys(props).map((key) => [key, isHandler(key) || key === "ref" || key === "children" ? props[key] : readInput(props[key])])),
+    inputs: () => Object.fromEntries(Object.keys(props).map((key) => [key, isHandler(key) || key === "children" ? props[key] : readInput(props[key])])),
   });
 });
 

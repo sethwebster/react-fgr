@@ -1094,10 +1094,11 @@ export function mergeProps(segments: SpreadSegment[], resolveChildren = false): 
       if (typeof key !== "string") return undefined;
       // Native children and refs retain their input protocol. Prepared views
       // resolve record children once; expression-spread functions stay data.
-      if (key === "children" || key === "ref") {
+      if (key === "ref" && resolveChildren) return resolve(key)?.value;
+      if (key === "children") {
         const hit = resolve(key);
         if (!hit) return undefined;
-        if (key === "ref" || !resolveChildren || !hit.record) return hit.value;
+        if (!resolveChildren || !hit.record) return hit.value;
         const value = hit.value;
         const marked = typeof value === "function" && ((value as any)[JSX_PROP] || (value as any)[RENDER_PROP]);
         return marked ? value : readInput(value);

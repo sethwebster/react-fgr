@@ -14,10 +14,10 @@ const reactCompiler = require("babel-plugin-react-compiler");
 const compilerRuntime = require("react/compiler-runtime");
 const engines = ["native", "prepared", "react-compiler"] as const;
 type Engine = typeof engines[number];
-async function setup(source: string, probe: Record<string, unknown>, engine: Engine, reactCompilerBailout = false) {
+async function setup(source: string, probe: Record<string, unknown>, engine: Engine, reactCompilerBailout = false, initialProps: Record<string, unknown> = {}) {
   if (engine !== "react-compiler") return mount((await buildWithModules(source, {
     probe
-  })).exports.Row);
+  })).exports.Row, Object.fromEntries(Object.entries(initialProps).map(([key, value]) => [key, /^on[A-Z]/.test(key) ? value : () => value])));
   const {
     code
   } = transformSync(`import {useState, useLayoutEffect} from "react";${source}`, {
@@ -43,7 +43,7 @@ async function setup(source: string, probe: Record<string, unknown>, engine: Eng
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  root.render(React.createElement(Row));
+  root.render(React.createElement(Row, initialProps));
   return {
     get text() {
       return container.textContent;
@@ -608,3 +608,48 @@ it.each(engines)("updates effect event callback props without resubscribing (%s)
  function Row(){const[amount,setAmount]=useState(0);const onChange=()=>{calls.push(amount)};const value=useProject(onChange,onChange,useSeed());return <section><button onClick={()=>setAmount(amount+1)}>{amount+value}</button><Child onChange={onChange}/></section>;}`,{calls,register,project,useSeed,useProject:project},engine);
  try{await tick(5);invoke();expect(calls).toEqual([0]);view.click("button");await tick(5);invoke();expect(calls).toEqual([0,1]);expect(setups).toBe(1);}finally{view.dispose();await tick(3)}
 });
+
+it.each(engines.flatMap(engine => [false, true].flatMap(foreign => [false, true].flatMap(spread => [false, true].map(inline => [engine, foreign, spread, inline] as const)))))(
+  "forwards callback refs through component inputs (%s foreign=%s spread=%s inline=%s)", async (engine, foreign, spread, inline) => {
+    const refs: string[] = [];
+    function useSeed() { return React.useState(94)[0]; }
+    function project(first: unknown, second: unknown, seed: number) { expect(first).toBe(second); return seed; }
+    function Foreign({ref, onClick, value}: any) { return React.createElement("button", {ref, onClick}, value); }
+    const native = engine === "native";
+    const target = foreign ? "Foreign" : "Leaf";
+    const forwarded = spread ? "{...{ref: props.ref, onClick: props.onClick, value: props.value}}" : "ref={props.ref} onClick={props.onClick} value={props.value}";
+    const ref = inline ? "node => { refs.push((node ? 'attach:' : 'detach:') + count); }" : "attach";
+    const view = await setup(`
+      import {refs, project, Foreign${native ? "" : ", useSeed, useProject"}} from "probe";
+      ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(first, second, seed) { const value = project(first, second, seed); return value; }` : ""}
+      function Leaf({ref, onClick, value}) { return <button ref={ref} onClick={onClick}>{value}</button>; }
+      function Forward(props) { return <${target} ${forwarded}/>; }
+      function Row() {
+        const [count, setCount] = useState(0);
+        const attach = node => { refs.push((node ? "attach:" : "detach:") + count); };
+        const value = useProject(attach, attach, useSeed());
+        return <Forward ref={${ref}} onClick={() => setCount(count + 1)} value={count + value}/>;
+      }
+    `, {refs, project, Foreign, useSeed, useProject: project}, engine);
+    try {
+      await tick(5); expect(view.text).toBe("94"); expect(refs).toEqual(["attach:0"]);
+      if (!inline) {
+        view.click("button"); await tick(5); expect(view.text).toBe("95");
+        expect(refs).toEqual(["attach:0", "detach:0", "attach:1"]);
+      }
+    } finally { view.dispose(); await tick(3); }
+    expect(refs).toEqual(inline ? ["attach:0", "detach:0"] : ["attach:0", "detach:0", "attach:1", "detach:1"]);
+  },
+);
+
+it.each(["prepared", "react-compiler"] as const)("unwraps a callback ref entering a prepared root (%s)", async engine => {
+  const refs: boolean[] = [];
+  const attach = (node: Element | null) => { refs.push(!!node); };
+  function useSeed() { return React.useState(94)[0]; }
+  const view = await setup(`import {useSeed} from "probe";function Row({ref}) {const seed = useSeed();return <button ref={ref}>{seed}</button>;}`, {useSeed}, engine, false, {ref: attach});
+  try { await tick(5); expect(view.text).toBe("94"); expect(refs).toEqual([true]); }
+  finally { view.dispose(); await tick(3); }
+  expect(refs).toEqual([true, false]);
+});
+
