@@ -726,7 +726,7 @@ type TplOp =
   | { kind: "bind"; path: number[]; name: string; value: t.Expression }
   | { kind: "set"; path: number[]; name: string; value: t.Expression }
   | { kind: "event"; path: number[]; event: string; reactName: string; capture: boolean; handler: t.Expression }
-  | { kind: "ref"; path: number[]; value: t.Expression }
+  | { kind: "ref"; path: number[]; value: t.Expression; reactive: boolean }
   | { kind: "formAction"; path: number[]; name: string; value: t.Expression }
   | { kind: "spread"; path: number[]; segments: t.Expression[]; children: boolean; explicitChildren: boolean }
   | {
@@ -888,7 +888,8 @@ function serializeElement(
       continue;
     }
     if (prop.name === "ref") {
-      plan.ops.push({ kind: "ref", path, value: expr(prop.value, env, e) });
+      plan.ops.push({ kind: "ref", path, value: expr(prop.value, env, e),
+        reactive: prop.value.type === "Identifier" && env.accessors.has(prop.value.name) });
       continue;
     }
     if (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null) {
@@ -1310,7 +1311,7 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter, host?: t.Identifier)
       }
       case "ref": {
         const statement = t.expressionStatement(
-          t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value]),
+          t.callExpression(e.helper(op.reactive ? "bindRef" : "applyRef"), [nodeRef(op.path), op.reactive ? thunk(op.value) : op.value]),
         );
         let last = opIndex;
         for (let index = opIndex + 1; index < plan.ops.length; index++) {
@@ -1446,7 +1447,12 @@ function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, isl
   if (compactInput && !e.preparing && prop.handler && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)) {
     return t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(expr(prop.value, env, e))]));
   }
-  if (e.preparing && prop.name === "ref") return t.objectProperty(propKey(prop.name), expr(prop.value, env, e));
+  if (prop.name === "ref") {
+    const value = expr(prop.value, env, e);
+    return !e.preparing && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)
+      ? t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(value)]))
+      : t.objectProperty(propKey(prop.name), value);
+  }
   let value: t.Expression;
   if (prop.jsxView) {
     // A JSX-valued prop is a view, not data: wrapped so a React island can
@@ -1677,9 +1683,10 @@ function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Exp
       // own helper, not as attributes.
       const actions = view.props.filter((prop) => isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null);
       const hasSpread = view.props.some((prop) => prop.spread);
+      const reactiveRef = !hasSpread ? view.props.find(prop => prop.name === "ref" && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)) : undefined;
       const props = hasSpread
         ? []
-        : view.props.filter((prop) => !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
+        : view.props.filter((prop) => prop !== reactiveRef && !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
       const children = emitChildren(view.children, env, e);
       const args: t.Expression[] = [host ?? t.stringLiteral(view.tag)];
       if (props.length || children.length) args.push(props.length ? t.objectExpression(props) : t.nullLiteral());
@@ -1688,7 +1695,7 @@ function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Exp
         args.push(t.booleanLiteral(true));
       }
       const call = t.callExpression(e.helper(host ? "build" : view.namespace === "svg" ? "svg" : "h"), args);
-      if (!actions.length && !hasSpread) return call;
+      if (!actions.length && !hasSpread && !reactiveRef) return call;
       const element = t.identifier(e.local("_$el"));
       return t.callExpression(
         t.arrowFunctionExpression(
@@ -1712,6 +1719,7 @@ function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Exp
                   ),
                 ]
               : []),
+            ...(reactiveRef ? [t.expressionStatement(t.callExpression(e.helper("bindRef"), [element, thunk(expr(reactiveRef.value, env, e))]))] : []),
             ...actions.map((prop) =>
               t.expressionStatement(
                 t.callExpression(e.helper("formAction"), [

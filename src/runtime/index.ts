@@ -80,6 +80,7 @@ export {
   bindProp,
   applyProp,
   applyRef,
+  bindRef,
   hostSlot,
   setNodeHidden,
   restProps,

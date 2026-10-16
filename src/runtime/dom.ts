@@ -651,6 +651,12 @@ export function applyProp(el: Element, key: string, value: unknown): void {
   setProp(el, key, value);
 }
 
+/** Reattach a reactive ref only when its actual callback or box changes. */
+export function bindRef(el: Element, read: () => unknown): void {
+  const ref = computed(read);
+  effectOwned(() => applyRef(el, ref()));
+}
+
 /** Ref attachment: callback refs and box refs both work. */
 export function applyRef(el: Element, ref: unknown): void {
   if (typeof (el as any).setReactRef === "function") {
@@ -1143,11 +1149,7 @@ export function spreadProps(
   let childSource: Source<Child> | null = null;
   const spreadOwner = materializeChildren ? getOwner() : null;
 
-  // The ref attaches once, at setup, like the static ref op. It is resolved
-  // outside the reconcile effect: `applyRef` registers its cleanup with the
-  // owning scope, and a tracked resolution would re-run — and detach — it on
-  // every spread change.
-  const ref = untrack(() => {
+  bindRef(el, () => {
     for (let index = segments.length - 1; index >= 0; index--) {
       const segment = segments[index];
       const object = typeof segment === "function" ? segment() : segment;
@@ -1155,7 +1157,6 @@ export function spreadProps(
     }
     return undefined;
   });
-  if (ref != null) applyRef(el, ref);
 
   effectOwned(() => {
     const merged = new Map<string, unknown>();
