@@ -84,7 +84,14 @@ export function registerHookArgumentPreparation(prepare: ArgumentPreparation): v
 export function prepareHookArgument<T>(read: () => T, dependencies: () => unknown[], memoized: boolean): () => T {
   const prepared = prepareArgument?.(read, dependencies, memoized);
   if (prepared) return prepared as () => T;
-  const result = computed(read);
+  let cached: { dependencies: unknown[]; value: T } | undefined;
+  const result = computed(() => {
+    const next = dependencies();
+    if (!memoized || !cached || next.some((value, index) => value !== cached!.dependencies[index])) {
+      cached = { dependencies: next, value: read() };
+    }
+    return cached.value;
+  });
   result();
   return result;
 }

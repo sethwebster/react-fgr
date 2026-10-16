@@ -253,3 +253,12 @@ it.each(engines.flatMap(engine => ["recursive arrow", "recursive declaration", "
  function Row(){const[count,setCount]=useState(0);${helpers}const value=useProject(readCount,readCount,useSeed());return <button onClick={()=>setCount(count+1)}>{value}</button>;}`,{project,useSeed,useProject:project},engine,kind==="recursive declaration");
  try{await tick(5);expect(view.text).toBe("94");const first=seen.at(-1)!;view.click("button");await tick(5);expect(view.text).toBe("95");if(kind!=="forward")expect(first()).toBe(0);}finally{view.dispose();await tick(3)}
 });
+
+it.each(engines)("preserves strict native captures (%s)",async engine=>{
+ const seen:Array<()=>number>=[];function useSeed(){return React.useState(94)[0]}
+ function project(first:()=>number,second:()=>number,seed:number){expect(first).toBe(second);seen.push(first);return seed;}
+ const native=engine==="native";
+ const view=await setup(`import {project${native?"":",useSeed,useProject"}} from "probe";${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
+ function Row(){const[count,setCount]=useState(-0);const readCount=()=>count;const value=useProject(readCount,readCount,useSeed());return <button onClick={()=>setCount(0)}>{value}</button>;}`,{project,useSeed,useProject:project},engine);
+ try{await tick(5);const first=seen.at(-1)!;view.click("button");await tick(5);expect(seen.at(-1)).toBe(first);}finally{view.dispose();await tick(3)}
+});
