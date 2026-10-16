@@ -39,8 +39,7 @@
   "dependencies": {
     "@babel/generator": "^7.26.0",
     "@babel/parser": "^7.26.0",
-    "@babel/types": "^7.26.0",
-    "react-refresh": "^0.17.0"
+    "@babel/types": "^7.26.0"
   },
   "devDependencies": {
     "@radix-ui/react-dialog": "^1.1.23",
@@ -69,6 +68,7 @@
     "react-hot-toast": "^2.6.0",
     "react-i18next": "^17.0.11",
     "react-redux": "^9.3.0",
+    "react-refresh": "^0.17.0",
     "react-router-dom": "^7.18.2",
     "react-select": "^5.10.2",
     "react-use": "^17.6.1",
@@ -90,13 +90,17 @@
   ],
   "peerDependencies": {
     "react": ">=18",
-    "react-dom": ">=18"
+    "react-dom": ">=18",
+    "react-refresh": "^0.17.0"
   },
   "peerDependenciesMeta": {
     "react": {
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "react-refresh": {
       "optional": true
     }
   }

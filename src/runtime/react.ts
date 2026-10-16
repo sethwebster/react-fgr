@@ -1220,7 +1220,7 @@ function withPreparedInputs<T>(state: PreparedInstanceState, inputs: Record<stri
 
 let preparedRefresh: RefreshRuntime | null = null;
 /** Installed by the development server, never by a production import. */
-export function registerPreparedRefresh(runtime: RefreshRuntime): void {
+export function registerPreparedRefresh(runtime: RefreshRuntime | null): void {
   preparedRefresh = runtime;
 }
 
@@ -1259,14 +1259,20 @@ function preparedChild(component: (props: any) => unknown) {
       return PreparedRender;
     };
     let Render = renderer();
-    const subscribe = () => subscribeHotExport(component, () => {
+    const subscribe = (notify: () => void) => subscribeHotExport(component, () => {
       const next = hotExportRevision(component);
       if (revision !== next) {
         revision = next;
         Render = renderer();
         // Refresh retains the real instance fiber and its React descendants,
         // while replaying hook Effects as on an ordinary React source edit.
-        preparedRefresh!.performReactRefresh();
+        if (preparedRefresh) preparedRefresh.performReactRefresh();
+      }
+      if (!preparedRefresh) {
+        // Remount before releasing graph work queued by insertion effects.
+        const release = holdFlush();
+        try { flushSync(notify); }
+        finally { release(); }
       }
     });
     Child = function PreparedChild(props) {
