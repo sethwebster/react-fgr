@@ -1182,7 +1182,6 @@ interface PreparedInstanceState {
   latest: Record<string, unknown>;
   commit: () => void;
   dispose: () => void;
-  retained: boolean;
   publishing: boolean;
   revision: number;
 }
@@ -1369,7 +1368,7 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
     const sources = new Map<string, Source<unknown>>();
     const state: PreparedInstanceState = {
       render: () => null, owner: null, calls: [], sources, keys: source(0), latest: inputs,
-      commit: () => {}, dispose: () => {}, retained: false, publishing: false, revision,
+      commit: () => {}, dispose: () => {}, publishing: false, revision,
     };
     const handlers = new Map<string, Function>();
     const activeInputs = () => preparingInputs?.state === state ? preparingInputs.inputs : state.latest;
@@ -1439,10 +1438,11 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
   }
   const state = current;
   // Refs belong to the host nodes below this fiber; React attaches them before these effects.
-  React.useLayoutEffect(() => { state.retained = true; state.commit(); return () => {
-    state.retained = false;
-    queueMicrotask(() => { if (!state.retained) state.dispose(); });
-  }; }, [state]);
+  // Suspense disconnects layout effects while retaining the fiber. Insertion
+  // cleanup owns final disposal, after React has run its own effect cleanups.
+  // Native host refs already disconnect/reconnect their visible graph.
+  React.useInsertionEffect(() => () => queueMicrotask(state.dispose), [state]);
+  React.useLayoutEffect(() => { state.commit(); }, [state]);
   const nativeHost = React.useMemo(() => {
     const attach = (node: HTMLElement | null) => {
       if (!node || !state.native) {
@@ -1468,11 +1468,13 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
     return state.tag ? React.createElement(state.tag, {ref: attach}) : serverHost(attach, "");
   }, [state]);
   const rendered = runWithOwner(state.owner, () => prepareCommitEffects(() => createRoot((dispose) => ({
-    value: state.native ? nativeHost : withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner))), dispose,
+    value: state.native ? nativeHost : withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner))), dispose, owner: getOwner(),
   }))));
+  React.useInsertionEffect(() => () => queueMicrotask(rendered.result.dispose), [rendered]);
   React.useLayoutEffect(() => {
     rendered.commit();
-    return rendered.result.dispose;
+    revealOwner(rendered.result.owner);
+    return () => hideOwner(rendered.result.owner);
   });
   return rendered.result.value;
 }

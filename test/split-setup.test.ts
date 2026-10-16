@@ -12,6 +12,43 @@ import { buildWithModules, tick } from "./harness.js";
 
 registerPreparedRefresh(refresh);
 
+it.each([false, true])("keeps a committed instance reactive after Suspense hides and reveals it (foreign=%s)", async (foreign) => {
+  function useSeed() { return React.useState(0)[0]; }
+  const {exports} = await buildWithModules(`
+    import {useSeed} from "seed";
+    function Row() {
+      const [value, setValue] = useState(${foreign ? 'useSeed()' : '0'});
+      return <button onClick={() => setValue(value + 1)}>{value}</button>;
+    }
+  `, {seed: {useSeed}});
+  const Row = bridge(exports.Row);
+  let suspend!: (value: boolean) => void;
+  let ready = false;
+  let resolve!: () => void;
+  const pending = new Promise<void>(done => {resolve = done;});
+  function Pending({show}: {show: boolean}) { if (show && !ready) throw pending; return null; }
+  function Parent() {
+    const [show, setShow] = React.useState(false); suspend = setShow;
+    return React.createElement(React.Suspense, {fallback: React.createElement("p", {id: "pending"}, "loading")},
+      React.createElement(Row), React.createElement(Pending, {show}));
+  }
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(Parent)); await tick(5);
+    const button = container.querySelector("button")!;
+    button.dispatchEvent(new Event("click", {bubbles: true})); await tick(3);
+    expect(button.textContent).toBe("1");
+    suspend(true); await new Promise(done => setTimeout(done, 350));
+    expect(container.querySelector("#pending")?.textContent).toBe("loading");
+    ready = true; resolve(); await new Promise(done => setTimeout(done, 350));
+    expect(container.querySelector("#pending")).toBeNull();
+    expect(container.querySelector("button")).toBe(button);
+    button.dispatchEvent(new Event("click", {bubbles: true})); await tick(3);
+    expect(button.textContent).toBe("2");
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});
+
 it("provides runtime-created contexts through the installed React provider", async () => {
   const {exports} = await buildWithModules(`
     const Theme = createContext("outside");
