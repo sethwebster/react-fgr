@@ -2312,7 +2312,6 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     const dependencies: t.Expression[] = [];
     const collect = (value: unknown): void => {
       if (!value || typeof value !== "object" || t.isNode(value)) return;
-      if (Array.isArray(value)) { value.forEach(collect); return; }
       const node = value as View | Binding;
       if (node.kind === "component" && !node.island && !node.runtime) dependencies.push(node.rawImport
         ? e.requireRawImport(node.rawImport.source, node.rawImport.exported) : node.target);
