@@ -1327,7 +1327,7 @@ function reactProvider(context: React.Context<unknown>): React.Provider<unknown>
   if (!provider) {
     // Native contexts use React 19's identity. React 18 needs its distinct
     // provider wrapper, pointing at the same context read by useContext.
-    provider = { ...providerTemplate.Provider, _context: context } as React.Provider<unknown>;
+    provider = { ...providerTemplate.Provider, _context: context } as unknown as React.Provider<unknown>;
     providers.set(context, provider);
   }
   return provider;
