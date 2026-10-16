@@ -2022,7 +2022,7 @@ function capturedFunctions(ir: ComponentIR | HookIR): Set<string> {
       if (binding?.kind === "function") {
         captured.add(name);
         visit(binding.fn);
-      } else if (binding?.kind === "derived" && t.isIdentifier(binding.expr)) {
+      } else if (binding?.kind === "derived") {
         captured.add(name);
         visit(binding.expr);
       }

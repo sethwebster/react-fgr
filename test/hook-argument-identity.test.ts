@@ -82,7 +82,7 @@ it.each(engines.flatMap(engine => ["object", "array", "callback"].map(kind => [e
   },
 );
 
-it.each(engines.flatMap(engine => ["alias", "nested", "closed helper"].map(kind => [engine, kind] as const)))(
+it.each(engines.flatMap(engine => ["alias", "nested", "closed helper", "returned helper"].map(kind => [engine, kind] as const)))(
   "shares helpers with JSX and effects (%s %s)", async (engine, kind) => {
     const effects: Array<Array<() => number>> = [];
     const seen: Array<() => number> = [];
@@ -98,7 +98,8 @@ it.each(engines.flatMap(engine => ["alias", "nested", "closed helper"].map(kind 
     }
     const helpers = kind === "alias" ? "const readCount = () => count; const firstAlias = readCount; const alias = firstAlias;"
       : kind === "nested" ? "const readCount = () => { const nested = () => count; return nested(); }; const alias = readCount;"
-      : "const inner = () => count; const readCount = () => inner(); const alias = readCount;";
+      : kind === "closed helper" ? "const inner = () => count; const readCount = () => inner(); const alias = readCount;"
+      : "const inner = () => count; const outer = () => inner; const readCount = outer(); const alias = readCount;";
     const native = engine === "native";
     const view = await setup(`
       import {project, effects${native ? "" : ", useSeed, useProject"}} from "probe";
