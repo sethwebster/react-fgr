@@ -13,6 +13,39 @@ import * as runtime from "../src/runtime/index.js";
 
 registerPreparedRefresh(refresh);
 
+it.each([false, true])("routes a native update's thenable through a prepared Suspense boundary (transition=%s)", async (transition) => {
+  let resolve!: (value: string) => void;
+  const pending = new Promise<string>(done => {resolve = done;});
+  const read = (load: boolean) => load ? runtime.use(pending) : "ready";
+  const uncaught: unknown[] = [];
+  const {exports} = await buildWithModules(`
+    import {read} from "probe";
+    function Loader() {
+      const [load, setLoad] = useState(false);
+      const [, start] = useTransition();
+      const content = read(load);
+      return <section><button onClick={() => ${transition ? 'start(() => setLoad(true))' : 'setLoad(true)'}}>load</button><b>{content}</b></section>;
+    }
+    function App({children}) { return <Suspense fallback={<i>loading</i>}>{children}<Loader /></Suspense>; }
+  `, {probe: {read}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container, {onUncaughtError: error => uncaught.push(error)});
+  try {
+    root.render(React.createElement(bridge(exports.App))); await tick(5);
+    container.querySelector("button")!.dispatchEvent(new Event("click", {bubbles: true}));
+    try {flushEventCheckpoint();} catch (error) {uncaught.push(error);}
+    await new Promise(done => setTimeout(done, 350));
+    expect(uncaught).toEqual([]);
+    if (transition) {
+      expect(container.querySelector("i")).toBeNull();
+      expect(container.querySelector("b")?.textContent).toBe("ready");
+    } else expect(container.querySelector("i")?.textContent).toBe("loading");
+    resolve("done"); await new Promise(done => setTimeout(done, 350));
+    expect(container.querySelector("i")).toBeNull();
+    expect(container.querySelector("b")?.textContent).toBe("done");
+  } finally {resolve("done"); root.unmount(); container.remove(); await tick(3);}
+});
+
 it("keeps the native caller's context and error ownership around a prepared instance", async () => {
   const Theme = runtime.createContext("outside");
   const caught: string[] = [];

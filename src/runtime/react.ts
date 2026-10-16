@@ -1289,8 +1289,24 @@ function usePreparedView(owner: unknown, view: () => React.ReactNode): React.Rea
   return rendered.result.value;
 }
 
-function PreparedBoundaryContent({owner, content}: {owner: unknown; content: unknown[]}) {
+function PreparedBoundaryContent({owner, content, pending, onReveal}: {
+  owner: unknown; content: unknown[]; pending?: Promise<void> | null; onReveal?: () => void;
+}) {
+  if (pending) throw pending;
+  React.useLayoutEffect(() => { onReveal?.(); }, [onReveal]);
   return usePreparedView(owner, () => React.createElement(React.Fragment, null, ...content.map((child) => preparedReactNode(child, owner))));
+}
+
+function useBoundaryOwner(parentOwner: unknown, catchError: (error: unknown, node: unknown) => boolean): unknown {
+  const latest = React.useRef(catchError);
+  const boundary = React.useMemo(() => runWithOwner(parentOwner, () => prepareCommitEffects(() => createRoot((dispose) => {
+    setCatcher((error, node) => latest.current(error, node));
+    return {owner: getOwner(), dispose};
+  }))), []);
+  React.useInsertionEffect(() => { latest.current = catchError; reparentOwner(boundary.result.owner, parentOwner); });
+  React.useInsertionEffect(() => () => queueMicrotask(boundary.result.dispose), [boundary]);
+  React.useLayoutEffect(() => { boundary.commit(); }, [boundary]);
+  return boundary.result.owner;
 }
 
 function PreparedBoundary({parentOwner, content, ...props}: {
@@ -1300,22 +1316,60 @@ function PreparedBoundary({parentOwner, content, ...props}: {
   onError?: (error: unknown) => void;
 }) {
   const [failed, setFailed] = React.useState(false);
-  const latest = React.useRef(props);
-  const boundary = React.useMemo(() => runWithOwner(parentOwner, () => prepareCommitEffects(() => createRoot((dispose) => {
-    setCatcher((error) => {
-      if (isThenable(error)) return false;
-      latest.current.onError?.(error);
-      setFailed(true);
-      return true;
-    });
-    return {owner: getOwner(), dispose};
-  }))), []);
-  React.useInsertionEffect(() => { latest.current = props; reparentOwner(boundary.result.owner, parentOwner); });
-  React.useInsertionEffect(() => () => queueMicrotask(boundary.result.dispose), [boundary]);
-  React.useLayoutEffect(() => { boundary.commit(); }, [boundary]);
+  const owner = useBoundaryOwner(parentOwner, (error) => {
+    if (isThenable(error)) return false;
+    props.onError?.(error);
+    setFailed(true);
+    return true;
+  });
   const fallback = () => typeof props.fallback === "function" ? props.fallback() : props.fallback;
   return React.createElement(PreparedErrorBoundary, props, failed ? fallback()
-    : React.createElement(PreparedBoundaryContent, {owner: boundary.result.owner, content}));
+    : React.createElement(PreparedBoundaryContent, {owner, content}));
+}
+
+function PreparedSuspense({parentOwner, content, fallback}: {parentOwner: unknown; content: unknown[]; fallback?: React.ReactNode}) {
+  const [pending, setPending] = React.useState<Promise<void> | null>(null);
+  const revealed = React.useRef(false);
+  const onReveal = React.useCallback(() => { revealed.current = true; }, []);
+  const register = React.useMemo(() => {
+    const waiting = new Map<PromiseLike<unknown>, Set<unknown>>();
+    let count = 0;
+    let gate: Promise<void> | null = null;
+    let release: (() => void) | undefined;
+    return (thenable: PromiseLike<unknown>, node: unknown) => {
+      const existing = waiting.get(thenable);
+      if (existing) { existing.add(node); return; }
+      const targets = new Set([node]);
+      waiting.set(thenable, targets);
+      const priority = captureTransitionState();
+      const transition = isTransitionCommit();
+      const preserve = revealed.current && transition;
+      if (!preserve && count++ === 0) {
+        gate = new Promise<void>(resolve => { release = resolve; });
+        setPending(gate);
+      }
+      const settle = () => {
+        waiting.delete(thenable);
+        batch(() => {
+          for (const target of targets) retryNode(target, priority);
+          if (!preserve && --count === 0) {
+            const finished = gate;
+            gate = null;
+            release?.();
+            setPending(current => current === finished ? null : current);
+          }
+        });
+      };
+      thenable.then(settle, settle);
+      if (transition) trackTransitionThenable(thenable);
+    };
+  }, []);
+  const owner = useBoundaryOwner(parentOwner, (error, node) => {
+    if (!isThenable(error)) return false;
+    register(error, node);
+    return true;
+  });
+  return React.createElement(React.Suspense, {fallback}, React.createElement(PreparedBoundaryContent, {owner, content, pending, onReveal}));
 }
 
 const nativeChildren = new WeakMap<Function, React.FC<any>>();
@@ -1359,11 +1413,13 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
   if (view.kind === "runtime" && view.target === "ErrorBoundary") {
     return React.createElement(PreparedBoundary, {...props, parentOwner: owner, content: view.children ?? []});
   }
+  if (view.kind === "runtime" && view.target === "Suspense") {
+    return React.createElement(PreparedSuspense, {...props, parentOwner: owner, content: view.children ?? []});
+  }
   const children = view.children?.map((child) => preparedReactNode(child, owner));
   if (view.kind === "fragment") return React.createElement(React.Fragment, props, ...children ?? []);
   if (view.kind === "provider") return React.createElement(reactProvider(view.target as React.Context<unknown>), props as { value: unknown }, ...children ?? []);
   if (view.kind === "runtime") {
-    if (view.target === "Suspense") return React.createElement(React.Suspense, props, ...children ?? []);
     if (view.target === "Portal") return createPortal(children, props.target ?? document.body);
   }
   if (view.kind === "component") {
