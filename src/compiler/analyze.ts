@@ -36,21 +36,21 @@ interface BuiltinHook {
   helper: string;
   shape: "object" | "array" | "value";
   fields: Record<string, "accessor" | "setter" | "value">;
-  args: Array<"raw" | "accessor">;
+  args: Array<"raw" | "accessor" | "callback">;
 }
 
 const BUILTIN_HOOKS: Record<string, BuiltinHook> = {
-  useReducer: { helper: "useReducer", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["raw", "raw", "raw"] },
+  useReducer: { helper: "useReducer", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["callback", "raw", "callback"] },
   useTransition: { helper: "useTransition", shape: "array", fields: { "0": "accessor", "1": "value" }, args: [] },
   useDeferredValue: { helper: "useDeferredValue", shape: "value", fields: { value: "accessor" }, args: ["accessor"] },
-  useSyncExternalStore: { helper: "useSyncExternalStore", shape: "value", fields: { value: "accessor" }, args: ["raw", "raw", "raw"] },
+  useSyncExternalStore: { helper: "useSyncExternalStore", shape: "value", fields: { value: "accessor" }, args: ["callback", "callback", "callback"] },
   useContext: { helper: "useContext", shape: "value", fields: { value: "accessor" }, args: ["raw"] },
   useId: { helper: "useId", shape: "value", fields: { value: "value" }, args: [] },
-  useOptimistic: { helper: "useOptimistic", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["accessor", "raw"] },
-  useActionState: { helper: "useActionState", shape: "array", fields: { "0": "accessor", "1": "value", "2": "accessor" }, args: ["raw", "raw", "raw"] },
+  useOptimistic: { helper: "useOptimistic", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["accessor", "callback"] },
+  useActionState: { helper: "useActionState", shape: "array", fields: { "0": "accessor", "1": "value", "2": "accessor" }, args: ["callback", "raw", "raw"] },
   // The event function reads live state untracked; the Effect calling it does
   // not depend on it, so it is a plain value binding.
-  useEffectEvent: { helper: "effectEvent", shape: "value", fields: { value: "value" }, args: ["raw"] },
+  useEffectEvent: { helper: "effectEvent", shape: "value", fields: { value: "value" }, args: ["callback"] },
   // Explicit hook island: `const r = useReactHook(useThing, a, b)`. The hook
   // itself is passed raw; every argument crosses as an accessor.
   useReactHook: { helper: "useReactHook", shape: "value", fields: { value: "accessor" }, args: ["raw", "accessor"] },

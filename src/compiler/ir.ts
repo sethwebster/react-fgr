@@ -152,7 +152,7 @@ export interface HookBinding {
   /** Setter name -> signal name, for hooks that return `[value, setValue]`. */
   setters: Record<string, string>;
   /** Set for built-ins: the runtime helper and how each argument crosses. */
-  builtin?: { helper: string; args: Array<"raw" | "accessor"> };
+  builtin?: { helper: string; args: Array<"raw" | "accessor" | "callback"> };
 }
 
 /** A statement carried through untouched (no reactive involvement). */

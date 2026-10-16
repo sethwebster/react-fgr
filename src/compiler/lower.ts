@@ -622,7 +622,13 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         const policyAt = (index: number) => spec.args[index] ?? spec.args[spec.args.length - 1] ?? "raw";
         const args = binding.call.arguments.map((arg, index) => {
           const rewritten = expr(arg as t.Expression, env, e);
-          return policyAt(index) === "accessor" ? accessor(rewritten, env) : rewritten;
+          if (policyAt(index) === "accessor") return accessor(rewritten, env);
+          if (policyAt(index) === "callback" && arg.type === "Identifier" && env.capturedFunctions.has(arg.name)) {
+            const args = t.identifier(e.local("_$args"));
+            const forward = t.arrowFunctionExpression([t.restElement(args)], t.callExpression(rewritten, [t.spreadElement(args)]));
+            return t.conditionalExpression(t.binaryExpression("===", rewritten, t.identifier("undefined")), rewritten, forward);
+          }
+          return rewritten;
         });
         // The hook island lives in the React compatibility entry: only a
         // module that actually islands a hook pays for React.

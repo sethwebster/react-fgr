@@ -293,3 +293,13 @@ it.each(engines.flatMap(engine => [false, true].map(spread => [engine, spread] a
     } finally { view.dispose(); await tick(3); }
   },
 );
+
+it.each(engines)("keeps captured store callbacks current (%s)",async engine=>{
+ let notify=()=>{};const store={value:0,subscribe(fn:()=>void){notify=fn;return()=>{notify=()=>{}}}};const kept=[];
+ function useSeed(){return React.useState(94)[0]}
+ const native=engine==="native";
+ const view=await setup(`import * as React from "react";import {store,kept${native?"":",useSeed"}} from "probe";
+ ${native?"function useSeed(){const[seed]=useState(94);return seed;}":""}
+ function Row(){const[count,setCount]=useState(0);const seed=useSeed();const getSnapshot=()=>count+store.value;const value=React.useSyncExternalStore(store.subscribe,getSnapshot,getSnapshot);useLayoutEffect(()=>{kept.push(getSnapshot)},[count]);return <button onClick={()=>setCount(count+1)}>{count}:{value}:{seed}</button>;}`,{store,kept,useSeed},engine);
+ try{await tick(5);expect(view.text).toBe("0:0:94");view.click("button");await tick(5);store.value=10;notify();await tick(5);expect(view.text).toBe("1:11:94");}finally{view.dispose();await tick(3)}
+});
