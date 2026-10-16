@@ -22,3 +22,25 @@ it("does not add a host at a compiled-to-compiled edge", async () => {
     expect(commits).toBe(1);
   } finally {root.unmount(); container.remove(); await tick(3);}
 });
+
+it("updates a native leaf's effects without another React commit", async () => {
+  const seen: number[] = [];
+  const {exports} = await buildWithModules(`
+    import {seen} from "probe";
+    function Row() {
+      const [value, setValue] = useState(0);
+      useLayoutEffect(() => { seen.push(value); }, [value]);
+      return <button onClick={() => setValue(value + 1)}>{value}</button>;
+    }
+  `, {probe: {seen}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  let commits = 0;
+  try {
+    root.render(React.createElement(React.Profiler, {id: "native-effects", onRender: () => { commits++; }}, React.createElement(bridge(exports.Row)))); await tick(5);
+    container.querySelector("button")!.dispatchEvent(new Event("click", {bubbles: true})); await tick(3);
+    expect(container.textContent).toBe("1");
+    expect(seen).toEqual([0, 1]);
+    expect(commits).toBe(1);
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});

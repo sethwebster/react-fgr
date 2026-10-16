@@ -40,6 +40,9 @@ import {
   getOwner,
   reparentOwner,
   hideOwner,
+  insertionEffect,
+  layoutEffect,
+  passiveEffect,
   revealOwner,
   isTransitionCommit,
   onCleanup,
@@ -1416,6 +1419,8 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
   });
   if (!current) {
     const hookArguments: Array<() => unknown[]> = [];
+    const nativeEffects: Array<() => void> = [];
+    const foreign = needsPreparation(component);
     const sources = new Map<string, Source<unknown>>();
     const state: PreparedInstanceState = {
       render: () => null, owner: null, calls: [], sources, keys: source(0), latest: inputs,
@@ -1455,20 +1460,28 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
         const setup = withEffectPreparation((fn, phase, tracked, dependencies) => {
           const effect = phase === "insertion" ? React.useInsertionEffect : phase === "layout" ? React.useLayoutEffect : React.useEffect;
           const register = () => effect(() => runWithOwner(state.owner, () => createRoot((dispose) => {
-            const cleanup = fn();
-            if (typeof cleanup === "function") onCleanup(cleanup as () => void);
+            if (state.native) {
+              const nativeEffect = phase === "insertion" ? insertionEffect : phase === "layout" ? layoutEffect : passiveEffect;
+              nativeEffect(fn, tracked, dependencies);
+              commitEffects();
+            } else {
+              const cleanup = fn();
+              if (typeof cleanup === "function") onCleanup(cleanup as () => void);
+            }
             return dispose;
-          })), tracked ? dependencies?.map((read) => read()) : []);
-          register();
+          })), state.native ? [] : tracked ? dependencies?.map((read) => read()) : []);
+          if (foreign) register();
+          else nativeEffects.push(register);
           state.calls.push((snapshot) => snapshot.run(register));
         }, () => withPreparedInputs(state, inputs, draft, () => (metadata[PREPARE_COMPONENT] as ComponentPreparation).setup(props)));
         state.render = setup.view;
-        if (!reactInputs && !needsPreparation(component) && (!embedded || setup.mount)) {
+        if (!reactInputs && !foreign && (!embedded || setup.mount)) {
           state.native = setup.native;
           if (embedded) { state.mount = setup.mount; state.tag = setup.tag; }
         }
+        for (const register of nativeEffects) register();
         let first = true;
-        if (!state.native || state.calls.length) effectOwned(() => {
+        if (!state.native) effectOwned(() => {
           trackPreparedSources();
           setup.track();
           for (const value of sources.values()) readSource(value);
