@@ -1268,6 +1268,48 @@ class PreparedErrorBoundary extends React.Component<{
   }
 }
 
+function usePreparedView(owner: unknown, view: () => React.ReactNode): React.ReactNode {
+  const rendered = runWithOwner(owner, () => prepareCommitEffects(() => createRoot((dispose) => ({
+    value: view(), dispose, owner: getOwner(),
+  }))));
+  React.useInsertionEffect(() => () => queueMicrotask(rendered.result.dispose), [rendered]);
+  React.useLayoutEffect(() => {
+    rendered.commit();
+    revealOwner(rendered.result.owner);
+    return () => hideOwner(rendered.result.owner);
+  });
+  return rendered.result.value;
+}
+
+function PreparedBoundaryContent({owner, content}: {owner: unknown; content: unknown[]}) {
+  return usePreparedView(owner, () => React.createElement(React.Fragment, null, ...content.map((child) => preparedReactNode(child, owner))));
+}
+
+function PreparedBoundary({parentOwner, content, ...props}: {
+  parentOwner: unknown;
+  content: unknown[];
+  fallback?: React.ReactNode | (() => React.ReactNode);
+  onError?: (error: unknown) => void;
+}) {
+  const [failed, setFailed] = React.useState(false);
+  const latest = React.useRef(props);
+  const boundary = React.useMemo(() => runWithOwner(parentOwner, () => prepareCommitEffects(() => createRoot((dispose) => {
+    setCatcher((error) => {
+      if (isThenable(error)) return false;
+      latest.current.onError?.(error);
+      setFailed(true);
+      return true;
+    });
+    return {owner: getOwner(), dispose};
+  }))), []);
+  React.useInsertionEffect(() => { latest.current = props; reparentOwner(boundary.result.owner, parentOwner); });
+  React.useInsertionEffect(() => () => queueMicrotask(boundary.result.dispose), [boundary]);
+  React.useLayoutEffect(() => { boundary.commit(); }, [boundary]);
+  const fallback = () => typeof props.fallback === "function" ? props.fallback() : props.fallback;
+  return React.createElement(PreparedErrorBoundary, props, failed ? fallback()
+    : React.createElement(PreparedBoundaryContent, {owner: boundary.result.owner, content}));
+}
+
 const nativeChildren = new WeakMap<Function, React.FC<any>>();
 const providerTemplate = React.createContext(null);
 const providers = new WeakMap<object, React.Provider<unknown>>();
@@ -1303,12 +1345,14 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
       props[key] = preparedReactNode(prop(), owner);
     }
   }
+  if (view.kind === "runtime" && view.target === "ErrorBoundary") {
+    return React.createElement(PreparedBoundary, {...props, parentOwner: owner, content: view.children ?? []});
+  }
   const children = view.children?.map((child) => preparedReactNode(child, owner));
   if (view.kind === "fragment") return React.createElement(React.Fragment, props, ...children ?? []);
   if (view.kind === "provider") return React.createElement(reactProvider(view.target as React.Context<unknown>), props as { value: unknown }, ...children ?? []);
   if (view.kind === "runtime") {
     if (view.target === "Suspense") return React.createElement(React.Suspense, props, ...children ?? []);
-    if (view.target === "ErrorBoundary") return React.createElement(PreparedErrorBoundary, props, ...children ?? []);
     if (view.target === "Portal") return createPortal(children, props.target ?? document.body);
   }
   if (view.kind === "component") {
@@ -1469,16 +1513,8 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
     };
     return state.tag ? React.createElement(state.tag, {ref: attach}) : serverHost(attach, "");
   }, [state]);
-  const rendered = runWithOwner(state.owner, () => prepareCommitEffects(() => createRoot((dispose) => ({
-    value: state.native ? nativeHost : withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner))), dispose, owner: getOwner(),
-  }))));
-  React.useInsertionEffect(() => () => queueMicrotask(rendered.result.dispose), [rendered]);
-  React.useLayoutEffect(() => {
-    rendered.commit();
-    revealOwner(rendered.result.owner);
-    return () => hideOwner(rendered.result.owner);
-  });
-  return rendered.result.value;
+  return usePreparedView(state.owner, () => state.native ? nativeHost
+    : withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner))));
 }
 
 function nativeBridge<P extends Record<string, any>>(Compiled: (props: any) => unknown): React.FC<P> {

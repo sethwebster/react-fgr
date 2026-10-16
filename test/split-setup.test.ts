@@ -8,9 +8,35 @@ import refresh from "react-refresh/runtime";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { bridge, registerPreparedRefresh } from "../src/runtime/react.js";
-import { buildWithModules, tick } from "./harness.js";
+import { buildWithModules, flushEventCheckpoint, tick } from "./harness.js";
 
 registerPreparedRefresh(refresh);
+
+it.each(["derived", "action"])("routes native %s failures through a prepared error boundary", async (phase) => {
+  const caught: string[] = [];
+  const uncaught: unknown[] = [];
+  const guard = (value: number) => { if (value) throw new Error("boom"); return value; };
+  const {exports} = await buildWithModules(`
+    import {guard, caught} from "probe";
+    function Bomb() {
+      const [value, setValue] = useState(0);
+      const [, start] = useTransition();
+      const checked = guard(value);
+      return <button onClick={() => ${phase === "derived" ? 'setValue(1)' : 'start(() => { throw new Error("boom"); })'}}>{checked}</button>;
+    }
+    function App() {
+      return <ErrorBoundary fallback={<p>caught</p>} onError={error => caught.push(error.message)}><Bomb /></ErrorBoundary>;
+    }
+  `, {probe: {guard, caught}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container, {onUncaughtError: error => uncaught.push(error)});
+  try {
+    root.render(React.createElement(bridge(exports.App))); await tick(5);
+    container.querySelector("button")!.dispatchEvent(new Event("click", {bubbles: true}));
+    flushEventCheckpoint(); await tick(5);
+    expect({caught, uncaught, text: container.textContent}).toEqual({caught: ["boom"], uncaught: [], text: "caught"});
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});
 
 it.each([false, true])("keeps a committed instance reactive after Suspense hides and reveals it (foreign=%s)", async (foreign) => {
   function useSeed() { return React.useState(0)[0]; }
