@@ -3,6 +3,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { transformWithEsbuild } from "vite";
 import { expect, it } from "vitest";
+import { bridge } from "../src/runtime/react.js";
 import { buildWithModules, mount, tick } from "./harness.js";
 
 // Run the same authored component through the actual React Compiler as a control.
@@ -14,10 +15,7 @@ const reactCompiler = require("babel-plugin-react-compiler");
 const compilerRuntime = require("react/compiler-runtime");
 const engines = ["native", "prepared", "react-compiler"] as const;
 type Engine = typeof engines[number];
-async function setup(source: string, probe: Record<string, unknown>, engine: Engine, reactCompilerBailout = false, initialProps: Record<string, unknown> = {}) {
-  if (engine !== "react-compiler") return mount((await buildWithModules(source, {
-    probe
-  })).exports.Row, Object.fromEntries(Object.entries(initialProps).map(([key, value]) => [key, /^on[A-Z]/.test(key) ? value : () => value])));
+async function buildControl(source: string, probe: Record<string, unknown>, allowBailout = false) {
   const {
     code
   } = transformSync(`import {useState, useLayoutEffect} from "react";${source}`, {
@@ -32,18 +30,35 @@ async function setup(source: string, probe: Record<string, unknown>, engine: Eng
     }]]
   });
   // React Compiler intentionally retains React execution for local declarations.
-  if (!reactCompilerBailout) expect(code).toContain("react/compiler-runtime");
+  if (!allowBailout) expect(code).toContain("react/compiler-runtime");
   const lowered = await transformWithEsbuild(code, "control.jsx", {
     jsx: "transform",
     jsxFactory: "React.createElement",
     jsxFragment: "React.Fragment"
   });
   const executable = lowered.code.replace(/import\s*\{\s*c\s+as\s+(\w+)\s*\}\s*from\s*["']react\/compiler-runtime["'];?/, "const $1 = __compilerRuntime.c;").replace(/import[^;]+;/g, "");
-  const Row = new Function("React", "useState", "useLayoutEffect", "__compilerRuntime", ...Object.keys(probe), `${executable};return Row;`)(React, React.useState, React.useLayoutEffect, compilerRuntime, ...Object.values(probe));
+  return new Function("React", "useState", "useLayoutEffect", "__compilerRuntime", ...Object.keys(probe), `${executable};return Row;`)(React, React.useState, React.useLayoutEffect, compilerRuntime, ...Object.values(probe));
+}
+async function setup(source: string, probe: Record<string, unknown>, engine: Engine, options: {
+  allowBailout?: boolean;
+  props?: Record<string, unknown>;
+  strict?: boolean;
+} = {}) {
+  let Row: React.ComponentType<any>;
+  if (engine !== "react-compiler") {
+    const compiled = (await buildWithModules(source, {
+      probe
+    })).exports.Row;
+    if (!options.strict) return mount(compiled, Object.fromEntries(Object.entries(options.props ?? {}).map(([key, value]) => [key, /^on[A-Z]/.test(key) ? value : () => value])));
+    Row = bridge(compiled);
+  } else {
+    Row = await buildControl(source, probe, !!options.allowBailout);
+  }
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  root.render(React.createElement(Row, initialProps));
+  const element = React.createElement(Row, options.props);
+  root.render(options.strict ? React.createElement(React.StrictMode, null, element) : element);
   return {
     get text() {
       return container.textContent;
@@ -375,7 +390,9 @@ it.each(engines.flatMap(engine => ["recursive arrow", "recursive declaration", "
     project,
     useSeed,
     useProject: project
-  }, engine, kind === "recursive declaration");
+  }, engine, {
+    allowBailout: kind === "recursive declaration"
+  });
   try {
     await tick(5);
     expect(view.text).toBe("94");
@@ -571,55 +588,146 @@ it.each(engines.flatMap(engine => [false, true].map(objectProps => [engine, obje
     await tick(3);
   }
 });
-
-it.each(engines.flatMap(engine => ["member", "conditional", "alias"].map(kind => [engine, kind] as const)))("forwards callback expressions without changing identity (%s %s)",async(engine,kind)=>{
- function useSeed(){return React.useState(94)[0]}
- function project(first:()=>void,second:()=>void,seed:number){expect(first).toBe(second);return seed;}
- const native=engine==="native";
- const handler=kind==="member"?"props.onClick":kind==="conditional"?"props.count>=94?props.onClick:props.other":"alias";
- const view=await setup(`import {project${native?"":",useSeed,useProject"}} from "probe";
- ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
+it.each(engines.flatMap(engine => ["member", "conditional", "alias"].map(kind => [engine, kind] as const)))("forwards callback expressions without changing identity (%s %s)", async (engine, kind) => {
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  function project(first: () => void, second: () => void, seed: number) {
+    expect(first).toBe(second);
+    return seed;
+  }
+  const native = engine === "native";
+  const handler = kind === "member" ? "props.onClick" : kind === "conditional" ? "props.count>=94?props.onClick:props.other" : "alias";
+  const view = await setup(`import {project${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? `function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}` : ""}
  function Child({read,onClick,count}){return <button onClick={onClick}>{read===onClick?count:-1}</button>;}
- function Forward(props){${kind==="alias"?"const alias=props.onClick;":""}return <Child read={${handler}} onClick={${handler}} count={props.count}/>;}
- function Row(){const[count,setCount]=useState(0);const advance=()=>setCount(count+1);const value=useProject(advance,advance,useSeed());return <Forward onClick={advance} count={count+value}/>;}`,{project,useSeed,useProject:project},engine);
- try{await tick(5);expect(view.text).toBe("94");view.click("button");await tick(5);expect(view.text).toBe("95");view.click("button");await tick(5);expect(view.text).toBe("96");}finally{view.dispose();await tick(3)}
+ function Forward(props){${kind === "alias" ? "const alias=props.onClick;" : ""}return <Child read={${handler}} onClick={${handler}} count={props.count}/>;}
+ function Row(){const[count,setCount]=useState(0);const advance=()=>setCount(count+1);const value=useProject(advance,advance,useSeed());return <Forward onClick={advance} count={count+value}/>;}`, {
+    project,
+    useSeed,
+    useProject: project
+  }, engine);
+  try {
+    await tick(5);
+    expect(view.text).toBe("94");
+    view.click("button");
+    await tick(5);
+    expect(view.text).toBe("95");
+    view.click("button");
+    await tick(5);
+    expect(view.text).toBe("96");
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
 });
-
-it.each(engines.flatMap(engine => ["destructured", "member", "object", "member receiver"].map(kind => [engine, kind] as const)))("updates builtin callbacks across component props (%s %s)",async(engine,kind)=>{
- function useSeed(){return React.useState(94)[0]}
- function project(first:unknown,second:unknown,seed:number){expect(first).toBe(second);return seed;}
- const native=engine==="native";
- const reducer=kind==="destructured"?"onReduce":kind==="object"?"options.reduce":"props.onReduce";
- function makeReducer(amount:number){return function(this:unknown,state:number,action:number){expect(this).toBeUndefined();return state+amount*action;};}
- const view=await setup(`import * as React from "react";import {project,makeReducer${native?"":",useSeed,useProject"}} from "probe";
- ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
- function Child(${kind==="destructured"?"{onReduce}":"props"}){${kind==="object"?"const options={reduce:props.onReduce};":""}const[value,dispatch]=React.useReducer(${reducer},0);return <button id="reduce" onClick={()=>dispatch(1)}>{value}</button>;}
- function Row(){const[amount,setAmount]=useState(1);const reduce=${kind==="member receiver"?"makeReducer(amount)":"(state,action)=>state+amount*action"};const value=useProject(reduce,reduce,useSeed());return <section><button id="amount" onClick={()=>setAmount(amount+1)}>{amount+value}</button><Child onReduce={reduce}/></section>;}`,{project,makeReducer,useSeed,useProject:project},engine);
- try{await tick(5);expect(view.text).toBe("950");view.click("#reduce");await tick(5);expect(view.text).toBe("951");view.click("#amount");await tick(5);expect(view.text).toBe("961");view.click("#reduce");await tick(5);expect(view.text).toBe("963");}finally{view.dispose();await tick(3)}
+it.each(engines.flatMap(engine => ["destructured", "member", "object", "member receiver"].map(kind => [engine, kind] as const)))("updates builtin callbacks across component props (%s %s)", async (engine, kind) => {
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  function project(first: unknown, second: unknown, seed: number) {
+    expect(first).toBe(second);
+    return seed;
+  }
+  const native = engine === "native";
+  const reducer = kind === "destructured" ? "onReduce" : kind === "object" ? "options.reduce" : "props.onReduce";
+  function makeReducer(amount: number) {
+    return function (this: unknown, state: number, action: number) {
+      expect(this).toBeUndefined();
+      return state + amount * action;
+    };
+  }
+  const view = await setup(`import * as React from "react";import {project,makeReducer${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? `function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}` : ""}
+ function Child(${kind === "destructured" ? "{onReduce}" : "props"}){${kind === "object" ? "const options={reduce:props.onReduce};" : ""}const[value,dispatch]=React.useReducer(${reducer},0);return <button id="reduce" onClick={()=>dispatch(1)}>{value}</button>;}
+ function Row(){const[amount,setAmount]=useState(1);const reduce=${kind === "member receiver" ? "makeReducer(amount)" : "(state,action)=>state+amount*action"};const value=useProject(reduce,reduce,useSeed());return <section><button id="amount" onClick={()=>setAmount(amount+1)}>{amount+value}</button><Child onReduce={reduce}/></section>;}`, {
+    project,
+    makeReducer,
+    useSeed,
+    useProject: project
+  }, engine);
+  try {
+    await tick(5);
+    expect(view.text).toBe("950");
+    view.click("#reduce");
+    await tick(5);
+    expect(view.text).toBe("951");
+    view.click("#amount");
+    await tick(5);
+    expect(view.text).toBe("961");
+    view.click("#reduce");
+    await tick(5);
+    expect(view.text).toBe("963");
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
 });
-
-it.each(engines)("updates effect event callback props without resubscribing (%s)",async engine=>{
- const calls:number[]=[];let invoke=()=>{};let setups=0;function useSeed(){return React.useState(94)[0]}
- function project(first:unknown,second:unknown,seed:number){expect(first).toBe(second);return seed;}
- const register=(event:()=>void)=>{setups++;invoke=event;return()=>{}};const native=engine==="native";
- const view=await setup(`import * as React from "react";import {calls,register,project${native?"":",useSeed,useProject"}} from "probe";
- ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
+it.each(engines)("updates effect event callback props without resubscribing (%s)", async engine => {
+  const calls: number[] = [];
+  let invoke = () => {};
+  let setups = 0;
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  function project(first: unknown, second: unknown, seed: number) {
+    expect(first).toBe(second);
+    return seed;
+  }
+  const register = (event: () => void) => {
+    setups++;
+    invoke = event;
+    return () => {};
+  };
+  const native = engine === "native";
+  const view = await setup(`import * as React from "react";import {calls,register,project${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? `function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}` : ""}
  function Child({onChange}){const event=React.useEffectEvent(onChange);useLayoutEffect(()=>register(event),[]);return <p>child</p>;}
- function Row(){const[amount,setAmount]=useState(0);const onChange=()=>{calls.push(amount)};const value=useProject(onChange,onChange,useSeed());return <section><button onClick={()=>setAmount(amount+1)}>{amount+value}</button><Child onChange={onChange}/></section>;}`,{calls,register,project,useSeed,useProject:project},engine);
- try{await tick(5);invoke();expect(calls).toEqual([0]);view.click("button");await tick(5);invoke();expect(calls).toEqual([0,1]);expect(setups).toBe(1);}finally{view.dispose();await tick(3)}
+ function Row(){const[amount,setAmount]=useState(0);const onChange=()=>{calls.push(amount)};const value=useProject(onChange,onChange,useSeed());return <section><button onClick={()=>setAmount(amount+1)}>{amount+value}</button><Child onChange={onChange}/></section>;}`, {
+    calls,
+    register,
+    project,
+    useSeed,
+    useProject: project
+  }, engine);
+  try {
+    await tick(5);
+    invoke();
+    expect(calls).toEqual([0]);
+    view.click("button");
+    await tick(5);
+    invoke();
+    expect(calls).toEqual([0, 1]);
+    expect(setups).toBe(1);
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
 });
-
-it.each(engines.flatMap(engine => [false, true].flatMap(foreign => [false, true].flatMap(spread => [false, true].map(inline => [engine, foreign, spread, inline] as const)))))(
-  "forwards callback refs through component inputs (%s foreign=%s spread=%s inline=%s)", async (engine, foreign, spread, inline) => {
-    const refs: string[] = [];
-    function useSeed() { return React.useState(94)[0]; }
-    function project(first: unknown, second: unknown, seed: number) { expect(first).toBe(second); return seed; }
-    function Foreign({ref, onClick, value}: any) { return React.createElement("button", {ref, onClick}, value); }
-    const native = engine === "native";
-    const target = foreign ? "Foreign" : "Leaf";
-    const forwarded = spread ? "{...{ref: props.ref, onClick: props.onClick, value: props.value}}" : "ref={props.ref} onClick={props.onClick} value={props.value}";
-    const ref = inline ? "node => { refs.push((node ? 'attach:' : 'detach:') + count); }" : "attach";
-    const view = await setup(`
+it.each(engines.flatMap(engine => [false, true].flatMap(foreign => [false, true].flatMap(spread => [false, true].map(inline => [engine, foreign, spread, inline] as const)))))("forwards callback refs through component inputs (%s foreign=%s spread=%s inline=%s)", async (engine, foreign, spread, inline) => {
+  const refs: string[] = [];
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  function project(first: unknown, second: unknown, seed: number) {
+    expect(first).toBe(second);
+    return seed;
+  }
+  function Foreign({
+    ref,
+    onClick,
+    value
+  }: any) {
+    return React.createElement("button", {
+      ref,
+      onClick
+    }, value);
+  }
+  const native = engine === "native";
+  const target = foreign ? "Foreign" : "Leaf";
+  const forwarded = spread ? "{...{ref: props.ref, onClick: props.onClick, value: props.value}}" : "ref={props.ref} onClick={props.onClick} value={props.value}";
+  const ref = inline ? "node => { refs.push((node ? 'attach:' : 'detach:') + count); }" : "attach";
+  const view = await setup(`
       import {refs, project, Foreign${native ? "" : ", useSeed, useProject"}} from "probe";
       ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
       function useProject(first, second, seed) { const value = project(first, second, seed); return value; }` : ""}
@@ -631,46 +739,262 @@ it.each(engines.flatMap(engine => [false, true].flatMap(foreign => [false, true]
         const value = useProject(attach, attach, useSeed());
         return <Forward ref={${ref}} onClick={() => setCount(count + 1)} value={count + value}/>;
       }
-    `, {refs, project, Foreign, useSeed, useProject: project}, engine);
-    try {
-      await tick(5); expect(view.text).toBe("94"); expect(refs).toEqual(["attach:0"]);
-      if (!inline) {
-        view.click("button"); await tick(5); expect(view.text).toBe("95");
-        expect(refs).toEqual(["attach:0", "detach:0", "attach:1"]);
-      }
-    } finally { view.dispose(); await tick(3); }
-    expect(refs).toEqual(inline ? ["attach:0", "detach:0"] : ["attach:0", "detach:0", "attach:1", "detach:1"]);
-  },
-);
-
+    `, {
+    refs,
+    project,
+    Foreign,
+    useSeed,
+    useProject: project
+  }, engine);
+  try {
+    await tick(5);
+    expect(view.text).toBe("94");
+    expect(refs).toEqual(["attach:0"]);
+    if (!inline) {
+      view.click("button");
+      await tick(5);
+      expect(view.text).toBe("95");
+      expect(refs).toEqual(["attach:0", "detach:0", "attach:1"]);
+    }
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
+  expect(refs).toEqual(inline ? ["attach:0", "detach:0"] : ["attach:0", "detach:0", "attach:1", "detach:1"]);
+});
 it.each(["prepared", "react-compiler"] as const)("unwraps a callback ref entering a prepared root (%s)", async engine => {
   const refs: boolean[] = [];
-  const attach = (node: Element | null) => { refs.push(!!node); };
-  function useSeed() { return React.useState(94)[0]; }
-  const view = await setup(`import {useSeed} from "probe";function Row({ref}) {const seed = useSeed();return <button ref={ref}>{seed}</button>;}`, {useSeed}, engine, false, {ref: attach});
-  try { await tick(5); expect(view.text).toBe("94"); expect(refs).toEqual([true]); }
-  finally { view.dispose(); await tick(3); }
+  const attach = (node: Element | null) => {
+    refs.push(!!node);
+  };
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  const view = await setup(`import {useSeed} from "probe";function Row({ref}) {const seed = useSeed();return <button ref={ref}>{seed}</button>;}`, {
+    useSeed
+  }, engine, {
+    props: {
+      ref: attach
+    }
+  });
+  try {
+    await tick(5);
+    expect(view.text).toBe("94");
+    expect(refs).toEqual([true]);
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
   expect(refs).toEqual([true, false]);
 });
-
-it.each(engines)("invokes a later captured helper from an ordinary handler (%s)",async engine=>{
- const calls:number[]=[];function useSeed(){return React.useState(94)[0]}
- const native=engine==="native";
- const view=await setup(`import {calls${native?"":",useSeed"}} from "probe";${native?"function useSeed(){const[seed]=useState(94);return seed;}":""}
- function Row(){const[count]=useState(0);const seed=useSeed();const click=()=>refresh();const refresh=()=>{calls.push(count)};useLayoutEffect(()=>{refresh()},[count]);return <button onClick={click}>{seed}</button>;}`,{calls,useSeed},engine);
- try{await tick(5);expect(calls).toEqual([0]);view.click("button");await tick(5);expect(calls).toEqual([0,0]);}finally{view.dispose();await tick(3)}
+it.each(engines.flatMap(engine => ["ordinary", "view", "effect", "reducer"].map(kind => [engine, kind] as const)))("invokes later captured helpers from deferred consumers (%s %s)", async (engine, kind) => {
+  const calls: number[] = [];
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  const native = engine === "native";
+  const early = kind === "view" ? "function renderButton() { return <button onClick={() => refresh()}>{seed}</button>; }" : kind === "reducer" ? "const [value, dispatch] = React.useReducer(state => state + refresh(), 0);" : "const click = () => refresh();";
+  const effect = "useLayoutEffect(() => { refresh(); }, [count]);";
+  const view = await setup(`import * as React from "react";import {calls${native ? "" : ", useSeed"}} from "probe";
+      ${native ? "function useSeed() { const [seed] = useState(94); return seed; }" : ""}
+      function Row() {
+        const [count] = useState(0); const seed = useSeed();
+        ${early}
+        ${kind === "effect" ? effect : ""}
+        ${kind === "reducer" ? "function refresh() { calls.push(count); return 1; }" : "const refresh = () => { calls.push(count); return 1; };"}
+        ${kind === "effect" ? "" : effect}
+        return ${kind === "view" ? "<section>{renderButton()}</section>" : kind === "reducer" ? "<button onClick={() => dispatch(1)}>{seed + value}</button>" : "<button onClick={click}>{seed}</button>"};
+      }
+    `, {
+    calls,
+    useSeed
+  }, engine, {
+    allowBailout: kind !== "ordinary"
+  });
+  try {
+    await tick(5);
+    expect(view.text).toBe("94");
+    expect(calls).toEqual([0]);
+    view.click("button");
+    await tick(5);
+    expect(calls).toEqual([0, 0]);
+    expect(view.text).toBe(kind === "reducer" ? "95" : "94");
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
 });
-
-it.each(engines.flatMap(engine => [false,true].flatMap(objectProps => [false,true].map(written => [engine,objectProps,written] as const))))("schedules effects by data and written callback deps (%s object=%s written=%s)",async(engine,objectProps,written)=>{
- const calls:number[]=[];function useSeed(){return React.useState(94)[0]}
- function project(first:unknown,second:unknown,seed:number){expect(first).toBe(second);return seed;}
- const native=engine==="native";const change=objectProps?"props.onChange":"onChange";const value=objectProps?"props.value":"value";
- const source=`import * as React from "react";import {calls,project${native?"":",useSeed,useProject"}} from "probe";
- ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
- function Child(${objectProps?"props":"{onChange,value}"}){const notify=React.useCallback(()=>${change}(${value}),[${value}]);useLayoutEffect(()=>{${change}(${value})},[${value}${written?`,${change}`:""}]);return <p>{${value}}</p>;}
+it.each(engines.flatMap(engine => [false, true].flatMap(objectProps => [false, true].map(written => [engine, objectProps, written] as const))))("schedules effects by data and written callback deps (%s object=%s written=%s)", async (engine, objectProps, written) => {
+  const calls: number[] = [];
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  function project(first: unknown, second: unknown, seed: number) {
+    expect(first).toBe(second);
+    return seed;
+  }
+  const native = engine === "native";
+  const change = objectProps ? "props.onChange" : "onChange";
+  const value = objectProps ? "props.value" : "value";
+  const source = `import * as React from "react";import {calls,project${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? `function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}` : ""}
+ function Child(${objectProps ? "props" : "{onChange,value}"}){const notify=React.useCallback(()=>${change}(${value}),[${value}]);useLayoutEffect(()=>{${change}(${value})},[${value}${written ? `,${change}` : ""}]);return <p>{${value}}</p>;}
  function Row(){const[amount,setAmount]=useState(0);const onChange=()=>{calls.push(amount)};const value=useProject(onChange,onChange,useSeed());return <section><button onClick={()=>setAmount(amount+1)}>{amount}</button><Child onChange={onChange} value={value}/></section>;}`;
- const probe={calls,project,useSeed,useProject:project};
- if(engine!=="react-compiler"){const r=await buildWithModules(source,{probe});expect(r.diagnostics.map(d=>d.code)).not.toContain("callback-deps-inferred");expect(r.diagnostics.map(d=>d.code)).not.toContain("deps-inferred");}
- const view=await setup(source,probe,engine);
- try{await tick(5);expect(calls).toEqual([0]);view.click("button");await tick(5);expect(calls).toEqual(written?[0,1]:[0]);}finally{view.dispose();await tick(3)}
+  const probe = {
+    calls,
+    project,
+    useSeed,
+    useProject: project
+  };
+  if (engine !== "react-compiler") {
+    const r = await buildWithModules(source, {
+      probe
+    });
+    expect(r.diagnostics.map(d => d.code)).not.toContain("callback-deps-inferred");
+    expect(r.diagnostics.map(d => d.code)).not.toContain("deps-inferred");
+  }
+  const view = await setup(source, probe, engine);
+  try {
+    await tick(5);
+    expect(calls).toEqual([0]);
+    view.click("button");
+    await tick(5);
+    expect(calls).toEqual(written ? [0, 1] : [0]);
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
+});
+it.each([false, true])("matches parent/child effect order through update and disposal (Strict=%s)", async strict => {
+  const results: Record<string, string[]> = {};
+  for (const engine of engines) {
+    const trace: string[] = [];
+    function useSeed() {
+      return React.useState(94)[0];
+    }
+    function project(first: unknown, second: unknown, seed: number) {
+      expect(first).toBe(second);
+      return seed;
+    }
+    const native = engine === "native";
+    const view = await setup(`import * as React from "react";import {trace, project${native ? "" : ", useSeed, useProject"}} from "probe";
+      ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(first, second, seed) { const value = project(first, second, seed); return value; }` : ""}
+      function Child({onRead}) {
+        const read = () => onRead();
+        useLayoutEffect(() => { trace.push("child:layout:" + read()); return () => trace.push("child:layout-clean:" + read()); }, [onRead]);
+        React.useEffect(() => { trace.push("child:passive:" + read()); return () => trace.push("child:passive-clean:" + read()); }, [onRead]);
+        return <p>child</p>;
+      }
+      function Row() {
+        const [count, setCount] = useState(0);
+        const onRead = () => count;
+        const seed = useProject(onRead, onRead, useSeed());
+        useLayoutEffect(() => { trace.push("parent:layout:" + count); return () => trace.push("parent:layout-clean:" + count); }, [count]);
+        React.useEffect(() => { trace.push("parent:passive:" + count); return () => trace.push("parent:passive-clean:" + count); }, [count]);
+        return <section><button onClick={() => setCount(count + 1)}>{count + seed}</button><Child onRead={onRead}/></section>;
+      }
+    `, {
+      trace,
+      project,
+      useSeed,
+      useProject: project
+    }, engine, {
+      strict
+    });
+    try {
+      await tick(8);
+      expect(view.text).toBe("94child");
+      expect(trace.indexOf("child:layout:0")).toBeLessThan(trace.indexOf("parent:layout:0"));
+      view.click("button");
+      await tick(8);
+      expect(view.text).toBe("95child");
+    } finally {
+      view.dispose();
+      await tick(8);
+    }
+    results[engine] = trace;
+  }
+  expect(results.native).toEqual(results["react-compiler"]);
+  expect(results.prepared).toEqual(results["react-compiler"]);
+});
+it.each(["prepared", "react-compiler"] as const)("retains helper identity after a discarded render without foreign hooks (%s)", async engine => {
+  const seen: Array<() => number> = [];
+  let attempts = 0;
+  const pending = new Promise(() => {});
+  function Pending({
+    wait
+  }: {
+    wait: boolean;
+  }) {
+    if (wait) {
+      attempts++;
+      throw pending;
+    }
+    return null;
+  }
+  function project(first: () => number, second: () => number, seed: number) {
+    expect(first).toBe(second);
+    return first() + seed;
+  }
+  const source = `import {seen, project, Pending} from "probe";
+    function useSeed() { const [seed] = useState(94); return seed; }
+    function useProject(first, second, seed) { const value = project(first, second, seed); return value; }
+    function Row({count, wait}) {
+      const read = () => count;
+      const value = useProject(read, read, useSeed());
+      useLayoutEffect(() => { seen.push(read); }, [read]);
+      return <section><p>{value}</p><Pending wait={wait}/></section>;
+    }`;
+  const probe = {
+    seen,
+    project,
+    Pending
+  };
+  const Row = engine === "prepared" ? bridge((await buildWithModules(source, {
+    probe
+  })).exports.Row) : await buildControl(source, probe);
+  let update!: React.Dispatch<React.SetStateAction<{
+    count: number;
+    wait: boolean;
+  }>>;
+  function Parent() {
+    const [props, setProps] = React.useState({
+      count: 0,
+      wait: false
+    });
+    update = setProps;
+    return React.createElement(React.Suspense, {
+      fallback: "loading"
+    }, React.createElement(Row, props));
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(Parent));
+    await tick(8);
+    expect(container.textContent).toBe("94");
+    const first = seen[0];
+    expect(seen).toEqual([first]);
+    React.startTransition(() => update({
+      count: 1,
+      wait: true
+    }));
+    await tick(8);
+    expect(attempts).toBeGreaterThan(0);
+    expect(container.textContent).toBe("94");
+    expect(first()).toBe(0);
+    update({
+      count: 0,
+      wait: false
+    });
+    await tick(8);
+    expect(container.textContent).toBe("94");
+    expect(seen).toEqual([first]);
+  } finally {
+    root.unmount();
+    container.remove();
+    await tick(8);
+  }
 });

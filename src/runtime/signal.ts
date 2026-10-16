@@ -1148,6 +1148,11 @@ export function getOwner(): unknown {
   return owner;
 }
 
+/** A host lifecycle owns this scope; retain context without duplicate teardown. */
+export function detachOwner(target: unknown): void {
+  unlinkOwner(target as OwnerNode);
+}
+
 /** A retained renderer instance follows its committed parent's replacement. */
 export function reparentOwner(target: unknown, parent: unknown): void {
   const node = target as OwnerNode;

@@ -39,6 +39,7 @@ import {
   getContext,
   getOwner,
   reparentOwner,
+  detachOwner,
   hideOwner,
   insertionEffect,
   layoutEffect,
@@ -1176,7 +1177,7 @@ registerComponentPreparation((component, props) => {
 });
 
 type RenderSnapshot = ReturnType<typeof prepareSourceSnapshot>;
-let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void>; foreign: boolean } | null = null;
+let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void>; renderHooks: boolean } | null = null;
 function prepareHookCall<T>(read: () => T, dependencies: () => unknown[], equals?: false): Accessor<T> {
   const result = source(read(), {equals});
   preparingHooks!.arguments.push(dependencies);
@@ -1184,7 +1185,7 @@ function prepareHookCall<T>(read: () => T, dependencies: () => unknown[], equals
   return () => readSource(result);
 }
 registerHookArgumentPreparation((read, dependencies, memoized) => {
-  if (!preparingHooks?.foreign) return null;
+  if (!preparingHooks?.renderHooks) return null;
   // React Compiler compares captures with ===; useMemo uses Object.is.
   return prepareHookCall(() => memoized
     ? React.useMemo(read, dependencies().map(value => value !== value ? {} : value === 0 ? 0 : value))
@@ -1505,7 +1506,8 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
   if (!current) {
     const hookArguments: Array<() => unknown[]> = [];
     const nativeEffects: Array<() => void> = [];
-    const foreign = needsPreparation(component);
+    const nativeEligible = !reactInputs && canMountNative(component);
+    const renderHooks = needsPreparation(component) || !nativeEligible;
     const sources = new Map<string, Source<unknown>>();
     const state: PreparedInstanceState = {
       render: () => null, owner: null, calls: [], sources, keys: source(0), latest: inputs,
@@ -1529,7 +1531,7 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
       getOwnPropertyDescriptor: (_target, key) => Object.hasOwn(keys(), key) ? { enumerable: true, configurable: true } : undefined,
     });
     const previous = preparingHooks;
-    preparingHooks = { arguments: hookArguments, calls: state.calls, foreign };
+    preparingHooks = { arguments: hookArguments, calls: state.calls, renderHooks };
     try {
       const graph = runWithOwner(parentOwner ?? null, () => prepareCommitEffects(() => createRoot((dispose) => {
         state.dispose = dispose;
@@ -1546,15 +1548,16 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
             } else {
               const cleanup = fn();
               if (typeof cleanup === "function") onCleanup(cleanup as () => void);
+              detachOwner(getOwner());
             }
             return dispose;
           })), state.native ? [] : tracked ? dependencies?.map((read) => read()) : []);
-          if (foreign) register();
+          if (renderHooks) register();
           else nativeEffects.push(register);
           state.calls.push((snapshot) => snapshot.run(register));
         }, () => withPreparedInputs(state, inputs, draft, () => (metadata[PREPARE_COMPONENT] as ComponentPreparation).setup(props)));
         state.render = setup.view;
-        if (!reactInputs && canMountNative(component) && (!embedded || setup.mount)) {
+        if (nativeEligible && (!embedded || setup.mount)) {
           state.native = setup.native;
           if (embedded) { state.mount = setup.mount; state.tag = setup.tag; }
         }

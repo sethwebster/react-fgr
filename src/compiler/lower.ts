@@ -674,12 +674,6 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
 }
 
 function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
-  // A callable accessor is a function value; reading it must not infer an
-  // identity dependency. Written dependency readers still track it explicitly.
-  walk(effect.body, { enter(node, _parent, _key, _replace, scope) {
-    if ((t.isCallExpression(node) || t.isOptionalCallExpression(node)) && t.isIdentifier(node.callee) &&
-        !scope.has(node.callee.name) && env.accessors.has(node.callee.name)) env.functions.add(node.callee.name);
-  } });
   const snapshots = [...new Set([...effect.snapshots,
     ...[...freeIdentifiers(effect.body).names].filter(name => env.capturedFunctions.has(name) && env.accessors.has(name)),
   ])];
@@ -2109,6 +2103,10 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
 }
 
 function canMountNative(ir: ComponentIR | HookIR, e: Emitter): boolean {
+  // Effects consuming declaration-owned render captures need the React commit
+  // lifetime when bridged; raw native callers keep their graph backend.
+  const captured = capturedFunctions(ir);
+  if (ir.effects.length && ir.bindings.some(binding => binding.kind === "function" && captured.has(binding.name))) return false;
   let native = !("view" in ir && ir.reactOwnedSlot) && !ir.bindings.some((binding) =>
     binding.kind === "view-function" || (binding.kind === "hook" && binding.builtin?.helper === "useReactHook"));
   const inspect = (value: unknown): void => {
