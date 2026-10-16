@@ -147,3 +147,42 @@ it("remounts when a hoisted argument changes its prepared memo hook count", asyn
     expect(errors.mock.calls).toEqual([]);
   } finally {root.unmount(); container.remove(); await tick(3); errors.mockRestore();}
 });
+
+it("remounts when HMR changes native eligibility without changing authored hook slots", async () => {
+  const errors = vi.spyOn(console, "error");
+  function Foreign() { return React.createElement("em", null, "foreign"); }
+  function project(read: () => number) { return read() + 94; }
+  const evaluate = (projected: boolean) => {
+    const {code} = compile(`
+      import {Foreign, project} from "probe";
+      function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(read, seed) { const value = project(read, seed); return value; }
+      export function Leaf() {
+        const [count, setCount] = useState(0);
+        const read = () => count;
+        const value = useProject(read, useSeed());
+        return <section><button onClick={() => setCount(count + 1)}>{value}</button>${projected ? '<Foreign />' : ''}</section>;
+      }
+    `, {inject: true, hmr: {moduleId: "prepared-backend-signature", runtimeModule: "react-fgr/runtime"}});
+    const executable = transformSync(code, {format: "cjs", define: {"import.meta.hot": "undefined"}}).code;
+    return new Function("__rt", "Foreign", "project", "require", `${executable}; return Leaf;`)(
+      {...runtime, ...compatibility, React}, Foreign, project, () => runtime,
+    );
+  };
+  const Leaf = compatibility.bridge(evaluate(false));
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(Leaf)); await tick(5);
+    expect(container.querySelector("button")?.textContent).toBe("94");
+    for (const projected of [true, false]) {
+      container.querySelector("button")!.dispatchEvent(new Event("click", {bubbles: true})); await tick(3);
+      expect(container.querySelector("button")?.textContent).toBe("95");
+      evaluate(projected); await tick(5);
+      expect(container.querySelector("button")?.textContent).toBe("94");
+      expect(container.querySelectorAll("section")).toHaveLength(1);
+      expect(container.querySelector("em")?.textContent ?? null).toBe(projected ? "foreign" : null);
+    }
+    expect(errors.mock.calls).toEqual([]);
+  } finally {root.unmount(); container.remove(); await tick(3); errors.mockRestore();}
+});

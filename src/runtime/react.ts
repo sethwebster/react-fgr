@@ -1234,7 +1234,8 @@ function preparedSignature(component: Function, visited = new Set<Function>()): 
   if (visited.has(component)) return "";
   visited.add(component);
   const preparation = (component as any)[PREPARE_COMPONENT] as ComponentPreparation;
-  return JSON.stringify([preparation.signature, preparation.dependencies()
+  // Native eligibility changes whether argument preparation calls React hooks.
+  return JSON.stringify([needsPreparation(component) || !canMountNative(component), preparation.signature, preparation.dependencies()
     .filter((dependency) => (dependency as any)[PREPARE_COMPONENT] && !(dependency as any)[PREPARE_COMPONENT].setup)
     .map((dependency) => preparedSignature(dependency, visited))]);
 }
