@@ -80,7 +80,7 @@ import {
   type ReactContextSeam,
 } from "./semantics.js";
 
-import { PREPARE_COMPONENT, PREPARED_VIEW, needsPreparation, registerComponentPreparation, type ComponentPreparation, type PreparedView } from "./prepare.js";
+import { PREPARE_COMPONENT, PREPARED_VIEW, canMountNative, needsPreparation, registerComponentPreparation, type ComponentPreparation, type PreparedView } from "./prepare.js";
 
 const isHandler = (name: string) => name.length > 2 && name.startsWith("on") && name[2] === name[2].toUpperCase();
 
@@ -1535,7 +1535,7 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
           state.calls.push((snapshot) => snapshot.run(register));
         }, () => withPreparedInputs(state, inputs, draft, () => (metadata[PREPARE_COMPONENT] as ComponentPreparation).setup(props)));
         state.render = setup.view;
-        if (!reactInputs && !foreign && (!embedded || setup.mount)) {
+        if (!reactInputs && canMountNative(component) && (!embedded || setup.mount)) {
           state.native = setup.native;
           if (embedded) { state.mount = setup.mount; state.tag = setup.tag; }
         }
