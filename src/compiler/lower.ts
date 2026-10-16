@@ -1405,6 +1405,7 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
 }
 
 function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty {
+  if (e.preparing && prop.name === "ref") return t.objectProperty(propKey(prop.name), expr(prop.value, env, e));
   let value: t.Expression;
   if (prop.jsxView) {
     // A JSX-valued prop is a view, not data: wrapped so a React island can
@@ -1524,11 +1525,8 @@ function emitPreparedView(view: View, env: LEnv, e: Emitter): t.Expression {
       : value;
   };
   const node = (kind: string, target: t.Expression, props: PropIR[], views?: View[]) => {
-    const segments: t.Expression[] = props.map((prop) => prop.spread
-      ? expr(prop.value, env, e)
-      : t.objectExpression([prop.name === "ref" ? t.objectProperty(t.identifier("ref"), expr(prop.value, env, e)) : emitProp(prop, env, e)]));
     return t.callExpression(e.helper("preparedView"), [
-      t.stringLiteral(kind), target, t.arrayExpression(segments),
+      t.stringLiteral(kind), target, t.arrayExpression(emitSpreadSegments(props, env, e, false)),
       ...(views ? [children(views)] : []),
     ]);
   };
@@ -1554,7 +1552,7 @@ function emitPreparedView(view: View, env: LEnv, e: Emitter): t.Expression {
     case "dispatch": return node("foreign", expr(view.tag, env, e), view.props, view.children);
     case "provider": return t.callExpression(e.helper("preparedView"), [
       t.stringLiteral("provider"), expr(view.context, env, e),
-      t.arrayExpression([t.objectExpression([t.objectProperty(t.identifier("value"), expr(view.value, env, e))])]), children(view.children),
+      t.arrayExpression([t.objectExpression([t.objectProperty(t.identifier("value"), thunk(expr(view.value, env, e)))])]), children(view.children),
     ]);
     case "callback": return t.callExpression(e.helper("renderProp"), [emitViewCallback(view.callback, env, e)]);
     case "scope": return branch(view.bindings, view.body);

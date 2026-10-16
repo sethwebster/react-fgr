@@ -1,5 +1,5 @@
 /** Renderer-independent view prepared without creating DOM or publishing a graph. */
-import { JSX_PROP, claimsActive } from "./dom.js";
+import { JSX_PROP, claimsActive, mergeProps, type SpreadSegment } from "./dom.js";
 import { isServerRendering, readInput, source, type Source } from "./signal.js";
 
 export const PREPARE_COMPONENT = Symbol.for("react-fgr.prepare");
@@ -23,16 +23,14 @@ export interface PreparedView {
 export function preparedView(
   kind: PreparedView["kind"],
   target: unknown,
-  segments: Array<Record<string, unknown> | null | undefined>,
+  segments: SpreadSegment[],
   children?: unknown[],
 ): PreparedView {
   const props: Record<string, unknown> = {};
-  for (const segment of segments) {
-    if (segment == null) continue;
-    for (const key of Object.keys(segment)) {
-      const value = segment[key];
-      props[key] = key === "ref" || /^on[A-Z]/.test(key) || (typeof value === "function" && (value as any)[JSX_PROP]) ? value : readInput(value);
-    }
+  const merged = mergeProps(segments);
+  for (const key of Object.keys(merged)) {
+    const value = merged[key];
+    props[key] = key === "ref" || key === "children" || /^on[A-Z]/.test(key) || (typeof value === "function" && (value as any)[JSX_PROP]) ? value : readInput(value);
   }
   return { [PREPARED_VIEW]: true, target, props, children, kind };
 }

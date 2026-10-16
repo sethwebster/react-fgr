@@ -19,6 +19,25 @@ it("uses React DOM prop names in a prepared view", async () => {
   } finally {root.unmount(); container.remove(); await tick(3); errors.mockRestore();}
 });
 
+it("preserves function-valued data in prepared expression and rest spreads", async () => {
+  const format = vi.fn(() => "formatted");
+  function Formatter({ format }: { format: () => string }) {
+    return React.createElement("p", null, format());
+  }
+  const {exports} = await buildWithModules(`
+    import { Formatter, format } from "formatter";
+    function Forward({label, ...rest}) { return <Formatter {...rest} />; }
+    function Row() { return <section><Formatter {...{format}} /><Forward label="row" {...{format}} /></section>; }
+  `, {formatter: {Formatter, format}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(bridge(exports.Row))); await tick(5);
+    expect(container.textContent).toBe("formattedformatted");
+    expect(format).toHaveBeenCalledTimes(2);
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});
+
 it("keeps value and checked controlled in prepared DOM", async () => {
   const {exports} = await buildWithModules(`
     function Row({children}) {
