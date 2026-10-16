@@ -1506,7 +1506,8 @@ function usePreparedInstance({ component, inputs, parentOwner, embedded = true, 
   if (!current) {
     const hookArguments: Array<() => unknown[]> = [];
     const nativeEffects: Array<() => void> = [];
-    const nativeEligible = !reactInputs && canMountNative(component);
+    // Projected descendants share React’s cleanup/setup ordering with their parent.
+    const nativeEligible = !reactInputs && canMountNative(component, !!parentOwner);
     const renderHooks = needsPreparation(component) || !nativeEligible;
     const sources = new Map<string, Source<unknown>>();
     const state: PreparedInstanceState = {

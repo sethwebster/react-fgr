@@ -1019,3 +1019,18 @@ it.each(["native", "react-compiler"] as const)("shares a native default handler 
  function Row(){return <Child/>;}`,{project,useSeed,useProject:project},engine);
  try{await tick(5);expect(view.text).toBe("94");}finally{view.dispose();await tick(3);}
 });
+
+it.each([false,true])("inherits projected parent effect ownership strict=%s",async strict=>{
+ const traces:Record<string,string[]>={};
+ for(const engine of ["prepared","react-compiler"]as const){
+  const trace:string[]=[];
+  const source=`import * as React from "react";import {trace} from "probe";
+  function Child({value}){useLayoutEffect(()=>{trace.push("child:"+value);return()=>trace.push("child-clean:"+value);},[value]);React.useEffect(()=>{trace.push("child-passive:"+value);return()=>trace.push("child-passive-clean:"+value);},[value]);return <p>child</p>;}
+  function Row(){const[count,setCount]=useState(0);const log=()=>trace.push("parent:"+count);useLayoutEffect(()=>{log();return()=>trace.push("parent-clean:"+count);},[count]);React.useEffect(()=>{trace.push("parent-passive:"+count);return()=>trace.push("parent-passive-clean:"+count);},[count]);return <section><button onClick={()=>setCount(count+1)}>{count}</button><Child value={count}/></section>;}`;
+  const Row=engine==="prepared"?bridge((await buildWithModules(source,{probe:{trace}})).exports.Row):await buildControl(source,{trace});
+  const container=document.createElement("div");document.body.appendChild(container);const root=createRoot(container);const el=React.createElement(Row);
+  try{root.render(strict?React.createElement(React.StrictMode,null,el):el);await tick(8);container.querySelector("button")!.dispatchEvent(new Event("click",{bubbles:true}));await tick(8);expect(container.textContent).toBe("1child");}finally{root.unmount();container.remove();await tick(8);}
+  traces[engine]=trace;
+ }
+ expect(traces.prepared).toEqual(traces["react-compiler"]);
+});

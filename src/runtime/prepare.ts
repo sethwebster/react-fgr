@@ -8,6 +8,7 @@ export const PREPARED_VIEW = Symbol("prepared-view");
 export interface ComponentPreparation {
   setup: (props: Record<string, unknown>) => { view: () => unknown; track: () => unknown; native?: () => unknown; mount?: (host: Element) => unknown; tag?: string };
   native: boolean;
+  effects: boolean;
   foreign: boolean;
   signature: string;
   dependencies: () => Function[];
@@ -55,11 +56,11 @@ export function needsPreparation(component: Function, visited = new Set<Function
 }
 
 /** A bridge can keep a whole closure native only when no React values cross it. */
-export function canMountNative(component: Function, visited = new Set<Function>()): boolean {
+export function canMountNative(component: Function, reactEffects = false, visited = new Set<Function>()): boolean {
   if (visited.has(component)) return true;
   visited.add(component);
   const preparation = (component as any)[PREPARE_COMPONENT] as ComponentPreparation | undefined;
-  return !!preparation && preparation.native && preparation.dependencies().every(child => canMountNative(child, visited));
+  return !!preparation && preparation.native && !(reactEffects && preparation.effects) && preparation.dependencies().every(child => canMountNative(child, reactEffects, visited));
 }
 
 let prepareInstance: ((component: Function, props: Record<string, unknown>) => unknown) | null = null;

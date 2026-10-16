@@ -2402,6 +2402,7 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
         unit.effects.map((effect) => [effect.phase, unit.bindings.slice(0, effect.afterBindings).filter(hasHookSlot).length]),
       ]))),
       t.objectProperty(t.identifier("native"), t.booleanLiteral(canMountNative(unit, e))),
+      t.objectProperty(t.identifier("effects"), t.booleanLiteral(unit.effects.length > 0)),
       t.objectProperty(t.identifier("foreign"), t.booleanLiteral(unit.bindings.some((binding) => binding.kind === "hook" && binding.builtin?.helper === "useReactHook"))),
       t.objectProperty(t.identifier("dependencies"), thunk(t.arrayExpression(dependencies))),
     ])));
