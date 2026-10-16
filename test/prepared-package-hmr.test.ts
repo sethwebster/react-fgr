@@ -34,7 +34,7 @@ it("preserves an opaque child through package-runtime hot replacement", async ()
     await writeLeaf("one");
     const selected = /\/src\/fgr\/.*\.jsx$/;
     server = await createServer({
-      root: fixture, configFile: false, logLevel: "silent",
+      root: fixture, configFile: false, logLevel: "silent", base: "/nested/",
       plugins: [reactFgr({include: id => selected.test(id)}), react({exclude: selected})],
       optimizeDeps: {include: ["react-fgr/runtime", "react-fgr/runtime/react"]},
       server: {host: "127.0.0.1", port: 0, fs: {allow: [fixture, repository]}},
@@ -47,7 +47,7 @@ it("preserves an opaque child through package-runtime hot replacement", async ()
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(String(error)));
     page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(`http://127.0.0.1:${address.port}/`, {waitUntil: "networkidle0"});
+    await page.goto(`http://127.0.0.1:${address.port}/nested/`, {waitUntil: "networkidle0"});
     await page.waitForSelector("#slot");
     await page.click("#slot");
     await page.evaluate(() => { (window as any).slot = document.querySelector("#slot"); });

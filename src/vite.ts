@@ -213,7 +213,7 @@ export default function reactFgr(options: PluginOptions = {}) {
   let manifests: ManifestSet | undefined = options.manifests;
   let devServer = false;
   let reactRefresh = false;
-  const reactRuntime = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./runtime/react.ts" : "./runtime/react.js", import.meta.url));
+  const reactRuntime = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./runtime/react.ts" : "./runtime/react.js", import.meta.url)).replaceAll("\\", "/");
   const reactRefreshModule = reactRuntime.replace(/react\.(ts|js)$/, "react-refresh.$1");
   let root = process.cwd();
   // True once any environment in this build resolves with the `react-server`
@@ -458,7 +458,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       if (resolvesReactServer(this.environment?.config)) return null;
 
       const [filename] = id.split("?");
-      if (devServer && !isServerEnvironment(this.environment) && (filename === reactRuntime || filename === options.reactCompatModule)) {
+      if (devServer && !isServerEnvironment(this.environment) && (filename === reactRuntime || filename === options.reactCompatModule?.replaceAll("\\", "/"))) {
         return {
           code: `import _$preparedRefresh from "./react-refresh.js";\n${code}\nregisterPreparedRefresh(_$preparedRefresh);`,
           map: null,
