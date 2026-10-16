@@ -173,7 +173,7 @@ function withContexts(
 ): React.ReactNode {
   let node = element;
   entries.forEach((entry, i) => {
-    const Provider = (entry.context as unknown as React.Context<unknown>).Provider ?? entry.context;
+    const Provider = reactProvider(entry.context as unknown as React.Context<unknown>);
     node = React.createElement(Provider as any, { value: values[i] }, node);
   });
   return node;
@@ -1269,6 +1269,19 @@ class PreparedErrorBoundary extends React.Component<{
 }
 
 const nativeChildren = new WeakMap<Function, React.FC<any>>();
+const providerTemplate = React.createContext(null);
+const providers = new WeakMap<object, React.Provider<unknown>>();
+function reactProvider(context: React.Context<unknown>): React.Provider<unknown> {
+  if (context.Provider !== context || providerTemplate.Provider === providerTemplate) return context.Provider;
+  let provider = providers.get(context);
+  if (!provider) {
+    // Native contexts use React 19's identity. React 18 needs its distinct
+    // provider wrapper, pointing at the same context read by useContext.
+    provider = { ...providerTemplate.Provider, _context: context } as React.Provider<unknown>;
+    providers.set(context, provider);
+  }
+  return provider;
+}
 const reactPropNames = new Map(Object.entries(ATTRIBUTE_NAMES)
   .filter(([prop]) => prop !== "defaultValue" && prop !== "defaultChecked")
   .map(([prop, attribute]) => [attribute, prop]));
@@ -1292,7 +1305,7 @@ function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
   }
   const children = view.children?.map((child) => preparedReactNode(child, owner));
   if (view.kind === "fragment") return React.createElement(React.Fragment, props, ...children ?? []);
-  if (view.kind === "provider") return React.createElement((view.target as React.Context<unknown>).Provider, props as { value: unknown }, ...children ?? []);
+  if (view.kind === "provider") return React.createElement(reactProvider(view.target as React.Context<unknown>), props as { value: unknown }, ...children ?? []);
   if (view.kind === "runtime") {
     if (view.target === "Suspense") return React.createElement(React.Suspense, props, ...children ?? []);
     if (view.target === "ErrorBoundary") return React.createElement(PreparedErrorBoundary, props, ...children ?? []);

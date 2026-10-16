@@ -12,6 +12,20 @@ import { buildWithModules, tick } from "./harness.js";
 
 registerPreparedRefresh(refresh);
 
+it("provides runtime-created contexts through the installed React provider", async () => {
+  const {exports} = await buildWithModules(`
+    const Theme = createContext("outside");
+    function Child() { const theme = useContext(Theme); return <p>{theme}</p>; }
+    function App() { return <Theme.Provider value="inside"><Child /></Theme.Provider>; }
+  `, {});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    root.render(React.createElement(bridge(exports.App))); await tick(5);
+    expect(container.textContent).toBe("inside");
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});
+
 it.each([false, true])("attaches refs before foreign layout effects and ancestor measurement (strict=%s)", async (strict) => {
   const reads: string[] = [];
   function useMeasure(ref: { current: HTMLElement | null }) {
