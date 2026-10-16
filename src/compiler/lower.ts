@@ -2052,9 +2052,19 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
             access,
           )
         : t.callExpression(e.helper("prop"), [access, thunk(fallback)]);
-    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), handler
-      ? fallback && !e.preparing ? t.callExpression(e.helper("computed"), [thunk(value)]) : thunk(value)
-      : value)]));
+    let binding = value;
+    if (handler) {
+      binding = thunk(value);
+      if (fallback) {
+        const cached = t.callExpression(e.helper("computed"), [thunk(value)]);
+        // Pure compiled closures used the native bridge before preparation.
+        // Foreign-hook defaults retain their pre-existing execution path.
+        binding = e.preparing ? t.conditionalExpression(
+          t.callExpression(e.helper("needsPreparation"), [t.identifier(ir.name)]), binding, cached,
+        ) : cached;
+      }
+    }
+    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), binding)]));
     env.accessors.add(name);
     if (handler) env.handlers.add(name);
     if (!handler) {

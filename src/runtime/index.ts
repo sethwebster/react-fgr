@@ -176,4 +176,4 @@ export function prop<T>(accessor: Input<T> | undefined, fallback: () => T): Acce
   };
 }
 
-export { preparedView, preparedEach, prepareComponent, prepareHookArgument } from "./prepare.js";
+export { preparedView, preparedEach, prepareComponent, prepareHookArgument, needsPreparation } from "./prepare.js";

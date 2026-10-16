@@ -43,13 +43,14 @@ async function setup(source: string, probe: Record<string, unknown>, engine: Eng
   allowBailout?: boolean;
   props?: Record<string, unknown>;
   strict?: boolean;
+  bridged?: boolean;
 } = {}) {
   let Row: React.ComponentType<any>;
   if (engine !== "react-compiler") {
     const compiled = (await buildWithModules(source, {
       probe
     })).exports.Row;
-    if (!options.strict) return mount(compiled, Object.fromEntries(Object.entries(options.props ?? {}).map(([key, value]) => [key, /^on[A-Z]/.test(key) ? value : () => value])));
+    if (!options.strict && !options.bridged) return mount(compiled, Object.fromEntries(Object.entries(options.props ?? {}).map(([key, value]) => [key, /^on[A-Z]/.test(key) ? value : () => value])));
     Row = bridge(compiled);
   } else {
     Row = await buildControl(source, probe, !!options.allowBailout);
@@ -1237,3 +1238,17 @@ for (const engine of engines) for (const kind of ["member", "conditional"]) {
     }
   });
 }
+
+it.each(["native", "react-compiler"] as const)("shares a bridged native default handler across two arguments (%s)", async engine => {
+  function project(first: unknown, second: unknown, seed: number) { return first === second ? seed : -1; }
+  const view = await setup(`import {project} from "probe";
+    function useSeed() { const [seed] = useState(94); return seed; }
+    function useProject(first, second, seed) { const value = project(first, second, seed); return value; }
+    function Row({onPick = () => {}}) {
+      const value = useProject(onPick, onPick, useSeed());
+      return <p>{value}</p>;
+    }
+  `, {project}, engine, {bridged: true});
+  try { await tick(5); expect(view.text).toBe("94"); }
+  finally { view.dispose(); await tick(3); }
+});
