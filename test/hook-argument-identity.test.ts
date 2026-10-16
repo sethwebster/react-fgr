@@ -584,3 +584,27 @@ it.each(engines.flatMap(engine => ["member", "conditional", "alias"].map(kind =>
  function Row(){const[count,setCount]=useState(0);const advance=()=>setCount(count+1);const value=useProject(advance,advance,useSeed());return <Forward onClick={advance} count={count+value}/>;}`,{project,useSeed,useProject:project},engine);
  try{await tick(5);expect(view.text).toBe("94");view.click("button");await tick(5);expect(view.text).toBe("95");view.click("button");await tick(5);expect(view.text).toBe("96");}finally{view.dispose();await tick(3)}
 });
+
+it.each(engines.flatMap(engine => ["destructured", "member", "object", "member receiver"].map(kind => [engine, kind] as const)))("updates builtin callbacks across component props (%s %s)",async(engine,kind)=>{
+ function useSeed(){return React.useState(94)[0]}
+ function project(first:unknown,second:unknown,seed:number){expect(first).toBe(second);return seed;}
+ const native=engine==="native";
+ const reducer=kind==="destructured"?"onReduce":kind==="object"?"options.reduce":"props.onReduce";
+ function makeReducer(amount:number){return function(this:unknown,state:number,action:number){expect(this).toBeUndefined();return state+amount*action;};}
+ const view=await setup(`import * as React from "react";import {project,makeReducer${native?"":",useSeed,useProject"}} from "probe";
+ ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
+ function Child(${kind==="destructured"?"{onReduce}":"props"}){${kind==="object"?"const options={reduce:props.onReduce};":""}const[value,dispatch]=React.useReducer(${reducer},0);return <button id="reduce" onClick={()=>dispatch(1)}>{value}</button>;}
+ function Row(){const[amount,setAmount]=useState(1);const reduce=${kind==="member receiver"?"makeReducer(amount)":"(state,action)=>state+amount*action"};const value=useProject(reduce,reduce,useSeed());return <section><button id="amount" onClick={()=>setAmount(amount+1)}>{amount+value}</button><Child onReduce={reduce}/></section>;}`,{project,makeReducer,useSeed,useProject:project},engine);
+ try{await tick(5);expect(view.text).toBe("950");view.click("#reduce");await tick(5);expect(view.text).toBe("951");view.click("#amount");await tick(5);expect(view.text).toBe("961");view.click("#reduce");await tick(5);expect(view.text).toBe("963");}finally{view.dispose();await tick(3)}
+});
+
+it.each(engines)("updates effect event callback props without resubscribing (%s)",async engine=>{
+ const calls:number[]=[];let invoke=()=>{};let setups=0;function useSeed(){return React.useState(94)[0]}
+ function project(first:unknown,second:unknown,seed:number){expect(first).toBe(second);return seed;}
+ const register=(event:()=>void)=>{setups++;invoke=event;return()=>{}};const native=engine==="native";
+ const view=await setup(`import * as React from "react";import {calls,register,project${native?"":",useSeed,useProject"}} from "probe";
+ ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
+ function Child({onChange}){const event=React.useEffectEvent(onChange);useLayoutEffect(()=>register(event),[]);return <p>child</p>;}
+ function Row(){const[amount,setAmount]=useState(0);const onChange=()=>{calls.push(amount)};const value=useProject(onChange,onChange,useSeed());return <section><button onClick={()=>setAmount(amount+1)}>{amount+value}</button><Child onChange={onChange}/></section>;}`,{calls,register,project,useSeed,useProject:project},engine);
+ try{await tick(5);invoke();expect(calls).toEqual([0]);view.click("button");await tick(5);invoke();expect(calls).toEqual([0,1]);expect(setups).toBe(1);}finally{view.dispose();await tick(3)}
+});

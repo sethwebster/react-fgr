@@ -624,9 +624,10 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         const args = binding.call.arguments.map((arg, index) => {
           const rewritten = expr(arg as t.Expression, env, e);
           if (policyAt(index) === "accessor") return accessor(rewritten, env);
-          if (policyAt(index) === "callback" && arg.type === "Identifier" && env.capturedFunctions.has(arg.name)) {
+          if (policyAt(index) === "callback" && !t.isFunction(arg) &&
+              (depsWithin(arg, env).length || freeIdentifiers(arg, env.propsName).props.size)) {
             const args = t.identifier(e.local("_$args"));
-            const forward = t.arrowFunctionExpression([t.restElement(args)], t.callExpression(rewritten, [t.spreadElement(args)]));
+            const forward = t.arrowFunctionExpression([t.restElement(args)], t.callExpression(t.sequenceExpression([t.numericLiteral(0), rewritten]), [t.spreadElement(args)]));
             return t.conditionalExpression(t.binaryExpression("===", rewritten, t.identifier("undefined")), rewritten, forward);
           }
           return rewritten;
