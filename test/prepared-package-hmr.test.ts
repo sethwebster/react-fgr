@@ -25,6 +25,8 @@ it("preserves an opaque child through package-runtime hot replacement", async ()
       import {useState} from "react";
       import {createRoot} from "react-dom/client";
       import {Leaf} from "./fgr/Leaf";
+      import Refresh from "react-refresh/runtime";
+      if (typeof Refresh.createSignatureFunctionForTransform !== "function") throw new Error("consumer Refresh import was replaced");
       function Slot() { const [count, setCount] = useState(0); return <button id="slot" onClick={() => setCount(count + 1)}>{count}</button>; }
       createRoot(document.getElementById("root")).render(<Leaf><Slot /></Leaf>);
     `);

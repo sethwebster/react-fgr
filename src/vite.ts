@@ -214,6 +214,7 @@ export default function reactFgr(options: PluginOptions = {}) {
   let devServer = false;
   let reactRefresh = false;
   const reactRuntime = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./runtime/react.ts" : "./runtime/react.js", import.meta.url));
+  const reactRefreshModule = reactRuntime.replace(/react\.(ts|js)$/, "react-refresh.$1");
   let root = process.cwd();
   // True once any environment in this build resolves with the `react-server`
   // condition — the fact that makes `"use client"` mean something.
@@ -332,7 +333,7 @@ export default function reactFgr(options: PluginOptions = {}) {
     },
 
     configResolved(config: ResolvedConfig) {
-      reactRefresh = config.plugins.some((plugin) => plugin.name === "vite:react-refresh");
+      reactRefresh = config.plugins.some((plugin) => plugin.name === "vite:react-refresh" || plugin.name === "vite:react-swc");
       if (devServer) {
         // Vite honors explicit includes even when the package is excluded.
         // Its runtime must reach transform() before any dependency bundling.
@@ -407,7 +408,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       source: string,
       importer: string | undefined,
     ) {
-      if (devServer && reactRefresh && source === "react-refresh/runtime") return "\0react-fgr:react-refresh";
+      if (devServer && reactRefresh && source === "react-refresh/runtime" && importer?.split("?")[0] === reactRefreshModule) return "\0react-fgr:react-refresh";
       if (!vendored.size || !importer) return null;
 
       const home = vendored.get(source);
