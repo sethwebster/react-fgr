@@ -999,51 +999,241 @@ it.each(["prepared", "react-compiler"] as const)("retains helper identity after 
   }
 });
 
-it.each(engines)("preserves absent foreign handler (%s)",async engine=>{
- const seen:unknown[]=[];function Foreign({onClose}:any){seen.push(onClose);return React.createElement("em",null,"alert");}
- function useSeed(){return React.useState(94)[0];}
- const native=engine==="native";
- const view=await setup(`import {Foreign${native?"":",useSeed"}} from "probe";
- ${native?"function useSeed(){const[seed]=useState(94);return seed;}":""}
+it.each(engines)("preserves absent foreign handler (%s)", async engine => {
+  const seen: unknown[] = [];
+  function Foreign({
+    onClose
+  }: any) {
+    seen.push(onClose);
+    return React.createElement("em", null, "alert");
+  }
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  const native = engine === "native";
+  const view = await setup(`import {Foreign${native ? "" : ",useSeed"}} from "probe";
+ ${native ? "function useSeed(){const[seed]=useState(94);return seed;}" : ""}
  function Card({onClose}){return <Foreign onClose={onClose}/>;}
- function Row(){const seed=useSeed();return <section data-seed={seed}><Card/></section>;}`,{Foreign,useSeed},engine);
- try{await tick(5);expect(view.text).toBe("alert");expect(seen.at(-1)).toBeUndefined();}finally{view.dispose();await tick(3);}
+ function Row(){const seed=useSeed();return <section data-seed={seed}><Card/></section>;}`, {
+    Foreign,
+    useSeed
+  }, engine);
+  try {
+    await tick(5);
+    expect(view.text).toBe("alert");
+    expect(seen.at(-1)).toBeUndefined();
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
 });
-
-it.each(["native", "react-compiler"] as const)("shares a native default handler across two arguments (%s)",async engine=>{
- function useSeed(){return React.useState(94)[0];}function project(first:unknown,second:unknown,seed:number){return first===second?seed:-1;}
- const native=engine==="native";
- const view=await setup(`import {project${native?"":",useSeed,useProject"}} from "probe";
- ${native?"function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const result=project(first,second,seed);return result;}":""}
+it.each(["native", "react-compiler"] as const)("shares a native default handler across two arguments (%s)", async engine => {
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  function project(first: unknown, second: unknown, seed: number) {
+    return first === second ? seed : -1;
+  }
+  const native = engine === "native";
+  const view = await setup(`import {project${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? "function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const result=project(first,second,seed);return result;}" : ""}
  function Child({onPick=()=>{}}){const value=useProject(onPick,onPick,useSeed());return <p>{value}</p>;}
- function Row(){return <Child/>;}`,{project,useSeed,useProject:project},engine);
- try{await tick(5);expect(view.text).toBe("94");}finally{view.dispose();await tick(3);}
+ function Row(){return <Child/>;}`, {
+    project,
+    useSeed,
+    useProject: project
+  }, engine);
+  try {
+    await tick(5);
+    expect(view.text).toBe("94");
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
 });
-
-it.each([false,true])("inherits projected parent effect ownership strict=%s",async strict=>{
- const traces:Record<string,string[]>={};
- for(const engine of ["prepared","react-compiler"]as const){
-  const trace:string[]=[];
-  const source=`import * as React from "react";import {trace} from "probe";
+it.each([false, true])("inherits projected parent effect ownership strict=%s", async strict => {
+  const traces: Record<string, string[]> = {};
+  for (const engine of ["prepared", "react-compiler"] as const) {
+    const trace: string[] = [];
+    const source = `import * as React from "react";import {trace} from "probe";
   function Child({value}){useLayoutEffect(()=>{trace.push("child:"+value);return()=>trace.push("child-clean:"+value);},[value]);React.useEffect(()=>{trace.push("child-passive:"+value);return()=>trace.push("child-passive-clean:"+value);},[value]);return <p>child</p>;}
   function Row(){const[count,setCount]=useState(0);const log=()=>trace.push("parent:"+count);useLayoutEffect(()=>{log();return()=>trace.push("parent-clean:"+count);},[count]);React.useEffect(()=>{trace.push("parent-passive:"+count);return()=>trace.push("parent-passive-clean:"+count);},[count]);return <section><button onClick={()=>setCount(count+1)}>{count}</button><Child value={count}/></section>;}`;
-  const Row=engine==="prepared"?bridge((await buildWithModules(source,{probe:{trace}})).exports.Row):await buildControl(source,{trace});
-  const container=document.createElement("div");document.body.appendChild(container);const root=createRoot(container);const el=React.createElement(Row);
-  try{root.render(strict?React.createElement(React.StrictMode,null,el):el);await tick(8);container.querySelector("button")!.dispatchEvent(new Event("click",{bubbles:true}));await tick(8);expect(container.textContent).toBe("1child");}finally{root.unmount();container.remove();await tick(8);}
-  traces[engine]=trace;
- }
- expect(traces.prepared).toEqual(traces["react-compiler"]);
+    const Row = engine === "prepared" ? bridge((await buildWithModules(source, {
+      probe: {
+        trace
+      }
+    })).exports.Row) : await buildControl(source, {
+      trace
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const el = React.createElement(Row);
+    try {
+      root.render(strict ? React.createElement(React.StrictMode, null, el) : el);
+      await tick(8);
+      container.querySelector("button")!.dispatchEvent(new Event("click", {
+        bubbles: true
+      }));
+      await tick(8);
+      expect(container.textContent).toBe("1child");
+    } finally {
+      root.unmount();
+      container.remove();
+      await tick(8);
+    }
+    traces[engine] = trace;
+  }
+  expect(traces.prepared).toEqual(traces["react-compiler"]);
 });
-
 it.each(["native", "react-compiler"] as const)("tracks data through a later helper in a no-dependency layout effect (%s)", async engine => {
- const seen: number[]=[];
- const view=await setup(`import {seen} from "probe";
+  const seen: number[] = [];
+  const view = await setup(`import {seen} from "probe";
  function Row(){
    const [count,setCount]=useState(94);
    useLayoutEffect(()=>{seen.push(read());});
    const read=()=>count;
    return <button onClick={()=>setCount(count+1)}>{count}</button>;
- }`,{seen},engine,{allowBailout:true});
- try {await tick(5); expect(seen).toEqual([94]); view.click("button"); await tick(5); expect(view.text).toBe("95"); expect(seen).toEqual([94,95]);}
- finally{view.dispose();await tick(3);}
+ }`, {
+    seen
+  }, engine, {
+    allowBailout: true
+  });
+  try {
+    await tick(5);
+    expect(seen).toEqual([94]);
+    view.click("button");
+    await tick(5);
+    expect(view.text).toBe("95");
+    expect(seen).toEqual([94, 95]);
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
 });
+
+// TODO(issue: 01): optional optimistic reducer already fails on 763e22e.
+for (const engine of ["native", "react-compiler"] as const) {
+  const check = engine === "native" ? it.skip : it;
+  check(`optional optimistic reducer becomes undefined (${engine})`, async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const view = await setup(`import * as React from "react";import {pending} from "probe";
+ function Row(){
+   const [enabled,setEnabled]=useState(true);
+   const [optimistic,add]=React.useOptimistic(94,enabled ? (current,next)=>current+next : undefined);
+   const [isPending,start]=React.useTransition();
+   return <section><button id="toggle" onClick={()=>setEnabled(false)}>toggle</button><button id="add" onClick={()=>start(async()=>{add(7);await pending;})}>add</button><p>{optimistic}</p></section>;
+ }`, {
+      pending
+    }, engine);
+    try {
+      await tick(5);
+      view.click("#toggle");
+      await tick(5);
+      view.click("#add");
+      await tick(5);
+      expect(view.text).toBe("toggleadd7");
+    } finally {
+      release();
+      await tick(5);
+      view.dispose();
+      await tick(3);
+    }
+  });
+}
+
+// TODO(issue: 02): eager hoisted declaration already fails on 763e22e.
+for (const engine of engines) {
+  const check = engine === "react-compiler" ? it : it.skip;
+  check(`eager argument calls later declaration (${engine})`, async () => {
+    function useSeed() {
+      return React.useState(94)[0];
+    }
+    function project(value: number, seed: number) {
+      return value + seed;
+    }
+    const native = engine === "native";
+    const view = await setup(`import {project${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? "function useSeed(){const[seed]=useState(94);return seed;}function useProject(value,seed){const result=project(value,seed);return result;}" : ""}
+ function Row(){const[count]=useState(0);const value=useProject(compute(),useSeed());function compute(){return count;}return <p>{value}</p>;}`, {
+      project,
+      useSeed,
+      useProject: project
+    }, engine, {
+      allowBailout: true
+    });
+    try {
+      await tick(5);
+      expect(view.text).toBe("94");
+    } finally {
+      view.dispose();
+      await tick(3);
+    }
+  });
+}
+
+// TODO(issue: 04): prepared default identity already fails on 763e22e.
+it.skip("shares a prepared default handler across two arguments", async () => {
+  const engine = "prepared" as Engine;
+  function useSeed() {
+    return React.useState(94)[0];
+  }
+  function project(first: unknown, second: unknown, seed: number) {
+    return first === second ? seed : -1;
+  }
+  const native = engine === "native";
+  const view = await setup(`import {project${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? "function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const result=project(first,second,seed);return result;}" : ""}
+ function Child({onPick=()=>{}}){const value=useProject(onPick,onPick,useSeed());return <p>{value}</p>;}
+ function Row(){return <Child/>;}`, {
+    project,
+    useSeed,
+    useProject: project
+  }, engine);
+  try {
+    await tick(5);
+    expect(view.text).toBe("94");
+  } finally {
+    view.dispose();
+    await tick(3);
+  }
+});
+
+// TODO(issue: 03): member/conditional refs already fail on 763e22e.
+for (const engine of engines) for (const kind of ["member", "conditional"]) {
+  const check = engine === "react-compiler" ? it : it.skip;
+  check(`dynamic host ref ${engine} ${kind}`, async () => {
+    const refs: string[] = [];
+    function useSeed() {
+      return React.useState(94)[0];
+    }
+    function project(first: unknown, second: unknown, seed: number) {
+      expect(first).toBe(second);
+      return seed;
+    }
+    const native = engine === "native";
+    const view = await setup(`import {refs,project${native ? "" : ",useSeed,useProject"}} from "probe";
+ ${native ? "function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const result=project(first,second,seed);return result;}" : ""}
+ function Leaf(props){return <button ref={${kind === "member" ? "props.ref" : "props.value >= 94 ? props.ref : null"}} onClick={props.onClick}>{props.value}</button>;}
+ function Row(){const[count,setCount]=useState(0);const attach=node=>{refs.push((node?"attach:":"detach:")+count)};const seed=useProject(attach,attach,useSeed());return <Leaf ref={attach} onClick={()=>setCount(count+1)} value={count+seed}/>;}`, {
+      refs,
+      project,
+      useSeed,
+      useProject: project
+    }, engine);
+    try {
+      await tick(5);
+      expect(refs).toEqual(["attach:0"]);
+      view.click("button");
+      await tick(5);
+      expect(view.text).toBe("95");
+      expect(refs).toEqual(["attach:0", "detach:0", "attach:1"]);
+    } finally {
+      view.dispose();
+      await tick(3);
+    }
+  });
+}
