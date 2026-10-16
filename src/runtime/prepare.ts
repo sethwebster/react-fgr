@@ -28,7 +28,7 @@ export function preparedView(
   children?: unknown[],
 ): PreparedView {
   const props: Record<string, unknown> = {};
-  const merged = mergeProps(segments);
+  const merged = mergeProps(segments, true);
   for (const key of Object.keys(merged)) {
     const value = merged[key];
     props[key] = key === "ref" || key === "children" || /^on[A-Z]/.test(key) || (typeof value === "function" && (value as any)[JSX_PROP]) ? value : readInput(value);

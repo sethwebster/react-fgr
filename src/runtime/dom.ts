@@ -1044,7 +1044,7 @@ export function restProps(props: Record<string, any>, excluded: readonly string[
  * from a literal props object, and a key that appears or disappears at runtime
  * changes what the accessor answers rather than which props exist at setup.
  */
-export function mergeProps(segments: SpreadSegment[]): Record<string, unknown> {
+export function mergeProps(segments: SpreadSegment[], resolveChildren = false): Record<string, unknown> {
   const cache = new Map<string, unknown>();
 
   /** The winning entry for a key, later segments first. Presence checks on the
@@ -1086,12 +1086,15 @@ export function mergeProps(segments: SpreadSegment[]): Record<string, unknown> {
   return new Proxy(Object.create(null) as Record<string, unknown>, {
     get(_target, key) {
       if (typeof key !== "string") return undefined;
-      // Children and refs cross as they are stored: a children thunk or array,
-      // a ref box or callback. Wrapping either in an accessor would make a
-      // consumer's read invoke it.
+      // Native children and refs retain their input protocol. Prepared views
+      // resolve record children once; expression-spread functions stay data.
       if (key === "children" || key === "ref") {
         const hit = resolve(key);
-        return hit ? hit.value : undefined;
+        if (!hit) return undefined;
+        if (key === "ref" || !resolveChildren || !hit.record) return hit.value;
+        const value = hit.value;
+        const marked = typeof value === "function" && ((value as any)[JSX_PROP] || (value as any)[RENDER_PROP]);
+        return marked ? value : readInput(value);
       }
       if (HANDLER_KEY.test(key)) {
         let forwarder = cache.get(key);

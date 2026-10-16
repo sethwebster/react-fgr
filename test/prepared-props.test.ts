@@ -38,6 +38,34 @@ it("preserves function-valued data in prepared expression and rest spreads", asy
   } finally {root.unmount(); container.remove(); await tick(3);}
 });
 
+it("resolves children accessors while preserving expression-spread function children", async () => {
+  function useSeed() { return React.useState(94)[0]; }
+  function Button({children}: {children: React.ReactNode}) { return React.createElement("button", null, children); }
+  function Invoke({children}: {children: (name: string) => string}) { return React.createElement("p", null, children("called")); }
+  const {exports} = await buildWithModules(`
+    import {useSeed, Button, Invoke} from "probe";
+    function Wrap(props) { useSeed(); return <Button {...props} />; }
+    function App({children}) {
+      const seed = useSeed();
+      const [value, setValue] = useState("first");
+      return <section><Wrap>{children}</Wrap><Button children={value} />
+        <Button children={<b>jsx</b>} /><Invoke {...{children: name => name + ":" + seed}} />
+        <button id="change" onClick={() => setValue("next")}>change</button></section>;
+    }
+  `, {probe: {useSeed, Button, Invoke}});
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const failures: unknown[] = [];
+  const root = createRoot(container, {onUncaughtError: error => failures.push(error)});
+  try {
+    root.render(React.createElement(bridge(exports.App), null, "label")); await tick(5);
+    expect(failures).toEqual([]);
+    expect([...container.querySelectorAll("button")].map(node => node.textContent)).toEqual(["label", "first", "jsx", "change"]);
+    expect(container.querySelector("p")?.textContent).toBe("called:94");
+    container.querySelector("#change")!.dispatchEvent(new Event("click", {bubbles: true})); await tick(3);
+    expect([...container.querySelectorAll("button")].map(node => node.textContent)).toEqual(["label", "next", "jsx", "change"]);
+  } finally {root.unmount(); container.remove(); await tick(3);}
+});
+
 it.each([false, true])("keeps JSX and render props React-owned through compiled edges (forward=%s)", async (forward) => {
   function useSeed() { return React.useState(94)[0]; }
   const {exports} = await buildWithModules(`
