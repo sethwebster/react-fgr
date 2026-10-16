@@ -1445,7 +1445,7 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
 }
 
 function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty | t.ObjectMethod {
-  if (compactInput && !e.preparing && prop.handler && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)) {
+  if (compactInput && !e.preparing && prop.handler && prop.deps.length && !t.isFunction(prop.value)) {
     return t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(expr(prop.value, env, e))]));
   }
   if (prop.name === "ref") {
