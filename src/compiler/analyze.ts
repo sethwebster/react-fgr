@@ -3335,7 +3335,9 @@ function analyzeDeclarator(
     });
     if (lastNested >= 0) {
       const args = init.arguments.map((argument, index) => {
-        if (index > lastNested || !t.isExpression(argument)) return argument;
+        // Function creation has no eager work. Keep it inline so an opaque
+        // hook receives this render's callback identity, not a setup binding.
+        if (index > lastNested || !t.isExpression(argument) || t.isArrowFunctionExpression(argument) || t.isFunctionExpression(argument)) return argument;
         const name = ctx.module.fresh("_$hookArgument");
         analyzeDeclarator(t.variableDeclarator(t.identifier(name), argument), "const", bindings, ctx, useCounts);
         return t.identifier(name);

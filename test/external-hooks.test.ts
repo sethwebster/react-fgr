@@ -32,6 +32,27 @@ function useForeignRecord(value: number) {
 }
 
 describe("hook islands (unknown foreign hooks)", () => {
+  it("recreates inline callback arguments around nested hooks on each render", async () => {
+    function useSeed() { return React.useState(94)[0]; }
+    function useProject(read: () => number, seed: number) {
+      return React.useMemo(() => read() + seed, [read, seed]);
+    }
+    const {exports} = await buildWithModules(`
+      import {useSeed, useProject} from "probe";
+      function Row() {
+        const [count, setCount] = useState(0);
+        const value = useProject(() => count, useSeed());
+        return <button onClick={() => setCount(count + 1)}>{value}</button>;
+      }
+    `, {probe: {useSeed, useProject}});
+    const view = mount(exports.Row);
+    try {
+      await tick(5); expect(view.text).toBe("94");
+      view.click("button"); await tick(5);
+      expect(view.text).toBe("95");
+    } finally {view.dispose(); await tick(3);}
+  });
+
   it("preserves argument order and later plain bindings around a nested hook", async () => {
     const trace: string[] = [];
     const seen: unknown[] = [];
