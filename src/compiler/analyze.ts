@@ -356,6 +356,7 @@ interface ViewFunctionRecord {
 /** Bookkeeping for one function body being analyzed. */
 class Env {
   accessors = new Set<string>();
+  handlerProps = new Set<string>();
   /** Setter name -> the signal it writes. */
   setters = new Map<string, string>();
   /** Local functions whose bodies read reactive values (so calling them is reactive), with the reads each performs. */
@@ -385,6 +386,7 @@ class Env {
   fork(extraAccessors: string[]): Env {
     const next = new Env();
     next.accessors = new Set([...this.accessors, ...extraAccessors]);
+    next.handlerProps = new Set(this.handlerProps);
     next.setters = new Map(this.setters);
     next.reactiveFunctions = new Map(this.reactiveFunctions);
     next.refs = new Set(this.refs);
@@ -403,6 +405,7 @@ class Env {
   /** Removes every trace of `name`: a callback parameter shadows outer bindings. */
   unbind(name: string): void {
     this.accessors.delete(name);
+    this.handlerProps.delete(name);
     this.setters.delete(name);
     this.reactiveFunctions.delete(name);
     this.refs.delete(name);
@@ -542,6 +545,15 @@ function reactiveDeps(node: t.Node, env: Env): string[] {
   }
   for (const name of free.props) deps.push(`${env.propsName}.${name}`);
   return deps;
+}
+
+/** Handler identity is captured as a value, not added to inferred effect inputs. */
+function inferredDeps(node: t.Node, env: Env): string[] {
+  return reactiveDeps(node, env).filter(name => {
+    if (env.handlerProps.has(name) || (name.startsWith(`${env.propsName}.`) && isHandlerProp(name.slice(env.propsName.length + 1)))) return false;
+    const fn = env.reactiveFunctions.get(name);
+    return !fn || fn.snapshots.some(value => !env.handlerProps.has(value)) || fn.propSnapshots.some(value => !isHandlerProp(value));
+  });
 }
 
 function isReactive(node: t.Node, env: Env): boolean {
@@ -3414,7 +3426,7 @@ function analyzeDeclarator(
           ),
         ];
         const directInputs = new Set(entries.declared.filter((dependency) => dependency !== "<expression>"));
-        staleReads = reactiveDeps(fn, env).filter((dependency) => !directInputs.has(dependency));
+        staleReads = inferredDeps(fn, env).filter((dependency) => !directInputs.has(dependency));
       }
       const identityDiverges = !depsArg || identityInputs.length > 0;
       if (identityDiverges) {
@@ -3423,8 +3435,8 @@ function analyzeDeclarator(
           depsArg
             ? `React compares the written dependency values (${identityInputs
                 .map((input) => (input === "<expression>" ? "a dependency expression" : `\`${input}\``))
-                .join(", ")}) with Object.is and changes this callback's identity when one changes; compiled callbacks keep one identity, so identity-sensitive consumers may observe a difference.`
-            : "React creates a new callback on each render when no dependency array is written; compiled callbacks keep one identity, so identity-sensitive consumers may observe a difference.",
+                .join(", ")}) with Object.is and changes this callback's identity when one changes; compiled callback identity follows its capture boundary, so identity-sensitive consumers may observe a difference.`
+            : "React creates a new callback on each render when no dependency array is written; compiled callback identity follows its capture boundary, so identity-sensitive consumers may observe a difference.",
           declarator,
         );
       }
@@ -3571,8 +3583,14 @@ function analyzeDeclarator(
   }
 
   if (declarator.id.type === "Identifier" && init.type === "Identifier") {
+    if (env.handlerProps.has(init.name)) env.handlerProps.add(declarator.id.name);
     const captured = env.reactiveFunctions.get(init.name);
     if (captured) env.reactiveFunctions.set(declarator.id.name, captured);
+  }
+
+  if (declarator.id.type === "Identifier" && env.usesPropsObject) {
+    const key = propsKeyOf(init, env.propsName, new Set());
+    if (key !== null && isHandlerProp(key)) env.handlerProps.add(declarator.id.name);
   }
 
   const deps = reactiveDeps(init, env);
@@ -4528,7 +4546,7 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   }
 
   const snap = snapshotTargets(fn, env);
-  const inferred = reactiveDeps(fn, env);
+  const inferred = inferredDeps(fn, env);
   const timing = declared !== null && declared.length === 0 ? "mount" : "tracked";
 
   if (declared !== null && declared.length > 0) {
@@ -4686,6 +4704,7 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
       }
       props.push({ key, local: value.name });
       env.accessors.add(value.name);
+      if (isHandlerProp(key)) env.handlerProps.add(value.name);
     }
     env.destructured = new Set(props.map((prop) => prop.local));
     if (rest) {

@@ -8,7 +8,7 @@
  */
 
 import * as t from "@babel/types";
-import { freeIdentifiers, isReferencePosition, patternNames, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
+import { freeIdentifiers, isReferencePosition, patternNames, propsKeyOf, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
 import { capturedFunctions, isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
@@ -171,6 +171,8 @@ interface LEnv {
   hookParams: Set<string>;
   setters: Map<string, string>;
   capturedFunctions: Set<string>;
+  functions: Set<string>;
+  handlers: Set<string>;
   propsName?: string;
   snapshots?: Map<string, string>;
   propSnapshots?: Map<string, string>;
@@ -181,7 +183,7 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), capturedFunctions: new Set(), hookParams: new Set(), propsName };
+  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), capturedFunctions: new Set(), functions: new Set(), handlers: new Set(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
@@ -191,6 +193,8 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const inputs = new Set(env.inputs);
   const viewFunctions = new Map(env.viewFunctions);
   const capturedFunctions = new Set(env.capturedFunctions);
+  const functions = new Set(env.functions);
+  const handlers = new Set(env.handlers);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
@@ -199,8 +203,10 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
     inputs.delete(name);
     viewFunctions.delete(name);
     capturedFunctions.delete(name);
+    functions.delete(name);
+    handlers.delete(name);
   }
-  return { ...env, accessors, projections, sources, inputs, viewFunctions, capturedFunctions };
+  return { ...env, accessors, projections, sources, inputs, viewFunctions, capturedFunctions, functions, handlers };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
@@ -376,6 +382,7 @@ function snapshotPrelude(
   snapshots: string[],
   propSnapshots: string[],
   e: Emitter,
+  untrackCallbacks = false,
 ): { prelude: t.VariableDeclaration[]; env: LEnv } {
   if (!snapshots.length && !propSnapshots.length) return { prelude: [], env };
 
@@ -386,38 +393,24 @@ function snapshotPrelude(
   for (const name of snapshots) {
     const local = e.local(`_$${name}`);
     snapMap.set(name, local);
-    prelude.push(
-      t.variableDeclaration("const", [
-        t.variableDeclarator(
-          t.identifier(local),
-          env.sources.has(name)
-            ? t.callExpression(e.helper("readSource"), [t.identifier(name)])
-            : env.inputs.has(name)
-              ? t.callExpression(e.helper("readInput"), [t.identifier(name)])
-            : t.callExpression(t.identifier(name), []),
-        ),
-      ]),
-    );
+    const value = env.sources.has(name)
+      ? t.callExpression(e.helper("readSource"), [t.identifier(name)])
+      : env.inputs.has(name) ? t.callExpression(e.helper("readInput"), [t.identifier(name)])
+      : t.callExpression(t.identifier(name), []);
+    prelude.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(local),
+      untrackCallbacks && (env.handlers.has(name) || env.functions.has(name))
+        ? t.callExpression(e.helper("untrack"), [thunk(value)]) : value,
+    )]));
   }
   for (const name of propSnapshots) {
     const local = e.local(`_$p_${name.replace(/[^A-Za-z0-9_$]/g, "_")}`);
     propMap.set(name, local);
     const key = propKey(name);
-    prelude.push(
-      t.variableDeclaration("const", [
-        t.variableDeclarator(
-          t.identifier(local),
-          // `readInput`, not a call: a prop arrives as an accessor from a
-          // compiled parent and as a compact source from a bridge, and a
-          // handler entry snapshot must read both.
-          isHandlerProp(name)
-            ? t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral")
-            : t.callExpression(e.helper("readInput"), [
-              t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral"),
-            ]),
-        ),
-      ]),
-    );
+    const access = t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral");
+    const value = isHandlerProp(name) ? access : t.callExpression(e.helper("readInput"), [access]);
+    prelude.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(local),
+      untrackCallbacks && isHandlerProp(name) ? t.callExpression(e.helper("untrack"), [thunk(value)]) : value,
+    )]));
   }
 
   return { prelude, env: { ...env, snapshots: snapMap, propSnapshots: propMap } };
@@ -441,7 +434,7 @@ function emitImperative(
   env: LEnv,
   e: Emitter,
 ): t.ArrowFunctionExpression | t.FunctionExpression {
-  const { prelude, env: inner } = snapshotPrelude(env, snapshots, propSnapshots, e);
+  const { prelude, env: inner } = snapshotPrelude(env, snapshots, propSnapshots, e, true);
   const rewritten = rewrite(fn as t.Node, { ...rewriteEnv(inner, e), bindDeferred: () => e.helper("bindFrame") }) as typeof fn;
   const original = blockOf(rewritten.body as t.BlockStatement | t.Expression);
 
@@ -509,6 +502,12 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "derived": {
+      if (t.isIdentifier(binding.expr)) {
+        if (env.functions.has(binding.expr.name)) env.functions.add(binding.name);
+        if (env.handlers.has(binding.expr.name)) env.handlers.add(binding.name);
+      }
+      const key = propsKeyOf(binding.expr, env.propsName, new Set());
+      if (key !== null && isHandlerProp(key)) env.handlers.add(binding.name);
       const dependencyDeclarations: t.VariableDeclaration[] = [];
       const dependencyReads: t.CallExpression[] = [];
       for (const [index, dependency] of (binding.dependencies ?? []).entries()) {
@@ -571,6 +570,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       ];
 
     case "function": {
+      env.functions.add(binding.name);
       if (!env.capturedFunctions.has(binding.name)) {
         const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
         return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
@@ -674,10 +674,16 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
 }
 
 function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
+  // A callable accessor is a function value; reading it must not infer an
+  // identity dependency. Written dependency readers still track it explicitly.
+  walk(effect.body, { enter(node, _parent, _key, _replace, scope) {
+    if ((t.isCallExpression(node) || t.isOptionalCallExpression(node)) && t.isIdentifier(node.callee) &&
+        !scope.has(node.callee.name) && env.accessors.has(node.callee.name)) env.functions.add(node.callee.name);
+  } });
   const snapshots = [...new Set([...effect.snapshots,
     ...[...freeIdentifiers(effect.body).names].filter(name => env.capturedFunctions.has(name) && env.accessors.has(name)),
   ])];
-  const { prelude, env: inner } = snapshotPrelude(env, snapshots, effect.propSnapshots, e);
+  const { prelude, env: inner } = snapshotPrelude(env, snapshots, effect.propSnapshots, e, true);
   const call = effect.helper ? (effect.body as t.CallExpression) : null;
   const body = blockOf(
     call
@@ -2032,6 +2038,7 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
         : t.callExpression(e.helper("prop"), [access, thunk(fallback)]);
     statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), handler ? thunk(value) : value)]));
     env.accessors.add(name);
+    if (handler) env.handlers.add(name);
     if (!handler) {
       env.inputs.add(name);
       e.helper("readInput");

@@ -660,3 +660,17 @@ it.each(engines)("invokes a later captured helper from an ordinary handler (%s)"
  function Row(){const[count]=useState(0);const seed=useSeed();const click=()=>refresh();const refresh=()=>{calls.push(count)};useLayoutEffect(()=>{refresh()},[count]);return <button onClick={click}>{seed}</button>;}`,{calls,useSeed},engine);
  try{await tick(5);expect(calls).toEqual([0]);view.click("button");await tick(5);expect(calls).toEqual([0,0]);}finally{view.dispose();await tick(3)}
 });
+
+it.each(engines.flatMap(engine => [false,true].flatMap(objectProps => [false,true].map(written => [engine,objectProps,written] as const))))("schedules effects by data and written callback deps (%s object=%s written=%s)",async(engine,objectProps,written)=>{
+ const calls:number[]=[];function useSeed(){return React.useState(94)[0]}
+ function project(first:unknown,second:unknown,seed:number){expect(first).toBe(second);return seed;}
+ const native=engine==="native";const change=objectProps?"props.onChange":"onChange";const value=objectProps?"props.value":"value";
+ const source=`import * as React from "react";import {calls,project${native?"":",useSeed,useProject"}} from "probe";
+ ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
+ function Child(${objectProps?"props":"{onChange,value}"}){const notify=React.useCallback(()=>${change}(${value}),[${value}]);useLayoutEffect(()=>{${change}(${value})},[${value}${written?`,${change}`:""}]);return <p>{${value}}</p>;}
+ function Row(){const[amount,setAmount]=useState(0);const onChange=()=>{calls.push(amount)};const value=useProject(onChange,onChange,useSeed());return <section><button onClick={()=>setAmount(amount+1)}>{amount}</button><Child onChange={onChange} value={value}/></section>;}`;
+ const probe={calls,project,useSeed,useProject:project};
+ if(engine!=="react-compiler"){const r=await buildWithModules(source,{probe});expect(r.diagnostics.map(d=>d.code)).not.toContain("callback-deps-inferred");expect(r.diagnostics.map(d=>d.code)).not.toContain("deps-inferred");}
+ const view=await setup(source,probe,engine);
+ try{await tick(5);expect(calls).toEqual([0]);view.click("button");await tick(5);expect(calls).toEqual(written?[0,1]:[0]);}finally{view.dispose();await tick(3)}
+});
