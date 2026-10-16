@@ -2096,7 +2096,11 @@ function commitOrder(queued: EffectNode[]): EffectNode[] {
   for (const node of queued) {
     for (let current: OwnerNode | null = node; current && !marked.has(current); current = current.owner) {
       marked.add(current);
-      if (!current.owner) roots.push(current);
+      // A React child may commit while its prepared parent's root is detached.
+      if (!current.owner || current.ownerSlot === NO_OWNER_SLOT) {
+        roots.push(current);
+        break;
+      }
     }
   }
   const ordered: EffectNode[] = [];

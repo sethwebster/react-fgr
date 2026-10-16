@@ -315,7 +315,7 @@ it.each(engines.flatMap(engine => ["button", "svg", "spread"].map(kind => [engin
  expect(refs).toEqual(["attach:0","detach:0","attach:1","detach:1"]);
 });
 
-it.each((["native", "react-compiler"] as const).flatMap(engine => [false, true].map(objectProps => [engine, objectProps] as const)))(
+it.each(engines.flatMap(engine => [false, true].map(objectProps => [engine, objectProps] as const)))(
   "retains callback props in helper snapshots (%s object=%s)", async (engine, objectProps) => {
     const seen: Array<{get: () => () => void; callback: () => void}> = [];
     function useSeed() { return React.useState(94)[0]; }
