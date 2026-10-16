@@ -3350,11 +3350,10 @@ function analyzeDeclarator(
             if (t.isFunction(node)) { memoized = true; return false; }
             if (t.isIdentifier(node) && !scope.has(node.name) && isReferencePosition(node, parent, key) && env.reactiveFunctions.has(node.name)) memoized = true;
           } });
-          const captured = snapshotTargets(argument, env);
-          captured.snapshots = captured.snapshots.filter(name => !env.reactiveFunctions.has(name));
+          const { propSnapshots } = snapshotTargets(argument, env);
           bindings.push({
             kind: "derived", name, expr: argument, block: null, deps, memoized,
-            explicit: false, argument: captured,
+            explicit: false, argument: { propSnapshots },
           });
           env.accessors.add(name);
         }
@@ -5834,11 +5833,11 @@ export function capturedFunctions(ir: { bindings: Binding[]; effects: EffectIR[]
     for (const name of freeIdentifiers(node).names) {
       if (captured.has(name)) continue;
       const binding = bindings.get(name);
-      if (binding?.kind === "function") {
-        captured.add(name);
+      if (!binding) continue;
+      captured.add(name);
+      if (binding.kind === "function") {
         visit(binding.fn);
-      } else if (binding?.kind === "derived") {
-        captured.add(name);
+      } else {
         visit(binding.block ?? binding.expr);
         for (const dependency of binding.dependencies ?? []) visit(dependency);
       }

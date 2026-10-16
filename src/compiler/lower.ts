@@ -522,8 +522,7 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         dependencyReads.push(t.callExpression(reader, []));
       }
       const captured = binding.argument ? snapshotPrelude(env, [...freeIdentifiers(binding.expr).names].filter(name => env.accessors.has(name)), binding.argument.propSnapshots, e) : { prelude: [], env };
-      const capturedEnv = captured.env;
-      let body = binding.block ? expr(binding.block, capturedEnv, e) : expr(binding.expr, capturedEnv, e);
+      let body = binding.block ? expr(binding.block, captured.env, e) : expr(binding.expr, captured.env, e);
       if (captured.prelude.length) {
         body = blockOf(body as t.BlockStatement | t.Expression);
         body.body.unshift(...captured.prelude);
