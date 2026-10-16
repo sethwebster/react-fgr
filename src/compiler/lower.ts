@@ -815,7 +815,7 @@ function emitHandler(prop: PropIR, env: LEnv, e: Emitter): t.Expression {
     return emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e);
   }
   const selection = expr(prop.value, env, e);
-  if (prop.value.type === "Identifier" || !prop.deps.length) return selection;
+  if (e.preparing || (prop.value.type === "Identifier" && !env.accessors.has(prop.value.name)) || !prop.deps.length) return selection;
   const args = t.identifier(e.local("_$args"));
   return t.arrowFunctionExpression(
     [t.restElement(args)],
