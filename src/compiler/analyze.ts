@@ -5827,6 +5827,29 @@ function forwardDirectHookReturn(
   return { returned: written };
 }
 
+/** A captured helper has one declaration-owned value, shared by every consumer. */
+export function capturedFunctions(ir: { bindings: Binding[]; effects: EffectIR[] }): Set<string> {
+  const bindings = new Map(ir.bindings.flatMap(binding =>
+    binding.kind === "function" || binding.kind === "derived" ? [[binding.name, binding] as const] : []));
+  const captured = new Set<string>();
+  const visit = (node: t.Node): void => {
+    for (const name of freeIdentifiers(node).names) {
+      if (captured.has(name)) continue;
+      const binding = bindings.get(name);
+      if (binding?.kind === "function") {
+        captured.add(name);
+        visit(binding.fn);
+      } else if (binding?.kind === "derived") {
+        captured.add(name);
+        visit(binding.expr);
+      }
+    }
+  };
+  for (const binding of ir.bindings) if (binding.kind === "derived" && binding.argument) visit(binding.expr);
+  for (const effect of ir.effects) visit(effect.body);
+  return captured;
+}
+
 function analyzeHook(
   name: string,
   fn: t.Function,
@@ -5943,6 +5966,8 @@ function analyzeHook(
   if (writtenReturn && containsJSX(writtenReturn)) {
     ctx.bail("jsx-in-function", "A hook cannot return markup; a function that returns JSX is a component.", fn);
   }
+  // Lowering gives captured helpers accessor values; publish that same role.
+  for (const captured of capturedFunctions(result)) env.accessors.add(captured);
   const signature = forwardedSignature ?? hookSignature(name, returned, env, ctx);
 
   const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")

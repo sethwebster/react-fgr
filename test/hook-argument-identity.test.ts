@@ -178,3 +178,64 @@ it.each(engines)("refreshes a captured helper used as a JSX handler (%s)", async
     view.click("button"); await tick(5); expect(view.text).toBe("96");
   } finally { view.dispose(); await tick(3); }
 });
+
+it.each(engines.flatMap(engine => ["object", "array", "value"].map(shape => [engine, shape] as const)))(
+  "returns captured helpers through a custom hook (%s %s)", async (engine, shape) => {
+    const seen: Array<() => number> = [];
+    function useSeed() { return React.useState(94)[0]; }
+    function project(first: () => number, second: () => number, seed: number) {
+      expect(first).toBe(second); seen.push(first); return seed;
+    }
+    const native = engine === "native";
+    const returned = shape === "object" ? "{readCount, seed}" : shape === "array" ? "[readCount, seed]" : "readCount";
+    const binding = shape === "object" ? "const {readCount, seed} = useReader(count);" : shape === "array" ? "const [readCount, seed] = useReader(count);" : "const readCount = useReader(count); const seed = 94;";
+    const view = await setup(`
+      import {project, seen${native ? "" : ", useSeed, useProject"}} from "probe";
+      ${native ? `function useSeed() { const [seed] = useState(94); return seed; }
+      function useProject(first, second, seed) { const value = project(first, second, seed); return value; }` : ""}
+      function useReader(count) {
+        const readCount = () => count;
+        const seed = useProject(readCount, readCount, useSeed());
+        useLayoutEffect(() => { seen.push(readCount); }, [count]);
+        return ${returned};
+      }
+      function Row() {
+        const [count, setCount] = useState(0);
+        ${binding}
+        return <button onClick={() => setCount(count + 1)}>{readCount() + seed}</button>;
+      }
+    `, { project, seen, useSeed, useProject: project }, engine);
+    try {
+      await tick(5); expect(view.text).toBe("94"); const first = seen.at(-1)!;
+      view.click("button"); await tick(5); expect(view.text).toBe("95"); expect(first()).toBe(0);
+    } finally { view.dispose(); await tick(3); }
+  },
+);
+
+it("publishes captured callback roles in generated hook manifests", async () => {
+  const callbacks: Array<() => void> = [];
+  const producer = await buildWithModules(`
+    import {callbacks} from "probe";
+    function useCounter() {
+      const [count, setCount] = useState(0);
+      const increment = () => setCount(count + 1);
+      useLayoutEffect(() => { callbacks.push(increment); }, [count]);
+      return {count, increment};
+    }
+  `, {probe: {callbacks}});
+  expect(producer.manifest.useCounter.fields.increment).toBe("accessor");
+  const consumer = await buildWithModules(`
+    import {useCounter} from "counter-library";
+    function Row() {
+      const {count, increment} = useCounter();
+      return <button onClick={increment}>{count}</button>;
+    }
+  `, {"counter-library": producer.exports}, {manifests: {"counter-library": {hooks: producer.manifest}}});
+  const view = mount(consumer.exports.Row);
+  try {
+    await tick(5); expect(view.text).toBe("0"); const first = callbacks.at(-1);
+    view.click("button"); await tick(5); expect(view.text).toBe("1");
+    view.click("button"); await tick(5); expect(view.text).toBe("2");
+    expect(callbacks.at(-1)).not.toBe(first);
+  } finally { view.dispose(); await tick(3); }
+});

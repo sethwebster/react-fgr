@@ -9,7 +9,7 @@
 
 import * as t from "@babel/types";
 import { freeIdentifiers, isReferencePosition, patternNames, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
-import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
+import { capturedFunctions, isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
 import { rawExportNameOf } from "./manifest.js";
@@ -2008,29 +2008,6 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
     }
   }
   return statements;
-}
-
-/** A captured helper has one declaration-owned value, shared by every consumer. */
-function capturedFunctions(ir: ComponentIR | HookIR): Set<string> {
-  const bindings = new Map(ir.bindings.flatMap(binding =>
-    binding.kind === "function" || binding.kind === "derived" ? [[binding.name, binding] as const] : []));
-  const captured = new Set<string>();
-  const visit = (node: t.Node): void => {
-    for (const name of freeIdentifiers(node).names) {
-      if (captured.has(name)) continue;
-      const binding = bindings.get(name);
-      if (binding?.kind === "function") {
-        captured.add(name);
-        visit(binding.fn);
-      } else if (binding?.kind === "derived") {
-        captured.add(name);
-        visit(binding.expr);
-      }
-    }
-  };
-  for (const binding of ir.bindings) if (binding.kind === "derived" && binding.argument) visit(binding.expr);
-  for (const effect of ir.effects) visit(effect.body);
-  return captured;
 }
 
 /** Bindings and effects must be emitted before the tail, so the env is complete when it runs. */
