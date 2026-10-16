@@ -1472,7 +1472,9 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
 }
 
 function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty | t.ObjectMethod {
-  if ((compactInput || island) && !e.preparing && prop.handler && prop.deps.length && !t.isFunction(prop.value)) {
+  // Native event wrappers keep one identity even when their bodies read state.
+  if ((compactInput || island) && !e.preparing && prop.handler && prop.deps.length && !t.isFunction(prop.value) &&
+      !(t.isIdentifier(prop.value) && env.functions.has(prop.value.name) && !env.accessors.has(prop.value.name))) {
     return t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(expr(prop.value, env, e))]));
   }
   if (prop.name === "ref" && (e.preparing || (!compactInput && !island))) {

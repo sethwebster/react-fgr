@@ -11,6 +11,27 @@ describe("compiler result lifetime", () => {
   });
 });
 
+describe("stable callback transport", () => {
+  it("passes a native callback as a value while retaining live state reads", () => {
+    const { code, exports } = build(`
+      function Child({ onChange }) { return <button onClick={onChange}>change</button>; }
+      function App() {
+        const [count, setCount] = useState(0);
+        const change = () => setCount(count + 1);
+        return <div><span>{count}</span><Child onChange={change} /></div>;
+      }
+    `);
+    expect(code).not.toContain("get onChange()");
+    const view = mount(exports.App);
+    const button = view.find("button");
+    view.click("button");
+    view.click("button");
+    expect(view.find("span").textContent).toBe("2");
+    expect(view.find("button")).toBe(button);
+    view.dispose();
+  });
+});
+
 describe("state and derived values", () => {
   const source = `
     function Counter() {
