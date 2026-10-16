@@ -653,3 +653,10 @@ it.each(["prepared", "react-compiler"] as const)("unwraps a callback ref enterin
   expect(refs).toEqual([true, false]);
 });
 
+it.each(engines)("invokes a later captured helper from an ordinary handler (%s)",async engine=>{
+ const calls:number[]=[];function useSeed(){return React.useState(94)[0]}
+ const native=engine==="native";
+ const view=await setup(`import {calls${native?"":",useSeed"}} from "probe";${native?"function useSeed(){const[seed]=useState(94);return seed;}":""}
+ function Row(){const[count]=useState(0);const seed=useSeed();const click=()=>refresh();const refresh=()=>{calls.push(count)};useLayoutEffect(()=>{refresh()},[count]);return <button onClick={click}>{seed}</button>;}`,{calls,useSeed},engine);
+ try{await tick(5);expect(calls).toEqual([0]);view.click("button");await tick(5);expect(calls).toEqual([0,0]);}finally{view.dispose();await tick(3)}
+});

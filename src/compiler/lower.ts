@@ -190,6 +190,7 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const sources = new Set(env.sources);
   const inputs = new Set(env.inputs);
   const viewFunctions = new Map(env.viewFunctions);
+  const capturedFunctions = new Set(env.capturedFunctions);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
@@ -197,15 +198,16 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
     sources.delete(name);
     inputs.delete(name);
     viewFunctions.delete(name);
+    capturedFunctions.delete(name);
   }
-  return { ...env, accessors, projections, sources, inputs, viewFunctions };
+  return { ...env, accessors, projections, sources, inputs, viewFunctions, capturedFunctions };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
   return {
     helper: (name) => e.helper(name),
     local: (prefix) => e.local(prefix),
-    isAccessor: (name) => env.accessors.has(name),
+    isAccessor: (name) => env.accessors.has(name) || env.capturedFunctions.has(name),
     isSource: (name) => env.sources.has(name),
     isInput: (name) => env.inputs.has(name),
     isHookParam: (name) => env.hookParams.has(name),
@@ -264,6 +266,7 @@ function scopeDeclarations(
       inner.accessors.delete(binding.name);
       inner.sources.delete(binding.name);
       inner.inputs.delete(binding.name);
+      inner.capturedFunctions.delete(binding.name);
     }
   }
   return { declarations, env: inner };
@@ -316,6 +319,7 @@ function emitViewCallback(callback: ViewCallback, env: LEnv, e: Emitter): t.Arro
       inner.accessors.delete(binding.name);
       inner.sources.delete(binding.name);
       inner.inputs.delete(binding.name);
+      inner.capturedFunctions.delete(binding.name);
     }
   }
   const body = emitView(callback.view, inner, e);
