@@ -450,7 +450,7 @@ function emitImperative(
   if (rewritten.type === "ArrowFunctionExpression") {
     return t.arrowFunctionExpression(rewritten.params, body, rewritten.async);
   }
-  return t.functionExpression(null, rewritten.params, body, false, rewritten.async);
+  return t.functionExpression(rewritten.type === "FunctionExpression" ? rewritten.id : null, rewritten.params, body, false, rewritten.async);
 }
 
 /* ------------------------------------------------------------------ */
@@ -572,9 +572,14 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       }
       const snapshots = [...freeIdentifiers(binding.fn).names].filter(name => env.accessors.has(name));
       const captured = snapshotPrelude(env, snapshots, binding.propSnapshots, e);
-      const fn = emitImperative(binding.fn, [], [], captured.env, e);
+      const inner = fork(captured.env, [...env.capturedFunctions], [binding.name]);
+      const fn = emitImperative(binding.fn, [], [], inner, e);
       const value = t.callExpression(e.helper("prepareHookArgument"), [
-        t.arrowFunctionExpression([], t.blockStatement([...captured.prelude, t.returnStatement(fn)])),
+        t.arrowFunctionExpression([], t.blockStatement([
+          ...captured.prelude,
+          t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)]),
+          t.returnStatement(t.identifier(binding.name)),
+        ])),
         thunk(t.arrayExpression(captured.prelude.map(statement => statement.declarations[0].init as t.Expression))),
         t.booleanLiteral(true),
       ]);

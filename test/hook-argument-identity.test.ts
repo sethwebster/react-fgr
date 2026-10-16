@@ -13,13 +13,14 @@ const compilerRuntime = require("react/compiler-runtime");
 const engines = ["native", "prepared", "react-compiler"] as const;
 type Engine = typeof engines[number];
 
-async function setup(source: string, probe: Record<string, unknown>, engine: Engine) {
+async function setup(source: string, probe: Record<string, unknown>, engine: Engine, reactCompilerBailout = false) {
   if (engine !== "react-compiler") return mount((await buildWithModules(source, { probe })).exports.Row);
   const { code } = transformSync(`import {useState, useLayoutEffect} from "react";${source}`, {
     filename: "control.jsx", configFile: false, babelrc: false,
     parserOpts: { plugins: ["jsx"] }, plugins: [[reactCompiler, { target: "19" }]],
   });
-  expect(code).toContain("react/compiler-runtime");
+  // React Compiler intentionally retains React execution for local declarations.
+  if (!reactCompilerBailout) expect(code).toContain("react/compiler-runtime");
   const lowered = await transformWithEsbuild(code, "control.jsx", {
     jsx: "transform", jsxFactory: "React.createElement", jsxFragment: "React.Fragment",
   });
@@ -238,4 +239,17 @@ it("publishes captured callback roles in generated hook manifests", async () => 
     view.click("button"); await tick(5); expect(view.text).toBe("2");
     expect(callbacks.at(-1)).not.toBe(first);
   } finally { view.dispose(); await tick(3); }
+});
+
+it.each(engines.flatMap(engine => ["recursive arrow", "recursive declaration", "forward"].map(kind => [engine, kind] as const)))(
+ "keeps captured helper calls (%s %s)",async(engine,kind)=>{
+ const seen:Array<()=>number>=[];
+ function useSeed(){return React.useState(94)[0]}
+ function project(first:()=>number,second:()=>number,seed:number){expect(first).toBe(second);seen.push(first);return first()+seed;}
+ const native=engine==="native";
+ const helpers=kind==="recursive arrow"?"const readCount=(n=1)=>n?readCount(n-1):count;":kind==="recursive declaration"?"function readCount(n=1){return n?readCount(n-1):count;}":kind==="forward"?"const readCount=()=>later();const later=()=>count;":"const inner=()=>count;const readCount=React.useMemo(()=>{return inner;},[inner]);";
+ const view=await setup(`import * as React from "react";import {project${native?"":",useSeed,useProject"}} from "probe";
+ ${native?`function useSeed(){const[seed]=useState(94);return seed;}function useProject(first,second,seed){const value=project(first,second,seed);return value;}`:""}
+ function Row(){const[count,setCount]=useState(0);${helpers}const value=useProject(readCount,readCount,useSeed());return <button onClick={()=>setCount(count+1)}>{value}</button>;}`,{project,useSeed,useProject:project},engine,kind==="recursive declaration");
+ try{await tick(5);expect(view.text).toBe("94");const first=seen.at(-1)!;view.click("button");await tick(5);expect(view.text).toBe("95");if(kind!=="forward")expect(first()).toBe(0);}finally{view.dispose();await tick(3)}
 });
