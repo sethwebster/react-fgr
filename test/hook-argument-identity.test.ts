@@ -998,3 +998,14 @@ it.each(["prepared", "react-compiler"] as const)("retains helper identity after 
     await tick(8);
   }
 });
+
+it.each(engines)("preserves absent foreign handler (%s)",async engine=>{
+ const seen:unknown[]=[];function Foreign({onClose}:any){seen.push(onClose);return React.createElement("em",null,"alert");}
+ function useSeed(){return React.useState(94)[0];}
+ const native=engine==="native";
+ const view=await setup(`import {Foreign${native?"":",useSeed"}} from "probe";
+ ${native?"function useSeed(){const[seed]=useState(94);return seed;}":""}
+ function Card({onClose}){return <Foreign onClose={onClose}/>;}
+ function Row(){const seed=useSeed();return <section data-seed={seed}><Card/></section>;}`,{Foreign,useSeed},engine);
+ try{await tick(5);expect(view.text).toBe("alert");expect(seen.at(-1)).toBeUndefined();}finally{view.dispose();await tick(3);}
+});
