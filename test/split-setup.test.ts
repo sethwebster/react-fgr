@@ -373,6 +373,7 @@ it("publishes the exact memo object supplied to the foreign hook without recompu
 it.each([false, true])("preserves interleaved native and foreign layout effect order (strict=%s)", async (strict) => {
   const log: string[] = [];
   function useForeign() {
+    React.useState(0);
     React.useLayoutEffect(() => { log.push("foreign"); return () => { log.push("foreign-clean"); }; }, []);
   }
   const { exports } = await buildWithModules(`
@@ -386,12 +387,17 @@ it.each([false, true])("preserves interleaved native and foreign layout effect o
   `, { log: { useForeign, log } });
   const container = document.createElement("div"); document.body.appendChild(container);
   const root = createRoot(container);
+  const Row = bridge(exports.Row);
   try {
-    const row = React.createElement(bridge(exports.Row));
+    const row = React.createElement(Row);
     root.render(strict ? React.createElement(React.StrictMode, null, row) : row); await tick(5);
     expect(log).toEqual(strict
       ? ["before", "foreign", "after", "before-clean", "foreign-clean", "after-clean", "before", "foreign", "after"]
       : ["before", "foreign", "after"]);
+    const mounted = [...log];
+    const updated = React.createElement(Row, {revision: 1});
+    root.render(strict ? React.createElement(React.StrictMode, null, updated) : updated); await tick(5);
+    expect(log).toEqual(mounted);
   } finally { root.unmount(); container.remove(); await tick(2); }
 });
 

@@ -32,6 +32,33 @@ function useForeignRecord(value: number) {
 }
 
 describe("hook islands (unknown foreign hooks)", () => {
+  it("preserves argument order and later plain bindings around a nested hook", async () => {
+    const trace: string[] = [];
+    const seen: unknown[] = [];
+    const before = () => { trace.push("before"); return () => "argument"; };
+    function useSeed() { trace.push("seed"); return React.useState(94)[0]; }
+    function useRead(callback: () => string, later: () => number, seed: number) {
+      trace.push("outer");
+      React.useLayoutEffect(() => { seen.push(callback(), later()); }, []);
+      return seed;
+    }
+    const {exports} = await buildWithModules(`
+      import {before, useSeed, useRead} from "probe";
+      function Row() {
+        const value = useRead(before(), () => later, useSeed());
+        const later = 95;
+        return <p>{value}</p>;
+      }
+    `, {probe: {before, useSeed, useRead}});
+    const view = mount(exports.Row);
+    try {
+      await tick(5);
+      expect(trace).toEqual(["before", "seed", "outer"]);
+      expect(seen).toEqual(["argument", 95]);
+      expect(view.text).toBe("94");
+    } finally {view.dispose(); await tick(3);}
+  });
+
   it("islands an unknown foreign hook and warns", () => {
     (globalThis as any).useForeignCounter = useForeignCounter;
     const { code, diagnostics, report } = build(`
