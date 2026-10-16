@@ -2030,7 +2030,9 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
             access,
           )
         : t.callExpression(e.helper("prop"), [access, thunk(fallback)]);
-    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), handler ? thunk(value) : value)]));
+    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), handler
+      ? fallback && !e.preparing ? t.callExpression(e.helper("computed"), [thunk(value)]) : thunk(value)
+      : value)]));
     env.accessors.add(name);
     if (handler) env.handlers.add(name);
     if (!handler) {
