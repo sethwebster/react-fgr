@@ -112,7 +112,15 @@ export function svg(tag: string, props?: Record<string, any> | null, children?: 
   return build(activeDocument().createElementNS("http://www.w3.org/2000/svg", tag), props, children, trackChildren);
 }
 
-function build(el: Element, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
+/** Bind a native view to a host that its surrounding renderer already committed. */
+export function mountTemplate(root: Element, template: Element): Element {
+  for (const attribute of root.getAttributeNames()) root.removeAttribute(attribute);
+  for (const attribute of template.attributes) root.setAttribute(attribute.name, attribute.value);
+  root.replaceChildren(...template.childNodes);
+  return root;
+}
+
+export function build(el: Element, props?: Record<string, any> | null, children?: Child[], trackChildren = false): Element {
   if (trackChildren) watchChildProps(el);
   if (props) applyProps(el, props);
   if (children) {
@@ -643,6 +651,12 @@ export function applyProp(el: Element, key: string, value: unknown): void {
   setProp(el, key, value);
 }
 
+/** Reattach a reactive ref only when its actual callback or box changes. */
+export function bindRef(el: Element, read: () => unknown): void {
+  const ref = computed(read);
+  effectOwned(() => applyRef(el, ref()));
+}
+
 /** Ref attachment: callback refs and box refs both work. */
 export function applyRef(el: Element, ref: unknown): void {
   if (typeof (el as any).setReactRef === "function") {
@@ -1036,7 +1050,7 @@ export function restProps(props: Record<string, any>, excluded: readonly string[
  * from a literal props object, and a key that appears or disappears at runtime
  * changes what the accessor answers rather than which props exist at setup.
  */
-export function mergeProps(segments: SpreadSegment[]): Record<string, unknown> {
+export function mergeProps(segments: SpreadSegment[], resolveChildren = false): Record<string, unknown> {
   const cache = new Map<string, unknown>();
 
   /** The winning entry for a key, later segments first. Presence checks on the
@@ -1078,27 +1092,18 @@ export function mergeProps(segments: SpreadSegment[]): Record<string, unknown> {
   return new Proxy(Object.create(null) as Record<string, unknown>, {
     get(_target, key) {
       if (typeof key !== "string") return undefined;
-      // Children and refs cross as they are stored: a children thunk or array,
-      // a ref box or callback. Wrapping either in an accessor would make a
-      // consumer's read invoke it.
-      if (key === "children" || key === "ref") {
+      // Native children and refs retain their input protocol. Prepared views
+      // resolve record children once; expression-spread functions stay data.
+      if (key === "ref" && resolveChildren) return resolve(key)?.value;
+      if (key === "children") {
         const hit = resolve(key);
-        return hit ? hit.value : undefined;
+        if (!hit) return undefined;
+        if (!resolveChildren || !hit.record) return hit.value;
+        const value = hit.value;
+        const marked = typeof value === "function" && ((value as any)[JSX_PROP] || (value as any)[RENDER_PROP]);
+        return marked ? value : readInput(value);
       }
-      if (HANDLER_KEY.test(key)) {
-        let forwarder = cache.get(key);
-        if (!forwarder) {
-          // Stable identity, latest winner: the callee binds the handler once
-          // and a handler replaced through a spread still reaches the new one.
-          forwarder = (...args: unknown[]) => {
-            const hit = untrack(() => resolve(key));
-            const handler = hit?.value;
-            return typeof handler === "function" ? (handler as (...a: unknown[]) => unknown)(...args) : undefined;
-          };
-          cache.set(key, forwarder);
-        }
-        return forwarder;
-      }
+      if (HANDLER_KEY.test(key)) return resolve(key)?.value;
       let accessor = cache.get(key);
       if (!accessor) {
         // A JSX-valued prop keeps its marker, so an island composes it as an
@@ -1145,11 +1150,7 @@ export function spreadProps(
   let childSource: Source<Child> | null = null;
   const spreadOwner = materializeChildren ? getOwner() : null;
 
-  // The ref attaches once, at setup, like the static ref op. It is resolved
-  // outside the reconcile effect: `applyRef` registers its cleanup with the
-  // owning scope, and a tracked resolution would re-run — and detach — it on
-  // every spread change.
-  const ref = untrack(() => {
+  bindRef(el, () => {
     for (let index = segments.length - 1; index >= 0; index--) {
       const segment = segments[index];
       const object = typeof segment === "function" ? segment() : segment;
@@ -1157,7 +1158,6 @@ export function spreadProps(
     }
     return undefined;
   });
-  if (ref != null) applyRef(el, ref);
 
   effectOwned(() => {
     const merged = new Map<string, unknown>();

@@ -93,7 +93,8 @@ describe("compiled-module HMR", () => {
     // Generous: this fixture forces dependency optimization, and the suite now
     // runs four Chromium files that compete for the same machine.
     await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForSelector("[data-ready]", { timeout: 30_000 });
+    // Optimization can reload between finding a node and adopting its handle.
+    await page.waitForFunction(() => !!document.querySelector("[data-ready]"), { timeout: 30_000 });
     await new Promise((resolve) => setTimeout(resolve, 500));
 
     expect(

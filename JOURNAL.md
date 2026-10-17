@@ -4858,3 +4858,26 @@ fourth code a consumer can do nothing about.
 - Decided: keep a per-repository journal instead of relying on commit messages
   and `reviews/STATUS.md`. STATUS.md records what is proven; this file records
   the reasoning, dead ends, and deferred work that otherwise leaves no trace.
+
+## 2026-10-15 — Hook-host discovery still needs a separate execution phase
+
+Learned: `ReactHost.mount` already adds `HostedHook` elements to the bridge's
+React children. Moving those children ahead of the native host and mounting
+native DOM synchronously still fails the first foreign-hook seed (`undefined`
+instead of `94`): registration first happens in compiled setup during commit,
+then the same JavaScript call immediately reads the unrendered hook result.
+The scratch `hookhost-contract.log` records 4 passes / 2 failures. This rejects
+that runtime-only ordering experiment, not the possibility of a compiler
+preparation/continuation design; no such design was implemented in this pass.
+
+Decided: discard the ordering experiment and retain only the independent store
+subscription fix. `useSyncExternalStore` can use the existing insertion-effect
+queue to defer subscribing until commit, with a post-subscribe snapshot recheck.
+The Strict Mode mixed-slot Suspense discard now creates zero subscriptions
+instead of leaking two. The slot projection/SSR/hydration protocols are unchanged.
+
+Deferred: a hook discovery phase that can yield to React before compiled state
+initializers consume results, including dependent hooks and nested compiled
+components. No full-suite run, Legend List run, or benchmark qualifies while
+the foreign-hook seed and mixed-slot first-layout gates remain red. Evidence:
+`/Users/jay/devroot/scratch/jobs/react-fgr-hookhost-20261015/`.

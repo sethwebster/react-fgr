@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { build, measure, mount, tick } from "./harness.js";
+import { createRoot, prepareCommitEffects } from "../src/runtime/signal.js";
+import { useSyncExternalStore } from "../src/runtime/semantics.js";
 import { holdFlush, stats } from "../src/runtime/index.js";
 
 /**
@@ -135,6 +137,47 @@ describe("context", () => {
 });
 
 describe("useSyncExternalStore", () => {
+  it("unsubscribes when the commit-time snapshot recheck throws", () => {
+    let fail = false;
+    const listeners = new Set<() => void>();
+    let dispose!: () => void;
+    const prepared = prepareCommitEffects(() => createRoot((d) => {
+      dispose = d;
+      return useSyncExternalStore((listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }, () => {
+        if (fail) throw new Error("snapshot failed");
+        return 94;
+      });
+    }));
+    fail = true;
+    expect(prepared.commit).toThrow("snapshot failed");
+    dispose();
+    expect(listeners.size).toBe(0);
+  });
+
+  it("subscribes only on commit and catches changes since preparation", () => {
+    let current = 1;
+    const listeners = new Set<() => void>();
+    let dispose!: () => void;
+    const prepared = prepareCommitEffects(() => createRoot((d) => {
+      dispose = d;
+      return useSyncExternalStore((listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }, () => current);
+    }));
+    expect(prepared.result()).toBe(1);
+    expect(listeners.size).toBe(0);
+    current = 94;
+    prepared.commit();
+    expect(listeners.size).toBe(1);
+    expect(prepared.result()).toBe(94);
+    dispose();
+    expect(listeners.size).toBe(0);
+  });
+
   it("subscribes and tracks the external value", () => {
     let current = 1;
     const listeners = new Set<() => void>();
@@ -158,8 +201,8 @@ describe("useSyncExternalStore", () => {
     expect(report[0].mode).toBe("native");
     const baselineComputations = stats.liveComputations;
     const view = mount(exports.Price);
-    // One render slot and one text sink; subscribing itself needs no zero-source effect.
-    expect(stats.liveComputations).toBe(baselineComputations + 2);
+    // One render slot, one text sink, and the commit-owned subscription.
+    expect(stats.liveComputations).toBe(baselineComputations + 3);
     expect(view.text).toBe("2");
     (globalThis as any).store.write(21);
     expect(view.text).toBe("42");

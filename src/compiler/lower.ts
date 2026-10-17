@@ -8,8 +8,8 @@
  */
 
 import * as t from "@babel/types";
-import { isReferencePosition, patternNames, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
-import { isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
+import { freeIdentifiers, isReferencePosition, patternNames, propsKeyOf, rewrite, uniqueName, walk, type RewriteEnv } from "./ast.js";
+import { capturedFunctions, isHandlerProp, reactExportOf, reactExportOfExpression, reactScopeOf, RUNTIME_SOURCES, type ReactScope } from "./analyze.js";
 import { REACT_API } from "./react-api.js";
 import { transformNode, type CompatContext } from "./react-compat.js";
 import { rawExportNameOf } from "./manifest.js";
@@ -76,6 +76,7 @@ class Emitter {
   rawImports = new Map<string, string>();
   /** Number the dynamic-slot markers, so a hydrating client can find them. */
   hydratable = false;
+  preparing = false;
   private locals = new Map<string, string>();
 
   constructor(private occupied: Set<string>) {}
@@ -169,6 +170,9 @@ interface LEnv {
   /** A hook's positional parameters; member value-reads off them normalize. */
   hookParams: Set<string>;
   setters: Map<string, string>;
+  capturedFunctions: Set<string>;
+  functions: Set<string>;
+  handlers: Set<string>;
   propsName?: string;
   snapshots?: Map<string, string>;
   propSnapshots?: Map<string, string>;
@@ -179,7 +183,7 @@ interface LEnv {
 }
 
 function newEnv(propsName?: string): LEnv {
-  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), hookParams: new Set(), propsName };
+  return { accessors: new Set(), projections: new Set(), viewFunctions: new Map(), sources: new Set(), inputs: new Set(), setters: new Map(), capturedFunctions: new Set(), functions: new Set(), handlers: new Set(), hookParams: new Set(), propsName };
 }
 
 function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
@@ -188,6 +192,9 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
   const sources = new Set(env.sources);
   const inputs = new Set(env.inputs);
   const viewFunctions = new Map(env.viewFunctions);
+  const capturedFunctions = new Set(env.capturedFunctions);
+  const functions = new Set(env.functions);
+  const handlers = new Set(env.handlers);
   for (const name of add) accessors.add(name);
   for (const name of remove) {
     accessors.delete(name);
@@ -195,15 +202,18 @@ function fork(env: LEnv, add: string[] = [], remove: string[] = []): LEnv {
     sources.delete(name);
     inputs.delete(name);
     viewFunctions.delete(name);
+    capturedFunctions.delete(name);
+    functions.delete(name);
+    handlers.delete(name);
   }
-  return { ...env, accessors, projections, sources, inputs, viewFunctions };
+  return { ...env, accessors, projections, sources, inputs, viewFunctions, capturedFunctions, functions, handlers };
 }
 
 function rewriteEnv(env: LEnv, e: Emitter): RewriteEnv {
   return {
     helper: (name) => e.helper(name),
     local: (prefix) => e.local(prefix),
-    isAccessor: (name) => env.accessors.has(name),
+    isAccessor: (name) => env.accessors.has(name) || env.capturedFunctions.has(name),
     isSource: (name) => env.sources.has(name),
     isInput: (name) => env.inputs.has(name),
     isHookParam: (name) => env.hookParams.has(name),
@@ -262,6 +272,7 @@ function scopeDeclarations(
       inner.accessors.delete(binding.name);
       inner.sources.delete(binding.name);
       inner.inputs.delete(binding.name);
+      inner.capturedFunctions.delete(binding.name);
     }
   }
   return { declarations, env: inner };
@@ -314,6 +325,7 @@ function emitViewCallback(callback: ViewCallback, env: LEnv, e: Emitter): t.Arro
       inner.accessors.delete(binding.name);
       inner.sources.delete(binding.name);
       inner.inputs.delete(binding.name);
+      inner.capturedFunctions.delete(binding.name);
     }
   }
   const body = emitView(callback.view, inner, e);
@@ -370,46 +382,35 @@ function snapshotPrelude(
   snapshots: string[],
   propSnapshots: string[],
   e: Emitter,
-): { prelude: t.Statement[]; env: LEnv } {
+  untrackCallbacks = false,
+): { prelude: t.VariableDeclaration[]; env: LEnv } {
   if (!snapshots.length && !propSnapshots.length) return { prelude: [], env };
 
-  const prelude: t.Statement[] = [];
+  const prelude: t.VariableDeclaration[] = [];
   const snapMap = new Map<string, string>();
   const propMap = new Map<string, string>();
 
   for (const name of snapshots) {
     const local = e.local(`_$${name}`);
     snapMap.set(name, local);
-    prelude.push(
-      t.variableDeclaration("const", [
-        t.variableDeclarator(
-          t.identifier(local),
-          env.sources.has(name)
-            ? t.callExpression(e.helper("readSource"), [t.identifier(name)])
-            : env.inputs.has(name)
-              ? t.callExpression(e.helper("readInput"), [t.identifier(name)])
-            : t.callExpression(t.identifier(name), []),
-        ),
-      ]),
-    );
+    const value = env.sources.has(name)
+      ? t.callExpression(e.helper("readSource"), [t.identifier(name)])
+      : env.inputs.has(name) ? t.callExpression(e.helper("readInput"), [t.identifier(name)])
+      : t.callExpression(t.identifier(name), []);
+    prelude.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(local),
+      untrackCallbacks && (env.handlers.has(name) || env.functions.has(name))
+        ? t.callExpression(e.helper("untrack"), [thunk(value)]) : value,
+    )]));
   }
   for (const name of propSnapshots) {
     const local = e.local(`_$p_${name.replace(/[^A-Za-z0-9_$]/g, "_")}`);
     propMap.set(name, local);
     const key = propKey(name);
-    prelude.push(
-      t.variableDeclaration("const", [
-        t.variableDeclarator(
-          t.identifier(local),
-          // `readInput`, not a call: a prop arrives as an accessor from a
-          // compiled parent and as a compact source from a bridge, and a
-          // handler entry snapshot must read both.
-          t.callExpression(e.helper("readInput"), [
-            t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral"),
-          ]),
-        ),
-      ]),
-    );
+    const access = t.memberExpression(t.identifier(env.propsName ?? "props"), key, key.type === "StringLiteral");
+    const value = isHandlerProp(name) ? access : t.callExpression(e.helper("readInput"), [access]);
+    prelude.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(local),
+      untrackCallbacks && isHandlerProp(name) ? t.callExpression(e.helper("untrack"), [thunk(value)]) : value,
+    )]));
   }
 
   return { prelude, env: { ...env, snapshots: snapMap, propSnapshots: propMap } };
@@ -433,7 +434,7 @@ function emitImperative(
   env: LEnv,
   e: Emitter,
 ): t.ArrowFunctionExpression | t.FunctionExpression {
-  const { prelude, env: inner } = snapshotPrelude(env, snapshots, propSnapshots, e);
+  const { prelude, env: inner } = snapshotPrelude(env, snapshots, propSnapshots, e, true);
   const rewritten = rewrite(fn as t.Node, { ...rewriteEnv(inner, e), bindDeferred: () => e.helper("bindFrame") }) as typeof fn;
   const original = blockOf(rewritten.body as t.BlockStatement | t.Expression);
 
@@ -448,7 +449,7 @@ function emitImperative(
   if (rewritten.type === "ArrowFunctionExpression") {
     return t.arrowFunctionExpression(rewritten.params, body, rewritten.async);
   }
-  return t.functionExpression(null, rewritten.params, body, false, rewritten.async);
+  return t.functionExpression(rewritten.type === "FunctionExpression" ? rewritten.id : null, rewritten.params, body, false, rewritten.async);
 }
 
 /* ------------------------------------------------------------------ */
@@ -501,6 +502,12 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
     }
 
     case "derived": {
+      if (t.isIdentifier(binding.expr)) {
+        if (env.functions.has(binding.expr.name)) env.functions.add(binding.name);
+        if (env.handlers.has(binding.expr.name)) env.handlers.add(binding.name);
+      }
+      const key = propsKeyOf(binding.expr, env.propsName, new Set());
+      if (key !== null && isHandlerProp(key)) env.handlers.add(binding.name);
       const dependencyDeclarations: t.VariableDeclaration[] = [];
       const dependencyReads: t.CallExpression[] = [];
       for (const [index, dependency] of (binding.dependencies ?? []).entries()) {
@@ -517,7 +524,12 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         );
         dependencyReads.push(t.callExpression(reader, []));
       }
-      let body = binding.block ? expr(binding.block, env, e) : expr(binding.expr, env, e);
+      const captured = binding.argument ? snapshotPrelude(env, [...freeIdentifiers(binding.expr).names].filter(name => env.accessors.has(name)), binding.argument.propSnapshots, e) : { prelude: [], env };
+      let body = binding.block ? expr(binding.block, captured.env, e) : expr(binding.expr, captured.env, e);
+      if (captured.prelude.length) {
+        body = blockOf(body as t.BlockStatement | t.Expression);
+        body.body.unshift(...captured.prelude);
+      }
       if (dependencyReads.length) {
         if (body.type === "BlockStatement") {
           body.body.unshift(...dependencyReads.map((read) => t.expressionStatement(read)));
@@ -531,7 +543,12 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         env.projections.add(binding.name);
         args.push(t.objectExpression([t.objectProperty(t.identifier("equals"), e.helper("equalPrimitives"))]));
       }
-      const value = binding.memoized ? t.callExpression(e.helper("computed"), args) : fn;
+      const value = binding.argument
+        ? t.callExpression(e.helper("prepareHookArgument"), [fn,
+          thunk(t.arrayExpression(captured.prelude.map((statement) => statement.declarations[0].init as t.Expression))),
+          t.booleanLiteral(binding.memoized),
+        ])
+        : binding.memoized ? t.callExpression(e.helper("computed"), args) : fn;
       env.accessors.add(binding.name);
       return [
         ...dependencyDeclarations,
@@ -553,8 +570,26 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
       ];
 
     case "function": {
-      const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
-      return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
+      env.functions.add(binding.name);
+      if (!env.capturedFunctions.has(binding.name)) {
+        const fn = emitImperative(binding.fn, binding.snapshots, binding.propSnapshots, env, e);
+        return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)])];
+      }
+      const snapshots = [...freeIdentifiers(binding.fn).names].filter(name => env.accessors.has(name));
+      const captured = snapshotPrelude(env, snapshots, binding.propSnapshots, e);
+      const inner = fork(captured.env, [...env.capturedFunctions], [binding.name]);
+      const fn = emitImperative(binding.fn, [], [], inner, e);
+      const value = t.callExpression(e.helper("prepareHookArgument"), [
+        t.arrowFunctionExpression([], t.blockStatement([
+          ...captured.prelude,
+          t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), fn)]),
+          t.returnStatement(t.identifier(binding.name)),
+        ])),
+        thunk(t.arrayExpression(captured.prelude.map(statement => statement.declarations[0].init as t.Expression))),
+        t.booleanLiteral(true),
+      ]);
+      env.accessors.add(binding.name);
+      return [t.variableDeclaration("const", [t.variableDeclarator(t.identifier(binding.name), value)])];
     }
 
     case "view-function": {
@@ -592,7 +627,14 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
         const policyAt = (index: number) => spec.args[index] ?? spec.args[spec.args.length - 1] ?? "raw";
         const args = binding.call.arguments.map((arg, index) => {
           const rewritten = expr(arg as t.Expression, env, e);
-          return policyAt(index) === "accessor" ? accessor(rewritten, env) : rewritten;
+          if (policyAt(index) === "accessor") return accessor(rewritten, env);
+          if (policyAt(index) === "callback" && !t.isFunction(arg) &&
+              (depsWithin(arg, env).length || freeIdentifiers(arg, env.propsName).props.size)) {
+            const args = t.identifier(e.local("_$args"));
+            const forward = t.arrowFunctionExpression([t.restElement(args)], t.callExpression(t.sequenceExpression([t.numericLiteral(0), rewritten]), [t.spreadElement(args)]));
+            return t.conditionalExpression(t.binaryExpression("===", rewritten, t.identifier("undefined")), rewritten, forward);
+          }
+          return rewritten;
         });
         // The hook island lives in the React compatibility entry: only a
         // module that actually islands a hook pays for React.
@@ -631,15 +673,40 @@ function emitBinding(binding: Binding, env: LEnv, e: Emitter, compactSources: bo
   }
 }
 
-function emitEffect(effect: EffectIR, env: LEnv, e: Emitter): t.Statement {
-  const { prelude, env: inner } = snapshotPrelude(env, effect.snapshots, effect.propSnapshots, e);
+function emitEffect(effect: EffectIR, env: LEnv, e: Emitter, bindings: Binding[]): t.Statement {
+  // A captured helper is read untracked for identity. Track its data separately,
+  // including helpers declared after the effect, without subscribing to handlers.
+  const data = new Set<string>();
+  const props = new Set<string>();
+  const visited = new Set<string>();
+  const follow = (node: t.Node, capture = false): void => {
+    const free = freeIdentifiers(node, env.propsName);
+    for (const name of free.names) {
+      if (visited.has(name)) continue;
+      visited.add(name);
+      const binding = bindings.find(binding => (binding.kind === "function" || binding.kind === "derived") && binding.name === name);
+      if (binding?.kind === "function") follow(binding.fn, true);
+      else if (binding?.kind === "derived" && env.functions.has(name)) follow(binding.expr, true);
+      else if (capture && env.accessors.has(name) && !env.handlers.has(name)) data.add(name);
+    }
+    if (capture) for (const name of free.props) if (!isHandlerProp(name)) props.add(name);
+  };
+  if (effect.timing === "tracked") follow(effect.body);
+  const tracking = [
+    ...[...data].map(name => t.expressionStatement(expr(t.identifier(name), env, e))),
+    ...[...props].map(name => t.expressionStatement(expr(t.memberExpression(t.identifier(env.propsName!), propKey(name), propKey(name).type === "StringLiteral"), env, e))),
+  ];
+  const snapshots = [...new Set([...effect.snapshots,
+    ...[...freeIdentifiers(effect.body).names].filter(name => env.capturedFunctions.has(name) && env.accessors.has(name)),
+  ])];
+  const { prelude, env: inner } = snapshotPrelude(env, snapshots, effect.propSnapshots, e, true);
   const call = effect.helper ? (effect.body as t.CallExpression) : null;
   const body = blockOf(
     call
       ? t.callExpression(e.helper(effect.helper!), call.arguments.map((arg) => expr(arg as t.Expression, inner, e)))
       : (expr(effect.body as t.Node, inner, e) as t.BlockStatement | t.Expression),
   );
-  body.body.unshift(...prelude);
+  body.body.unshift(...tracking, ...prelude);
   const fn = t.arrowFunctionExpression([], body, effect.async);
   const helper = `${effect.phase}Effect`;
   const args: t.Expression[] = [fn, t.booleanLiteral(effect.timing === "tracked")];
@@ -687,7 +754,7 @@ type TplOp =
   | { kind: "bind"; path: number[]; name: string; value: t.Expression }
   | { kind: "set"; path: number[]; name: string; value: t.Expression }
   | { kind: "event"; path: number[]; event: string; reactName: string; capture: boolean; handler: t.Expression }
-  | { kind: "ref"; path: number[]; value: t.Expression }
+  | { kind: "ref"; path: number[]; value: t.Expression; reactive: boolean }
   | { kind: "formAction"; path: number[]; name: string; value: t.Expression }
   | { kind: "spread"; path: number[]; segments: t.Expression[]; children: boolean; explicitChildren: boolean }
   | {
@@ -787,7 +854,7 @@ function emitHandler(prop: PropIR, env: LEnv, e: Emitter): t.Expression {
     return emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e);
   }
   const selection = expr(prop.value, env, e);
-  if (prop.value.type === "Identifier" || !prop.deps.length) return selection;
+  if (e.preparing || (prop.value.type === "Identifier" && !env.accessors.has(prop.value.name)) || !prop.deps.length) return selection;
   const args = t.identifier(e.local("_$args"));
   return t.arrowFunctionExpression(
     [t.restElement(args)],
@@ -849,7 +916,8 @@ function serializeElement(
       continue;
     }
     if (prop.name === "ref") {
-      plan.ops.push({ kind: "ref", path, value: expr(prop.value, env, e) });
+      plan.ops.push({ kind: "ref", path, value: expr(prop.value, env, e),
+        reactive: prop.value.type === "Identifier" && env.accessors.has(prop.value.name) });
       continue;
     }
     if (isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null) {
@@ -1038,12 +1106,14 @@ function textBindingArgs(
 }
 
 /** Turns a plan into `(() => { const _r = _$tmplN(); ...ops; return _r; })()`. */
-function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
+function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter, host?: t.Identifier): t.Expression {
   const statements: t.Statement[] = [];
   const locals = new Map<string, t.Identifier>();
   const root = t.identifier(e.local("_$r"));
   statements.push(
-    t.variableDeclaration("const", [t.variableDeclarator(root, t.callExpression(e.template(plan.html.join("")), []))]),
+    t.variableDeclaration("const", [t.variableDeclarator(root, host
+      ? t.callExpression(e.helper("mountTemplate"), [host, t.callExpression(e.template(plan.html.join("")), [])])
+      : t.callExpression(e.template(plan.html.join("")), []))]),
   );
 
   const nodeRef = (path: number[]): t.Identifier => {
@@ -1269,7 +1339,7 @@ function emitTemplate(plan: TplPlan, env: LEnv, e: Emitter): t.Expression {
       }
       case "ref": {
         const statement = t.expressionStatement(
-          t.callExpression(e.helper("applyRef"), [nodeRef(op.path), op.value]),
+          t.callExpression(e.helper(op.reactive ? "bindRef" : "applyRef"), [nodeRef(op.path), op.reactive ? thunk(op.value) : op.value]),
         );
         let last = opIndex;
         for (let index = opIndex + 1; index < plan.ops.length; index++) {
@@ -1401,7 +1471,19 @@ function propKey(name: string): t.Identifier | t.StringLiteral {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name);
 }
 
-function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty {
+function emitProp(prop: PropIR, env: LEnv, e: Emitter, compactInput = false, island = false): t.ObjectProperty | t.ObjectMethod {
+  // Native event wrappers keep one identity even when their bodies read state.
+  if ((compactInput || island) && !e.preparing && prop.handler && prop.deps.length && !t.isFunction(prop.value) &&
+      !(t.isIdentifier(prop.value) && env.functions.has(prop.value.name) && !env.accessors.has(prop.value.name))) {
+    return t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(expr(prop.value, env, e))]));
+  }
+  if (prop.name === "ref" && (e.preparing || (!compactInput && !island))) {
+    const value = t.isFunctionExpression(prop.value) || t.isArrowFunctionExpression(prop.value)
+      ? emitImperative(prop.value, prop.snapshots, prop.propSnapshots, env, e) : expr(prop.value, env, e);
+    return !e.preparing && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)
+      ? t.objectMethod("get", propKey(prop.name), [], t.blockStatement([t.returnStatement(value)]))
+      : t.objectProperty(propKey(prop.name), value);
+  }
   let value: t.Expression;
   if (prop.jsxView) {
     // A JSX-valued prop is a view, not data: wrapped so a React island can
@@ -1467,9 +1549,10 @@ function emitSpreadSegments(
   e: Emitter,
   compactInput: boolean,
   skip?: (prop: PropIR) => boolean,
+  island = false,
 ): t.Expression[] {
   const segments: t.Expression[] = [];
-  let current: t.ObjectProperty[] = [];
+  let current: Array<t.ObjectProperty | t.ObjectMethod> = [];
   const flush = () => {
     if (current.length) {
       segments.push(t.objectExpression(current));
@@ -1483,7 +1566,7 @@ function emitSpreadSegments(
       segments.push(prop.spread === "record" ? (prop.value as t.Expression) : thunk(expr(prop.value, env, e)));
       continue;
     }
-    current.push(emitProp(prop, env, e, compactInput));
+    current.push(emitProp(prop, env, e, compactInput, island));
   }
   flush();
   return segments;
@@ -1510,7 +1593,83 @@ function deferEagerAfterSlot(views: View[], children: t.Expression[]): t.Express
   });
 }
 
-function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
+/** The prepared backend emits values and instance boundaries, never DOM operations. */
+function emitPreparedView(view: View, env: LEnv, e: Emitter): t.Expression {
+  const children = (views: View[]) => t.arrayExpression(views.map((child) => emitView(child, env, e)));
+  const branch = (bindings: BranchBinding[] | undefined, body: View) => {
+    const scoped = scopeDeclarations(bindings ?? [], env, e);
+    const value = emitView(body, scoped.env, e);
+    return scoped.declarations.length
+      ? t.callExpression(t.arrowFunctionExpression([], t.blockStatement([...scoped.declarations, t.returnStatement(value)])), [])
+      : value;
+  };
+  const node = (kind: string, target: t.Expression, props: PropIR[], views?: View[]) => {
+    return t.callExpression(e.helper("preparedView"), [
+      t.stringLiteral(kind), target, t.arrayExpression(emitSpreadSegments(props, env, e, false)),
+      ...(views ? [children(views)] : []),
+    ]);
+  };
+  switch (view.kind) {
+    case "text": return t.stringLiteral(view.value);
+    case "dynamic": {
+      if (view.localHelper && t.isCallExpression(view.expr) && t.isIdentifier(view.expr.callee)) {
+        return t.callExpression(t.identifier(env.viewFunctions.get(view.expr.callee.name)!), [
+          thunk(t.arrayExpression(view.expr.arguments.map((arg) => expr(arg, env, e)) as t.Expression[])),
+        ]);
+      }
+      return expr(view.expr, env, e);
+    }
+    case "fragment": return children(view.children);
+    case "element": return node("element", t.stringLiteral(view.tag), view.props, view.children);
+    case "component": {
+      const name = t.isIdentifier(view.target) ? view.target.name : null;
+      const foreign = view.island || (name && e.bailouts.has(name));
+      if (view.runtime) return node("runtime", t.stringLiteral(view.runtime), view.props, view.children);
+      const target = view.rawImport ? e.requireRawImport(view.rawImport.source, view.rawImport.exported) : view.target;
+      return node(foreign ? "foreign" : "component", target, view.props, view.children);
+    }
+    case "dispatch": return node("foreign", expr(view.tag, env, e), view.props, view.children);
+    case "provider": return t.callExpression(e.helper("preparedView"), [
+      t.stringLiteral("provider"), expr(view.context, env, e),
+      t.arrayExpression([t.objectExpression([t.objectProperty(t.identifier("value"), thunk(expr(view.value, env, e)))])]), children(view.children),
+    ]);
+    case "callback": return t.callExpression(e.helper("renderProp"), [emitViewCallback(view.callback, env, e)]);
+    case "scope": return branch(view.bindings, view.body);
+    case "when": return view.logical
+      ? t.logicalExpression("&&", expr(view.test, env, e), branch(view.bindings, view.consequent))
+      : t.conditionalExpression(expr(view.test, env, e), branch(view.bindings, view.consequent), view.alternate ? emitView(view.alternate, env, e) : t.nullLiteral());
+    case "match": {
+      const disc = t.identifier(e.fresh("_$disc"));
+      let value = view.fallback ? branch(view.fallback.bindings, view.fallback.body) : t.nullLiteral();
+      for (const entry of [...view.cases].reverse()) {
+        const raw = entry.key.slice(2);
+        const key = entry.key.startsWith("s:") ? t.stringLiteral(raw)
+          : raw === "undefined" ? t.identifier("undefined") : raw === "null" ? t.nullLiteral()
+          : raw === "true" || raw === "false" ? t.booleanLiteral(raw === "true") : t.numericLiteral(Number(raw));
+        value = t.conditionalExpression(t.binaryExpression("===", disc, key), branch(entry.bindings, entry.body), value);
+      }
+      return t.callExpression(t.arrowFunctionExpression([disc], value), [expr(view.discriminant, env, e)]);
+    }
+    case "each": {
+      const item = (view.item as t.Identifier).name;
+      const index = view.index?.name ?? e.fresh("_$index");
+      const row = fork(env, [item, index]);
+      row.sources.add(item); row.sources.add(index);
+      const scoped = scopeDeclarations(view.bindings, row, e);
+      const body = emitView(view.body, scoped.env, e);
+      const render = t.arrowFunctionExpression([t.identifier(item), t.identifier(index)], scoped.declarations.length
+        ? t.blockStatement([...scoped.declarations, t.returnStatement(body)]) : body);
+      return t.callExpression(e.helper("preparedEach"), [
+        thunk(expr(view.list, env, e)),
+        t.arrowFunctionExpression([t.identifier(item), t.identifier(index)], view.key ? expr(view.key, fork(env, [], [item, index]), e) : t.identifier(index)),
+        render,
+      ]);
+    }
+  }
+}
+
+function emitView(view: View, env: LEnv, e: Emitter, host?: t.Identifier): t.Expression {
+  if (e.preparing) return emitPreparedView(view, env, e);
   switch (view.kind) {
     case "text":
       return t.stringLiteral(view.value);
@@ -1550,24 +1709,25 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
 
     case "element": {
       const plan = planElement(view, env, e);
-      if (plan) return emitTemplate(plan, env, e);
+      if (plan) return emitTemplate(plan, env, e, host);
       // The builder path cannot template this element (an svg root, a nesting
       // the parser would restructure); Action props still bind through their
       // own helper, not as attributes.
       const actions = view.props.filter((prop) => isFormActionProp(view.tag, prop.name) && staticAttrText(prop.value) === null);
       const hasSpread = view.props.some((prop) => prop.spread);
+      const reactiveRef = !hasSpread ? view.props.find(prop => prop.name === "ref" && prop.value.type === "Identifier" && env.accessors.has(prop.value.name)) : undefined;
       const props = hasSpread
         ? []
-        : view.props.filter((prop) => !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
+        : view.props.filter((prop) => prop !== reactiveRef && !actions.includes(prop)).map((prop) => emitProp(prop, env, e));
       const children = emitChildren(view.children, env, e);
-      const args: t.Expression[] = [t.stringLiteral(view.tag)];
+      const args: t.Expression[] = [host ?? t.stringLiteral(view.tag)];
       if (props.length || children.length) args.push(props.length ? t.objectExpression(props) : t.nullLiteral());
       if (children.length) args.push(t.arrayExpression(children));
       if (hasSpread && children.length && !hasDefiniteExplicitChildren(view.children)) {
         args.push(t.booleanLiteral(true));
       }
-      const call = t.callExpression(e.helper(view.namespace === "svg" ? "svg" : "h"), args);
-      if (!actions.length && !hasSpread) return call;
+      const call = t.callExpression(e.helper(host ? "build" : view.namespace === "svg" ? "svg" : "h"), args);
+      if (!actions.length && !hasSpread && !reactiveRef) return call;
       const element = t.identifier(e.local("_$el"));
       return t.callExpression(
         t.arrowFunctionExpression(
@@ -1591,6 +1751,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
                   ),
                 ]
               : []),
+            ...(reactiveRef ? [t.expressionStatement(t.callExpression(e.helper("bindRef"), [element, thunk(expr(reactiveRef.value, env, e))]))] : []),
             ...actions.map((prop) =>
               t.expressionStatement(
                 t.callExpression(e.helper("formAction"), [
@@ -1659,7 +1820,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       const propsValue = hasSpread
         ? t.callExpression(e.helper("mergeProps"), [
             t.arrayExpression([
-              ...emitSpreadSegments(view.props, env, e, compactInput),
+              ...emitSpreadSegments(view.props, env, e, compactInput, undefined, !!isIsland),
               ...(childrenProperty ? [t.objectExpression([childrenProperty])] : []),
             ]),
           ])
@@ -1685,7 +1846,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       // the created node through `spreadProps`, the island arm hands it to
       // React through the ordinary island machinery.
       const hasSpread = view.props.some((prop) => prop.spread);
-      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, false));
+      const props = hasSpread ? [] : view.props.map((prop) => emitProp(prop, env, e, false, true));
       let childrenProperty: t.ObjectProperty | null = null;
       if (view.children.length) {
         const children = emitChildren(view.children, env, e);
@@ -1703,7 +1864,7 @@ function emitView(view: View, env: LEnv, e: Emitter): t.Expression {
       const propsValue = hasSpread
         ? t.callExpression(e.helper("mergeProps"), [
             t.arrayExpression([
-              ...emitSpreadSegments(view.props, env, e, false),
+              ...emitSpreadSegments(view.props, env, e, false, undefined, true),
               ...(childrenProperty ? [t.objectExpression([childrenProperty])] : []),
             ]),
           ])
@@ -1882,7 +2043,7 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
     const property = propKey(key);
     const access = t.memberExpression(t.identifier(ir.propsName), property, property.type === "StringLiteral");
     const fallback = ir.defaults[name];
-    // Handler props stay plain functions on both sides of the boundary.
+    // Handler transport stays plain; read the current function at each use.
     const handler = isHandlerProp(key);
     const value = !fallback
       ? (access as t.Expression)
@@ -1893,9 +2054,22 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
             access,
           )
         : t.callExpression(e.helper("prop"), [access, thunk(fallback)]);
-    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), value)]));
+    let binding = value;
+    if (handler) {
+      binding = thunk(value);
+      if (fallback) {
+        const cached = t.callExpression(e.helper("computed"), [thunk(value)]);
+        // Pure compiled closures used the native bridge before preparation.
+        // Foreign-hook defaults retain their pre-existing execution path.
+        binding = e.preparing ? t.conditionalExpression(
+          t.callExpression(e.helper("needsPreparation"), [t.identifier(ir.name)]), binding, cached,
+        ) : cached;
+      }
+    }
+    statements.push(t.variableDeclaration("const", [t.variableDeclarator(t.identifier(name), binding)]));
+    env.accessors.add(name);
+    if (handler) env.handlers.add(name);
     if (!handler) {
-      env.accessors.add(name);
       env.inputs.add(name);
       e.helper("readInput");
     }
@@ -1906,11 +2080,15 @@ function emitPropBindings(ir: ComponentIR, env: LEnv, e: Emitter): t.Statement[]
 /** Bindings and effects must be emitted before the tail, so the env is complete when it runs. */
 function emitSetup(ir: ComponentIR | HookIR, env: LEnv, e: Emitter, compactSources: boolean): t.Statement[] {
   const statements: t.Statement[] = [];
+  env.capturedFunctions = capturedFunctions(ir);
   for (const binding of ir.bindings) {
     if (binding.kind === "view-function") env.viewFunctions.set(binding.name, e.fresh(`_$${binding.name}`));
   }
-  for (const binding of ir.bindings) statements.push(...emitBinding(binding, env, e, compactSources));
-  for (const effect of ir.effects) statements.push(emitEffect(effect, env, e));
+  const bindings = ir.bindings.map((binding) => emitBinding(binding, env, e, compactSources));
+  for (let index = 0; index <= bindings.length; index++) {
+    for (const effect of ir.effects) if ((effect.afterBindings ?? bindings.length) === index) statements.push(emitEffect(effect, env, e, ir.bindings));
+    if (index < bindings.length) statements.push(...bindings[index]);
+  }
   return statements;
 }
 
@@ -1946,11 +2124,66 @@ export function emitComponent(ir: ComponentIR, e: Emitter): t.FunctionExpression
   const statements = emitPropBindings(ir, env, e);
   statements.push(...emitSetup(ir, env, e, true));
   if (ir.view) statements.push(t.returnStatement(emitView(ir.view, env, e)));
-  return t.functionExpression(
-    t.identifier(ir.name),
-    [t.identifier(ir.propsName)],
-    componentScope(statements, e),
-  );
+  let body = componentScope(statements, e);
+  let mayPrepare = ir.bindings.some((binding) => binding.kind === "hook" && (!binding.builtin || binding.builtin.helper === "useReactHook"));
+  const inspect = (value: unknown): void => {
+    if (!value || typeof value !== "object" || t.isNode(value)) return;
+    if ((value as View).kind === "component") mayPrepare = true;
+    Object.values(value).forEach(inspect);
+  };
+  inspect(ir.view);
+  if (mayPrepare) body = t.blockStatement([t.returnStatement(t.callExpression(e.helper("prepareComponent"), [
+    t.identifier(ir.name), t.identifier(ir.propsName), t.arrowFunctionExpression([], body),
+  ]))]);
+  return t.functionExpression(t.identifier(ir.name), [t.identifier(ir.propsName)], body);
+}
+
+function canMountNative(ir: ComponentIR | HookIR, e: Emitter): boolean {
+  // Effects consuming declaration-owned render captures need the React commit
+  // lifetime when bridged; raw native callers keep their graph backend.
+  const captured = capturedFunctions(ir);
+  if (ir.effects.length && ir.bindings.some(binding => binding.kind === "function" && captured.has(binding.name))) return false;
+  let native = !("view" in ir && ir.reactOwnedSlot) && !ir.bindings.some((binding) =>
+    binding.kind === "view-function" || (binding.kind === "hook" && binding.builtin?.helper === "useReactHook"));
+  const inspect = (value: unknown): void => {
+    if (!value || typeof value !== "object" || t.isNode(value)) return;
+    const view = value as View;
+    if (view.kind === "dispatch" || view.kind === "callback" ||
+      (view.kind === "component" && (view.island || (t.isIdentifier(view.target) && e.bailouts.has(view.target.name)))) ||
+      (view.kind === "dynamic" && view.reactValue)) native = false;
+    Object.values(value).forEach(inspect);
+  };
+  if ("view" in ir) inspect(ir.view);
+  return native;
+}
+
+function emitComponentPreparation(ir: ComponentIR, e: Emitter): t.FunctionExpression {
+  e.preparing = true;
+  try {
+    const env = newEnv();
+    const statements = emitPropBindings(ir, env, e);
+    statements.push(...emitSetup(ir, env, e, true));
+    let native: t.Expression | null = null;
+    let mount: t.Expression | null = null;
+    if (canMountNative(ir, e)) {
+      e.preparing = false;
+      native = thunk(ir.view ? emitView(ir.view, env, e) : t.nullLiteral());
+      if (ir.view?.kind === "element") {
+        const host = t.identifier(e.fresh("_$host"));
+        mount = t.arrowFunctionExpression([host], emitView(ir.view, env, e, host));
+      }
+      e.preparing = true;
+    }
+    statements.push(t.returnStatement(t.objectExpression([
+      ...(native ? [t.objectProperty(t.identifier("native"), native)] : []),
+      ...(mount ? [t.objectProperty(t.identifier("mount"), mount), t.objectProperty(t.identifier("tag"), t.stringLiteral((ir.view as View & {tag: string}).tag))] : []),
+      t.objectProperty(t.identifier("view"), thunk(ir.view ? emitView(ir.view, env, e) : t.nullLiteral())),
+      t.objectProperty(t.identifier("track"), thunk(t.arrayExpression(ir.bindings.flatMap((binding) => binding.kind === "hook" ? binding.accessors : []).map((name) => expr(t.identifier(name), env, e))))),
+    ])));
+    return t.functionExpression(null, [t.identifier(ir.propsName)], componentScope(statements, e));
+  } finally {
+    e.preparing = false;
+  }
 }
 
 /**
@@ -2180,6 +2413,35 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     compiled.set(component.name, emitComponent(component, e));
   }
 
+  const preparations = [...module.components, ...module.hooks].filter((unit) => unit.mode !== "bailout").map((unit) => {
+    const dependencies: t.Expression[] = [];
+    const collect = (value: unknown): void => {
+      if (!value || typeof value !== "object" || t.isNode(value)) return;
+      const node = value as View | Binding;
+      if (node.kind === "component" && !node.island && !node.runtime) dependencies.push(node.rawImport
+        ? e.requireRawImport(node.rawImport.source, node.rawImport.exported) : node.target);
+      if (node.kind === "hook" && !node.builtin) dependencies.push(t.identifier(node.hook));
+      Object.values(value).forEach(collect);
+    };
+    collect(unit);
+    const captured = capturedFunctions(unit);
+    const hasHookSlot = (binding: Binding) => ["hook", "signal", "ref"].includes(binding.kind) ||
+      (binding.kind === "function" && captured.has(binding.name)) || (binding.kind === "derived" && !!binding.argument && binding.memoized);
+    return t.expressionStatement(t.assignmentExpression("=", t.memberExpression(
+      t.identifier(unit.name), t.callExpression(t.memberExpression(t.identifier("Symbol"), t.identifier("for")), [t.stringLiteral("react-fgr.prepare")]), true,
+    ), t.objectExpression([
+      ...("view" in unit ? [t.objectProperty(t.identifier("setup"), emitComponentPreparation(unit, e))] : []),
+      t.objectProperty(t.identifier("signature"), t.stringLiteral(JSON.stringify([
+        unit.bindings.filter(hasHookSlot).map((binding) => binding.kind === "hook" ? binding.hook : binding.kind === "derived" ? "argument-memo" : binding.kind),
+        unit.effects.map((effect) => [effect.phase, unit.bindings.slice(0, effect.afterBindings).filter(hasHookSlot).length]),
+      ]))),
+      t.objectProperty(t.identifier("native"), t.booleanLiteral(canMountNative(unit, e))),
+      t.objectProperty(t.identifier("effects"), t.booleanLiteral(unit.effects.length > 0)),
+      t.objectProperty(t.identifier("foreign"), t.booleanLiteral(unit.bindings.some((binding) => binding.kind === "hook" && binding.builtin?.helper === "useReactHook"))),
+      t.objectProperty(t.identifier("dependencies"), thunk(t.arrayExpression(dependencies))),
+    ])));
+  });
+
   // Bailed-out components and class components keep React's
   // execution model: their JSX becomes `React.createElement`, bare React API
   // references become `React.*`, and references to compiled components are
@@ -2200,7 +2462,12 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     if (statement.type === "VariableDeclaration") {
       for (const declarator of statement.declarations) {
         if (declarator.id.type === "Identifier" && compiled.has(declarator.id.name)) {
-          declarator.init = compiled.get(declarator.id.name)!;
+          const name = declarator.id.name;
+          const fn = compiled.get(name)!;
+          // The instance boundary must resolve the live module binding (the
+          // hot proxy in development), not a named expression's private self.
+          if (module.components.some((component) => component.name === name)) fn.id = null;
+          declarator.init = fn;
         }
       }
     }
@@ -2222,6 +2489,8 @@ export function lowerModule(program: t.Program, module: ModuleIR, options: Lower
     }
     return replaceIn(statement);
   });
+
+  program.body.push(...preparations);
 
   // Inject mode embeds the module inside a function scope, where `export` is a
   // syntax error. Unwrap declarations and drop re-export statements.

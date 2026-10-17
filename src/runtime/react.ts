@@ -11,10 +11,12 @@
  * pulls React into its bundle.
  */
 
+import type { RefreshRuntime } from "./react-refresh.js";
 import * as React from "react";
+import { ATTRIBUTE_NAMES } from "../shared/dom-tables.js";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot as createReactRoot, hydrateRoot as hydrateReactRoot, type Root } from "react-dom/client";
-import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, island, type IslandDescriptor, isIslandDescriptor, islandHtml, JSX_PROP, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
+import { bridgeServerHtml, type Child, claimHost, claimContainer, claimedElement, FOREIGN_VIEW, insert, hostElement, island, type IslandDescriptor, isIslandDescriptor, islandHtml, jsxProp, JSX_PROP, renderProp, RENDER_PROP, registerIslandMount, spreadProps } from "./dom.js";
 import { warnOpaqueSelectors } from "./selector-transparency.js";
 import { hotExportRevision, setHotRoot, subscribeHotExport } from "./hmr.js";
 import {
@@ -36,8 +38,19 @@ import {
   effectOwned,
   getContext,
   getOwner,
+  reparentOwner,
+  detachOwner,
+  hideOwner,
+  insertionEffect,
+  layoutEffect,
+  passiveEffect,
+  revealOwner,
   isTransitionCommit,
   onCleanup,
+  prepareCommitEffects,
+  prepareSourceSnapshot,
+  withEffectPreparation,
+  trackPreparedSources,
   retryNode,
   setCatcher,
   trackTransitionThenable,
@@ -67,6 +80,8 @@ import {
   REACT_CONTEXT_SEAM,
   type ReactContextSeam,
 } from "./semantics.js";
+
+import { PREPARE_COMPONENT, PREPARED_VIEW, canMountNative, needsPreparation, registerComponentPreparation, registerHookArgumentPreparation, type ComponentPreparation, type PreparedView } from "./prepare.js";
 
 const isHandler = (name: string) => name.length > 2 && name.startsWith("on") && name[2] === name[2].toUpperCase();
 
@@ -163,7 +178,7 @@ function withContexts(
 ): React.ReactNode {
   let node = element;
   entries.forEach((entry, i) => {
-    const Provider = (entry.context as unknown as React.Context<unknown>).Provider ?? entry.context;
+    const Provider = reactProvider(entry.context as unknown as React.Context<unknown>);
     node = React.createElement(Provider as any, { value: values[i] }, node);
   });
   return node;
@@ -242,6 +257,7 @@ interface ContextSeam {
   seed: (context: Context<unknown>, value: unknown) => void;
   /** The contexts the compiled subtree has asked for, in request order. */
   taps: () => Context<unknown>[];
+  stage: (write: (source: Source<unknown>, value: unknown) => void) => void;
   /** Requested identities that were not publicly seeded by bridge metadata. */
   unseededTaps: () => Context<unknown>[];
   /** Publishes a value and reports whether the seam changed. */
@@ -278,6 +294,9 @@ function contextSeam(onRequest: () => void): ContextSeam {
       latest.set(id, value);
     },
     taps: () => requested,
+    stage(write) {
+      for (const [id, source] of sources) if (latest.has(id)) write(source, latest.get(id));
+    },
     unseededTaps: () => requested.filter((context) => !seeded.has(adoptReactContext(context).id)),
     publish(context, value) {
       const target = sources.get(adoptReactContext(context).id);
@@ -449,7 +468,9 @@ export function dynamicTag(tag: Accessor<unknown>, props: Record<string, any>, s
     return untrack(() => {
       if (typeof value === "string") {
         const el = claimedElement(value, svg);
-        spreadProps(el, [props]);
+        spreadProps(el, [new Proxy(props, {
+          get: (target, key) => key === "ref" ? readInput(target.ref) : Reflect.get(target, key),
+        })]);
         const children = props.children;
         if (children != null) insert(el, children as Child);
         return el;
@@ -1133,6 +1154,492 @@ function containsDescriptor(value: unknown): boolean {
  * hosted in this React tree (context flows) with two-phase setup.
  */
 export function bridge<P extends Record<string, any>>(Compiled: (props: any) => unknown): React.FC<P> {
+  const Native = nativeBridge<P>(Compiled);
+  return function Bridged(props: P) {
+    const server = useRenderingOnServer();
+    const hydrating = React.useRef(server);
+    return !hydrating.current && !!(Compiled as any)[PREPARE_COMPONENT]
+      ? React.createElement(preparedChild(Compiled), { inputs: props, embedded: false })
+      : React.createElement(Native, props);
+  };
+}
+
+function PreparedCall({ component, inputs, parentOwner }: { component: (props: any) => unknown; inputs: Record<string, unknown>; parentOwner: unknown }) {
+  return React.createElement(preparedChild(component), { inputs, parentOwner });
+}
+registerComponentPreparation((component, props) => {
+  const parentOwner = getOwner();
+  return island(PreparedCall, {
+    component: () => component,
+    parentOwner: () => parentOwner,
+    inputs: () => Object.fromEntries(Object.keys(props).map((key) => [key, isHandler(key) || key === "children" ? props[key] : readInput(props[key])])),
+  });
+});
+
+type RenderSnapshot = ReturnType<typeof prepareSourceSnapshot>;
+let preparingHooks: { arguments: Array<() => unknown[]>; calls: Array<(snapshot: RenderSnapshot) => void>; renderHooks: boolean } | null = null;
+function prepareHookCall<T>(read: () => T, dependencies: () => unknown[], equals?: false): Accessor<T> {
+  const result = source(read(), {equals});
+  preparingHooks!.arguments.push(dependencies);
+  preparingHooks!.calls.push((snapshot) => snapshot.set(result, snapshot.run(read)));
+  return () => readSource(result);
+}
+registerHookArgumentPreparation((read, dependencies, memoized) => {
+  if (!preparingHooks?.renderHooks) return null;
+  // React Compiler compares captures with ===; useMemo uses Object.is.
+  return prepareHookCall(() => memoized
+    ? React.useMemo(read, dependencies().map(value => value !== value ? {} : value === 0 ? 0 : value))
+    : read(), dependencies);
+});
+
+interface PreparedInstanceState {
+  render: () => unknown;
+  native?: () => unknown;
+  mount?: (host: Element) => unknown;
+  tag?: string;
+  nativeOwner?: unknown;
+  nativeHost?: HTMLElement;
+  owner: unknown;
+  calls: Array<(snapshot: RenderSnapshot) => void>;
+  sources: Map<string, Source<unknown>>;
+  keys: Source<number>;
+  latest: Record<string, unknown>;
+  commit: () => void;
+  dispose: () => void;
+  publishing: boolean;
+  revision: number;
+}
+
+let preparingInputs: { state: PreparedInstanceState; inputs: Record<string, unknown>; snapshot: RenderSnapshot } | null = null;
+function withPreparedInputs<T>(state: PreparedInstanceState, inputs: Record<string, unknown>, snapshot: RenderSnapshot, read: () => T): T {
+  const previous = preparingInputs;
+  preparingInputs = { state, inputs, snapshot };
+  try { return read(); }
+  finally { preparingInputs = previous; }
+}
+
+let preparedRefresh: RefreshRuntime | null = null;
+/** Installed by the development server, never by a production import. */
+export function registerPreparedRefresh(runtime: RefreshRuntime | null): void {
+  preparedRefresh = runtime;
+}
+
+interface PreparedInputs {
+  inputs: Record<string, unknown>;
+  parentOwner?: unknown;
+  embedded?: boolean;
+  reactInputs?: boolean;
+}
+function preparedSignature(component: Function, visited = new Set<Function>()): string {
+  if (visited.has(component)) return "";
+  visited.add(component);
+  const preparation = (component as any)[PREPARE_COMPONENT] as ComponentPreparation;
+  // Native eligibility changes whether argument preparation calls React hooks.
+  return JSON.stringify([needsPreparation(component) || !canMountNative(component), preparation.signature, preparation.dependencies()
+    .filter((dependency) => (dependency as any)[PREPARE_COMPONENT] && !(dependency as any)[PREPARE_COMPONENT].setup)
+    .map((dependency) => preparedSignature(dependency, visited))]);
+}
+
+let nextPreparedFamily = 0;
+const preparedChildren = new WeakMap<Function, React.FC<PreparedInputs>>();
+function preparedChild(component: (props: any) => unknown) {
+  let Child = preparedChildren.get(component);
+  if (!Child) {
+    const family = `react-fgr:prepared:${nextPreparedFamily++}`;
+    let revision = hotExportRevision(component);
+    const renderer = () => {
+      const generation = revision;
+      function PreparedRender(props: PreparedInputs) {
+        return usePreparedInstance({...props, component, revision: generation});
+      }
+      if (preparedRefresh) {
+        preparedRefresh.register(PreparedRender, family);
+        preparedRefresh.setSignature(PreparedRender, preparedSignature(component));
+      }
+      return PreparedRender;
+    };
+    let Render = renderer();
+    const subscribe = (notify: () => void) => subscribeHotExport(component, () => {
+      const next = hotExportRevision(component);
+      if (revision !== next) {
+        revision = next;
+        Render = renderer();
+        // Refresh retains the real instance fiber and its React descendants,
+        // while replaying hook Effects as on an ordinary React source edit.
+        if (preparedRefresh) preparedRefresh.performReactRefresh();
+      }
+      if (!preparedRefresh) {
+        // Remount before releasing graph work queued by insertion effects.
+        const release = holdFlush();
+        try { flushSync(notify); }
+        finally { release(); }
+      }
+    });
+    Child = function PreparedChild(props) {
+      React.useSyncExternalStore(subscribe, () => revision, () => revision);
+      return React.createElement(Render, props);
+    };
+    preparedChildren.set(component, Child);
+  }
+  return Child;
+}
+
+class PreparedErrorBoundary extends React.Component<{
+  children?: React.ReactNode;
+  fallback?: React.ReactNode | (() => React.ReactNode);
+  onError?: (error: unknown) => void;
+}, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) { this.props.onError?.(error); }
+  render() {
+    return this.state.failed
+      ? typeof this.props.fallback === "function" ? this.props.fallback() : this.props.fallback
+      : this.props.children;
+  }
+}
+
+function usePreparedView(owner: unknown, view: () => React.ReactNode): React.ReactNode {
+  const rendered = runWithOwner(owner, () => prepareCommitEffects(() => createRoot((dispose) => ({
+    value: view(), dispose, owner: getOwner(),
+  }))));
+  React.useInsertionEffect(() => () => queueMicrotask(rendered.result.dispose), [rendered]);
+  React.useLayoutEffect(() => {
+    rendered.commit();
+    revealOwner(rendered.result.owner);
+    return () => hideOwner(rendered.result.owner);
+  });
+  return rendered.result.value;
+}
+
+function PreparedBoundaryContent({owner, content, pending, onReveal}: {
+  owner: unknown; content: unknown[]; pending?: Promise<void> | null; onReveal?: () => void;
+}) {
+  if (pending) throw pending;
+  React.useLayoutEffect(() => { onReveal?.(); }, [onReveal]);
+  return usePreparedView(owner, () => React.createElement(React.Fragment, null, ...content.map((child) => preparedReactNode(child, owner))));
+}
+
+function useBoundaryOwner(parentOwner: unknown, catchError: (error: unknown, node: unknown) => boolean): unknown {
+  const latest = React.useRef(catchError);
+  const boundary = React.useMemo(() => runWithOwner(parentOwner, () => prepareCommitEffects(() => createRoot((dispose) => {
+    setCatcher((error, node) => latest.current(error, node));
+    return {owner: getOwner(), dispose};
+  }))), []);
+  React.useInsertionEffect(() => { latest.current = catchError; reparentOwner(boundary.result.owner, parentOwner); });
+  React.useInsertionEffect(() => () => queueMicrotask(boundary.result.dispose), [boundary]);
+  React.useLayoutEffect(() => { boundary.commit(); }, [boundary]);
+  return boundary.result.owner;
+}
+
+function PreparedBoundary({parentOwner, content, ...props}: {
+  parentOwner: unknown;
+  content: unknown[];
+  fallback?: React.ReactNode | (() => React.ReactNode);
+  onError?: (error: unknown) => void;
+}) {
+  const [failed, setFailed] = React.useState(false);
+  const owner = useBoundaryOwner(parentOwner, (error) => {
+    if (isThenable(error)) return false;
+    props.onError?.(error);
+    setFailed(true);
+    return true;
+  });
+  const fallback = () => typeof props.fallback === "function" ? props.fallback() : props.fallback;
+  return React.createElement(PreparedErrorBoundary, props, failed ? fallback()
+    : React.createElement(PreparedBoundaryContent, {owner, content}));
+}
+
+function PreparedSuspense({parentOwner, content, fallback}: {parentOwner: unknown; content: unknown[]; fallback?: React.ReactNode}) {
+  const [pending, setPending] = React.useState<Promise<void> | null>(null);
+  const revealed = React.useRef(false);
+  const onReveal = React.useCallback(() => { revealed.current = true; }, []);
+  const register = React.useMemo(() => {
+    const waiting = new Map<PromiseLike<unknown>, Set<unknown>>();
+    let count = 0;
+    let gate: Promise<void> | null = null;
+    let release: (() => void) | undefined;
+    return (thenable: PromiseLike<unknown>, node: unknown) => {
+      const existing = waiting.get(thenable);
+      if (existing) { existing.add(node); return; }
+      const targets = new Set([node]);
+      waiting.set(thenable, targets);
+      const priority = captureTransitionState();
+      const transition = isTransitionCommit();
+      const preserve = revealed.current && transition;
+      if (!preserve && count++ === 0) {
+        gate = new Promise<void>(resolve => { release = resolve; });
+        setPending(gate);
+      }
+      const settle = () => {
+        waiting.delete(thenable);
+        batch(() => {
+          for (const target of targets) retryNode(target, priority);
+          if (!preserve && --count === 0) {
+            const finished = gate;
+            gate = null;
+            release?.();
+            setPending(current => current === finished ? null : current);
+          }
+        });
+      };
+      thenable.then(settle, settle);
+      if (transition) trackTransitionThenable(thenable);
+    };
+  }, []);
+  const owner = useBoundaryOwner(parentOwner, (error, node) => {
+    if (!isThenable(error)) return false;
+    register(error, node);
+    return true;
+  });
+  return React.createElement(React.Suspense, {fallback}, React.createElement(PreparedBoundaryContent, {owner, content, pending, onReveal}));
+}
+
+const nativeChildren = new WeakMap<Function, React.FC<any>>();
+const providerTemplate = React.createContext(null);
+const providers = new WeakMap<object, React.Provider<unknown>>();
+function reactProvider(context: React.Context<unknown>): React.Provider<unknown> {
+  if (context.Provider !== context || providerTemplate.Provider === providerTemplate) return context.Provider;
+  let provider = providers.get(context);
+  if (!provider) {
+    // Native contexts use React 19's identity. React 18 needs its distinct
+    // provider wrapper, pointing at the same context read by useContext.
+    provider = { ...providerTemplate.Provider, _context: context } as unknown as React.Provider<unknown>;
+    providers.set(context, provider);
+  }
+  return provider;
+}
+const reactPropNames = new Map(Object.entries(ATTRIBUTE_NAMES)
+  .filter(([prop]) => prop !== "defaultValue" && prop !== "defaultChecked")
+  .map(([prop, attribute]) => [attribute, prop]));
+function preparedRenderProp(callback: (...args: unknown[]) => unknown, owner: unknown) {
+  const captured = preparingInputs;
+  return renderProp((...args: unknown[]) => {
+    const render = () => preparedReactNode(callback(...args), owner);
+    return captured ? withPreparedInputs(captured.state, captured.inputs, captured.snapshot, () => captured.snapshot.run(render)) : render();
+  });
+}
+function preparedReactNode(value: unknown, owner: unknown): React.ReactNode {
+  if (React.isValidElement(value)) return value;
+  if (Array.isArray(value)) return React.Children.toArray(value.map((child) => preparedReactNode(child, owner)));
+  if (typeof value === "function") {
+    if ((value as any)[RENDER_PROP]) return preparedRenderProp(value as (...args: unknown[]) => unknown, owner) as any;
+    return preparedReactNode(value(), owner);
+  }
+  if (!value || typeof value !== "object") return value as React.ReactNode;
+  if (!(PREPARED_VIEW in value)) return toReactNode(value, owner);
+  const view = value as PreparedView;
+  const compiled = view.kind === "component" && !!(view.target as any)[PREPARE_COMPONENT];
+  const props: Record<string, any> = { ...view.props };
+  let reactInputs = false;
+  for (const [key, prop] of Object.entries(props)) {
+    if (typeof prop === "function" && (prop as any)[RENDER_PROP]) {
+      reactInputs = true;
+      props[key] = preparedRenderProp(prop, owner);
+    } else if (typeof prop === "function" && (prop as any)[JSX_PROP]) {
+      reactInputs = true;
+      const node = preparedReactNode(prop(), owner);
+      // Keep provenance, including null JSX, across compiled forwarding hops.
+      props[key] = compiled ? jsxProp(() => node) : node;
+    }
+  }
+  if (view.kind === "runtime" && view.target === "ErrorBoundary") {
+    return React.createElement(PreparedBoundary, {...props, parentOwner: owner, content: view.children ?? []});
+  }
+  if (view.kind === "runtime" && view.target === "Suspense") {
+    return React.createElement(PreparedSuspense, {...props, parentOwner: owner, content: view.children ?? []});
+  }
+  const children = view.children?.map((child) => preparedReactNode(child, owner));
+  if (view.kind === "fragment") return React.createElement(React.Fragment, props, ...children ?? []);
+  if (view.kind === "provider") return React.createElement(reactProvider(view.target as React.Context<unknown>), props as { value: unknown }, ...children ?? []);
+  if (view.kind === "runtime") {
+    if (view.target === "Portal") return createPortal(children, props.target ?? document.body);
+  }
+  if (view.kind === "component") {
+    const component = view.target as (props: any) => unknown;
+    if (children?.length) props.children = children.length === 1 ? children[0] : children;
+    if ((component as any)[PREPARE_COMPONENT]) return React.createElement(preparedChild(component), { key: props.key, inputs: props, parentOwner: owner, reactInputs });
+    let Native = nativeChildren.get(component);
+    if (!Native) { Native = nativeBridge(component); nativeChildren.set(component, Native); }
+    return React.createElement(Native, props);
+  }
+  if (view.kind === "element") {
+    for (const key of Object.keys(props)) {
+      const name = reactPropNames.get(key);
+      if (name && name !== key) { props[name] = props[key]; delete props[key]; }
+    }
+  }
+  return React.createElement(view.target as any, props, ...children ?? []);
+}
+
+/** One real React fiber for each prepared compiled instance, including keyed children. */
+function usePreparedInstance({ component, inputs, parentOwner, embedded = true, reactInputs = false, revision }: {
+  component: (props: any) => unknown;
+  inputs: Record<string, unknown>;
+  parentOwner?: unknown;
+  embedded?: boolean;
+  reactInputs?: boolean;
+  revision: number;
+}) {
+  const store = React.useMemo(() => {
+    let revision = 0;
+    const listeners = new Set<() => void>();
+    return {
+      snapshot: () => revision,
+      subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      notify() { revision++; for (const listener of listeners) listener(); },
+    };
+  }, []);
+  React.useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const cell = React.useRef<PreparedInstanceState | null>(null);
+  const seam = React.useRef<ContextSeam | null>(null);
+  seam.current ||= contextSeam(() => {});
+  seam.current.capture();
+  const metadata = component as any;
+  const contexts: Context<unknown>[] = [...metadata[BRIDGE_CONTEXTS] ?? [], ...(metadata[BRIDGE_CONTEXT_PROPS] ?? []).map((key: string) => inputs[key])];
+  for (const context of contexts) seam.current.seed(context, React.useContext(context as any));
+  let current = cell.current?.revision === revision ? cell.current : null;
+  const draft = prepareSourceSnapshot();
+  seam.current.stage((source, value) => draft.set(source, value));
+  // This runs before opaque insertion/layout effects, while publication remains commit-only.
+  React.useInsertionEffect(() => {
+    if (!current) return;
+    reparentOwner(current.owner, parentOwner ?? null);
+    current.publishing = true;
+    current.latest = inputs;
+    try { draft.commit(); }
+    finally { current.publishing = false; }
+  });
+  if (!current) {
+    const hookArguments: Array<() => unknown[]> = [];
+    const nativeEffects: Array<() => void> = [];
+    // Projected descendants share React’s cleanup/setup ordering with their parent.
+    const nativeEligible = !reactInputs && canMountNative(component, !!parentOwner);
+    const renderHooks = needsPreparation(component) || !nativeEligible;
+    const sources = new Map<string, Source<unknown>>();
+    const state: PreparedInstanceState = {
+      render: () => null, owner: null, calls: [], sources, keys: source(0), latest: inputs,
+      commit: () => {}, dispose: () => {}, publishing: false, revision,
+    };
+    const activeInputs = () => preparingInputs?.state === state ? preparingInputs.inputs : state.latest;
+    const keys = () => { readSource(state.keys); return activeInputs(); };
+    const props = new Proxy({}, {
+      get(_target, key) {
+        if (typeof key !== "string") return undefined;
+        let value = sources.get(key);
+        if (!value) {
+          value = source(state.latest[key]);
+          sources.set(key, value);
+          if (preparingInputs?.state === state) preparingInputs.snapshot.set(value, preparingInputs.inputs[key]);
+        }
+        return isHandler(key) ? readSource(value) : value;
+      },
+      ownKeys: () => Reflect.ownKeys(keys()),
+      has: (_target, key) => Object.hasOwn(keys(), key),
+      getOwnPropertyDescriptor: (_target, key) => Object.hasOwn(keys(), key) ? { enumerable: true, configurable: true } : undefined,
+    });
+    const previous = preparingHooks;
+    preparingHooks = { arguments: hookArguments, calls: state.calls, renderHooks };
+    try {
+      const graph = runWithOwner(parentOwner ?? null, () => prepareCommitEffects(() => createRoot((dispose) => {
+        state.dispose = dispose;
+        state.owner = getOwner();
+        setHotRoot(component);
+        setContext(REACT_CONTEXT_SEAM, seam.current!.seam);
+        const setup = withEffectPreparation((fn, phase, tracked, dependencies) => {
+          const effect = phase === "insertion" ? React.useInsertionEffect : phase === "layout" ? React.useLayoutEffect : React.useEffect;
+          const register = () => effect(() => runWithOwner(state.owner, () => createRoot((dispose) => {
+            if (state.native) {
+              const nativeEffect = phase === "insertion" ? insertionEffect : phase === "layout" ? layoutEffect : passiveEffect;
+              nativeEffect(fn, tracked, dependencies);
+              commitEffects();
+            } else {
+              const cleanup = fn();
+              if (typeof cleanup === "function") onCleanup(cleanup as () => void);
+              detachOwner(getOwner());
+            }
+            return dispose;
+          })), state.native ? [] : tracked ? dependencies?.map((read) => read()) : []);
+          if (renderHooks) register();
+          else nativeEffects.push(register);
+          state.calls.push((snapshot) => snapshot.run(register));
+        }, () => withPreparedInputs(state, inputs, draft, () => (metadata[PREPARE_COMPONENT] as ComponentPreparation).setup(props)));
+        state.render = setup.view;
+        if (nativeEligible && (!embedded || setup.mount)) {
+          state.native = setup.native;
+          if (embedded) { state.mount = setup.mount; state.tag = setup.tag; }
+        }
+        for (const register of nativeEffects) register();
+        let first = true;
+        if (!state.native) effectOwned(() => {
+          trackPreparedSources();
+          setup.track();
+          for (const value of sources.values()) readSource(value);
+          for (const read of hookArguments) read();
+          if (first) first = false;
+          else if (!state.publishing) store.notify();
+        });
+      })));
+      state.commit = graph.commit;
+      current = cell.current = state;
+    } finally { preparingHooks = previous; }
+  } else {
+    for (const [key, value] of current.sources) draft.set(value, inputs[key]);
+    const before = Object.keys(current.latest);
+    const after = Object.keys(inputs);
+    if (before.length !== after.length || before.some((key, index) => key !== after[index])) draft.set(current.keys, untrack(() => readSource(current!.keys)) + 1);
+    withPreparedInputs(current, inputs, draft, () => { for (const call of current!.calls) call(draft); });
+  }
+  const state = current;
+  // Refs belong to the host nodes below this fiber; React attaches them before these effects.
+  // Suspense disconnects layout effects while retaining the fiber. Insertion
+  // cleanup owns final disposal, after React has run its own effect cleanups.
+  // Native host refs already disconnect/reconnect their visible graph.
+  React.useInsertionEffect(() => () => {
+    state.publishing = true;
+    queueMicrotask(state.dispose);
+  }, [state]);
+  React.useLayoutEffect(() => { state.commit(); }, [state]);
+  const nativeHost = React.useMemo(() => {
+    const attach = (node: HTMLElement | null) => {
+      if (!node || !state.native) {
+        if (state.nativeOwner) hideOwner(state.nativeOwner);
+        return;
+      }
+      if (!state.nativeHost) {
+        state.nativeHost = node;
+        runWithOwner(state.owner, () => createRoot(() => {
+          state.nativeOwner = getOwner();
+          batch(() => state.mount ? state.mount(node) : insert(node, state.native! as () => Child));
+        }));
+        state.commit();
+      } else {
+        revealOwner(state.nativeOwner);
+        if (node !== state.nativeHost) {
+          node.replaceChildren(...state.nativeHost.childNodes);
+          state.nativeHost = node;
+        }
+      }
+      commitEffects();
+    };
+    return state.tag ? React.createElement(state.tag, {ref: attach}) : serverHost(attach, "");
+  }, [state]);
+  return usePreparedView(state.owner, () => {
+    if (state.native) return nativeHost;
+    const view = withPreparedInputs(state, inputs, draft, () => draft.run(() => preparedReactNode(state.render(), state.owner)));
+    let first = true;
+    // Track the actual render's reads, including module sources, without
+    // evaluating authored JSX again. The first commit also checks for tearing.
+    layoutEffect(() => {
+      const changed = draft.track();
+      if (first) { first = false; if (!changed) return; }
+      if (!state.publishing) store.notify();
+    });
+    return view;
+  });
+}
+
+function nativeBridge<P extends Record<string, any>>(Compiled: (props: any) => unknown): React.FC<P> {
   const subscribe = (listener: () => void) => subscribeHotExport(Compiled, listener);
   const getHotRevision = () => hotExportRevision(Compiled);
 
@@ -1156,7 +1663,9 @@ export function bridge<P extends Record<string, any>>(Compiled: (props: any) => 
     );
     // The latest React props, read by handler forwarders and by any prop the
     // compiled child first touches after mount.
-    current.latest = props;
+    React.useInsertionEffect(() => {
+      current.latest = props;
+    });
 
     // Every prop the child has read so far is a source; the commit writes the
     // new value (or `undefined` for a prop the parent stopped passing). When
@@ -1631,6 +2140,10 @@ export function useReactHook<T>(hook: (...args: any[]) => T, ...args: any[]): Ac
       `react-fgr: \`${hook.name || "a foreign hook"}\` runs in a hidden React root, which needs a DOM — hook islands are ` +
         "client-only. Render this subtree on the client, or compile the hook so it has no island.",
     );
+  }
+  if (preparingHooks) {
+    const readArgs = () => args.map((arg) => typeof arg === "function" && arg.length === 0 ? arg() : arg);
+    return prepareHookCall(() => hook(...readArgs()), readArgs, false);
   }
   hookIslands++;
   onCleanup(() => hookIslands--);

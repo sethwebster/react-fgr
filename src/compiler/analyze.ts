@@ -36,21 +36,21 @@ interface BuiltinHook {
   helper: string;
   shape: "object" | "array" | "value";
   fields: Record<string, "accessor" | "setter" | "value">;
-  args: Array<"raw" | "accessor">;
+  args: Array<"raw" | "accessor" | "callback">;
 }
 
 const BUILTIN_HOOKS: Record<string, BuiltinHook> = {
-  useReducer: { helper: "useReducer", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["raw", "raw", "raw"] },
+  useReducer: { helper: "useReducer", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["callback", "raw", "callback"] },
   useTransition: { helper: "useTransition", shape: "array", fields: { "0": "accessor", "1": "value" }, args: [] },
   useDeferredValue: { helper: "useDeferredValue", shape: "value", fields: { value: "accessor" }, args: ["accessor"] },
-  useSyncExternalStore: { helper: "useSyncExternalStore", shape: "value", fields: { value: "accessor" }, args: ["raw", "raw", "raw"] },
+  useSyncExternalStore: { helper: "useSyncExternalStore", shape: "value", fields: { value: "accessor" }, args: ["callback", "callback", "callback"] },
   useContext: { helper: "useContext", shape: "value", fields: { value: "accessor" }, args: ["raw"] },
   useId: { helper: "useId", shape: "value", fields: { value: "value" }, args: [] },
-  useOptimistic: { helper: "useOptimistic", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["accessor", "raw"] },
-  useActionState: { helper: "useActionState", shape: "array", fields: { "0": "accessor", "1": "value", "2": "accessor" }, args: ["raw", "raw", "raw"] },
+  useOptimistic: { helper: "useOptimistic", shape: "array", fields: { "0": "accessor", "1": "value" }, args: ["accessor", "callback"] },
+  useActionState: { helper: "useActionState", shape: "array", fields: { "0": "accessor", "1": "value", "2": "accessor" }, args: ["callback", "raw", "raw"] },
   // The event function reads live state untracked; the Effect calling it does
   // not depend on it, so it is a plain value binding.
-  useEffectEvent: { helper: "effectEvent", shape: "value", fields: { value: "value" }, args: ["raw"] },
+  useEffectEvent: { helper: "effectEvent", shape: "value", fields: { value: "value" }, args: ["callback"] },
   // Explicit hook island: `const r = useReactHook(useThing, a, b)`. The hook
   // itself is passed raw; every argument crosses as an accessor.
   useReactHook: { helper: "useReactHook", shape: "value", fields: { value: "accessor" }, args: ["raw", "accessor"] },
@@ -356,6 +356,7 @@ interface ViewFunctionRecord {
 /** Bookkeeping for one function body being analyzed. */
 class Env {
   accessors = new Set<string>();
+  handlerProps = new Set<string>();
   /** Setter name -> the signal it writes. */
   setters = new Map<string, string>();
   /** Local functions whose bodies read reactive values (so calling them is reactive), with the reads each performs. */
@@ -385,6 +386,7 @@ class Env {
   fork(extraAccessors: string[]): Env {
     const next = new Env();
     next.accessors = new Set([...this.accessors, ...extraAccessors]);
+    next.handlerProps = new Set(this.handlerProps);
     next.setters = new Map(this.setters);
     next.reactiveFunctions = new Map(this.reactiveFunctions);
     next.refs = new Set(this.refs);
@@ -403,6 +405,7 @@ class Env {
   /** Removes every trace of `name`: a callback parameter shadows outer bindings. */
   unbind(name: string): void {
     this.accessors.delete(name);
+    this.handlerProps.delete(name);
     this.setters.delete(name);
     this.reactiveFunctions.delete(name);
     this.refs.delete(name);
@@ -540,8 +543,17 @@ function reactiveDeps(node: t.Node, env: Env): string[] {
   for (const name of free.names) {
     if (env.accessors.has(name) || env.reactiveFunctions.has(name)) deps.push(name);
   }
-  for (const name of free.props) if (!isHandlerProp(name)) deps.push(`${env.propsName}.${name}`);
+  for (const name of free.props) deps.push(`${env.propsName}.${name}`);
   return deps;
+}
+
+/** Handler identity is captured as a value, not added to inferred effect inputs. */
+function inferredDeps(node: t.Node, env: Env): string[] {
+  return reactiveDeps(node, env).filter(name => {
+    if (env.handlerProps.has(name) || (name.startsWith(`${env.propsName}.`) && isHandlerProp(name.slice(env.propsName.length + 1)))) return false;
+    const fn = env.reactiveFunctions.get(name);
+    return !fn || fn.snapshots.some(value => !env.handlerProps.has(value)) || fn.propSnapshots.some(value => !isHandlerProp(value));
+  });
 }
 
 function isReactive(node: t.Node, env: Env): boolean {
@@ -569,7 +581,7 @@ function snapshotTargets(node: t.Node, env: Env): SnapshotTargets {
     for (const snapshot of callee.snapshots) snapshots.add(snapshot);
     for (const snapshot of callee.propSnapshots) propSnapshots.add(snapshot);
   }
-  for (const name of free.props) if (!isHandlerProp(name)) propSnapshots.add(name);
+  for (const name of free.props) propSnapshots.add(name);
   return { snapshots: [...snapshots], propSnapshots: [...propSnapshots] };
 }
 
@@ -2968,6 +2980,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
             ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
             break;
           }
+          effect.afterBindings = bindings.length;
           effects.push(effect);
           break;
         }
@@ -2977,6 +2990,7 @@ function analyzeBody(body: t.BlockStatement, ctx: Ctx): BodyResult {
             ctx.bail("conditional-hook", CONDITIONAL_HOOK_MESSAGE, statement);
             break;
           }
+          handle.afterBindings = bindings.length;
           effects.push(handle);
           break;
         }
@@ -3277,7 +3291,7 @@ function analyzeDeclarator(
   useCounts: Map<string, number>,
 ) {
   const env = ctx.env;
-  const init = declarator.init;
+  let init = declarator.init;
 
   if (!init) {
     ctx.bail("uninitialized", "Uninitialized bindings are not supported in a component body.", declarator);
@@ -3321,6 +3335,44 @@ function analyzeDeclarator(
         declarator,
       );
       return;
+    }
+
+    // Evaluate nested hook arguments before lowering the outer hook. Keeping
+    // them inside e.g. a state initializer would call React's hook without its
+    // dispatcher. Analyze synthetic hook calls normally; capture ordinary
+    // argument values in render order. Leave the source AST intact for bailouts.
+    let lastNested = -1;
+    init.arguments.forEach((argument, index) => {
+      if (argument.type === "CallExpression" && hookNameOf(argument.callee, ctx.module)) lastNested = index;
+    });
+    if (lastNested >= 0) {
+      const args = init.arguments.map((argument, index) => {
+        if (index > lastNested || !t.isExpression(argument)) return argument;
+        const name = ctx.module.fresh("_$hookArgument");
+        if (argument.type === "CallExpression" && hookNameOf(argument.callee, ctx.module)) {
+          analyzeDeclarator(t.variableDeclarator(t.identifier(name), argument), "const", bindings, ctx, useCounts);
+        } else {
+          if (containsJSX(argument) || containsReactValueProducerCall(argument, ctx.module)) {
+            ctx.bail("react-value-position", "A React-renderable hook argument cannot be hoisted across another hook; keep this unit on React.", argument);
+            return argument;
+          }
+          const deps = reactiveDeps(argument, env);
+          let memoized = shouldMemoize(argument, 1);
+          if (!memoized) walk(argument, { enter(node, parent, key, _replace, scope) {
+            if (t.isFunction(node)) { memoized = true; return false; }
+            if (t.isIdentifier(node) && !scope.has(node.name) && isReferencePosition(node, parent, key) && env.reactiveFunctions.has(node.name)) memoized = true;
+          } });
+          const { propSnapshots } = snapshotTargets(argument, env);
+          bindings.push({
+            kind: "derived", name, expr: argument, block: null, deps, memoized,
+            explicit: false, argument: { propSnapshots },
+          });
+          env.accessors.add(name);
+        }
+        return t.identifier(name);
+      });
+      init = { ...init, arguments: args };
+      declarator = { ...declarator, init };
     }
 
     if (!ref.react) {
@@ -3374,7 +3426,7 @@ function analyzeDeclarator(
           ),
         ];
         const directInputs = new Set(entries.declared.filter((dependency) => dependency !== "<expression>"));
-        staleReads = reactiveDeps(fn, env).filter((dependency) => !directInputs.has(dependency));
+        staleReads = inferredDeps(fn, env).filter((dependency) => !directInputs.has(dependency));
       }
       const identityDiverges = !depsArg || identityInputs.length > 0;
       if (identityDiverges) {
@@ -3383,8 +3435,8 @@ function analyzeDeclarator(
           depsArg
             ? `React compares the written dependency values (${identityInputs
                 .map((input) => (input === "<expression>" ? "a dependency expression" : `\`${input}\``))
-                .join(", ")}) with Object.is and changes this callback's identity when one changes; compiled callbacks keep one identity, so identity-sensitive consumers may observe a difference.`
-            : "React creates a new callback on each render when no dependency array is written; compiled callbacks keep one identity, so identity-sensitive consumers may observe a difference.",
+                .join(", ")}) with Object.is and changes this callback's identity when one changes; compiled callback identity follows its capture boundary, so identity-sensitive consumers may observe a difference.`
+            : "React creates a new callback on each render when no dependency array is written; compiled callback identity follows its capture boundary, so identity-sensitive consumers may observe a difference.",
           declarator,
         );
       }
@@ -3528,6 +3580,17 @@ function analyzeDeclarator(
     }
     declarePropsObjectDestructure(declarator.id, bindings, ctx, useCounts);
     return;
+  }
+
+  if (declarator.id.type === "Identifier" && init.type === "Identifier") {
+    if (env.handlerProps.has(init.name)) env.handlerProps.add(declarator.id.name);
+    const captured = env.reactiveFunctions.get(init.name);
+    if (captured) env.reactiveFunctions.set(declarator.id.name, captured);
+  }
+
+  if (declarator.id.type === "Identifier" && env.usesPropsObject) {
+    const key = propsKeyOf(init, env.propsName, new Set());
+    if (key !== null && isHandlerProp(key)) env.handlerProps.add(declarator.id.name);
   }
 
   const deps = reactiveDeps(init, env);
@@ -4483,7 +4546,7 @@ function analyzeEffect(expression: t.Expression, ctx: Ctx): EffectIR | null {
   }
 
   const snap = snapshotTargets(fn, env);
-  const inferred = reactiveDeps(fn, env);
+  const inferred = inferredDeps(fn, env);
   const timing = declared !== null && declared.length === 0 ? "mount" : "tracked";
 
   if (declared !== null && declared.length > 0) {
@@ -4639,10 +4702,9 @@ function readParams(fn: t.Function, ctx: Ctx, env: Env) {
         ctx.bail("props-pattern", "Nested destructuring of props is not supported.", property);
         continue;
       }
-      // The role follows the incoming key: `{ onPick: pick }` receives a plain
-      // function because the parent passed `onPick` as one.
       props.push({ key, local: value.name });
-      if (!isHandlerProp(key)) env.accessors.add(value.name);
+      env.accessors.add(value.name);
+      if (isHandlerProp(key)) env.handlerProps.add(value.name);
     }
     env.destructured = new Set(props.map((prop) => prop.local));
     if (rest) {
@@ -5781,6 +5843,30 @@ function forwardDirectHookReturn(
   return { returned: written };
 }
 
+/** A captured helper has one declaration-owned value, shared by every consumer. */
+export function capturedFunctions(ir: { bindings: Binding[]; effects: EffectIR[] }): Set<string> {
+  const bindings = new Map(ir.bindings.flatMap(binding =>
+    binding.kind === "function" || binding.kind === "derived" ? [[binding.name, binding] as const] : []));
+  const captured = new Set<string>();
+  const visit = (node: t.Node): void => {
+    for (const name of freeIdentifiers(node).names) {
+      if (captured.has(name)) continue;
+      const binding = bindings.get(name);
+      if (!binding) continue;
+      captured.add(name);
+      if (binding.kind === "function") {
+        visit(binding.fn);
+      } else {
+        visit(binding.block ?? binding.expr);
+        for (const dependency of binding.dependencies ?? []) visit(dependency);
+      }
+    }
+  };
+  for (const binding of ir.bindings) if (binding.kind === "derived" && binding.argument) visit(binding.expr);
+  for (const effect of ir.effects) visit(effect.body);
+  return captured;
+}
+
 function analyzeHook(
   name: string,
   fn: t.Function,
@@ -5897,6 +5983,8 @@ function analyzeHook(
   if (writtenReturn && containsJSX(writtenReturn)) {
     ctx.bail("jsx-in-function", "A hook cannot return markup; a function that returns JSX is a component.", fn);
   }
+  // Lowering gives captured helpers accessor values; publish that same role.
+  for (const captured of capturedFunctions(result)) env.accessors.add(captured);
   const signature = forwardedSignature ?? hookSignature(name, returned, env, ctx);
 
   const mode: ComponentIR["mode"] = diagnostics.some((d) => d.severity === "error")

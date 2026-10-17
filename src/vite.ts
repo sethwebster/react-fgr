@@ -12,7 +12,8 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve as resolvePath } from "node:path";
-import type { ConfigEnv, EnvironmentOptions, UserConfig } from "vite";
+import { fileURLToPath } from "node:url";
+import type { ConfigEnv, EnvironmentOptions, ResolvedConfig, UserConfig } from "vite";
 import {
   analyzeModule,
   compile,
@@ -211,6 +212,9 @@ export default function reactFgr(options: PluginOptions = {}) {
   // their `react-fgr` package.json field. Filled in during config resolution.
   let manifests: ManifestSet | undefined = options.manifests;
   let devServer = false;
+  let reactRefresh = false;
+  const reactRuntime = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./runtime/react.ts" : "./runtime/react.js", import.meta.url)).replaceAll("\\", "/");
+  const reactRefreshModule = reactRuntime.replace(/react\.(ts|js)$/, "react-refresh.$1");
   let root = process.cwd();
   // True once any environment in this build resolves with the `react-server`
   // condition — the fact that makes `"use client"` mean something.
@@ -328,6 +332,19 @@ export default function reactFgr(options: PluginOptions = {}) {
       };
     },
 
+    configResolved(config: ResolvedConfig) {
+      reactRefresh = config.plugins.some((plugin) => plugin.name === "vite:react-refresh" || plugin.name === "vite:react-swc");
+      if (devServer) {
+        // Vite honors explicit includes even when the package is excluded.
+        // Its runtime must reach transform() before any dependency bundling.
+        const optimizers = [config.optimizeDeps, ...Object.values(config.environments)
+          .filter((environment) => environment.consumer === "client").map((environment) => environment.optimizeDeps)];
+        for (const optimizer of optimizers) {
+          optimizer.include = optimizer.include?.filter((id) => id !== "react-fgr" && !id.startsWith("react-fgr/"));
+        }
+      }
+    },
+
     /**
      * Per environment, because an RSC build is several graphs at once and this
      * plugin belongs to only some of them. A `react-server` environment holds
@@ -368,7 +385,9 @@ export default function reactFgr(options: PluginOptions = {}) {
         (specifier) => !excluded.has(specifier) && canResolve(fromRoot, specifier),
       );
       const missing = boundaryDependencies.filter((specifier) => !included.has(specifier));
-      return missing.length ? { ...resolution, optimizeDeps: { include: missing } } : resolution;
+      // Keep the runtime in Vite's transform graph: prepared HMR installs its
+      // development adapter there, and native/React entries must share a graph.
+      return { ...resolution, optimizeDeps: { include: missing, exclude: ["react-fgr"] } };
     },
 
     /**
@@ -389,6 +408,7 @@ export default function reactFgr(options: PluginOptions = {}) {
       source: string,
       importer: string | undefined,
     ) {
+      if (devServer && reactRefresh && source === "react-refresh/runtime" && importer?.split("?")[0] === reactRefreshModule) return "\0react-fgr:react-refresh";
       if (!vendored.size || !importer) return null;
 
       const home = vendored.get(source);
@@ -403,6 +423,19 @@ export default function reactFgr(options: PluginOptions = {}) {
       const from = [...vendored.values()].find((build) => importer.startsWith(build.directory));
       if (!from || source.startsWith(".") || source.startsWith("/") || from.injected.includes(source)) return null;
       return this.resolve(source, from.installed, { skipSelf: true });
+    },
+
+    load(id: string) {
+      if (id !== "\0react-fgr:react-refresh") return;
+      return `import {injectIntoGlobalHook, getRefreshReg, createSignatureFunctionForTransform, validateRefreshBoundaryAndEnqueueUpdate} from "/@react-refresh";
+        function PreparedRefreshBoundary() {}
+        const boundary = {PreparedRefreshBoundary};
+        export default {
+          injectIntoGlobalHook,
+          register: (type, id) => getRefreshReg(id)(type, "prepared"),
+          setSignature: (type, signature) => createSignatureFunctionForTransform()(type, signature),
+          performReactRefresh: () => validateRefreshBoundaryAndEnqueueUpdate("prepared", boundary, boundary),
+        };`;
     },
 
     buildStart() {
@@ -425,6 +458,12 @@ export default function reactFgr(options: PluginOptions = {}) {
       if (resolvesReactServer(this.environment?.config)) return null;
 
       const [filename] = id.split("?");
+      if (devServer && !isServerEnvironment(this.environment) && (filename === reactRuntime || filename === options.reactCompatModule?.replaceAll("\\", "/"))) {
+        return {
+          code: `import _$preparedRefresh from "./react-refresh.js";\n${code}\nregisterPreparedRefresh(_$preparedRefresh);`,
+          map: null,
+        };
+      }
       if (!isCompiled(filename)) {
         if (!/\.[jt]sx$/.test(filename) || filename.includes("node_modules")) return null;
         const linked = linkReactModule(code, {

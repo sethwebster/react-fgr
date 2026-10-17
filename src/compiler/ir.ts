@@ -77,6 +77,8 @@ export interface DerivedBinding {
   projection?: boolean;
   /** Written `useMemo` dependencies, compared independently before recomputing the value. */
   dependencies?: t.Expression[] | null;
+  /** A hoisted hook argument: capture render values and evaluate before the next hook. */
+  argument?: { propSnapshots: string[] };
 }
 
 /** A value with no reactive inputs. Computed once at setup. */
@@ -150,7 +152,7 @@ export interface HookBinding {
   /** Setter name -> signal name, for hooks that return `[value, setValue]`. */
   setters: Record<string, string>;
   /** Set for built-ins: the runtime helper and how each argument crosses. */
-  builtin?: { helper: string; args: Array<"raw" | "accessor"> };
+  builtin?: { helper: string; args: Array<"raw" | "accessor" | "callback"> };
 }
 
 /** A statement carried through untouched (no reactive involvement). */
@@ -183,6 +185,8 @@ export interface RenderEffectBinding {
 /* ------------------------------------------------------------------ */
 
 export interface EffectIR {
+  /** Number of setup bindings preceding this hook in source order. */
+  afterBindings?: number;
   /** `mount` when the developer wrote `[]`; `tracked` when dependencies are inferred. */
   timing: "mount" | "tracked";
   /** React commit phase in which this Effect runs. */

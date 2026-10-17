@@ -63,6 +63,8 @@ export {
   eachSource,
   render,
   template,
+  mountTemplate,
+  build,
   delegate,
   listen,
   selector,
@@ -78,6 +80,7 @@ export {
   bindProp,
   applyProp,
   applyRef,
+  bindRef,
   hostSlot,
   setNodeHidden,
   restProps,
@@ -172,3 +175,5 @@ export function prop<T>(accessor: Input<T> | undefined, fallback: () => T): Acce
     return value === undefined ? fallback() : (value as T);
   };
 }
+
+export { preparedView, preparedEach, prepareComponent, prepareHookArgument, needsPreparation } from "./prepare.js";

@@ -11,6 +11,27 @@ describe("compiler result lifetime", () => {
   });
 });
 
+describe("stable callback transport", () => {
+  it("passes a native callback as a value while retaining live state reads", () => {
+    const { code, exports } = build(`
+      function Child({ onChange }) { return <button onClick={onChange}>change</button>; }
+      function App() {
+        const [count, setCount] = useState(0);
+        const change = () => setCount(count + 1);
+        return <div><span>{count}</span><Child onChange={change} /></div>;
+      }
+    `);
+    expect(code).not.toContain("get onChange()");
+    const view = mount(exports.App);
+    const button = view.find("button");
+    view.click("button");
+    view.click("button");
+    expect(view.find("span").textContent).toBe("2");
+    expect(view.find("button")).toBe(button);
+    view.dispose();
+  });
+});
+
 describe("state and derived values", () => {
   const source = `
     function Counter() {
@@ -425,7 +446,7 @@ describe("hierarchical projections", () => {
         return <p>{identity(state.deep.value)}:{identity(state.deep.value)}</p>;
       }
     `);
-    expect(repeated.code.match(/computed\(\(\) => readSource\(state\)\.deep\.value,/g)).toHaveLength(2);
+    expect(repeated.code.slice(0, repeated.code.indexOf('[Symbol.for("react-fgr.prepare")]')).match(/computed\(\(\) => readSource\(state\)\.deep\.value,/g)).toHaveLength(2);
     const getterView = mount(repeated.exports.RepeatedGetter);
     expect(getterView.text).toBe("1:2");
     getterView.dispose();
@@ -1828,7 +1849,7 @@ describe("performance machinery", () => {
     expect(code).toContain("_$sel_selected(readSource(item).id)");
     expect(code).toContain("item: item");
     expect(code).toContain("readInput(item).id");
-    expect(code).not.toContain("item: () => readSource(item)");
+    expect(code.slice(0, code.indexOf('[Symbol.for("react-fgr.prepare")]'))).not.toContain("item: () => readSource(item)");
   });
 
   it("wakes only the rows whose selection flipped", () => {
